@@ -4,6 +4,35 @@ What each release changes for people who run `nik` or the niksi action. To add
 an entry, run `/start-release X.Y.Z`.
 Draft notes for upcoming releases go under `Unreleased`.
 
+## [0.5.1](https://github.com/osrim/niksi/releases/tag/v0.5.1) (2026-12-05)
+
+A project install can no longer write into your global skills through a symlink, the review shows characters a skill could use to hide text, and the scan catches more downloads that a skill saves and then runs.
+
+### Upgrading
+
+- **Action required** if a project or your global setup still has files from ski 0.2 (`ski-lock.json`, `.ski`, or `~/.local/share/ski`), run `nik list` in each such project and `nik list -g` with 0.5.0 before you upgrade, because this version no longer moves them, reads such a project as having no skills, and ignores `SKI_HOME`. (#111)
+- **Action required** if a project's `.claude` or other agent directory links to its global directory, or you run `nik -p` from your home directory, remove the symlink the error names or run project commands from a project outside the global skills directory, because `nik add`, `nik install`, `nik enable`, `nik remove`, and `nik disable` now exit `1` and change no skill when a skills directory lands inside a global skills directory or niksi's data directory. (#109)
+- `nik install --agent` and `nik enable --agent` now exit `2` on an unknown agent, or a value with no agent such as `,`, even when no skill needs agents. (#113)
+- Runtime warnings, such as the notice that a command ran from your home directory and the `--agent` notes, now go to stderr instead of stdout. (#113)
+
+### Changes
+
+- When a repository has a skill in both `skills/` and `plugins/<plugin>/skills/`, `nik add` lists and installs the `skills/` copy, and installs the plugin's copy only when you name its path as the only skill, as in `nik add owner/repo plugins/x/skills/pdf`. (#116)
+- A clone URL can use any SSH user and needs no owner, as in `deploy@git.example.com:team/repo.git` or `git@git.example.com:repo.git`. (#112)
+- `nik enable --agent` says it ignores the flag when every skill it restores already records its agents, as `nik install --agent` does. (#113)
+
+### Fixes
+
+- `nik add` no longer replaces an installed skill with a skill of the same name from another path of the same repository: it says where the installed one came from and exits `1`. (#112)
+- `nik add` and `nik update` keep working with a source whose default branch was renamed upstream. (#112)
+- The `nik add` command printed for a dependency names the ref you reviewed, and an SSH or `file://` source gets a warning instead of a command that doesn't run. (#112)
+- A GitHub URL that names `refs/tags/<tag>` installs that tag even when a branch has the same name. (#112)
+- The review shows control and format characters in skill names, file paths, and finding details as their code point, such as `<U+202E>`, so a skill can't hide text or redraw the screen. (#109)
+- The scan catches a download saved with `curl -O`, `--remote-name`, or plain `wget` and then run, reads `pip -r` and `--requirement` in every form and after pip's global options, and reads frontmatter the way Claude Code does, so it never misses a field your agent applies. (#110)
+- The scan no longer flags wget's `-o` log file as a download or a bundled `.app` path as a lookalike host, treats "Do not run sudo cat ~/.ssh/id_rsa" as `info` with or without backticks, and skips only the oversized archive when a `.tar.gz` expands too far. (#110)
+- The scan no longer stalls on a very long line or crashes on a line starting with `__proto__`, and a skill named `__proto__` stays in `niksi-lock.json`. (#108)
+- The interactive agent picker no longer warns `No agent detected. Using claude.` right before it asks, and a relative `XDG_CONFIG_HOME` or `CODEX_HOME` counts as unset instead of crashing agent detection. (#113)
+
 ## [0.5.0](https://github.com/osrim/niksi/releases/tag/v0.5.0) (2026-11-19)
 
 You can bring skills you already installed into `niksi` and set a policy for

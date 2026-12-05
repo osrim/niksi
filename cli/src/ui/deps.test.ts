@@ -351,6 +351,42 @@ describe("reportUpdateDeps", () => {
     expect(printed()).toContain("linker mentions helper at SKILL.md:5. not installed.");
   });
 
+  test("links to two shadowed copies of one name each get an add command", async () => {
+    const repo = join(tmp, "two-shadowed");
+    await makeSkill(
+      join(repo, "skills"),
+      "uses-a",
+      "Read [a](../../plugins/a/skills/demo/SKILL.md).\n",
+    );
+    await makeSkill(
+      join(repo, "skills"),
+      "uses-b",
+      "Read [b](../../plugins/b/skills/demo/SKILL.md).\n",
+    );
+    await makeSkill(join(repo, "skills"), "demo");
+    await makeSkill(join(repo, "plugins/a/skills"), "demo");
+    await makeSkill(join(repo, "plugins/b/skills"), "demo");
+    const shadowedSource = new LocalSource(repo);
+    const updated = async (name: string) => {
+      const base = verdict(name, shadowedSource);
+      return {
+        verdict: { ...base, skill: { ...base.skill, path: `skills/${name}` } },
+        files: await shadowedSource.fetchFiles(undefined, `skills/${name}`),
+        diff: noDiff,
+      };
+    };
+
+    await reportUpdateDeps(
+      [await updated("uses-a"), await updated("uses-b")],
+      emptyLock(),
+      { scope: "global", enabled: emptyLock() },
+      "project",
+    );
+
+    expect(printed()).toContain(`Add them: nik add ${repo} plugins/a/skills/demo\n`);
+    expect(printed()).toContain(`Add them: nik add ${repo} plugins/b/skills/demo\n`);
+  });
+
   test("a recorded discovery root scopes the check and the add hint to that subtree", async () => {
     const collection = join(tmp, "collection");
     await makeSkill(join(collection, "plugins", "x"), "primary", "Use /helper and /friend.\n");

@@ -1,5 +1,5 @@
 import * as p from "@clack/prompts";
-import { missingDeps, referrersTo, type MissingDep } from "../core/skill/deps.ts";
+import { mentionKey, missingDeps, referrersTo, type MissingDep } from "../core/skill/deps.ts";
 import { pathInRoot, type DiscoveredSkill } from "../core/source/discover.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import { emptyLock, readLock, splitDisabled, type Lockfile } from "../core/install/lockfile.ts";
@@ -175,8 +175,8 @@ export const reportUpdateDeps = async (
         destination.kind === "path-copy" ? [] : destination.agents,
       );
       for (const dep of remaining) {
-        missing.set(dep.name, dep);
-        if (item.verdict.skill.track !== "pin") mentionedByAuto.add(dep.name);
+        missing.set(mentionKey(dep), dep);
+        if (item.verdict.skill.track !== "pin") mentionedByAuto.add(mentionKey(dep));
       }
     }
     reportGroupHints(group, [...missing.values()], mentionedByAuto, scope);
@@ -189,8 +189,8 @@ const reportGroupHints = (
   mentionedByAuto: Set<string>,
   scope: Scope,
 ): void => {
-  const atLatest = missing.filter((dep) => mentionedByAuto.has(dep.name));
-  const atReviewed = missing.filter((dep) => !mentionedByAuto.has(dep.name));
+  const atLatest = missing.filter((dep) => mentionedByAuto.has(mentionKey(dep)));
+  const atReviewed = missing.filter((dep) => !mentionedByAuto.has(mentionKey(dep)));
   if (atLatest.length > 0) {
     const followed = group.find((item) => item.verdict.skill.track !== "pin")!.verdict.skill;
     reportNotInstalled(atLatest, followed, scope);

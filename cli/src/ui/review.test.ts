@@ -152,6 +152,37 @@ const linked = async (
   return recorded(...names);
 };
 
+const reviewShadowed = async (parent: string, script: Script) => {
+  const repo = join(tmp, "shadowed");
+  await makeSkill(join(repo, "skills"), "names-demo", "Use /demo.\n");
+  await makeSkill(
+    join(repo, "skills"),
+    "links-demo",
+    "Read [it](../../plugins/tool/skills/demo/SKILL.md).\n",
+  );
+  await makeSkill(join(repo, "skills"), "demo", "From skills.\n");
+  await makeSkill(join(repo, "plugins/tool/skills"), "demo", "From the plugin.\n");
+  const shadowedSource = new LocalSource(repo);
+  const discovered = await shadowedSource.discover(undefined);
+  const { decisions, offered } = scripted(script);
+  const result = await reviewNewSkills(
+    {
+      source: shadowedSource,
+      rev: { track: "auto" },
+      root: "",
+      skills: discovered,
+      selected: discovered.filter((skill) => skill.name === parent),
+      lock: emptyLock(),
+      other: { scope: "global", enabled: emptyLock() },
+      scope: "project",
+      agents: ["claude"],
+      options: {},
+    },
+    decisions,
+  );
+  return { approved: result.approved.map(({ skill }) => skill.path), offered, repo };
+};
+
 describe("reviewNewSkills", () => {
   test("an accepted skill without mentions is approved alone", async () => {
     expect(await review(["other"])).toEqual({
@@ -342,6 +373,31 @@ describe("reviewNewSkills", () => {
       `Add them: nik add ${join(collection, "plugins/x")} dependency -g`,
     );
     expect(output.text()).not.toContain("mentions outside");
+  });
+
+  describe("a skills/ skill with a shadowed plugin copy", () => {
+    test("a name mention offers and adds only the skills/ copy", async () => {
+      const result = await reviewShadowed("names-demo", {
+        approve: ["names-demo", "demo"],
+        pick: ["demo"],
+      });
+
+      expect(result.approved).toEqual(["skills/names-demo", "skills/demo"]);
+      expect(result.offered).toEqual([["demo"]]);
+    });
+
+    test("a link to the plugin copy is not offered, and gets its own add command", async () => {
+      const result = await reviewShadowed("links-demo", {
+        approve: ["links-demo", "demo"],
+        pick: ["demo"],
+      });
+
+      expect(result.approved).toEqual(["skills/links-demo"]);
+      expect(result.offered).toEqual([]);
+      expect(output.text()).toContain(
+        `Add them: nik add ${result.repo} plugins/tool/skills/demo\n`,
+      );
+    });
   });
 
   test("--yes reports dependencies and accepts warn findings, but still asks about critical ones", async () => {

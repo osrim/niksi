@@ -34,6 +34,10 @@ test("a host on a country domain, a path, or a download command makes it a link"
     "notes.md/x",
     "evil.sh",
   ]);
+  expect(links("Use www.tools.sh or WWW.user.id to log in.")).toEqual([
+    "www.tools.sh",
+    "WWW.user.id",
+  ]);
   expect(links("Open https://acme.dev/AGENTS.md or https://user.id")).toEqual([
     "https://acme.dev/AGENTS.md",
     "https://user.id",

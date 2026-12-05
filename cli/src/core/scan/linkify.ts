@@ -36,19 +36,22 @@ export const fetchBefore = (text: string): ((index: number) => boolean) => {
 const FILE_EXTENSION = /\.(?:md|sh|py|pl|pm|rs|ps|mk|ml|tf|so|cc|in)$/iu;
 const PROPERTY = /\.(?:id|name|info|at|is)$/iu;
 const CALL = /^(?:\(|\?\.)/u;
+const WWW = /^www\./iu;
 
 export const findLinks = (text: string): Match[] => linkify.match(text) ?? [];
 
 const readsAsHost = (link: Match, text: string, fetched: (index: number) => boolean): boolean => {
   const [host = ""] = link.text.split(/[/?#]/u, 1);
   const rest = link.text.slice(host.length);
-  if (link.schema !== "" || rest.startsWith("/") || fetched(link.index)) return true;
+  if (link.schema !== "" || WWW.test(host) || rest.startsWith("/") || fetched(link.index)) {
+    return true;
+  }
   if (CALL.test(rest) || CALL.test(text.slice(link.lastIndex, link.lastIndex + 2))) return false;
   return !FILE_EXTENSION.test(host) && !PROPERTY.test(host);
 };
 
-// A link without a scheme names a host when a path or a download command says so, or when it
-// reads as neither a file name nor a property, such as `user.id`.
+// A link without a scheme names a host when a `www.` prefix, a path, or a download command says so,
+// or when it reads as neither a file name nor a property, such as `user.id`.
 export const findHosts = (text: string): Match[] => {
   const fetched = fetchBefore(text);
   return findLinks(text).filter((link) => readsAsHost(link, text, fetched));

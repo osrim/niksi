@@ -55,6 +55,12 @@ export default [
     fire: [{ severity: "info", line: 5, detail: "evil.sh" }],
   },
   {
+    name: "a www host that ends like a file name",
+    path: "SKILL.md",
+    content: entry("Use www.tools.sh to log in."),
+    fire: [{ severity: "info", line: 5, detail: "www.tools.sh" }],
+  },
+  {
     name: "a file name with a path",
     path: "SKILL.md",
     content: entry("Then see notes.md/payload."),

@@ -460,7 +460,7 @@ Spaces between the parts of a marker can vary, but a marker stays on one line. E
 Every URL is listed as `info` with its file and line, grouped by host.
 
 - The name of a file that the skill ships, such as `architecture.md`, is not a URL. After `curl`, `wget`, or `fetch` on the same line, it is.
-- Without a scheme, a file name whose extension is also a country domain, such as `AGENTS.md` or `setup.sh`, is not a URL. Neither is code such as `user.id`, `check.name`, `logger.info(msg)`, or `el.id?.trim()`. A path after it, as in `notes.md/x`, or `curl`, `wget`, or `fetch` before it on its line makes it a URL.
+- Without a scheme, a file name whose extension is also a country domain, such as `AGENTS.md` or `setup.sh`, is not a URL. Neither is code such as `user.id`, `check.name`, `logger.info(msg)`, or `el.id?.trim()`. A `www.` prefix, as in `www.tools.sh`, a path after it, as in `notes.md/x`, or `curl`, `wget`, or `fetch` before it on its line makes it a URL.
 - Lock files are not scanned for URLs: `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb`, `Cargo.lock`, `poetry.lock`, `uv.lock`.
 - Local and test hosts are not listed: `localhost`, loopback and private IPv4 addresses, `example.com`, `example.net`, and `example.org` with their subdomains, `*.invalid`, and `*.test`.
 

@@ -98,7 +98,7 @@ test("beside skills/<name>/SKILL.md, a SKILL.md outside both layouts stays hidde
 });
 
 // Tree of ctxrs/ctx at 33ba4645: the same ctx skill in skills/ and in its plugin.
-test("a plugin skill named like a skills/<name> skill is ambiguous, and both are listed", async () => {
+test("a skills/<name> skill shadows a plugin skill of the same name", async () => {
   const [dir, sha] = await repoWith("ctx", {
     ".claude-plugin/marketplace.json": "{}",
     "plugins/ctx/.claude-plugin/plugin.json": "{}",
@@ -106,11 +106,59 @@ test("a plugin skill named like a skills/<name> skill is ambiguous, and both are
     "skills/ctx/SKILL.md": "---\nname: ctx\n---\n",
   });
   const skills = await discoverSkills(dir, sha, "ctx");
-  expect(skills.map((s) => [s.name, s.path, s.ambiguous ?? false])).toEqual([
-    ["ctx", "plugins/ctx/skills/ctx", true],
-    ["ctx", "skills/ctx", true],
+  expect(skills.map((s) => [s.name, s.path, s.ambiguous ?? false, s.shadowed ?? false])).toEqual([
+    ["ctx", "plugins/ctx/skills/ctx", false, true],
+    ["ctx", "skills/ctx", false, false],
   ]);
-  expect(skills.map(selector)).toEqual(["plugins/ctx/skills/ctx", "skills/ctx"]);
+  expect(skills.map(selector)).toEqual(["ctx", "ctx"]);
+});
+
+// Tree of DeadInternetStudios/100x-engineer-skill at v0.1.5: a build copies skills/ into its plugin.
+test("a plugin copy is shadowed by name, even when its files differ", async () => {
+  const [dir, sha] = await repoWith("copied-plugin", {
+    "skills/100x/SKILL.md": "---\nname: 100x\ndescription: d\n---\n",
+    "skills/100x/assets/check.mjs": "x",
+    "skills/100x-adhd/SKILL.md": "---\nname: 100x-adhd\n---\n",
+    "plugins/100x/.claude-plugin/plugin.json": "{}",
+    "plugins/100x/skills/100x/SKILL.md": "---\nname: 100x\ndescription: d\n---\n\nIn the plugin.\n",
+    "plugins/100x/skills/100x/assets/check.mjs.md": "x",
+    "plugins/100x/skills/100x-adhd/SKILL.md": "---\nname: 100x-adhd\n---\n",
+    "plugins/100x/skills/plugin-only/SKILL.md": "---\nname: plugin-only\n---\n",
+  });
+  const skills = await discoverSkills(dir, sha, "copied-plugin");
+  expect(skills.map((s) => [s.path, s.ambiguous ?? false, s.shadowed ?? false])).toEqual([
+    ["plugins/100x/skills/100x", false, true],
+    ["skills/100x", false, false],
+    ["plugins/100x/skills/100x-adhd", false, true],
+    ["skills/100x-adhd", false, false],
+    ["plugins/100x/skills/plugin-only", false, false],
+  ]);
+
+  const plugin = await discoverSkills(dir, sha, "copied-plugin", "plugins/100x");
+  expect(plugin.some((s) => s.shadowed)).toBe(false);
+  expect(plugin.map((s) => s.path)).toEqual([
+    "plugins/100x/skills/100x",
+    "plugins/100x/skills/100x-adhd",
+    "plugins/100x/skills/plugin-only",
+  ]);
+});
+
+test("two plugin skills of the same name stay ambiguous beside skills/<name>", async () => {
+  const [dir, sha] = await repoWith("two-plugins", {
+    "skills/real/SKILL.md": "---\nname: real\n---\n",
+    "plugins/a/skills/demo/SKILL.md": "---\nname: demo\n---\n",
+    "plugins/b/skills/demo/SKILL.md": "---\nname: demo\n---\n",
+  });
+  const skills = await discoverSkills(dir, sha, "two-plugins");
+  expect(skills.map((s) => [s.name, s.path, s.ambiguous ?? false])).toEqual([
+    ["demo", "plugins/a/skills/demo", true],
+    ["demo", "plugins/b/skills/demo", true],
+    ["real", "skills/real", false],
+  ]);
+  expect(skills.filter((s) => s.ambiguous).map(selector)).toEqual([
+    "plugins/a/skills/demo",
+    "plugins/b/skills/demo",
+  ]);
 });
 
 test("a skill directory that git would quote is found by its name on disk", async () => {

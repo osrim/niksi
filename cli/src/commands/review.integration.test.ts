@@ -117,6 +117,48 @@ test("a non-interactive subtree add prints a dependency command that preserves t
   }
 });
 
+test("a link to a shadowed plugin copy gets its own add command, which adds that copy", async () => {
+  const project = join(tmp, "shadowed-link-project");
+  const repo = join(tmp, "shadowed-link-source");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(
+    join(repo, "skills"),
+    "primary",
+    "Use /helper and [demo](../../plugins/tool/skills/demo/SKILL.md).\n",
+  );
+  await makeSkill(join(repo, "skills"), "helper");
+  await makeSkill(join(repo, "skills"), "demo", "From skills.\n");
+  await makeSkill(join(repo, "plugins/tool/skills"), "demo", "From the plugin.\n");
+  await initRepo(repo);
+  await commitAll(repo, "a link to a plugin copy");
+  const source = pathToFileURL(repo).href;
+  const flags = ["-p", "--agent", "claude", "--yes"];
+
+  const added = await runCli(project, "add", source, "primary", ...flags);
+  expect(added.exitCode).toBe(0);
+  expect(added.stdout).toContain(`Add them: nik add ${source} helper\n`);
+  expect(added.stdout).toContain(`Add them: nik add ${source} plugins/tool/skills/demo\n`);
+
+  const pasted = await runCli(project, "add", source, "plugins/tool/skills/demo", ...flags);
+  expect(pasted.exitCode).toBe(0);
+  const lock = JSON.parse(await readFile(join(project, "niksi-lock.json"), "utf8"));
+  expect(lock.skills.demo).toMatchObject({ source, path: "plugins/tool/skills/demo" });
+  expect(await readFile(join(project, ".niksi/skills/demo/SKILL.md"), "utf8")).toContain(
+    "From the plugin.",
+  );
+  const listed = await runCli(project, "list", "--json");
+  expect(listed.exitCode).toBe(0);
+  expect(JSON.parse(listed.stdout).skills).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: "demo",
+        path: "plugins/tool/skills/demo",
+        state: "installed",
+      }),
+    ]),
+  );
+});
+
 test("a pasted dependency command adds the linked skill, not a nested one with the same path", async () => {
   const project = join(tmp, "nested-paths-project");
   const lib = join(project, "lib");

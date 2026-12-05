@@ -35,7 +35,7 @@ import { readOtherScopeLock } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
 import { confirmWrite, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { pickSkillsToAdd, type Extension } from "../ui/pick.ts";
+import { listSkills, pickSkillsToAdd, type Extension } from "../ui/pick.ts";
 import { createSpinner, fail } from "../ui/prompt.ts";
 import { logError, logWarn, reviewWarn } from "../ui/report.ts";
 import { reviewNewSkills, type ReviewedSkill } from "../ui/review.ts";
@@ -125,17 +125,14 @@ export const run = async (
     p.outro("Nothing added.");
     return;
   }
-  const { source: scopedSource, skills, root } = scopeCoordinate(source, scope, fetched);
+  const listing = listSkills(names, scopeCoordinate(source, scope, fetched));
 
   const loaded = await loadLock(scope);
   const picked = await pickSkillsToAdd({
-    skills,
-    root,
-    names,
+    ...listing,
     lock: loaded.lock,
     scope,
     agents,
-    source: scopedSource,
     rev,
     options: { all: options.all, copy, copyPath },
   });
@@ -147,10 +144,10 @@ export const run = async (
   const { approved } =
     picked.skills.length > 0
       ? await reviewNewSkills({
-          source: scopedSource,
+          source: listing.source,
           rev,
-          root,
-          skills,
+          root: listing.root,
+          skills: listing.known,
           selected: picked.skills,
           lock: loaded.lock,
           other: await readOtherScopeLock(scope),
@@ -179,10 +176,10 @@ export const run = async (
   if (!copyPath) warnScopeCollisions(landing, scope, agents);
 
   const context = {
-    source: scopedSource,
+    source: listing.source,
     rev,
     ref: parsed.ref,
-    root,
+    root: listing.root,
     scope,
     agents,
     copyPath,
@@ -298,7 +295,8 @@ const resolveSource = async (source: Source, coordinate: Coordinate): Promise<Fe
     const where = found.dir ? ` ${found.dir}/` : "";
     const label = shownLabel(found.ref, found.rev);
     const at = label ? ` @ ${label}` : "";
-    spinner.stop(`${source.display}${where}${at}: ${found.skills.length} skill(s)`);
+    const listed = found.skills.filter((skill) => skill.shadowed !== true).length;
+    spinner.stop(`${source.display}${where}${at}: ${listed} skill(s)`);
   } catch (e) {
     spinner.error(coordinate.kind === "local" ? "Cannot read that directory" : "Fetch failed");
     return fail((e as Error).message);

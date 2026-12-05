@@ -72,7 +72,7 @@ const reviewBatch = async (
 };
 
 const refersTo = (dep: MissingDep, skill: DiscoveredSkill): boolean =>
-  dep.path === undefined ? skill.name === dep.name : skill.path === dep.path;
+  dep.path === undefined ? skill.name === dep.name && !skill.shadowed : skill.path === dep.path;
 
 const offerFor = (request: ReviewRequest, dep: MissingDep): DependencyOffer => {
   const skill = request.skills.find((candidate) => refersTo(dep, candidate))!;
@@ -100,22 +100,25 @@ const expandDependencies = async (
     const missing = await reportRecordedElsewhere(mentioned, request.other, request.agents);
     if (missing.length === 0) return;
 
-    if (!interactive) {
+    // A shadowed copy shares its name with the listed skill, so only its own command adds it.
+    const offerable = interactive ? missing.filter((dep) => !dep.shadowed) : [];
+    const printed = missing.filter((dep) => !offerable.includes(dep));
+    if (printed.length > 0) {
       reportNotInstalled(
-        missing,
+        printed,
         { source: request.source.id, root: request.root, ...request.rev },
         request.scope,
       );
-      return;
     }
-    warnMentions(missing, "not installed");
+    if (offerable.length === 0) return;
+    warnMentions(offerable, "not installed");
 
     const picked = new Set(
-      await decisions.pickDependencies(missing.map((dep) => offerFor(request, dep))),
+      await decisions.pickDependencies(offerable.map((dep) => offerFor(request, dep))),
     );
     if (picked.size === 0) return;
     const batch = request.skills.filter((skill) =>
-      missing.some((dep) => picked.has(dep.name) && refersTo(dep, skill)),
+      offerable.some((dep) => picked.has(dep.name) && refersTo(dep, skill)),
     );
     await reviewBatch(request, batch, decisions, result);
   }

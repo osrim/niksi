@@ -9,7 +9,7 @@ import type { DiscoveredSkill } from "../core/source/discover.ts";
 import { GitSource } from "../core/source/git-source.ts";
 import type { Source } from "../core/source/index.ts";
 import { LocalSource } from "../core/source/local-source.ts";
-import { pickSkillsToAdd, skillOption } from "./pick.ts";
+import { listSkills, pickSkillsToAdd, skillOption } from "./pick.ts";
 import { captureEnv } from "../test-env.ts";
 import { captureOutput } from "../test-output.ts";
 
@@ -378,5 +378,59 @@ describe("pickSkillsToAdd", () => {
   test("the recorded location escapes a control character in its path", async () => {
     const written = await refusal(upstream, { source: "local:/", path: "else\u202Ewhere/tdd" });
     expect(written).toInclude("tdd is already installed from /else<U+202E>where/tdd.");
+  });
+});
+
+describe("listSkills", () => {
+  const copy = skill({ name: "demo", path: "src/plugins/t\tx/skills/demo", shadowed: true });
+  const found = {
+    root: "src",
+    skills: [
+      copy,
+      skill({ name: "demo", path: "src/skills/demo" }),
+      skill({ path: "src/skills/tdd" }),
+    ],
+  };
+
+  test("a shadowed plugin copy is left out unless its path is the only name", () => {
+    expect(listSkills(["demo"], found)).toEqual({
+      skills: found.skills.slice(1),
+      known: found.skills,
+      root: "src",
+      names: ["demo"],
+    });
+    const { shadowed: _, ...alone } = copy;
+    for (const names of [
+      ["plugins/t\tx/skills/demo"],
+      ["plugins/t\tx/skills/demo/"],
+      ["./plugins/t\tx/skills/demo", copy.path],
+    ]) {
+      expect(listSkills(names, found)).toEqual({
+        skills: [alone],
+        known: [alone],
+        root: copy.path,
+        names: [copy.path],
+      });
+    }
+  });
+
+  test("a shadowed plugin copy beside another name exits 1 and escapes its path", () => {
+    const exit = spyOn(process, "exit").mockImplementation(() => {
+      throw new Error("exit");
+    });
+    const output = captureOutput();
+    try {
+      for (const path of ["plugins/t\tx/skills/demo", "plugins/t\tx/skills/demo/"]) {
+        expect(() => listSkills([path, "tdd"], found)).toThrow("exit");
+      }
+      expect(exit).toHaveBeenCalledTimes(2);
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(output.text()).toInclude(
+        "src/plugins/t^Ix/skills/demo must be added on its own, as the only skill in `nik add`.",
+      );
+    } finally {
+      exit.mockRestore();
+      output.restore();
+    }
   });
 });

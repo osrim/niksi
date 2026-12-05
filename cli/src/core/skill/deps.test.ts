@@ -190,6 +190,49 @@ test("a Markdown link to an ambiguous skill carries the linked path, even after 
   ]);
 });
 
+test("a name mention means the skills/ copy, and each link to a shadowed copy keeps its path", () => {
+  const known = [
+    { name: "demo", path: "plugins/a/skills/demo", shadowed: true },
+    { name: "demo", path: "plugins/b/skills/demo", shadowed: true },
+    { name: "demo", path: "skills/demo" },
+  ];
+  const files = [
+    md("SKILL.md", "Use /demo."),
+    md("refs/x.md", "Or [a](../../../plugins/a/skills/demo/SKILL.md)."),
+    md("refs/y.md", "Or [b](../../../plugins/b/skills/demo/SKILL.md)."),
+  ];
+  expect(findMentions(files, at("self"), known)).toEqual([
+    { name: "demo", file: "SKILL.md", line: 1 },
+    { name: "demo", path: "plugins/a/skills/demo", shadowed: true, file: "refs/x.md", line: 1 },
+    { name: "demo", path: "plugins/b/skills/demo", shadowed: true, file: "refs/y.md", line: 1 },
+  ]);
+  const batch = [
+    { ...at("one"), files: [md("SKILL.md", "Use [it](../../plugins/a/skills/demo/SKILL.md).")] },
+    { ...at("two"), files: [md("SKILL.md", "Use [it](../../plugins/b/skills/demo/SKILL.md).")] },
+  ];
+  expect(missingDeps(batch, known, () => false)).toEqual([
+    {
+      name: "demo",
+      path: "plugins/a/skills/demo",
+      shadowed: true,
+      file: "SKILL.md",
+      line: 1,
+      from: "one",
+    },
+    {
+      name: "demo",
+      path: "plugins/b/skills/demo",
+      shadowed: true,
+      file: "SKILL.md",
+      line: 1,
+      from: "two",
+    },
+  ]);
+  expect(findMentions([md("SKILL.md", "Use [it](../demo/SKILL.md).")], at("self"), known)).toEqual([
+    { name: "demo", file: "SKILL.md", line: 1 },
+  ]);
+});
+
 test("missingDeps drops batch members, skills already here and repeats; first mention wins", () => {
   const batch = [
     { ...at("a"), files: [md("SKILL.md", "run /tdd then /grilling and /research")] },

@@ -159,6 +159,51 @@ test("an ambiguous dependency appears in the add command by its path", () => {
   expect(printed()).toContain("Add them: nik add https://github.com/o/r helper b/twin\n");
 });
 
+test("a shadowed plugin copy gets an add command of its own", () => {
+  reportNotInstalled(
+    [
+      { from: "primary", name: "helper", file: "SKILL.md", line: 5 },
+      {
+        from: "primary",
+        name: "demo",
+        path: "plugins/tool/skills/demo",
+        shadowed: true,
+        file: "SKILL.md",
+        line: 6,
+      },
+      { from: "primary", name: "twin", path: "b/twin", file: "SKILL.md", line: 7 },
+    ],
+    { source: "https://github.com/o/r" },
+    "project",
+  );
+  expect(printed()).toContain("Add them: nik add https://github.com/o/r helper b/twin\n");
+  expect(printed()).toContain(
+    "Add them: nik add https://github.com/o/r plugins/tool/skills/demo\n",
+  );
+});
+
+test("a dependency path with shell characters is one quoted argument in the add command", () => {
+  reportNotInstalled(
+    [
+      {
+        from: "primary",
+        name: "demo",
+        path: "plugins/my tool/skills/demo",
+        shadowed: true,
+        file: "SKILL.md",
+        line: 6,
+      },
+      { from: "primary", name: "twin", path: "plugins/it's/twin", file: "SKILL.md", line: 7 },
+    ],
+    { source: "https://github.com/o/r" },
+    "project",
+  );
+  expect(printed()).toContain(
+    "Add them: nik add https://github.com/o/r 'plugins/my tool/skills/demo'\n",
+  );
+  expect(printed()).toContain("Add them: nik add https://github.com/o/r 'plugins/it'\\''s/twin'\n");
+});
+
 test("an ambiguous dependency path in the add command is relative to the discovery root", () => {
   reportNotInstalled(
     [{ from: "primary", name: "twin", path: "plugins/b/twin", file: "SKILL.md", line: 6 }],
@@ -326,6 +371,42 @@ describe("reportUpdateDeps", () => {
     );
 
     expect(printed()).toContain("linker mentions helper at SKILL.md:5. not installed.");
+  });
+
+  test("links to two shadowed copies of one name each get an add command", async () => {
+    const repo = join(tmp, "two-shadowed");
+    await makeSkill(
+      join(repo, "skills"),
+      "uses-a",
+      "Read [a](../../plugins/a/skills/demo/SKILL.md).\n",
+    );
+    await makeSkill(
+      join(repo, "skills"),
+      "uses-b",
+      "Read [b](../../plugins/b/skills/demo/SKILL.md).\n",
+    );
+    await makeSkill(join(repo, "skills"), "demo");
+    await makeSkill(join(repo, "plugins/a/skills"), "demo");
+    await makeSkill(join(repo, "plugins/b/skills"), "demo");
+    const shadowedSource = new LocalSource(repo);
+    const updated = async (name: string) => {
+      const base = verdict(name, shadowedSource);
+      return {
+        verdict: { ...base, skill: { ...base.skill, path: `skills/${name}` } },
+        files: await shadowedSource.fetchFiles(undefined, `skills/${name}`),
+        diff: noDiff,
+      };
+    };
+
+    await reportUpdateDeps(
+      [await updated("uses-a"), await updated("uses-b")],
+      emptyLock(),
+      { scope: "global", enabled: emptyLock() },
+      "project",
+    );
+
+    expect(printed()).toContain(`Add them: nik add ${repo} plugins/a/skills/demo\n`);
+    expect(printed()).toContain(`Add them: nik add ${repo} plugins/b/skills/demo\n`);
   });
 
   test("a recorded discovery root scopes the check and the add hint to that subtree", async () => {

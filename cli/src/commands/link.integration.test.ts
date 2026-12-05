@@ -495,6 +495,126 @@ test("add --all installs the skills in skills/ and in plugins/*/skills/ together
   ]);
 });
 
+let pluginCopy: Promise<string> | undefined;
+
+// A Git source with skills/demo, skills/other, and a plugin copy of demo with other files.
+const pluginCopySource = (): Promise<string> =>
+  (pluginCopy ??= (async () => {
+    const repo = join(tmp, "plugin-copy-source");
+    await makeSkill(join(repo, "skills"), "demo", "from skills\n");
+    await makeSkill(join(repo, "skills"), "other");
+    await makeSkill(join(repo, "plugins", "tool", "skills"), "demo", "from plugin\n");
+    await initRepo(repo);
+    await commitAll(repo, "skills and a plugin copy");
+    return pathToFileURL(repo).href;
+  })());
+
+const addFlags = ["-p", "--agent", "claude", "-y"];
+
+const listedSkills = async (root: string): Promise<unknown[]> => {
+  const listed = await runCli(root, "list", "--json");
+  expect(listed.exitCode).toBe(0);
+  return JSON.parse(listed.stdout).skills;
+};
+
+test("add --all takes skills/<name> over its plugin copy", async () => {
+  const root = await project("plugin-copy");
+  const source = await pluginCopySource();
+
+  const all = await runCli(root, "add", source, "--all", ...addFlags);
+
+  expect(all.exitCode).toBe(0);
+  expect(await readSkills(root)).toEqual({
+    demo: expect.objectContaining({ source, path: "skills/demo" }),
+    other: expect.objectContaining({ source, path: "skills/other" }),
+  });
+  expect(await readFile(join(root, ".claude", "skills", "demo", "SKILL.md"), "utf8")).toContain(
+    "from skills",
+  );
+  expect(await listedRow(root)).toMatchObject({
+    name: "demo",
+    path: "skills/demo",
+    state: "installed",
+  });
+});
+
+test.each([
+  ["its path", ["plugins/tool/skills/demo"]],
+  ["its path with ./", ["./plugins/tool/skills/demo"]],
+  ["its path with a trailing slash", ["plugins/tool/skills/demo/"]],
+  ["its path twice", ["plugins/tool/skills/demo", "./plugins/tool/skills/demo"]],
+])("the plugin copy of a skills/ skill installs by %s", async (label, selectors) => {
+  const root = await project(`plugin-copy-by-${label.replaceAll(/\W+/gu, "-")}`);
+  const source = await pluginCopySource();
+
+  const added = await runCli(root, "add", source, ...selectors, ...addFlags);
+
+  expect(added.exitCode).toBe(0);
+  expect(await readSkills(root)).toEqual({
+    demo: expect.objectContaining({ source, path: "plugins/tool/skills/demo" }),
+  });
+  expect(await readFile(join(root, ".claude", "skills", "demo", "SKILL.md"), "utf8")).toContain(
+    "from plugin",
+  );
+  expect(await listedRow(root)).toMatchObject({
+    name: "demo",
+    path: "plugins/tool/skills/demo",
+    state: "installed",
+  });
+});
+
+test.each([
+  ["plugins/tool/skills/demo", "other"],
+  ["./plugins/tool/skills/demo", "other"],
+  ["plugins/tool/skills/demo/", "other"],
+])("add refuses the plugin copy %s beside %s", async (copy, name) => {
+  const root = await project(`plugin-copy-with-${copy.replaceAll(/\W+/gu, "-")}`);
+  const source = await pluginCopySource();
+
+  const added = await runCli(root, "add", source, copy, name, ...addFlags);
+
+  expect(added.exitCode).toBe(1);
+  expect(existsSync(join(root, "niksi-lock.json"))).toBe(false);
+  expect(existsSync(join(root, ".claude", "skills", "demo"))).toBe(false);
+  expect(existsSync(join(root, ".claude", "skills", "other"))).toBe(false);
+  expect(await listedSkills(root)).toEqual([]);
+});
+
+test.each([
+  ["the source", "plugins/tool/skills/folder"],
+  ["the project", "collection/plugins/tool/skills/folder"],
+])(
+  "a local plugin copy in another directory installs by its path from %s",
+  async (frame, selector) => {
+    const root = await project(`local-plugin-copy-${frame.replaceAll(" ", "-")}`);
+    await makeSkill(join(root, "collection", "skills"), "demo", "from skills\n");
+    const folder = join(root, "collection", "plugins", "tool", "skills", "folder");
+    await mkdir(folder, { recursive: true });
+    await writeFile(
+      join(folder, "SKILL.md"),
+      "---\nname: demo\ndescription: test\n---\nfrom plugin\n",
+    );
+
+    const added = await runCli(root, "add", "./collection", selector, ...addFlags);
+
+    expect(added.exitCode).toBe(0);
+    expect(await readSkills(root)).toEqual({
+      demo: expect.objectContaining({
+        source: "local:.",
+        path: "collection/plugins/tool/skills/folder",
+      }),
+    });
+    expect(await readFile(join(root, ".claude", "skills", "demo", "SKILL.md"), "utf8")).toContain(
+      "from plugin",
+    );
+    expect(await listedRow(root)).toMatchObject({
+      name: "demo",
+      path: "collection/plugins/tool/skills/folder",
+      state: "installed",
+    });
+  },
+);
+
 test("add refuses a same-name skill from another path of the recorded Git source", async () => {
   const root = await project("same-repo-collision");
   const repo = join(tmp, "collision-source");

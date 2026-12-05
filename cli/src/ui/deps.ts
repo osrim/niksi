@@ -1,5 +1,5 @@
 import * as p from "@clack/prompts";
-import { missingDeps, referrersTo, type MissingDep } from "../core/skill/deps.ts";
+import { mentionKey, missingDeps, referrersTo, type MissingDep } from "../core/skill/deps.ts";
 import { pathInRoot, type DiscoveredSkill } from "../core/source/discover.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import { emptyLock, readLock, splitDisabled, type Lockfile } from "../core/install/lockfile.ts";
@@ -50,6 +50,9 @@ export const warnReferrers = async (
   }
 };
 
+const shellWord = (word: string): string =>
+  /^[\w./:@%+=-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+
 export const reportNotInstalled = (
   missing: MissingDep[],
   discovered: DiscoveryLocation,
@@ -62,17 +65,24 @@ export const reportNotInstalled = (
     logWarn("Cannot suggest an add command for this source.");
     return;
   }
-  const selectors = missing.map((dep) =>
-    dep.path === undefined ? dep.name : pathInRoot(discovered.root, dep.path),
-  );
-  if (selectors.some((selector) => escapeLine(selector) !== selector)) {
+  const pathOf = (dep: MissingDep): string =>
+    dep.path === undefined ? dep.name : pathInRoot(discovered.root, dep.path);
+  if (missing.some((dep) => escapeLine(pathOf(dep)) !== pathOf(dep))) {
     logWarn("Cannot generate an add command: a dependency name or path holds control characters.");
     return;
   }
+  const selectorOf = (dep: MissingDep): string => shellWord(pathOf(dep));
   const at = ref === undefined ? "" : `@${ref}`;
-  p.log.info(
-    `Add them: ${dim(`nik add ${coordinate}${at} ${selectors.join(" ")}${scopeFlag(scope)}`)}`,
-  );
+  // `add` takes the path of a shadowed plugin copy only as its one skill.
+  const commands = [
+    missing.filter((dep) => dep.shadowed !== true).map(selectorOf),
+    ...missing.filter((dep) => dep.shadowed === true).map((dep) => [selectorOf(dep)]),
+  ].filter((selectors) => selectors.length > 0);
+  for (const selectors of commands) {
+    p.log.info(
+      `Add them: ${dim(`nik add ${coordinate}${at} ${selectors.join(" ")}${scopeFlag(scope)}`)}`,
+    );
+  }
 };
 
 export interface OtherScopeLock {
@@ -169,8 +179,8 @@ export const reportUpdateDeps = async (
         destination.kind === "path-copy" ? [] : destination.agents,
       );
       for (const dep of remaining) {
-        missing.set(dep.name, dep);
-        if (item.verdict.skill.track !== "pin") mentionedByAuto.add(dep.name);
+        missing.set(mentionKey(dep), dep);
+        if (item.verdict.skill.track !== "pin") mentionedByAuto.add(mentionKey(dep));
       }
     }
     reportGroupHints(group, [...missing.values()], mentionedByAuto, scope);
@@ -183,8 +193,8 @@ const reportGroupHints = (
   mentionedByAuto: Set<string>,
   scope: Scope,
 ): void => {
-  const atLatest = missing.filter((dep) => mentionedByAuto.has(dep.name));
-  const atReviewed = missing.filter((dep) => !mentionedByAuto.has(dep.name));
+  const atLatest = missing.filter((dep) => mentionedByAuto.has(mentionKey(dep)));
+  const atReviewed = missing.filter((dep) => !mentionedByAuto.has(mentionKey(dep)));
   if (atLatest.length > 0) {
     const followed = group.find((item) => item.verdict.skill.track !== "pin")!.verdict.skill;
     reportNotInstalled(atLatest, followed, scope);

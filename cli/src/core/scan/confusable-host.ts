@@ -2,7 +2,7 @@ import { domainToUnicode } from "node:url";
 import { lineAt } from "../skill/text.ts";
 import type { Finding, Severity } from "./index.ts";
 import { codeOf } from "./invisible.ts";
-import { newLinkify } from "./linkify.ts";
+import { findLinks } from "./linkify.ts";
 import { excerpt, matchDetail } from "./redact.ts";
 import { strongest } from "./severity.ts";
 
@@ -23,8 +23,6 @@ const HOST = /^(?:[a-z][\w+.-]*:\/\/)?(?:[^@/?#\s]*@)?([^/?#:\s]+)/iu;
 
 const URL_LENGTH = 100;
 const CODES = 3;
-
-const linkify = newLinkify();
 
 // A linkify match, enough to tell a local path from a remote host.
 export interface LocalLink {
@@ -74,7 +72,7 @@ export const confusableHost = (
   isLocal: (link: LocalLink) => boolean = () => false,
 ): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
   if (!LOOKALIKE.test(text) && !/xn--/iu.test(text)) return undefined;
-  const urls = (linkify.match(text) ?? []).filter((url) => !isLocal(url));
+  const urls = findLinks(text).filter((url) => !isLocal(url));
   // Words arrive in source order, so the URL cursor only moves forward.
   let next = 0;
   const inUrl = (index: number): boolean => {

@@ -1,30 +1,7 @@
 import type { SkillFile } from "../skill/files.ts";
-import { lineOf, lineStarts } from "../skill/text.ts";
 import { namedPaths } from "./archive.ts";
 import type { LocalLink } from "./confusable-host.ts";
-
-const FETCH = /\b(?:curl|wget|fetch)\b/gu;
-
-// Whether a download command comes earlier on the line of `index`. The commands and the line
-// starts are found once per text, so a line of many links is not reread for each one.
-const fetchBefore = (text: string): ((index: number) => boolean) => {
-  let found: { starts: number[]; ends: number[]; lines: number[] } | undefined;
-  const find = () => {
-    const matches = [...text.matchAll(FETCH)];
-    return {
-      starts: matches.map((match) => match.index),
-      ends: matches.map((match) => match.index + match[0].length),
-      lines: lineStarts(text),
-    };
-  };
-  return (index) => {
-    found ??= find();
-    const last = lineOf(found.ends, index);
-    const end = found.ends[last];
-    if (end === undefined || end > index) return false;
-    return found.starts[last]! >= found.lines[lineOf(found.lines, index)]!;
-  };
-};
+import { fetchBefore } from "./linkify.ts";
 
 export const bundledPaths = (files: SkillFile[]): Set<string> =>
   new Set(files.map((file) => file.path.toLowerCase()));

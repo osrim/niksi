@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { excerpt, matchDetail, redact } from "./redact.ts";
+import { capDetail, excerpt, matchDetail, redact } from "./redact.ts";
 import { AWS_KEY, BEARER, DB_PASSWORD, GITHUB_TOKEN, JWT } from "./test-secrets.ts";
 
 test.each([
@@ -53,6 +53,24 @@ test("a token cut by the excerpt is masked", () => {
   expect(detail).toBe(`${"x ".repeat(70)}ghp_…4kVo${" y".repeat(5)} …`);
 });
 
+test("an excerpt keeps the match near its middle and marks both cuts", () => {
+  const text = `${"a".repeat(500)} MATCH ${"b".repeat(500)}`;
+  expect(excerpt(text, 20, text.indexOf("MATCH"))).toBe(
+    `…${"a".repeat(9)} MATCH ${"b".repeat(4)}…`,
+  );
+  expect(excerpt(text, 20, text.length - 3)).toBe(`…${"b".repeat(20)}`);
+});
+
+test("a token cut at the start of an excerpt stays masked", () => {
+  const text = `${"x ".repeat(150)}${GITHUB_TOKEN} ${"y".repeat(300)}`;
+  const at = 300 + GITHUB_TOKEN.length + 60;
+  const detail = excerpt(text, 160, at);
+  expect(detail.startsWith("…")).toBe(true);
+  for (let i = 4; i + 6 <= GITHUB_TOKEN.length - 4; i++) {
+    expect(detail).not.toContain(GITHUB_TOKEN.slice(i, i + 6));
+  }
+});
+
 test.each([
   ["a.", 50_000],
   ["?", 100_000],
@@ -68,4 +86,12 @@ test("a match detail marks a warning and counts matches", () => {
     "crontab jobs.cron (in a warning) (3 matches)",
   );
   expect(matchDetail(`${"a".repeat(170)}`, false, 1)).toBe(`${"a".repeat(160)}…`);
+});
+
+test("a capped detail never splits a character in two", () => {
+  const emoji = "\u{1F600}";
+  expect(capDetail(`${"a".repeat(99)}${emoji}${"b".repeat(300)}${emoji}${"c".repeat(99)}`)).toBe(
+    `${"a".repeat(99)}…${"c".repeat(99)}`,
+  );
+  expect(capDetail("short detail")).toBe("short detail");
 });

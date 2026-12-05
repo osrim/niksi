@@ -155,6 +155,32 @@ test("a file on disk whose name holds ! is not an archive member", () => {
   expect(findings).toEqual(["critical curl-pipe-shell docs!setup.md"]);
 });
 
+test("a long detail keeps its start and end around a cut, whatever the rule", () => {
+  const command = `echo ${"a".repeat(3000)}`;
+  const details = runScanners({
+    name: "demo",
+    files: [
+      {
+        path: "SKILL.md",
+        content: Buffer.from(`---\nname: demo\ndescription: test\n---\n!\`${command}\`\n`),
+        mode: MODE_FILE,
+      },
+    ],
+  }).map(({ rule, detail }) => `${rule} ${detail}`);
+
+  expect(details).toEqual([`load-time-exec echo ${"a".repeat(95)}…${"a".repeat(100)}`]);
+});
+
+test("a detail with an excerpt and its marks is not cut again", () => {
+  const line = `crontab ${"a".repeat(300)}`;
+  const details = runScanners({
+    name: "demo",
+    files: [{ path: "scripts/a.sh", content: Buffer.from(`${line}\n${line}\n`), mode: MODE_FILE }],
+  }).map(({ rule, detail }) => `${rule} ${detail}`);
+
+  expect(details).toContain(`persistence crontab ${"a".repeat(152)}… (2 matches)`);
+});
+
 const found = (severity: Finding["severity"], rule: Finding["rule"]): Finding => ({
   severity,
   confidence: "high",

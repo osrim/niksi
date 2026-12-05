@@ -47,6 +47,7 @@ import {
 } from "./interpreter.ts";
 import { injections, promptInjection } from "./prompt-injection.ts";
 import { judgePhrases, proseSentences } from "./prose.ts";
+import { DETAIL_LENGTH, excerpt } from "./redact.ts";
 import { remoteInstructions } from "./remote-instructions.ts";
 import { reverseShell } from "./reverse-shell.ts";
 import { silentExec } from "./silent-exec.ts";
@@ -704,6 +705,16 @@ const commandText = (statement: Statement): string => {
   return statement.text.slice(start ?? 0);
 };
 
+const DOWNLOAD_WORD = new RegExp(
+  String.raw`${DOWNLOADS.source}|\burlopen\b|\brequests\.get\b|\.downloadstring\b|\burlretrieve\b`,
+  "iu",
+);
+
+const quote = (statement: Statement, max: number): string => {
+  const text = commandText(statement);
+  return excerpt(text, max, DOWNLOAD_WORD.exec(text)?.index);
+};
+
 const isDownload = (words: string[]): boolean => DOWNLOADER.test(commandName(words[0] ?? ""));
 
 const runsSubstitution = (words: string[], command: Command): boolean => {
@@ -945,7 +956,7 @@ const savedAndRun = (statements: Statement[]): Hit[] => {
   ).map(({ anchor, partner }) => [anchor, partner] as const);
   return [...files, ...python].map(([download, run]) => ({
     statements: [download, run],
-    detail: `${commandText(download)} → ${commandText(run)} (line ${run.line})`,
+    detail: `${quote(download, DETAIL_LENGTH / 2)} → ${quote(run, DETAIL_LENGTH / 2)} (line ${run.line})`,
   }));
 };
 
@@ -970,7 +981,7 @@ const downloadHits = (
   [
     ...statements
       .filter(feedsInterpreter)
-      .map((statement) => ({ statements: [statement], detail: commandText(statement) })),
+      .map((statement) => ({ statements: [statement], detail: quote(statement, DETAIL_LENGTH) })),
     ...savedAndRun(statements),
   ]
     .toSorted((a, b) => a.statements[0]!.index - b.statements[0]!.index)

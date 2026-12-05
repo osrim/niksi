@@ -74,7 +74,6 @@ export interface ResolvedCoordinate {
 export const resolveCoordinate = async (
   source: Source,
   coordinate: Coordinate,
-  names: string[] = coordinate.skill === undefined ? [] : [coordinate.skill],
 ): Promise<ResolvedCoordinate> => {
   let dir = "";
   let ref = coordinate.ref;
@@ -84,28 +83,13 @@ export const resolveCoordinate = async (
     ref ??= split.ref;
   }
   const rev = await source.resolve(ref);
-  const discovered = await source.discover(rev.commit, dir);
+  const skills = await source.discover(rev.commit, dir);
   const named = coordinate.skill;
-  if (named !== undefined && !holdsSkillAt(discovered, named)) {
+  if (named !== undefined && !holdsSkillAt(skills, named)) {
     const rooted = await source.discover(rev.commit, named);
     if (holdsSkillAt(rooted, named)) return { rev, skills: rooted, dir: named, ref };
   }
-  const shadowed = discovered.filter(
-    (skill) =>
-      skill.shadowed === true &&
-      names.some((name) => [[dir, name].filter(Boolean).join("/"), name].includes(skill.path)),
-  );
-  if (shadowed.length === 0) {
-    return { rev, skills: discovered.filter((skill) => skill.shadowed !== true), dir, ref };
-  }
-  if (names.length > 1) {
-    throw new Error(
-      `${shadowed.map((skill) => skill.path).join(", ")} must be added on its own, ` +
-        "as the only skill in `nik add`.",
-    );
-  }
-  const { shadowed: _, ...skill } = shadowed[0]!;
-  return { rev, skills: [skill], dir: skill.path, ref };
+  return { rev, skills, dir, ref };
 };
 
 const holdsSkillAt = (skills: DiscoveredSkill[], path: string): boolean =>

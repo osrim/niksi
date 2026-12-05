@@ -27,7 +27,15 @@ import type { UpdatableVerdict } from "../core/source/upstream.ts";
 import { USAGE_ERROR } from "../core/usage.ts";
 import { fail, requireTTY, unwrap, withSpinner } from "./prompt.ts";
 import { describeUpdate, friendlySource, groupLabel } from "./status.ts";
-import { escapeControl, green, skillName, softOrange, summarize, unstruck } from "./style.ts";
+import {
+  escapeControl,
+  escapeLine,
+  green,
+  skillName,
+  softOrange,
+  summarize,
+  unstruck,
+} from "./style.ts";
 
 const COORDINATE_REMEDY = "Pass skill names, owner/repo/skill, or --all.";
 const SELECTION_REMEDY = "Pass skill names or --all.";
@@ -50,13 +58,49 @@ const groupOptionsBySource = <T>(
   return groups;
 };
 
+const givenPaths = (given: string, root: string): string[] => [join(root, given), given];
+
 const matching = (skills: DiscoveredSkill[], given: string, root: string): DiscoveredSkill[] => {
-  for (const path of [join(root, given), given]) {
+  for (const path of givenPaths(given, root)) {
     const byPath = skills.filter((skill) => skill.path === path);
     if (byPath.length > 0) return byPath;
   }
   const name = basename(given);
   return skills.filter((skill) => !skill.ambiguous && skill.name === name);
+};
+
+export interface Listing {
+  skills: DiscoveredSkill[];
+  known: DiscoveredSkill[];
+  root: string;
+  names: string[];
+}
+
+// A shadowed plugin copy named by path alone becomes the discovery root, as a coordinate path does.
+export const listSkills = (
+  names: string[],
+  { skills, root }: { skills: DiscoveredSkill[]; root: string },
+): Listing => {
+  const named = (skill: DiscoveredSkill): boolean =>
+    names.some((name) => givenPaths(name, root).includes(skill.path));
+  const shadowed = skills.filter((skill) => skill.shadowed === true && named(skill));
+  if (shadowed.length === 0) {
+    return {
+      skills: skills.filter((skill) => skill.shadowed !== true),
+      known: skills,
+      root,
+      names,
+    };
+  }
+  const { shadowed: _, ...alone } = shadowed[0]!;
+  const onlyIt = names.every((name) => givenPaths(name, root).includes(alone.path));
+  if (shadowed.length > 1 || !onlyIt) {
+    fail(
+      `${shadowed.map((skill) => escapeLine(skill.path)).join(", ")} must be added on its own, ` +
+        "as the only skill in `nik add`.",
+    );
+  }
+  return { skills: [alone], known: [alone], root: alone.path, names: [alone.path] };
 };
 
 const requireKnown = (

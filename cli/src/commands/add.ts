@@ -35,7 +35,7 @@ import { readOtherScopeLock } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
 import { confirmWrite, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { pickSkillsToAdd, type Extension } from "../ui/pick.ts";
+import { listSkills, pickSkillsToAdd, type Extension } from "../ui/pick.ts";
 import { createSpinner, fail } from "../ui/prompt.ts";
 import { logError, logWarn, reviewWarn } from "../ui/report.ts";
 import { reviewNewSkills, type ReviewedSkill } from "../ui/review.ts";
@@ -115,7 +115,7 @@ export const run = async (
   const scope = await chooseAddScope(options, mode.where);
   const { minimumReleaseAge, policy } = await readProjectConfig(scope);
   refuseSource(sourceViolation(policy, source.id));
-  const fetched = await resolveSource(source, parsed, names);
+  const fetched = await resolveSource(source, parsed);
   if (!fetched) return;
   const { rev } = fetched;
 
@@ -125,13 +125,15 @@ export const run = async (
     p.outro("Nothing added.");
     return;
   }
-  const { source: scopedSource, skills, root } = scopeCoordinate(source, scope, fetched);
+  const scoped = scopeCoordinate(source, scope, fetched);
+  const scopedSource = scoped.source;
+  const { skills, known, root, names: selectors } = listSkills(names, scoped);
 
   const loaded = await loadLock(scope);
   const picked = await pickSkillsToAdd({
     skills,
     root,
-    names,
+    names: selectors,
     lock: loaded.lock,
     scope,
     agents,
@@ -150,7 +152,7 @@ export const run = async (
           source: scopedSource,
           rev,
           root,
-          skills,
+          skills: known,
           selected: picked.skills,
           lock: loaded.lock,
           other: await readOtherScopeLock(scope),
@@ -287,22 +289,19 @@ interface Fetched {
   root: string;
 }
 
-const resolveSource = async (
-  source: Source,
-  coordinate: Coordinate,
-  names: string[],
-): Promise<Fetched | null> => {
+const resolveSource = async (source: Source, coordinate: Coordinate): Promise<Fetched | null> => {
   const spinner = createSpinner();
   spinner.start(
     coordinate.kind === "local" ? `Reading ${source.display}` : `Fetching ${source.display}`,
   );
   let found: ResolvedCoordinate;
   try {
-    found = await resolveCoordinate(source, coordinate, names);
+    found = await resolveCoordinate(source, coordinate);
     const where = found.dir ? ` ${found.dir}/` : "";
     const label = shownLabel(found.ref, found.rev);
     const at = label ? ` @ ${label}` : "";
-    spinner.stop(`${source.display}${where}${at}: ${found.skills.length} skill(s)`);
+    const listed = found.skills.filter((skill) => skill.shadowed !== true).length;
+    spinner.stop(`${source.display}${where}${at}: ${listed} skill(s)`);
   } catch (e) {
     spinner.error(coordinate.kind === "local" ? "Cannot read that directory" : "Fetch failed");
     return fail((e as Error).message);

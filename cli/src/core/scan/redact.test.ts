@@ -83,6 +83,12 @@ test.each([
   ["a header value", `curl -H "Authorization: Bearer ${LONG_SECRET}"`, LONG_SECRET, 2500],
   ["a private key", `${BEGIN_KEY}\n${`${KEY_BODY}\n`.repeat(40)}-----END`, KEY_BODY, 2500],
   [
+    "a URL password that ends past the masked window",
+    `https://user:${LONG_SECRET.repeat(3)}@host.dev/x`,
+    DB_PASSWORD,
+    1500,
+  ],
+  [
     "a URL password past the word limit",
     `https://u:${LONG_SECRET.repeat(3)}@h.dev`,
     DB_PASSWORD,

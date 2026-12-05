@@ -58,12 +58,13 @@ const maskedWindow = (flat: string, start: number, max: number) => {
   const reach = end === undefined ? wordStart - LABEL_LENGTH : start;
   const low = Math.max(0, Math.min(start - WINDOW_MARGIN, reach));
   const window = source.slice(low, start + max + WINDOW_MARGIN);
-  const masked = redact(window);
+  const whole = low + window.length === source.length;
+  const masked = whole ? redact(window) : redact(window).replace(CUT_URL_CREDENTIAL, `$1${MASK}`);
   // Only text of the masked window is shown, so a secret cut by `start` stays masked. The two
   // redactions part where a masked token crosses `start`, and the excerpt starts there.
   const cut = sharedLength(masked, redact(source.slice(low, start)));
   const shown = masked.slice(cut).replace(/^[\uDC00-\uDFFF]/u, "");
-  return { shown, whole: low + window.length === source.length };
+  return { shown, whole };
 };
 
 // Quoted file text stays on one line and cannot move the cursor or reorder what follows.
@@ -75,8 +76,7 @@ export const excerpt = (text: string, max: number, matchAt = 0): string => {
   const { shown, whole } = maskedWindow(flat, start, max);
   const lead = start > 0 ? "…" : "";
   if (whole && shown.length <= max) return `${lead}${shown}`;
-  const head = shown.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "");
-  return `${lead}${head.replace(CUT_URL_CREDENTIAL, `$1${MASK}`)}…`;
+  return `${lead}${shown.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`;
 };
 
 export const DETAIL_LENGTH = 160;

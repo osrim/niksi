@@ -50,6 +50,9 @@ export const warnReferrers = async (
   }
 };
 
+const shellWord = (word: string): string =>
+  /^[\w./:@%+=-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+
 export const reportNotInstalled = (
   missing: MissingDep[],
   discovered: DiscoveryLocation,
@@ -62,12 +65,13 @@ export const reportNotInstalled = (
     logWarn("Cannot suggest an add command for this source.");
     return;
   }
-  const selectorOf = (dep: MissingDep): string =>
+  const pathOf = (dep: MissingDep): string =>
     dep.path === undefined ? dep.name : pathInRoot(discovered.root, dep.path);
-  if (missing.some((dep) => escapeLine(selectorOf(dep)) !== selectorOf(dep))) {
+  if (missing.some((dep) => escapeLine(pathOf(dep)) !== pathOf(dep))) {
     logWarn("Cannot generate an add command: a dependency name or path holds control characters.");
     return;
   }
+  const selectorOf = (dep: MissingDep): string => shellWord(pathOf(dep));
   const at = ref === undefined ? "" : `@${ref}`;
   // `add` takes the path of a shadowed plugin copy only as its one skill.
   const commands = [

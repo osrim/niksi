@@ -182,6 +182,28 @@ test("a shadowed plugin copy gets an add command of its own", () => {
   );
 });
 
+test("a dependency path with shell characters is one quoted argument in the add command", () => {
+  reportNotInstalled(
+    [
+      {
+        from: "primary",
+        name: "demo",
+        path: "plugins/my tool/skills/demo",
+        shadowed: true,
+        file: "SKILL.md",
+        line: 6,
+      },
+      { from: "primary", name: "twin", path: "plugins/it's/twin", file: "SKILL.md", line: 7 },
+    ],
+    { source: "https://github.com/o/r" },
+    "project",
+  );
+  expect(printed()).toContain(
+    "Add them: nik add https://github.com/o/r 'plugins/my tool/skills/demo'\n",
+  );
+  expect(printed()).toContain("Add them: nik add https://github.com/o/r 'plugins/it'\\''s/twin'\n");
+});
+
 test("an ambiguous dependency path in the add command is relative to the discovery root", () => {
   reportNotInstalled(
     [{ from: "primary", name: "twin", path: "plugins/b/twin", file: "SKILL.md", line: 6 }],

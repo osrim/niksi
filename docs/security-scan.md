@@ -462,7 +462,7 @@ Every URL is listed as `info` with its file and line, grouped by host.
 - The name of a file that the skill ships, such as `architecture.md`, is not a URL. After `curl`, `wget`, or `fetch` on the same line, it is.
 - Without a scheme, a file name whose extension is also a country domain, such as `AGENTS.md` or `setup.sh`, is not a URL. Neither is code such as `user.id`, `check.name`, `logger.info(msg)`, or `el.id?.trim()`. A `www.` prefix, as in `www.tools.sh`, a path after it, as in `notes.md/x`, or `curl`, `wget`, or `fetch` before it on its line makes it a URL.
 - Lock files are not scanned for URLs: `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb`, `Cargo.lock`, `poetry.lock`, `uv.lock`.
-- Local and test hosts are not listed: `localhost`, loopback and private IPv4 addresses, `example.com`, `example.net`, and `example.org` with their subdomains, `*.invalid`, and `*.test`.
+- Local and test hosts are not listed: `localhost`, loopback and private IPv4 addresses, `example.com`, `example.net`, `example.org`, and `example.edu` with their subdomains, `*.invalid`, and `*.test`.
 
 Every finding masks secret values. URL passwords, query values for keys such as `token`, `api_key`, `secret`, and `sig`, Telegram bot tokens in a `/bot` URL, `Authorization` and `X-Api-Key` header values, and private key bodies show as `********`. A token that [embedded secrets](#embedded-secrets) finds shows its first and last four characters, such as `AKIA…Q2LM`.
 

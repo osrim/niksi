@@ -83,7 +83,7 @@ export default [
     path: "SKILL.md",
     content: entry(
       "Open http://localhost:3000, https://example.com/a, https://docs.example.org,",
-      "and https://x.invalid/b.",
+      "https://example.edu, and https://x.invalid/b.",
     ),
     silent: "none",
   },

@@ -119,6 +119,8 @@ export interface PersistenceMatch {
   severity: Severity;
   line: number;
   statement: Statement;
+  // Where in the statement's text the matched command starts.
+  at: number;
   quiet: boolean;
 }
 
@@ -133,6 +135,7 @@ export const persistenceMatches = (
         severity: judged(severity),
         line: statement.line,
         statement,
+        at: command.index - statement.index,
         quiet,
       })),
     );
@@ -148,6 +151,6 @@ export const persistence = (
   return {
     severity: best.severity,
     line: best.line,
-    detail: matchDetail(best.statement.text, best.quiet, found.length),
+    detail: matchDetail(best.statement.text, best.quiet, found.length, best.at),
   };
 };

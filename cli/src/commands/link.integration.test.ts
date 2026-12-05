@@ -495,6 +495,68 @@ test("add --all installs the skills in skills/ and in plugins/*/skills/ together
   ]);
 });
 
+test("add --all takes skills/<name> over its plugin copy, and the copy still installs by path", async () => {
+  const root = await project("plugin-copy");
+  const repo = join(tmp, "plugin-copy-source");
+  await makeSkill(join(repo, "skills"), "demo", "from skills\n");
+  await makeSkill(join(repo, "plugins", "tool", "skills"), "demo", "from plugin\n");
+  await initRepo(repo);
+  await commitAll(repo, "skill and its plugin copy");
+  const source = pathToFileURL(repo).href;
+
+  const all = await runCli(root, "add", source, "--all", "-p", "--agent", "claude", "-y");
+
+  expect(all.exitCode).toBe(0);
+  expect(await readSkills(root)).toEqual({
+    demo: expect.objectContaining({ source, path: "skills/demo" }),
+  });
+  expect(await readFile(join(root, ".claude", "skills", "demo", "SKILL.md"), "utf8")).toContain(
+    "from skills",
+  );
+
+  const other = await project("plugin-copy-by-path");
+  const byPath = await runCli(
+    other,
+    "add",
+    source,
+    "plugins/tool/skills/demo",
+    "-p",
+    "--agent",
+    "claude",
+    "-y",
+  );
+
+  expect(byPath.exitCode).toBe(0);
+  expect((await readSkills(other))["demo"]).toMatchObject({
+    source,
+    path: "plugins/tool/skills/demo",
+  });
+  expect(await readFile(join(other, ".claude", "skills", "demo", "SKILL.md"), "utf8")).toContain(
+    "from plugin",
+  );
+  expect(await listedRow(other)).toMatchObject({
+    name: "demo",
+    path: "plugins/tool/skills/demo",
+    state: "installed",
+  });
+
+  const third = await project("plugin-copy-with-others");
+  const withOthers = await runCli(
+    third,
+    "add",
+    source,
+    "plugins/tool/skills/demo",
+    "skills/demo",
+    "-p",
+    "--agent",
+    "claude",
+    "-y",
+  );
+
+  expect(withOthers.exitCode).toBe(1);
+  expect(existsSync(join(third, "niksi-lock.json"))).toBe(false);
+});
+
 test("add refuses a same-name skill from another path of the recorded Git source", async () => {
   const root = await project("same-repo-collision");
   const repo = join(tmp, "collision-source");

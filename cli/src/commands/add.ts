@@ -115,7 +115,7 @@ export const run = async (
   const scope = await chooseAddScope(options, mode.where);
   const { minimumReleaseAge, policy } = await readProjectConfig(scope);
   refuseSource(sourceViolation(policy, source.id));
-  const fetched = await resolveSource(source, parsed);
+  const fetched = await resolveSource(source, parsed, names);
   if (!fetched) return;
   const { rev } = fetched;
 
@@ -287,14 +287,18 @@ interface Fetched {
   root: string;
 }
 
-const resolveSource = async (source: Source, coordinate: Coordinate): Promise<Fetched | null> => {
+const resolveSource = async (
+  source: Source,
+  coordinate: Coordinate,
+  names: string[],
+): Promise<Fetched | null> => {
   const spinner = createSpinner();
   spinner.start(
     coordinate.kind === "local" ? `Reading ${source.display}` : `Fetching ${source.display}`,
   );
   let found: ResolvedCoordinate;
   try {
-    found = await resolveCoordinate(source, coordinate);
+    found = await resolveCoordinate(source, coordinate, names);
     const where = found.dir ? ` ${found.dir}/` : "";
     const label = shownLabel(found.ref, found.rev);
     const at = label ? ` @ ${label}` : "";

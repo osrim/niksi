@@ -43,6 +43,7 @@ Use these terms in code, docs, and output.
 | skill | Directory with `SKILL.md` at its root. | package, plugin, module |
 | discovered skill | Skill found before installation. | remote skill, candidate |
 | ambiguous | Two discovered skills in one source share a name. Each is selected by its path. | duplicate, conflict |
+| shadowed | A discovered skill in `plugins/<plugin>/skills/` whose name a skill in `skills/` already has. `add` lists only the `skills/` one; the shadowed one is selected by its path alone. | hidden, duplicate |
 | dependency | Another skill needed from the same source. | requirement, peer |
 | mention | One use of another skill's name, or one relative Markdown link to its `SKILL.md` or directory, in a skill file. | reference, link, citation |
 | batch | The skills one command run processes. One failure does not stop the batch. | set, group, queue |

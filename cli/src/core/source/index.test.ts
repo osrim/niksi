@@ -343,3 +343,28 @@ test("a coordinate path that discovery misses becomes the discovery root when it
   expect(await resolved("docs")).toEqual({ dir: "", paths: everything });
   expect(await resolved(".hidden/skills")).toEqual({ dir: "", paths: everything });
 });
+
+test("a path to a shadowed plugin skill becomes the discovery root, named alone", async () => {
+  const repo = join(tmp, "plugin-copy-repo");
+  await makeSkill(join(repo, "skills"), "demo");
+  await makeSkill(join(repo, "skills"), "other");
+  await makeSkill(join(repo, "plugins/tool/skills"), "demo");
+  await initRepo(repo);
+  await commitAll(repo, "init");
+  const source = new GitSource(repo);
+  const resolved = async (names: string[]): Promise<{ dir: string; paths: string[] }> => {
+    const found = await resolveCoordinate(source, { repo, kind: "git" }, names);
+    return { dir: found.dir, paths: found.skills.map((s) => s.path) };
+  };
+  const listed = { dir: "", paths: ["skills/demo", "skills/other"] };
+
+  expect(await resolved([])).toEqual(listed);
+  expect(await resolved(["demo", "skills/other"])).toEqual(listed);
+  expect(await resolved(["plugins/tool/skills/demo"])).toEqual({
+    dir: "plugins/tool/skills/demo",
+    paths: ["plugins/tool/skills/demo"],
+  });
+  await expect(resolved(["plugins/tool/skills/demo", "other"])).rejects.toThrow(
+    "plugins/tool/skills/demo must be added on its own, as the only skill in `nik add`.",
+  );
+});

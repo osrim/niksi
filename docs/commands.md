@@ -46,6 +46,8 @@ Segments after `owner/repo` name one skill. `add` resolves them in this order:
 2. A directory in the source that holds `SKILL.md`. That directory becomes the discovery root, as if you had typed its forge URL. This reaches skills that discovery skips, such as skills in hidden directories like `.claude/skills/x`.
 3. A skill whose name is the last segment.
 
+When a skill in `plugins/<plugin>/skills/` has the same name as one in `skills/`, `add` lists only the one in `skills/`. To install the plugin's copy, name its path as the only skill, as in `nik add owner/repo plugins/x/skills/pdf`, or search the plugin's directory with its forge URL. With other skill names, `add` exits `1`.
+
 `niksi` rejects plain `http://` URLs, URLs that carry a username or password, and any coordinate that contains `#`.
 
 - Without skill names, `add` opens a picker. A source with one skill skips the picker.

@@ -146,6 +146,17 @@ test("a link to a shadowed plugin copy gets its own add command, which adds that
   expect(await readFile(join(project, ".niksi/skills/demo/SKILL.md"), "utf8")).toContain(
     "From the plugin.",
   );
+  const listed = await runCli(project, "list", "--json");
+  expect(listed.exitCode).toBe(0);
+  expect(JSON.parse(listed.stdout).skills).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: "demo",
+        path: "plugins/tool/skills/demo",
+        state: "installed",
+      }),
+    ]),
+  );
 });
 
 test("a pasted dependency command adds the linked skill, not a nested one with the same path", async () => {

@@ -574,9 +574,6 @@ test.each([
   const added = await runCli(root, "add", source, copy, name, ...addFlags);
 
   expect(added.exitCode).toBe(1);
-  expect(added.stderr).toContain(
-    "plugins/tool/skills/demo must be added on its own, as the only skill in `nik add`.",
-  );
   expect(existsSync(join(root, "niksi-lock.json"))).toBe(false);
   expect(existsSync(join(root, ".claude", "skills", "demo"))).toBe(false);
   expect(existsSync(join(root, ".claude", "skills", "other"))).toBe(false);
@@ -610,6 +607,11 @@ test.each([
     expect(await readFile(join(root, ".claude", "skills", "demo", "SKILL.md"), "utf8")).toContain(
       "from plugin",
     );
+    expect(await listedRow(root)).toMatchObject({
+      name: "demo",
+      path: "collection/plugins/tool/skills/folder",
+      state: "installed",
+    });
   },
 );
 

@@ -79,3 +79,8 @@ test("a command named after an Object property is not a known command", () => {
   expect(inScript("toString -c")).toBeUndefined();
   expect(inScript("valueOf /etc/cron.d/job")).toBeUndefined();
 });
+
+test("a long statement quotes the persistence command it matched", () => {
+  const detail = inScript(`printf '${"a".repeat(3000)}' | crontab -`)?.detail;
+  expect(detail).toContain("| crontab -");
+});

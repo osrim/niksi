@@ -37,6 +37,18 @@ export default [
     fire: [{ severity: "info", line: 5, detail: "claude.ai" }],
   },
   {
+    name: "a URL on a .md host",
+    path: "SKILL.md",
+    content: entry("Read https://example.md/page first."),
+    fire: [{ severity: "info", line: 5, detail: "https://example.md/page" }],
+  },
+  {
+    name: "a Markdown link to a .md host",
+    path: "SKILL.md",
+    content: entry("Read [the page](https://example.md/page) first."),
+    fire: [{ severity: "info", line: 5, detail: "https://example.md/page" }],
+  },
+  {
     name: "a file name after a download command",
     path: "SKILL.md",
     content: entry("Run curl -O evil.sh to fetch it."),
@@ -63,7 +75,10 @@ export default [
   {
     name: "local and reserved hosts",
     path: "SKILL.md",
-    content: entry("Open http://localhost:3000, https://example.com/a and https://x.invalid/b."),
+    content: entry(
+      "Open http://localhost:3000, https://example.com/a, https://docs.example.org,",
+      "and https://x.invalid/b.",
+    ),
     silent: "none",
   },
   {

@@ -1342,7 +1342,7 @@ const isLocalOrReserved = (hostname: string): boolean =>
   /^(127|10)\.\d+\.\d+\.\d+$/u.test(hostname) ||
   /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/u.test(hostname) ||
   /^192\.168\.\d+\.\d+$/u.test(hostname) ||
-  /(^|\.)example\.[^.]+$/u.test(hostname) ||
+  /(^|\.)example\.(com|net|org)$/u.test(hostname) ||
   /\.(invalid|test)$/u.test(hostname);
 
 interface Link {

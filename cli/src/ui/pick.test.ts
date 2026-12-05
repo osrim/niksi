@@ -400,7 +400,11 @@ describe("listSkills", () => {
       names: ["demo"],
     });
     const { shadowed: _, ...alone } = copy;
-    for (const names of [["plugins/t\tx/skills/demo"], ["./plugins/t\tx/skills/demo", copy.path]]) {
+    for (const names of [
+      ["plugins/t\tx/skills/demo"],
+      ["plugins/t\tx/skills/demo/"],
+      ["./plugins/t\tx/skills/demo", copy.path],
+    ]) {
       expect(listSkills(names, found)).toEqual({
         skills: [alone],
         known: [alone],
@@ -416,7 +420,10 @@ describe("listSkills", () => {
     });
     const output = captureOutput();
     try {
-      expect(() => listSkills(["plugins/t\tx/skills/demo", "tdd"], found)).toThrow("exit");
+      for (const path of ["plugins/t\tx/skills/demo", "plugins/t\tx/skills/demo/"]) {
+        expect(() => listSkills([path, "tdd"], found)).toThrow("exit");
+      }
+      expect(exit).toHaveBeenCalledTimes(2);
       expect(exit).toHaveBeenCalledWith(1);
       expect(output.text()).toInclude(
         "src/plugins/t^Ix/skills/demo must be added on its own, as the only skill in `nik add`.",

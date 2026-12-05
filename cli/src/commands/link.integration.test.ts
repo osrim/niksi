@@ -541,6 +541,7 @@ test("add --all takes skills/<name> over its plugin copy", async () => {
 test.each([
   ["its path", ["plugins/tool/skills/demo"]],
   ["its path with ./", ["./plugins/tool/skills/demo"]],
+  ["its path with a trailing slash", ["plugins/tool/skills/demo/"]],
   ["its path twice", ["plugins/tool/skills/demo", "./plugins/tool/skills/demo"]],
 ])("the plugin copy of a skills/ skill installs by %s", async (label, selectors) => {
   const root = await project(`plugin-copy-by-${label.replaceAll(/\W+/gu, "-")}`);
@@ -565,6 +566,7 @@ test.each([
 test.each([
   ["plugins/tool/skills/demo", "other"],
   ["./plugins/tool/skills/demo", "other"],
+  ["plugins/tool/skills/demo/", "other"],
 ])("add refuses the plugin copy %s beside %s", async (copy, name) => {
   const root = await project(`plugin-copy-with-${copy.replaceAll(/\W+/gu, "-")}`);
   const source = await pluginCopySource();

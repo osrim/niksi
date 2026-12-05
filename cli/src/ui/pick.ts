@@ -58,7 +58,10 @@ const groupOptionsBySource = <T>(
   return groups;
 };
 
-const givenPaths = (given: string, root: string): string[] => [join(root, given), given];
+const givenPaths = (given: string, root: string): string[] => {
+  const path = given.replace(/\/+$/u, "");
+  return [join(root, path), path];
+};
 
 const matching = (skills: DiscoveredSkill[], given: string, root: string): DiscoveredSkill[] => {
   for (const path of givenPaths(given, root)) {

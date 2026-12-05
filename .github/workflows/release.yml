@@ -207,7 +207,7 @@ jobs:
       # The trusted publisher can only stage. Nothing goes live until a maintainer approves
       # each package with 2FA. See docs/releasing.md. Prereleases skip npm, so an alpha
       # needs no approval.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ !contains(env.TAG, '-') }}
         with:
           node-version: 24 # ships npm 11.19, trusted publishing needs 11.5.1 or newer

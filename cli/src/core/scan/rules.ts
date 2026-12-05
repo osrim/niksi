@@ -717,7 +717,6 @@ const commandAt = (statement: Statement, command: Command): Quoted => {
   return { statement, at: (command.starts[skipped] ?? command.index) - statement.index };
 };
 
-// Text that fits prints as it is. Longer text is cut to an excerpt around what the scanner saw.
 const quote = ({ statement, at }: Quoted, max: number): string => {
   const text = commandText(statement);
   if (text.length <= max) return text;
@@ -950,32 +949,39 @@ interface Step extends Quoted {
 
 const steps = (statements: Statement[], targets: (words: string[]) => string[]): Step[] =>
   statements.flatMap((statement) =>
-    statement.commands.flatMap((command) =>
-      targets(commandWords(statement, command)).flatMap((target) => {
+    statement.commands.flatMap((command) => {
+      const paths = targets(commandWords(statement, command)).flatMap((target) => {
         const path = asPath(target);
-        return path ? [{ ...commandAt(statement, command), line: statement.line, path }] : [];
-      }),
-    ),
+        return path ? [path] : [];
+      });
+      if (paths.length === 0) return [];
+      const { at } = commandAt(statement, command);
+      return paths.map((path) => ({ statement, at, line: statement.line, path }));
+    }),
   );
 
 interface Hit {
-  quotes: Quoted[];
+  quotes: [Quoted] | [Quoted, Quoted];
 }
+
+const quotedAt = (pattern: RegExp) => (statement: Statement) => ({
+  statement,
+  line: statement.line,
+  at: statement.text.search(pattern),
+});
 
 const savedAndRun = (statements: Statement[]): Hit[] => {
   const files = combine(steps(statements, downloadTargets), steps(statements, runTargets), {
     key: (step) => step.path,
-  }).map(({ anchor, partner }) => ({ quotes: [anchor, partner] }));
+  }).map(({ anchor, partner }): Hit => ({ quotes: [anchor, partner] }));
   const code = statements.filter((s) => s.kind !== "prose");
   const python = combine(
-    code.filter((s) => URLRETRIEVE.test(s.text)),
-    code.filter((s) => RUNS_PYTHON.test(s.text) && !URLRETRIEVE.test(s.text)),
-  ).map(({ anchor, partner }) => ({
-    quotes: [
-      { statement: anchor, at: anchor.text.search(URLRETRIEVE) },
-      { statement: partner, at: partner.text.search(RUNS_PYTHON) },
-    ],
-  }));
+    code.map(quotedAt(URLRETRIEVE)).filter(({ at }) => at !== -1),
+    code
+      .filter((s) => !URLRETRIEVE.test(s.text))
+      .map(quotedAt(RUNS_PYTHON))
+      .filter(({ at }) => at !== -1),
+  ).map(({ anchor, partner }): Hit => ({ quotes: [anchor, partner] }));
   return [...files, ...python];
 };
 
@@ -984,8 +990,8 @@ const roomBeside = (other: Quoted): number =>
   DETAIL_LENGTH - Math.min(commandText(other.statement).length, DETAIL_LENGTH / 2);
 
 const hitDetail = ({ quotes: [first, run] }: Hit): string => {
-  if (!run) return quote(first!, DETAIL_LENGTH);
-  return `${quote(first!, roomBeside(run))} → ${quote(run, roomBeside(first!))} (line ${run.statement.line})`;
+  if (!run) return quote(first, DETAIL_LENGTH);
+  return `${quote(first, roomBeside(run))} → ${quote(run, roomBeside(first))} (line ${run.statement.line})`;
 };
 
 // A comment or reference prose drops one level. Prose is never a comment, so the drops never stack.
@@ -1009,11 +1015,11 @@ const downloadHits = (
   [
     ...statements.flatMap((statement) => {
       const fed = feedsInterpreter(statement);
-      return fed ? [{ quotes: [fed] }] : [];
+      return fed ? [{ quotes: [fed] } satisfies Hit] : [];
     }),
     ...savedAndRun(statements),
   ]
-    .toSorted((a, b) => a.quotes[0]!.statement.index - b.quotes[0]!.statement.index)
+    .toSorted((a, b) => a.quotes[0].statement.index - b.quotes[0].statement.index)
     .map((hit) => ({
       hit,
       severity: weakest(hit.quotes.map(({ statement }) => statementSeverity(statement, context))),
@@ -1043,7 +1049,7 @@ const downloadedCode: Scanner = ({ files }) =>
       finding("curl-pipe-shell", {
         severity: best.severity,
         file: file.path,
-        line: best.hit.quotes[0]!.statement.line,
+        line: best.hit.quotes[0].statement.line,
         detail,
       }),
     ];

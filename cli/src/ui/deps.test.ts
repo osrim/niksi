@@ -159,6 +159,29 @@ test("an ambiguous dependency appears in the add command by its path", () => {
   expect(printed()).toContain("Add them: nik add https://github.com/o/r helper b/twin\n");
 });
 
+test("a shadowed plugin copy gets an add command of its own", () => {
+  reportNotInstalled(
+    [
+      { from: "primary", name: "helper", file: "SKILL.md", line: 5 },
+      {
+        from: "primary",
+        name: "demo",
+        path: "plugins/tool/skills/demo",
+        shadowed: true,
+        file: "SKILL.md",
+        line: 6,
+      },
+      { from: "primary", name: "twin", path: "b/twin", file: "SKILL.md", line: 7 },
+    ],
+    { source: "https://github.com/o/r" },
+    "project",
+  );
+  expect(printed()).toContain("Add them: nik add https://github.com/o/r helper b/twin\n");
+  expect(printed()).toContain(
+    "Add them: nik add https://github.com/o/r plugins/tool/skills/demo\n",
+  );
+});
+
 test("an ambiguous dependency path in the add command is relative to the discovery root", () => {
   reportNotInstalled(
     [{ from: "primary", name: "twin", path: "plugins/b/twin", file: "SKILL.md", line: 6 }],

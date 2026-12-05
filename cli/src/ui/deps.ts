@@ -62,17 +62,23 @@ export const reportNotInstalled = (
     logWarn("Cannot suggest an add command for this source.");
     return;
   }
-  const selectors = missing.map((dep) =>
-    dep.path === undefined ? dep.name : pathInRoot(discovered.root, dep.path),
-  );
-  if (selectors.some((selector) => escapeLine(selector) !== selector)) {
+  const selectorOf = (dep: MissingDep): string =>
+    dep.path === undefined ? dep.name : pathInRoot(discovered.root, dep.path);
+  if (missing.some((dep) => escapeLine(selectorOf(dep)) !== selectorOf(dep))) {
     logWarn("Cannot generate an add command: a dependency name or path holds control characters.");
     return;
   }
   const at = ref === undefined ? "" : `@${ref}`;
-  p.log.info(
-    `Add them: ${dim(`nik add ${coordinate}${at} ${selectors.join(" ")}${scopeFlag(scope)}`)}`,
-  );
+  // `add` takes the path of a shadowed plugin copy only as its one skill.
+  const commands = [
+    missing.filter((dep) => dep.shadowed !== true).map(selectorOf),
+    ...missing.filter((dep) => dep.shadowed === true).map((dep) => [selectorOf(dep)]),
+  ].filter((selectors) => selectors.length > 0);
+  for (const selectors of commands) {
+    p.log.info(
+      `Add them: ${dim(`nik add ${coordinate}${at} ${selectors.join(" ")}${scopeFlag(scope)}`)}`,
+    );
+  }
 };
 
 export interface OtherScopeLock {

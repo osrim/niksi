@@ -4,8 +4,9 @@ import { lineAt, stripFencedCode } from "./text.ts";
 
 interface SkillMention {
   name: string;
-  // Set when a Markdown link names an ambiguous skill.
+  // Set when a Markdown link names an ambiguous or shadowed skill.
   path?: string;
+  shadowed?: boolean;
   file: string;
   line: number;
 }
@@ -14,6 +15,7 @@ interface SkillRef {
   name: string;
   path: string;
   ambiguous?: boolean;
+  shadowed?: boolean;
 }
 
 // A known skill without a path is mentioned by name only.
@@ -100,6 +102,7 @@ const markdownLinks = (text: string): { links: MarkdownLink[]; hrefs: Span[] } =
 interface Candidate {
   name: string;
   path?: string;
+  shadowed?: boolean;
   index: number;
 }
 
@@ -124,12 +127,15 @@ const linkedCandidates = (
     const path = targetSkillPath(from, href);
     const skill = path === undefined ? undefined : byPath.get(path);
     if (path === undefined || skill === undefined) return [];
+    if (skill.shadowed) return [{ name: skill.name, path, shadowed: true, index }];
     return [skill.ambiguous ? { name: skill.name, path, index } : { name: skill.name, index }];
   });
 
-// The first mention is cited, but a later Markdown link still pins an ambiguous skill.
-const pinPath = (first: SkillMention, path: string | undefined): void => {
-  if (first.path === undefined && path !== undefined) first.path = path;
+// The first mention is cited, but a later Markdown link still pins an ambiguous or shadowed skill.
+const pinPath = (first: SkillMention, { path, shadowed }: Omit<Candidate, "index">): void => {
+  if (first.path !== undefined || path === undefined) return;
+  first.path = path;
+  if (shadowed) first.shadowed = true;
 };
 
 export const findMentions = (
@@ -154,7 +160,7 @@ export const findMentions = (
     for (const { index, ...mention } of inOrder) {
       if (mention.name === self.name) continue;
       const first = found.get(mention.name);
-      if (first) pinPath(first, mention.path);
+      if (first) pinPath(first, mention);
       else found.set(mention.name, { ...mention, file: file.path, line: lineAt(text, index) });
     }
   }
@@ -179,7 +185,7 @@ export const missingDeps = (
   for (const skill of batch) {
     for (const mention of findMentions(skill.files, skill, known)) {
       const first = missing.get(mention.name);
-      if (first) pinPath(first, mention.path);
+      if (first) pinPath(first, mention);
       else if (!inBatch.has(mention.name) && !alreadyHere(mention.name))
         missing.set(mention.name, { ...mention, from: skill.name });
     }

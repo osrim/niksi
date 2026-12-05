@@ -738,9 +738,8 @@ const runsSubstitution = (words: string[], command: Command): boolean => {
 };
 
 const substitutionAt = (statement: Statement, command: Command): Quoted => {
-  const { at } = commandAt(statement, command);
-  const body = command.substitutions.find((sub) => DOWNLOADS.test(sub.body))?.body ?? "";
-  return { statement, at: at + Math.max(0, command.text.indexOf(body)) };
+  const sub = command.substitutions.find(({ body }) => DOWNLOADS.test(body))!;
+  return { statement, at: sub.index - statement.index + sub.body.search(DOWNLOADS) };
 };
 
 // Where the statement feeds downloaded code to an interpreter, if it does.

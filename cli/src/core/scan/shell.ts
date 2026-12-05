@@ -38,6 +38,8 @@ export type StatementKind = "code" | "comment" | "prose";
 
 export interface Substitution {
   kind: "$(" | "<(";
+  // Offset of the body in the scanned text, as exact as the command's `index`.
+  index: number;
   body: string;
 }
 
@@ -206,7 +208,11 @@ const close = (s: Splitter, chars: string, i: number): void => {
   if (s.stack.length === 0 && !frame.kind) touch(s, i);
   else append(s, chars, i);
   if (frame.kind && !s.stack.some((outer) => outer.kind)) {
-    s.substitutions.push({ kind: frame.kind, body: s.text.slice(frame.start, i) });
+    s.substitutions.push({
+      kind: frame.kind,
+      index: frame.start,
+      body: s.text.slice(frame.start, i),
+    });
   }
 };
 
@@ -330,6 +336,10 @@ const segmentStatements = (segment: Segment, shell: boolean, kind: StatementKind
       ...command,
       index: segment.index + command.index,
       starts: command.starts.map((start) => segment.index + start),
+      substitutions: command.substitutions.map((sub) => ({
+        ...sub,
+        index: segment.index + sub.index,
+      })),
     })),
     background: draft.background,
   }));

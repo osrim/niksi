@@ -12,6 +12,19 @@ const outline = (statements: ReturnType<typeof shellStatements>) =>
     commands: commands.map((command) => command.words),
   }));
 
+test("each kept word knows where it starts, past wrappers and assignments", () => {
+  const text = "echo hi\nX='a b' sudo -u root \"wget\" -q URL | sh";
+  const starts = script(...text.split("\n"))
+    .flatMap(({ commands }) => commands)
+    .flatMap(({ words, starts }) => words.map((word, i) => [word, starts[i]]));
+  expect(starts).toEqual(
+    ["echo", "hi", '"wget"', "-q", "URL", "sh"].map((word) => [
+      word.replaceAll('"', ""),
+      text.indexOf(word),
+    ]),
+  );
+});
+
 test("statements split on ; && || & and pipes split commands", () => {
   expect(
     outline(script("cd /tmp; make && make install || echo failed & curl x.invalid | sh")),

@@ -47,6 +47,8 @@ export interface Command {
   text: string;
   // Unquoted, with wrappers and leading assignments skipped and home spellings mapped.
   words: string[];
+  // Offset of each word in the scanned text, as exact as `index`.
+  starts: number[];
   // The skipped wrappers, such as `sudo` and `nohup`.
   wrappers: string[];
   substitutions: Substitution[];
@@ -130,6 +132,7 @@ interface Splitter {
   stack: Frame[];
   commands: Command[];
   words: string[];
+  starts: number[];
   substitutions: Substitution[];
   word: string | undefined;
   statementStart: number;
@@ -144,6 +147,7 @@ const ESCAPABLE = /[\s"'`$\\|&;<>()#*?[\]{}!~]/u;
 const touch = (s: Splitter, i: number): void => {
   if (s.statementStart < 0) s.statementStart = i;
   if (s.commandStart < 0) s.commandStart = i;
+  if (s.word === undefined) s.starts.push(i);
   s.word ??= "";
 };
 
@@ -165,11 +169,13 @@ const endCommand = (s: Splitter, end: number): void => {
       index: s.commandStart,
       text: s.text.slice(s.commandStart, end).trim(),
       words: words.map(mapHome),
+      starts: s.starts.slice(s.words.length - words.length),
       wrappers,
       substitutions: s.substitutions,
     });
   }
   s.words = [];
+  s.starts = [];
   s.substitutions = [];
   s.commandStart = -1;
 };
@@ -275,6 +281,7 @@ const split = (text: string, shell: boolean): { drafts: Draft[]; commentAt?: num
     stack: [],
     commands: [],
     words: [],
+    starts: [],
     substitutions: [],
     word: undefined,
     statementStart: -1,
@@ -322,6 +329,7 @@ const segmentStatements = (segment: Segment, shell: boolean, kind: StatementKind
     commands: draft.commands.map((command) => ({
       ...command,
       index: segment.index + command.index,
+      starts: command.starts.map((start) => segment.index + start),
     })),
     background: draft.background,
   }));

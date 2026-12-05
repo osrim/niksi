@@ -125,19 +125,14 @@ export const run = async (
     p.outro("Nothing added.");
     return;
   }
-  const scoped = scopeCoordinate(source, scope, fetched);
-  const scopedSource = scoped.source;
-  const { skills, known, root, names: selectors } = listSkills(names, scoped);
+  const listing = listSkills(names, scopeCoordinate(source, scope, fetched));
 
   const loaded = await loadLock(scope);
   const picked = await pickSkillsToAdd({
-    skills,
-    root,
-    names: selectors,
+    ...listing,
     lock: loaded.lock,
     scope,
     agents,
-    source: scopedSource,
     rev,
     options: { all: options.all, copy, copyPath },
   });
@@ -149,10 +144,10 @@ export const run = async (
   const { approved } =
     picked.skills.length > 0
       ? await reviewNewSkills({
-          source: scopedSource,
+          source: listing.source,
           rev,
-          root,
-          skills: known,
+          root: listing.root,
+          skills: listing.known,
           selected: picked.skills,
           lock: loaded.lock,
           other: await readOtherScopeLock(scope),
@@ -181,10 +176,10 @@ export const run = async (
   if (!copyPath) warnScopeCollisions(landing, scope, agents);
 
   const context = {
-    source: scopedSource,
+    source: listing.source,
     rev,
     ref: parsed.ref,
-    root,
+    root: listing.root,
     scope,
     agents,
     copyPath,

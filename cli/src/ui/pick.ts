@@ -72,28 +72,22 @@ const matching = (skills: DiscoveredSkill[], given: string, root: string): Disco
   return skills.filter((skill) => !skill.ambiguous && skill.name === name);
 };
 
-export interface Listing {
+interface Found {
   skills: DiscoveredSkill[];
-  known: DiscoveredSkill[];
   root: string;
-  names: string[];
 }
 
+export type Listing<T extends Found> = T & { known: DiscoveredSkill[]; names: string[] };
+
 // A shadowed plugin copy named by path alone becomes the discovery root, as a coordinate path does.
-export const listSkills = (
-  names: string[],
-  { skills, root }: { skills: DiscoveredSkill[]; root: string },
-): Listing => {
+export const listSkills = <T extends Found>(names: string[], found: T): Listing<T> => {
+  const { skills, root } = found;
   const named = (skill: DiscoveredSkill): boolean =>
     names.some((name) => givenPaths(name, root).includes(skill.path));
   const shadowed = skills.filter((skill) => skill.shadowed === true && named(skill));
   if (shadowed.length === 0) {
-    return {
-      skills: skills.filter((skill) => skill.shadowed !== true),
-      known: skills,
-      root,
-      names,
-    };
+    const listed = skills.filter((skill) => skill.shadowed !== true);
+    return { ...found, skills: listed, known: skills, names };
   }
   const { shadowed: _, ...alone } = shadowed[0]!;
   const onlyIt = names.every((name) => givenPaths(name, root).includes(alone.path));
@@ -103,7 +97,7 @@ export const listSkills = (
         "as the only skill in `nik add`.",
     );
   }
-  return { skills: [alone], known: [alone], root: alone.path, names: [alone.path] };
+  return { ...found, skills: [alone], known: [alone], root: alone.path, names: [alone.path] };
 };
 
 const requireKnown = (

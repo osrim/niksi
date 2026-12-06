@@ -11,6 +11,7 @@ import { selectRecorded } from "../ui/pick.ts";
 import { intro, outro, warnInFrame } from "../ui/prompt.ts";
 import { emptyScopeMessage, refuseViolations } from "../ui/status.ts";
 import { skillName } from "../ui/style.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description:
@@ -71,6 +72,6 @@ export const run = async (args: string[], options: EnableOptions): Promise<void>
     spinner: (entry) => `Enabling ${skillName(entry.name)}`,
     scope,
     lock: loaded,
-    outro: (enabled) => `Enabled ${enabled} skill(s). Scope: ${scope}.`,
+    outro: (enabled) => `Enabled ${plural(enabled, "skill")}. Scope: ${scope}.`,
   });
 };

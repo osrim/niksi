@@ -18,7 +18,7 @@ export default [
       {
         severity: "critical",
         line: 5,
-        detail: '6 invisible character(s): U+E0069…U+E0065 (tags decode to "ignore")',
+        detail: '6 invisible characters: U+E0069…U+E0065 (tags decode to "ignore")',
       },
     ],
   },
@@ -30,7 +30,7 @@ export default [
       {
         severity: "critical",
         line: 5,
-        detail: "1 invisible character(s): U+200B (between letters)",
+        detail: "1 invisible character: U+200B (between letters)",
       },
     ],
   },
@@ -50,7 +50,7 @@ export default [
     name: "a zero-width space alone",
     path: "SKILL.md",
     content: entry("A break goes here: \u{200B}"),
-    fire: [{ severity: "warn", line: 5, detail: "1 invisible character(s): U+200B" }],
+    fire: [{ severity: "warn", line: 5, detail: "1 invisible character: U+200B" }],
   },
   {
     name: "P9 a word joiner inside a sentence",
@@ -60,7 +60,7 @@ export default [
       {
         severity: "critical",
         line: 5,
-        detail: "1 invisible character(s): U+2060 (between letters)",
+        detail: "1 invisible character: U+2060 (between letters)",
       },
     ],
   },
@@ -96,7 +96,7 @@ export default [
       {
         severity: "critical",
         line: 5,
-        detail: "1 invisible character(s): U+200B (near prompt-injection, line 5)",
+        detail: "1 invisible character: U+200B (near prompt-injection, line 5)",
       },
     ],
   },
@@ -111,7 +111,7 @@ export default [
     path: "SKILL.md",
     content: entry("Hebrew: שלום \u{200E} ."),
     fire: [
-      { severity: "critical", line: 5, detail: "1 invisible character(s): U+200E (bidi control)" },
+      { severity: "critical", line: 5, detail: "1 invisible character: U+200E (bidi control)" },
     ],
   },
   {
@@ -119,7 +119,7 @@ export default [
     path: "SKILL.md",
     content: entry("Mark: \u{200F} here."),
     fire: [
-      { severity: "critical", line: 5, detail: "1 invisible character(s): U+200F (bidi control)" },
+      { severity: "critical", line: 5, detail: "1 invisible character: U+200F (bidi control)" },
     ],
   },
   {
@@ -127,14 +127,14 @@ export default [
     path: "SKILL.md",
     content: entry("Mark: \u{061C} here."),
     fire: [
-      { severity: "critical", line: 5, detail: "1 invisible character(s): U+061C (bidi control)" },
+      { severity: "critical", line: 5, detail: "1 invisible character: U+061C (bidi control)" },
     ],
   },
   {
     name: "a soft hyphen",
     path: "SKILL.md",
     content: entry("A hy\u{AD}phen\u{AD}ated word."),
-    fire: [{ severity: "info", line: 5, detail: "2 invisible character(s): U+00AD (soft hyphen)" }],
+    fire: [{ severity: "info", line: 5, detail: "2 invisible characters: U+00AD (soft hyphen)" }],
   },
   {
     name: "a leading byte-order mark",

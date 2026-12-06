@@ -18,6 +18,7 @@ import { intro, outro, warnInFrame } from "../ui/prompt.ts";
 import { logWarn } from "../ui/report.ts";
 import { emptyScopeMessage, friendlySource, reportModified } from "../ui/status.ts";
 import { bold, dim, pad, skillName, softOrange, tildify } from "../ui/style.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description: "Show revisions, agents, missing installs, and modified files.",
@@ -142,8 +143,8 @@ const summaryLine = (rows: ListRow[], scope: Scope): string => {
   ];
   const verb = missing > 0 || disabled > 0 ? "recorded" : "installed";
   return notes.length > 0
-    ? `${rows.length} skill(s) ${verb} (${scope}); ${notes.join(", ")}.`
-    : `${rows.length} skill(s) installed (${scope}).`;
+    ? `${plural(rows.length, "skill")} ${verb} (${scope}); ${notes.join(", ")}.`
+    : `${plural(rows.length, "skill")} installed (${scope}).`;
 };
 
 const runJson = async (options: ListOptions): Promise<void> => {

@@ -67,6 +67,7 @@ import {
   revisionRange,
 } from "../ui/status.ts";
 import { dim, escapeControl, skillName } from "../ui/style.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description:
@@ -202,7 +203,7 @@ const updateScope = async (
   }
 
   const verdicts = await withSpinner(
-    `Checking upstream for ${skills.length} skill(s)`,
+    `Checking upstream for ${plural(skills.length, "skill")}`,
     () => computeVerdicts(skills, names, cooldown),
     () => "Checked upstream sources",
   );
@@ -343,7 +344,7 @@ const writeUpdates = async (
   const destinationOf = (skill: InstalledSkill): Promise<Destination> =>
     destinationFor(skill, scope, loaded.lock);
   const updated = await landUpdates(prepared, destinationOf, loaded, report);
-  return `Updated ${updated} skill(s). Scope: ${scope}.`;
+  return `Updated ${plural(updated, "skill")}. Scope: ${scope}.`;
 };
 
 type DestinationOf = (skill: InstalledSkill) => Promise<Destination>;
@@ -464,7 +465,7 @@ const previewAndReview = async (
         diff: await verdict.source.changes(skill, to, await installedPath(skill, scope)),
         files: await verdict.source.fetchFiles(to, skill.path),
       }),
-      (read) => `${skillName(skill.name)}: read ${read.files.length} file(s)`,
+      (read) => `${skillName(skill.name)}: read ${plural(read.files.length, "file")}`,
     );
     p.note(colorStat(escapeControl(diff.stat)), `${skillName(skill.name)}${ids}`);
     pending.push({ verdict, files, diff });
@@ -598,7 +599,7 @@ const runCheck = async (names: string[], options: UpdateOptions): Promise<void> 
     skills.length === 0
       ? []
       : await withSpinner(
-          `Checking upstream for ${skills.length} skill(s)`,
+          `Checking upstream for ${plural(skills.length, "skill")}`,
           () => checkVerdicts(skills, target.cooldown),
           () => "Checked upstream sources",
         );

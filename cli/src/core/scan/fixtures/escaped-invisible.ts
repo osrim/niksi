@@ -9,7 +9,7 @@ export default [
       {
         severity: "critical",
         line: 1,
-        detail: '4 escaped invisible character(s): U+E0069…U+E006F (tags decode to "igno")',
+        detail: '4 escaped invisible characters: U+E0069…U+E006F (tags decode to "igno")',
       },
     ],
   },
@@ -27,7 +27,7 @@ export default [
       {
         severity: "warn",
         line: 5,
-        detail: "1 escaped invisible character(s): U+200B (between letters)",
+        detail: "1 escaped invisible character: U+200B (between letters)",
       },
     ],
   },

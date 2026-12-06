@@ -4,7 +4,7 @@ import type { Finding } from "../core/scan/index.ts";
 import { describeWaiting } from "../core/source/release-age.ts";
 import { displayLabel } from "../core/source/revision.ts";
 import { outro } from "./prompt.ts";
-import { plural } from "./report.ts";
+import { plural } from "../core/plural.ts";
 import { bold, dim, escapeLine, skillName } from "./style.ts";
 
 const GUTTER = 3;

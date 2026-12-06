@@ -25,6 +25,7 @@ import { intro, outro, warnInFrame } from "../ui/prompt.ts";
 import { logFindings, logSkillError, logWarn, reviewWarn } from "../ui/report.ts";
 import { emptyScopeMessage, reportDisabled } from "../ui/status.ts";
 import { skillName, tildify } from "../ui/style.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description:
@@ -175,10 +176,10 @@ const summaryLine = ({ scanned }: Audit, scope: Scope): string => {
       const count = flagged(scanned, flag);
       return count > 0 ? [`${count} with ${flag} findings`] : [];
     }),
-    ...(accepted > 0 ? [`${accepted} accepted finding(s)`] : []),
+    ...(accepted > 0 ? [`${plural(accepted, "accepted finding")}`] : []),
   ];
   const result = notes.length > 0 ? notes.join(", ") : "no warn or critical findings";
-  return `${scanned.length} skill(s) scanned (${scope}): ${result}.`;
+  return `${plural(scanned.length, "skill")} scanned (${scope}): ${result}.`;
 };
 
 const runJson = async (options: AuditOptions): Promise<void> => {

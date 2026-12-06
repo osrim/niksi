@@ -16,6 +16,7 @@ import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { fail, intro, outro, warnInFrame } from "../ui/prompt.ts";
 import { emptyScopeMessage, reportModified } from "../ui/status.ts";
 import { skillName } from "../ui/style.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description: "Remove selected lockfile entries and managed links or copies.",
@@ -91,6 +92,6 @@ export const run = async (names: string[], options: RemoveOptions): Promise<void
     },
     scope,
     lock: loaded,
-    outro: (removed) => `Removed ${removed} skill(s). Scope: ${scope}.`,
+    outro: (removed) => `Removed ${plural(removed, "skill")}. Scope: ${scope}.`,
   });
 };

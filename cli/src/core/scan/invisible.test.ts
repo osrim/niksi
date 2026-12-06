@@ -11,19 +11,19 @@ test("the strongest character leads the detail and sets the line", () => {
   expect(invisibleCharacters("soft\u{AD}hyphen\nthen \u{200B}\nand a\u{202E}b\n", [])).toEqual({
     severity: "critical",
     line: 3,
-    detail: "3 invisible character(s): U+202E (bidi control), U+200B, U+00AD (soft hyphen)",
+    detail: "3 invisible characters: U+202E (bidi control), U+200B, U+00AD (soft hyphen)",
   });
 });
 
 test("a control character in a tag run shows as an escape", () => {
   expect(invisibleCharacters("a\u{E0068}\u{E0001}\u{E0069}b", [])?.detail).toBe(
-    '3 invisible character(s): U+E0068…U+E0069 (tags decode to "h\\x01i")',
+    '3 invisible characters: U+E0068…U+E0069 (tags decode to "h\\x01i")',
   );
 });
 
 test("a tag run outside a flag decodes, even after a black flag without a cancel tag", () => {
   const run = [..."hi"].map((ch) => String.fromCodePoint(0xe0000 + ch.codePointAt(0)!)).join("");
   expect(invisibleCharacters(`\u{1F3F4}${run}`, [])?.detail).toBe(
-    '2 invisible character(s): U+E0068…U+E0069 (tags decode to "hi")',
+    '2 invisible characters: U+E0068…U+E0069 (tags decode to "hi")',
   );
 });

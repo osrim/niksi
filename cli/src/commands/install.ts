@@ -18,6 +18,7 @@ import { fail, intro, isInteractive, outro, unwrap, warnInFrame } from "../ui/pr
 import { refuseViolations, reportDisabled, reportModified } from "../ui/status.ts";
 import { skillName, tildify } from "../ui/style.ts";
 import { checkAgentFlag, restoreAgents, warnLinkCollisions } from "../ui/destination.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description: "Restore every skill in niksi-lock.json. Modified files need confirmation.",
@@ -58,7 +59,7 @@ export const run = async (options: InstallOptions): Promise<void> => {
   if (modified.size > 0) {
     reportModified([...modified], "Restoring discards those edits and cannot be undone.");
     restore = await confirmOptional(
-      `Restore ${modified.size} modified skill(s) from the source?`,
+      `Restore ${plural(modified.size, "modified skill")} from the source?`,
       options.yes,
     );
   }
@@ -86,7 +87,7 @@ export const run = async (options: InstallOptions): Promise<void> => {
     lock: null,
   });
   outro(
-    `Installed ${installed}/${skills.length} skill(s) (${scope}: ${installLocations(skills, agents).join(", ")}).`,
+    `Installed ${installed}/${plural(skills.length, "skill")} (${scope}: ${installLocations(skills, agents).join(", ")}).`,
   );
 };
 

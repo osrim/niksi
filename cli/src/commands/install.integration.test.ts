@@ -144,7 +144,7 @@ test("install asks before restoring a modified link skill in a terminal", async 
 
   const kept = await runTerminal(
     root,
-    [{ on: "Restore 1 modified skill(s) from the source?", send: "\r" }],
+    [{ on: "Restore 1 modified skill from the source?", send: "\r" }],
     "install",
     "--agent",
     "claude",
@@ -154,7 +154,7 @@ test("install asks before restoring a modified link skill in a terminal", async 
 
   const restored = await runTerminal(
     root,
-    [{ on: "Restore 1 modified skill(s) from the source?", send: "y\r" }],
+    [{ on: "Restore 1 modified skill from the source?", send: "y\r" }],
     "install",
     "--agent",
     "claude",
@@ -198,6 +198,7 @@ test("a teammate's install restores recorded link agents and picks agents only f
   const result = await run(root, "install", "--agent", "opencode", "--yes");
 
   expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("Installed 2/2 skills");
   expect(await isLink(join(root, ".claude", "skills", "recorded"))).toBe(true);
   expect(await isLink(join(root, ".agents", "skills", "recorded"))).toBe(true);
   expect(await isLink(join(root, ".opencode", "skills", "recorded"))).toBe(false);

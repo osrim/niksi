@@ -17,6 +17,7 @@ import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { intro, outro, warnInFrame } from "../ui/prompt.ts";
 import { emptyScopeMessage, reportModified } from "../ui/status.ts";
 import { skillName } from "../ui/style.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description:
@@ -95,6 +96,6 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
     },
     scope,
     lock: loaded,
-    outro: (disabled) => `Disabled ${disabled} skill(s). Scope: ${scope}.`,
+    outro: (disabled) => `Disabled ${plural(disabled, "skill")}. Scope: ${scope}.`,
   });
 };

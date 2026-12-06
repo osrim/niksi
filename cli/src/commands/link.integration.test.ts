@@ -72,6 +72,7 @@ test("add with flags writes a link, a canonical copy, and a lockfile entry", asy
 
   expect(result.exitCode).toBe(0);
   expect(result.stderr).toBe("");
+  expect(result.stdout).toContain("Added 1 skill (project).");
   expect(await readlink(join(root, ".claude", "skills", "demo"))).toBe("../../.niksi/skills/demo");
   expect(await readFile(join(root, ".niksi", "skills", "demo", "SKILL.md"), "utf8")).toContain(
     "name: demo",
@@ -85,6 +86,18 @@ test("add with flags writes a link, a canonical copy, and a lockfile entry", asy
     track: "auto",
     agents: ["claude"],
   });
+});
+
+test("a global add of a local directory names that directory in its fetch line", async () => {
+  const root = await project("fetch-line", "demo");
+  const dir = join(root, "skills", "demo");
+  const ownHome = cliRunner(join(tmp, "fetch-line-home"));
+
+  const result = await ownHome(root, "add", dir, "-g", "--agent", "claude", "--yes");
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain(`Fetched 1 skill from ${dir}\n`);
+  expect(result.stdout).not.toContain("from /\n");
 });
 
 const listedRow = async (root: string): Promise<Record<string, unknown>> => {
@@ -279,6 +292,7 @@ test("remove deletes the link, the canonical copy, and the entry, and nothing el
   const result = await runCli(root, "remove", "demo", "--yes");
 
   expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("Removed 1 skill.");
   expect(existsSync(join(root, ".claude", "skills", "demo"))).toBe(false);
   expect(existsSync(join(root, ".niksi", "skills", "demo"))).toBe(false);
   expect(Object.keys(await readSkills(root))).toEqual(["other"]);
@@ -294,6 +308,7 @@ test("remove --all deletes every link entry", async () => {
   const result = await runCli(root, "remove", "--all", "--yes");
 
   expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("Removed 2 skills.");
   expect(await readSkills(root)).toEqual({});
   for (const name of ["demo", "other"]) {
     expect(existsSync(join(root, ".claude", "skills", name))).toBe(false);
@@ -478,6 +493,7 @@ test("add --all installs the skills in skills/ and in plugins/*/skills/ together
   const added = await runCli(root, "add", "./collection", "--all", "-p", "--agent", "claude", "-y");
 
   expect(added.exitCode).toBe(0);
+  expect(added.stdout).toContain("Added 2 skills (project).");
   const skills = await readSkills(root);
   expect(Object.keys(skills).toSorted()).toEqual(["demo", "helper"]);
   expect(skills["demo"]).toMatchObject({ path: "collection/skills/demo" });

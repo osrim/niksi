@@ -1,6 +1,7 @@
 import { combine, type Located } from "./combine.ts";
 import type { Finding, Severity } from "./index.ts";
 import { rank } from "./severity.ts";
+import { plural } from "../plural.ts";
 
 const CANDIDATE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Co}\p{Cn}]/gu;
 const TAG_RUN = /[\u{E0000}-\u{E007F}]+/gu;
@@ -185,6 +186,6 @@ export const invisibleCharacters = (
   return {
     severity: strongest.severity,
     line: strongest.line,
-    detail: `${total} invisible character(s): ${sample}`,
+    detail: `${plural(total, "invisible character")}: ${sample}`,
   };
 };

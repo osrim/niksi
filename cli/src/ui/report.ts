@@ -74,7 +74,10 @@ const locationOf = (finding: Finding): string => {
 
 const renderRuleGroup = (group: Finding[]): string[] => {
   const lines = [`  ${bold(group[0]!.rule)}${dim(`: ${group[0]!.help}`)}`];
-  const width = Math.max(...group.map((finding) => Bun.stringWidth(locationOf(finding))));
+  const width = group.reduce(
+    (widest, finding) => Math.max(widest, Bun.stringWidth(locationOf(finding))),
+    0,
+  );
   let previous: Finding | undefined;
   for (const finding of group) {
     const where = locationOf(finding);

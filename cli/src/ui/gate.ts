@@ -97,7 +97,7 @@ const showSkill = (entry: Reviewable, scan: Scan, verbose: boolean | undefined):
 const RANK: Record<Severity, number> = { info: 0, warn: 1, critical: 2 };
 
 const worst = (findings: Finding[], denyWarn: boolean | undefined): number =>
-  Math.max(0, ...findings.map((finding) => RANK[gatesAs(finding, denyWarn)]));
+  findings.reduce((most, finding) => Math.max(most, RANK[gatesAs(finding, denyWarn)]), 0);
 
 export const reviewSkills = async <T extends Reviewable>(
   selection: T[],

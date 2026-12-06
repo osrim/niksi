@@ -77,7 +77,7 @@ export const newFindings = (
     const stops = found.matches.filter((match) => match.severity !== "info");
     const kept = stops.filter((match) => isUnchanged(baseline, found, match));
     const fresh = stops.filter((match) => !isUnchanged(baseline, found, match));
-    findings.push(...fresh.map((match) => fromMatches(found, [match])));
+    for (const match of fresh) findings.push(fromMatches(found, [match]));
     if (kept.length > 0) unchanged.push(fromMatches(found, kept));
   }
   return { findings: findings.toSorted(bySeverity), unchanged: unchanged.toSorted(bySeverity) };

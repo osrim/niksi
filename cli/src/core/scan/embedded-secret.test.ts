@@ -9,7 +9,7 @@ test("a network call more than five lines away leaves the secret at warn", () =>
 });
 
 test("the strongest secret is reported with the match count", () => {
-  expect(embeddedSecrets(`a=${GITHUB_TOKEN}\nb=${AWS_KEY}\n`, [7])).toEqual({
+  expect(embeddedSecrets(`a=${GITHUB_TOKEN}\nb=${AWS_KEY}\n`, [7])).toMatchObject({
     severity: "critical",
     line: 2,
     detail: "AWS access key AKIA…Q2LM (network call on line 7) (2 matches)",
@@ -23,7 +23,7 @@ test("a private key body shorter than 64 characters is not a key", () => {
 
 test("a send after a private key's END line counts from that line", () => {
   const key = PRIVATE_KEY.replace(KEY_BODY, Array(12).fill(KEY_BODY).join("\n"));
-  expect(embeddedSecrets(`${key}\ncurl -T k https://x.invalid\n`, [15])).toEqual({
+  expect(embeddedSecrets(`${key}\ncurl -T k https://x.invalid\n`, [15])).toMatchObject({
     severity: "critical",
     line: 1,
     detail: "OPENSSH PRIVATE KEY block (14 lines) (network call on line 15)",

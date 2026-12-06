@@ -10,7 +10,7 @@ import {
 import { asText, parseFrontmatter } from "../skill/frontmatter.ts";
 import { isValidSkillName, slugifySkillName } from "../skill/name.ts";
 import { mapMarkdown, type Context, type MarkdownMap } from "../skill/markdown.ts";
-import { codeFences, lineAt } from "../skill/text.ts";
+import { codeFences, lineAt, lineWindow } from "../skill/text.ts";
 import { fileName, pathParts } from "./archive.ts";
 import { base64Exec, base64ExecMatches } from "./base64-exec.ts";
 import { bundledPaths, bundledReference } from "./bundled-reference.ts";
@@ -27,7 +27,7 @@ import { escapedInvisibles } from "./escaped-invisible.ts";
 import { isMedia, misleadingExtension } from "./file-signature.ts";
 import { hiddenHtml } from "./hidden-html.ts";
 import { invisibleCharacters } from "./invisible.ts";
-import type { Confidence, Finding, ScannedSkill, Scanner, Severity } from "./index.ts";
+import type { Confidence, Detected, Finding, ScannedSkill, Scanner, Severity } from "./index.ts";
 import { installHook } from "./install-hook.ts";
 import { linkMismatch } from "./link-mismatch.ts";
 import { findHosts } from "./linkify.ts";
@@ -656,6 +656,12 @@ const patternFinding = (
     file: file.path,
     line: lineAt(text, best.match.index),
     detail,
+    matches: found.map(({ match, severity, quiet }) => ({
+      severity,
+      line: lineAt(text, match.index),
+      text: lineWindow(text, match.index),
+      detail: [match[0].trim(), ...(quiet ? ["(in a warning)"] : [])].join(" "),
+    })),
   });
 };
 
@@ -1067,6 +1073,12 @@ const downloadedCode: Scanner = ({ files }) =>
         file: file.path,
         line: best.hit.quotes[0].statement.line,
         detail,
+        matches: hits.map(({ hit: { quotes }, severity }) => ({
+          severity,
+          line: quotes[0].statement.line,
+          text: quotes[0].statement.text,
+          quiet: severity === "info",
+        })),
       }),
     ];
   });
@@ -1080,7 +1092,7 @@ const remoteInstructionText: Scanner = ({ files }) =>
     return found ? [finding("remote-instructions", { file: file.path, ...found })] : [];
   });
 
-type Located = Pick<Finding, "severity" | "line" | "detail"> & Partial<Pick<Finding, "confidence">>;
+type Located = Detected & Partial<Pick<Finding, "confidence">>;
 
 const textRule =
   (rule: Rule, detect: (file: SkillFile, text: string) => Located | undefined): Scanner =>

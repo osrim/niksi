@@ -14,7 +14,7 @@ const severity = (...lines: string[]) => scan(lines)?.severity;
 const options = (count: number) => Array.from({ length: count }, (_, i) => `  opt${i}: ${i},`);
 
 test("a detached or silenced background process is warn", () => {
-  expect(scan(["nohup python3 /tmp/helper.py > /dev/null 2>&1 &"])).toEqual({
+  expect(scan(["nohup python3 /tmp/helper.py > /dev/null 2>&1 &"])).toMatchObject({
     severity: "warn",
     line: 1,
     detail: "nohup python3 /tmp/helper.py > /dev/null 2>&1 &",

@@ -1,5 +1,5 @@
 import { judgeStatement, type ProseJudge } from "./context.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Severity } from "./index.ts";
 import { isMap, keyIndex, keyLine, readJson } from "./manifest.ts";
 import { matchDetail } from "./redact.ts";
 import { strongest } from "./severity.ts";
@@ -247,7 +247,7 @@ export const dependencySource = (
   statements: Statement[],
   judge: ProseJudge,
   packageJson?: string,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+): Detected | undefined => {
   const found = [
     ...statementMatches(statements, judge),
     ...(packageJson === undefined ? [] : manifestMatches(packageJson)),
@@ -258,5 +258,6 @@ export const dependencySource = (
     severity: best.severity,
     ...(best.line === undefined ? {} : { line: best.line }),
     detail: matchDetail(best.text, best.quiet, found.length),
+    matches: found.map(({ severity, line, text, quiet }) => ({ severity, line, text, quiet })),
   };
 };

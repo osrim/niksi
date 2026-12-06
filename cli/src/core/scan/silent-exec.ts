@@ -1,7 +1,7 @@
 import { lineAt } from "../skill/text.ts";
 import { combine, type Located } from "./combine.ts";
 import type { ProseJudge } from "./context.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Severity } from "./index.ts";
 import { commandName } from "./interpreter.ts";
 import {
   oncePerLine,
@@ -113,7 +113,7 @@ export const silentExec = (
   statements: Statement[],
   judge: ProseJudge,
   escalated: (line: number) => boolean,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+): Detected | undefined => {
   const at = patternMatch(text, statements, judge);
   const candidates: Candidate[] = [
     ...statements.filter(detaches).map((statement) => ({

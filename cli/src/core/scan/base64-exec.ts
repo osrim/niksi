@@ -1,5 +1,5 @@
 import type { ProseJudge } from "./context.ts";
-import type { Finding } from "./index.ts";
+import type { Detected } from "./index.ts";
 import {
   commandName,
   EXEC_SINK,
@@ -163,5 +163,4 @@ export const base64Exec = (
   text: string,
   statements: Statement[],
   judge: ProseJudge,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined =>
-  strongestLine(base64ExecMatches(text, statements, judge));
+): Detected | undefined => strongestLine(base64ExecMatches(text, statements, judge));

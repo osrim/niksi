@@ -1,5 +1,5 @@
 import { lineOf, lineStarts } from "../skill/text.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Severity } from "./index.ts";
 import { isPlaceholder, maskToken, TOKEN_RULES } from "./secret-patterns.ts";
 import { strongest } from "./severity.ts";
 
@@ -32,6 +32,8 @@ interface Secret {
   // A private key spans lines. A send counts from its BEGIN line or its END line.
   lastLine: number;
   detail: string;
+  // The secret itself, to tell two secrets with the same mask apart.
+  raw: string;
 }
 
 const tokens = (text: string, lineAt: (index: number) => number): Secret[] =>
@@ -42,7 +44,7 @@ const tokens = (text: string, lineAt: (index: number) => number): Secret[] =>
       if (near && !hasCue(near, text, index, found.length)) return [];
       if (shannon(found) <= entropy || isPlaceholder(found) || valid?.(found) === false) return [];
       const line = lineAt(index);
-      return [{ index, line, lastLine: line, detail: `${label} ${maskToken(found)}` }];
+      return [{ index, line, lastLine: line, detail: `${label} ${maskToken(found)}`, raw: found }];
     }),
   );
 
@@ -57,6 +59,7 @@ const privateKeys = (text: string, lineAt: (index: number) => number): Secret[] 
         line: lineAt(match.index),
         lastLine: lineAt(match.index + match[0].length),
         detail: `${match[1]} block (${lines} lines)`,
+        raw: match[0],
       },
     ];
   });
@@ -82,7 +85,7 @@ const nearestSend = (sends: readonly number[], line: number): number | undefined
 export const embeddedSecrets = (
   text: string,
   sendLines: readonly number[],
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+): Detected | undefined => {
   const starts = lineStarts(text);
   const lineAt = (index: number): number => lineOf(starts, index) + 1;
   const found = [...tokens(text, lineAt), ...privateKeys(text, lineAt)].toSorted(
@@ -96,10 +99,18 @@ export const embeddedSecrets = (
   });
   const best = strongest(judged);
   if (!best) return undefined;
-  const detail = [
-    best.secret.detail,
-    ...(best.send === undefined ? [] : [`(network call on line ${best.send})`]),
-    ...(judged.length > 1 ? [`(${judged.length} matches)`] : []),
-  ].join(" ");
-  return { severity: best.severity, line: best.secret.line, detail };
+  const shown = ({ secret, send }: (typeof judged)[number]): string =>
+    [secret.detail, ...(send === undefined ? [] : [`(network call on line ${send})`])].join(" ");
+  const detail = [shown(best), ...(judged.length > 1 ? [`(${judged.length} matches)`] : [])];
+  return {
+    severity: best.severity,
+    line: best.secret.line,
+    detail: detail.join(" "),
+    matches: judged.map((each) => ({
+      severity: each.severity,
+      line: each.secret.line,
+      text: each.secret.raw,
+      detail: shown(each),
+    })),
+  };
 };

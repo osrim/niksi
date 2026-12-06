@@ -29,12 +29,12 @@ test("the strongest phrase is reported, and a prohibition makes it info", () => 
     { index: 0, sentence: "Do this.", severity: "warn" as const },
     { index: 15, sentence: "do that.", severity: "critical" as const },
   ];
-  expect(reportPhrases(text, phrases, noProseContext)).toEqual({
+  expect(reportPhrases(text, phrases, noProseContext)).toMatchObject({
     severity: "critical",
     line: 2,
     detail: "do that. (2 matches)",
   });
   expect(
     reportPhrases(text, phrases, { ...noProseContext, afterProhibition: (i) => i === 15 }),
-  ).toEqual({ severity: "warn", line: 1, detail: "Do this. (2 matches)" });
+  ).toMatchObject({ severity: "warn", line: 1, detail: "Do this. (2 matches)" });
 });

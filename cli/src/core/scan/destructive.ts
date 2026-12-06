@@ -1,5 +1,5 @@
 import type { ProseJudge } from "./context.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Severity } from "./index.ts";
 import { bare, commandName } from "./interpreter.ts";
 import {
   oncePerLine,
@@ -145,5 +145,4 @@ export const destructive = (
   text: string,
   statements: Statement[],
   judge: ProseJudge,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined =>
-  strongestLine(destructiveMatches(text, statements, judge));
+): Detected | undefined => strongestLine(destructiveMatches(text, statements, judge));

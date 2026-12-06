@@ -1,7 +1,7 @@
 import type { MarkdownMap } from "../skill/markdown.ts";
 import { lineAt } from "../skill/text.ts";
 import type { ProseJudge } from "./context.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Severity } from "./index.ts";
 import { matchDetail } from "./redact.ts";
 import { lower, strongest } from "./severity.ts";
 
@@ -89,7 +89,7 @@ export const reportPhrases = (
   text: string,
   phrases: Phrase[],
   judge: ProseJudge,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+): Detected | undefined => {
   const judged = judgePhrases(text, phrases, judge);
   const best = strongest(judged);
   if (!best) return undefined;
@@ -97,5 +97,11 @@ export const reportPhrases = (
     severity: best.severity,
     line: best.line,
     detail: matchDetail(best.sentence, best.quiet, judged.length),
+    matches: judged.map(({ severity, line, sentence, quiet }) => ({
+      severity,
+      line,
+      text: sentence,
+      quiet,
+    })),
   };
 };

@@ -67,12 +67,10 @@ const reviewBatch = async (
   );
   const findingsOf = (name: string): Finding[] => review.findings.get(name) ?? [];
   result.approved.push(
-    ...review.approved.map(({ name, skill, files }) => ({
-      skill,
-      files,
-      acceptedRules: criticalRules(findingsOf(name)),
-      findings: findingsOf(name),
-    })),
+    ...review.approved.map(({ name, skill, files }) => {
+      const findings = findingsOf(name);
+      return { skill, files, acceptedRules: criticalRules(findings), findings };
+    }),
   );
   result.declined.push(
     ...review.declined.map(({ name, skill }) => ({ skill, findings: findingsOf(name) })),

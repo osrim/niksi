@@ -81,7 +81,8 @@ beforeAll(async () => {
   lockPath = join(project, "niksi-lock.json");
 
   for (const name of ["changed", "pinned"]) await makeSkill(repo, name, "version two\n");
-  secondCommit = await commitAll(repo, "version two");
+  // A fresh upstream revision sits inside the default 3-day cooldown.
+  secondCommit = await commitAll(repo, "version two", Math.floor(Date.now() / 1000));
   await tagHead(repo, "v1.1.0");
 });
 
@@ -231,19 +232,25 @@ test("update --check leaves out a skill whose source niksi.json does not allow a
   expect(output.blocked).toEqual(["changed"]);
 });
 
-test("update --check without --json lists the skills with updates, points to nik update, and exits 1", async () => {
+test("update --check without --json groups outdated skills by source, marks the cooldown, folds moved ones, ends with the counts, and exits 1", async () => {
   const before = await installedState(project);
 
   const result = await runCli(project, ...CHECK);
 
   expect(result.exitCode).toBe(1);
-  expect(result.stdout).toContain("changed: 1 new commit(s) (v1.0.0 → v1.1.0)");
-  expect(result.stdout).toContain("moved: no file changes");
+  const lines = result.stdout.split("\n");
+  const at = (pattern: RegExp): number => lines.findIndex((line) => pattern.test(line));
+  expect(
+    at(/^│ {4}changed {2}v1\.0\.0 → v1\.1\.0 {2}less than an hour old, waits for cooldown$/u),
+  ).toBe(at(/source$/u) + 1);
+  expect(result.stdout).toContain("1 moved without file changes: moved");
   expect(result.stdout).toContain("pinned: pinned at v1.0.0. Latest: v1.1.0.");
-  expect(result.stdout).toContain(
-    "4 skill(s) checked (project): 1 outdated, 1 up to date, 1 moved, 1 pinned.",
+  expect(at(/Run nik update to choose which updates to install\./u)).toBeGreaterThan(
+    at(/moved without file changes/u),
   );
-  expect(result.stdout).toContain("Run nik update to choose which updates to install.");
+  expect(result.stdout.trimEnd().split("\n").at(-1)).toBe(
+    "└  Checked 4 skills (project). 1 up to date, 1 moved, 1 pinned, 1 outdated.",
+  );
   expect(await installedState(project)).toEqual(before);
 });
 

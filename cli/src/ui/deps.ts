@@ -11,7 +11,7 @@ import {
 } from "../core/install/destination.ts";
 import { storedFiles } from "../core/install/store.ts";
 import type { Scope } from "../core/paths.ts";
-import { otherScope, scopeFlag } from "../core/install/scope.ts";
+import { otherScope } from "../core/install/scope.ts";
 import { discoveryCoordinate, type Changes, type DiscoveryLocation } from "../core/source/index.ts";
 import type { Revision } from "../core/source/revision.ts";
 import type { OutdatedVerdict } from "../core/source/upstream.ts";
@@ -53,13 +53,30 @@ export const warnReferrers = async (
 const shellWord = (word: string): string =>
   /^[\w./:@%+=-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 
+export interface AddDestination {
+  scope: Scope;
+  agents?: AgentId[];
+  copy?: boolean;
+  copyPath?: string | undefined;
+}
+
+const addFlags = ({ scope, agents = [], copy = false, copyPath }: AddDestination): string =>
+  [
+    copy ? "--copy" : "",
+    copyPath === undefined ? "" : `--path ${shellWord(copyPath)}`,
+    agents.length > 0 ? `--agent ${agents.join(",")}` : "",
+    scope === "global" ? "-g" : "-p",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
 export const reportNotInstalled = (
   missing: MissingDep[],
   discovered: DiscoveryLocation,
-  scope: Scope,
+  destination: AddDestination,
   ref?: string,
 ): void => {
-  warnMentions(missing, "not installed");
+  warnMentions(missing, "Not installed");
   const coordinate = discoveryCoordinate(discovered);
   if (coordinate === undefined) {
     logWarn("Cannot suggest an add command for this source.");
@@ -78,10 +95,10 @@ export const reportNotInstalled = (
     missing.filter((dep) => dep.shadowed !== true).map(selectorOf),
     ...missing.filter((dep) => dep.shadowed === true).map((dep) => [selectorOf(dep)]),
   ].filter((selectors) => selectors.length > 0);
+  const flags = addFlags(destination);
   for (const selectors of commands) {
-    p.log.info(
-      `Add them: ${dim(`nik add ${coordinate}${at} ${selectors.join(" ")}${scopeFlag(scope)}`)}`,
-    );
+    const lead = selectors.length === 1 ? "Add it" : "Add them";
+    p.log.info(`${lead}: ${dim(`nik add ${coordinate}${at} ${selectors.join(" ")} ${flags}`)}`);
   }
 };
 
@@ -197,13 +214,13 @@ const reportGroupHints = (
   const atReviewed = missing.filter((dep) => !mentionedByAuto.has(mentionKey(dep)));
   if (atLatest.length > 0) {
     const followed = group.find((item) => item.verdict.skill.track !== "pin")!.verdict.skill;
-    reportNotInstalled(atLatest, followed, scope);
+    reportNotInstalled(atLatest, followed, { scope });
   }
   if (atReviewed.length > 0) {
     const { skill, upstream } = group.find((item) => item.verdict.skill.track === "pin")!.verdict;
     // The tree URL names the reviewed ref too, so it still resolves after the recorded ref is gone.
     const ref = pinnedRef(upstream);
     const reviewed = ref === undefined ? skill : { ...skill, pinnedAs: ref };
-    reportNotInstalled(atReviewed, reviewed, scope, ref);
+    reportNotInstalled(atReviewed, reviewed, { scope }, ref);
   }
 };

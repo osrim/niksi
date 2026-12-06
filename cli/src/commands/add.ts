@@ -153,6 +153,8 @@ export const run = async (
           other: await readOtherScopeLock(scope),
           scope,
           agents,
+          copy,
+          copyPath,
           options: { ...options, denyWarn: policy?.denyWarn },
         })
       : { approved: [] };

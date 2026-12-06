@@ -265,7 +265,7 @@ describe("reviewNewSkills", () => {
     await review(["primary"], { other: await linked("global", ["helper"]) });
 
     expect(output.text()).toContain("primary mentions helper, recorded in global scope.");
-    expect(output.text()).toContain(`Add them: nik add ${tmp} other\n`);
+    expect(output.text()).toContain(`Add it: nik add ${tmp} other --agent claude -p\n`);
   });
 
   test("a dependency linked globally only for another agent is still offered", async () => {
@@ -370,7 +370,7 @@ describe("reviewNewSkills", () => {
     });
     expect(result.approved.map(({ skill }) => skill.name)).toEqual(["parent"]);
     expect(output.text()).toContain(
-      `Add them: nik add ${join(collection, "plugins/x")} dependency -g`,
+      `Add it: nik add ${join(collection, "plugins/x")} dependency --agent claude -g`,
     );
     expect(output.text()).not.toContain("mentions outside");
   });
@@ -395,7 +395,7 @@ describe("reviewNewSkills", () => {
       expect(result.approved).toEqual(["skills/links-demo"]);
       expect(result.offered).toEqual([]);
       expect(output.text()).toContain(
-        `Add them: nik add ${result.repo} plugins/tool/skills/demo\n`,
+        `Add it: nik add ${result.repo} plugins/tool/skills/demo --agent claude -p\n`,
       );
     });
   });

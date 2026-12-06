@@ -165,7 +165,7 @@ test("a pinned update's dependency hint adds the dependency at the reviewed tag"
 
   const updated = await runCli(fixture.project, "update", "pinned", "--yes");
   expect(updated.exitCode).toBe(0);
-  const hint = /Add them: nik add (\S+) (.+)$/mu.exec(updated.stdout);
+  const hint = /Add it: nik add (\S+) (\S+) /mu.exec(updated.stdout);
   expect(hint?.slice(1)).toEqual([`${pathToFileURL(fixture.repo).href}@v1.2.0`, "helper"]);
 
   await makeSkill(fixture.repo, "helper", "version three\n");
@@ -352,7 +352,7 @@ test("a skill added from a forge URL subtree keeps its root, and the dependency 
     });
     expect(updated.stderr).toContain("primary mentions helper");
     expect(updated.stderr).not.toContain("mentions friend");
-    const hint = /Add them: nik add (\S+) (.+)$/mu.exec(updated.stdout);
+    const hint = /Add it: nik add (\S+) (\S+) /mu.exec(updated.stdout);
     expect(hint?.slice(1)).toEqual([`${forge}/tree/main/plugins/x`, "helper"]);
 
     const pasted = await runCli(project, "add", hint![1]!, hint![2]!, ...LINK, "--yes");

@@ -91,7 +91,7 @@ test("a non-interactive subtree add prints a dependency command that preserves t
     expect(added.stderr).toContain("primary mentions helper");
     expect(added.stderr).not.toContain("mentions outside");
     expect(existsSync(join(project, ".niksi/skills/helper"))).toBe(false);
-    const hint = /Add them: nik add (\S+) (.+)$/mu.exec(added.stdout);
+    const hint = /Add it: nik add (\S+) (\S+) /mu.exec(added.stdout);
     expect(hint?.slice(1)).toEqual([`${forge}/tree/main/plugins/x`, "helper"]);
 
     const pasted = await runCli(project, "add", hint![1]!, hint![2]!, ...flags);
@@ -136,8 +136,10 @@ test("a link to a shadowed plugin copy gets its own add command, which adds that
 
   const added = await runCli(project, "add", source, "primary", ...flags);
   expect(added.exitCode).toBe(0);
-  expect(added.stdout).toContain(`Add them: nik add ${source} helper\n`);
-  expect(added.stdout).toContain(`Add them: nik add ${source} plugins/tool/skills/demo\n`);
+  expect(added.stdout).toContain(`Add it: nik add ${source} helper --agent claude -p\n`);
+  expect(added.stdout).toContain(
+    `Add it: nik add ${source} plugins/tool/skills/demo --agent claude -p\n`,
+  );
 
   const pasted = await runCli(project, "add", source, "plugins/tool/skills/demo", ...flags);
   expect(pasted.exitCode).toBe(0);
@@ -170,7 +172,7 @@ test("a pasted dependency command adds the linked skill, not a nested one with t
 
   const added = await runCli(project, "add", lib, "parent", ...flags);
   expect(added.exitCode).toBe(0);
-  const hint = /Add them: nik add (\S+) (.+)$/mu.exec(added.stdout);
+  const hint = /Add it: nik add (\S+) (\S+) /mu.exec(added.stdout);
   expect(hint?.slice(1)).toEqual([lib, "a/tdd"]);
 
   const pasted = await runCli(project, "add", hint![1]!, hint![2]!, ...flags);
@@ -178,6 +180,36 @@ test("a pasted dependency command adds the linked skill, not a nested one with t
   const lock = JSON.parse(await readFile(join(project, "niksi-lock.json"), "utf8"));
   expect(lock.skills.tdd).toMatchObject({ source: "local:.", path: "lib/a/tdd", root: "lib" });
   expect(await readFile(join(project, ".niksi/skills/tdd/SKILL.md"), "utf8")).toContain("Linked.");
+});
+
+test("a dependency hint carries the run's flags, and pasting it installs a copy", async () => {
+  const project = join(tmp, "hint-flags-project");
+  const source = join(tmp, "hint-flags-source");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(source, "writer", "Use /editor.\n");
+  await makeSkill(source, "editor");
+
+  const added = await runCli(
+    project,
+    "add",
+    source,
+    "writer",
+    "--copy",
+    "-p",
+    "--agent",
+    "claude",
+    "-y",
+  );
+
+  expect(added.exitCode).toBe(0);
+  expect(added.stderr).toContain("writer mentions editor at SKILL.md:5. Not installed.");
+  const hint = /Add it: nik add (.+)$/mu.exec(added.stdout);
+  expect(hint?.[1]).toBe(`${source} editor --copy --agent claude -p`);
+
+  const pasted = await runCli(project, "add", ...hint![1]!.split(" "), "-y");
+  expect(pasted.exitCode).toBe(0);
+  const lock = JSON.parse(await readFile(join(project, "niksi-lock.json"), "utf8"));
+  expect(lock.skills.editor).toMatchObject({ copy: true, agents: ["claude"] });
 });
 
 test("a non-interactive review keeps exit codes 2 and 3 and never starts a pager", async () => {
@@ -279,7 +311,7 @@ test("a project add and update skip a dependency installed globally and name its
 
   expect(added.exitCode).toBe(0);
   expect(added.stdout).toContain("primary mentions helper, recorded in global scope.");
-  expect(added.stdout).toContain(`Add them: nik add ${source} other\n`);
+  expect(added.stdout).toContain(`Add it: nik add ${source} other --agent claude -p\n`);
   expect(existsSync(join(project, ".claude", "skills", "primary"))).toBe(true);
   expect(existsSync(join(project, ".claude", "skills", "helper"))).toBe(false);
   const lock = JSON.parse(await readFile(join(project, "niksi-lock.json"), "utf8"));
@@ -290,7 +322,7 @@ test("a project add and update skip a dependency installed globally and name its
 
   expect(updated.exitCode).toBe(0);
   expect(updated.stdout).toContain("primary mentions helper, recorded in global scope.");
-  expect(updated.stdout).toContain(`Add them: nik add ${source} other\n`);
+  expect(updated.stdout).toContain(`Add it: nik add ${source} other -p\n`);
 });
 
 test("add and update report an other-scope dependency installed only for a different agent", async () => {
@@ -306,7 +338,7 @@ test("add and update report an other-scope dependency installed only for a diffe
   expect(global.exitCode).toBe(0);
   const added = await run(project, "add", source, "primary", "-p", "--agent", "claude", "--yes");
   expect(added.exitCode).toBe(0);
-  expect(added.stdout).toContain(`Add them: nik add ${source} helper\n`);
+  expect(added.stdout).toContain(`Add it: nik add ${source} helper --agent claude -p\n`);
   expect(added.stdout).not.toContain("recorded in global scope");
   expect(existsSync(join(home, ".agents", "skills", "helper", "SKILL.md"))).toBe(true);
   expect(existsSync(join(home, ".claude", "skills", "helper"))).toBe(false);
@@ -317,7 +349,7 @@ test("add and update report an other-scope dependency installed only for a diffe
   await makeSkill(source, "primary", "Use /helper.\nversion two\n");
   const updated = await run(project, "update", "--all", "--yes");
   expect(updated.exitCode).toBe(0);
-  expect(updated.stdout).toContain(`Add them: nik add ${source} helper\n`);
+  expect(updated.stdout).toContain(`Add it: nik add ${source} helper -p\n`);
   expect(updated.stdout).not.toContain("recorded in global scope");
   expect(
     await readFile(join(project, ".claude", "skills", "primary", "SKILL.md"), "utf8"),
@@ -355,7 +387,7 @@ test("an interactive add offers a skill that a relative Markdown link names, and
   );
 
   expect(added.exitCode).toBe(0);
-  expect(added.stdout).toContain("full-stop mentions full-send at SKILL.md:5. not installed.");
+  expect(added.stdout).toContain("full-stop mentions full-send at SKILL.md:5. Not installed.");
   for (const name of ["full-stop", "full-send"]) {
     expect(existsSync(join(project, ".claude", "skills", name, "SKILL.md"))).toBe(true);
   }

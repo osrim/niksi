@@ -526,7 +526,7 @@ nik prune [-y]
 
 `prune` keeps every entry that the global lockfile or the current project's lockfile records, so `nik install` in both scopes still works without the network. `prune` deletes entries that only other projects record. The next `install` in such a project fetches them again.
 
-`prune` shows the plan grouped by source, with the size of each entry and the total, then asks. The default answer is no. `--yes` skips the question. `prune` prints how many entries it deleted and how much space it freed. It prints `Nothing to prune.` when the store is clean or does not exist.
+`prune` shows the plan grouped by source, named as `list` names it, with each entry's skill name, 8-character id, and size, and the total, then asks. The default answer is no. `--yes` skips the question. After the question, `prune` prints only the entries it cannot delete, then how many entries it deleted and how much space it freed. It prints `Nothing to prune.` when the store is clean or does not exist.
 
 `prune` never touches installed skills, agent links, copies, or any lockfile. The store is one directory for every scope, so `-g` and `-p` are unknown options and exit `2`. A positional argument exits `2`. A lockfile that does not parse stops the command before it deletes anything. `prune` reports and skips an entry that it cannot delete, and the command exits `1`.
 

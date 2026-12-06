@@ -128,6 +128,7 @@ interface Landing<T> {
   scope: Scope;
   lock: LoadedLockfile | null;
   outro?: (applied: number) => string;
+  quiet?: boolean;
 }
 
 interface LandingResult {
@@ -145,6 +146,7 @@ export const land = async <T>({
   scope,
   lock,
   outro,
+  quiet = false,
 }: Landing<T>): Promise<number> => {
   let applied = 0;
   let failed = 0;
@@ -160,7 +162,7 @@ export const land = async <T>({
         : await apply(item);
       if (result.restored) warnRestored(name(item));
       for (const leftover of result.leftovers ?? []) warnLeftover(name(item), leftover);
-      if (!message) p.log.success(`${skillName(name(item))}: ${result.success}`);
+      if (!message && !quiet) p.log.success(`${skillName(name(item))}: ${result.success}`);
       applied++;
     } catch (e) {
       if (onError) onError(item, e);

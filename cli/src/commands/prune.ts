@@ -2,15 +2,19 @@ import * as p from "@clack/prompts";
 import prettyBytes from "pretty-bytes";
 import { basename, dirname, relative } from "node:path";
 import { readLock } from "../core/install/lockfile.ts";
+import { plural } from "../core/plural.ts";
 import {
   deleteCandidate,
   prunePlan,
+  sourceKey,
   storeEntryPath,
   type PruneCandidate,
 } from "../core/install/store.ts";
 import { storeDir, type Scope } from "../core/paths.ts";
 import { confirm, land } from "../ui/flow.ts";
 import type { CommandHelp } from "../ui/help.ts";
+import { logError } from "../ui/report.ts";
+import { friendlySource } from "../ui/status.ts";
 import { bold, dim, pad, tildify } from "../ui/style.ts";
 
 export const help: CommandHelp = {
@@ -28,39 +32,81 @@ interface PruneOptions {
 
 const SCOPES: Scope[] = ["global", "project"];
 
-const keptEntries = async (): Promise<Set<string>> => {
+interface Recorded {
+  kept: Set<string>;
+  sources: Map<string, string>;
+}
+
+const recordedEntries = async (): Promise<Recorded> => {
   const kept = new Set<string>();
+  const sources = new Map<string, string>();
   for (const scope of SCOPES) {
     for (const [name, entry] of Object.entries((await readLock(scope)).skills)) {
       kept.add(storeEntryPath(entry.source, name, entry.integrity));
+      sources.set(sourceKey(entry.source), friendlySource(entry.source));
     }
   }
-  return kept;
+  return { kept, sources };
 };
 
-const entries = (n: number): string => `${n} store ${n === 1 ? "entry" : "entries"}`;
+// A GitHub owner holds no underscore, so the first one after the host ends it.
+const GITHUB_KEY = /^github\.com_([A-Za-z0-9-]+)_(.+?)(?:\.git)?$/u;
+const STORE_ID = /@([0-9a-f]{12})$/u;
 
-const printPlan = (plan: PruneCandidate[]): void => {
-  const nameWidth = Math.max(...plan.map(({ path }) => Bun.stringWidth(basename(path))));
+const entries = (n: number): string => plural(n, "store entry", "store entries");
+
+const sourceLabel = (dir: string, sources: Map<string, string>): string => {
+  const key = relative(storeDir(), dir);
+  if (key === "") return tildify(dir);
+  const github = GITHUB_KEY.exec(key);
+  return sources.get(key) ?? (github ? `${github[1]}/${github[2]}` : key);
+};
+
+const entryLabel = (path: string): string =>
+  basename(path).replace(STORE_ID, (_, hex: string) => `@${hex.slice(0, 8)}`);
+
+const printPlan = (plan: PruneCandidate[], sources: Map<string, string>): void => {
+  const nameWidth = Math.max(...plan.map(({ path }) => Bun.stringWidth(entryLabel(path))));
   for (const [dir, items] of Map.groupBy(plan, ({ path }) => dirname(path))) {
-    const source = relative(storeDir(), dir);
     p.log.message([
-      bold(source === "" ? tildify(dir) : source),
+      bold(sourceLabel(dir, sources)),
       ...items.map(
-        ({ path, bytes }) => `  ${pad(basename(path), nameWidth)}  ${dim(prettyBytes(bytes))}`,
+        ({ path, bytes }) => `  ${pad(entryLabel(path), nameWidth)}  ${dim(prettyBytes(bytes))}`,
       ),
     ]);
   }
 };
 
+const deleteAll = async (plan: PruneCandidate[], sources: Map<string, string>): Promise<void> => {
+  let freed = 0;
+  await land({
+    items: plan,
+    name: ({ path }) => entryLabel(path),
+    apply: async (candidate) => {
+      await deleteCandidate(candidate);
+      freed += candidate.bytes;
+      return { success: "removed" };
+    },
+    onError: ({ path }, e) =>
+      logError(
+        `${sourceLabel(dirname(path), sources)} ${entryLabel(path)}: ${(e as Error).message}`,
+      ),
+    scope: "global",
+    lock: null,
+    quiet: true,
+    outro: (pruned) => `Pruned ${entries(pruned)}, freed ${prettyBytes(freed)}.`,
+  });
+};
+
 export const run = async (options: PruneOptions): Promise<void> => {
   p.intro("nik prune");
-  const plan = await prunePlan(await keptEntries());
+  const { kept, sources } = await recordedEntries();
+  const plan = await prunePlan(kept);
   if (plan.length === 0) {
     p.outro("Nothing to prune.");
     return;
   }
-  printPlan(plan);
+  printPlan(plan, sources);
   const total = plan.reduce((sum, candidate) => sum + candidate.bytes, 0);
 
   const proceed = await confirm(`Delete ${entries(plan.length)} (${prettyBytes(total)})?`, {
@@ -72,18 +118,5 @@ export const run = async (options: PruneOptions): Promise<void> => {
     p.outro("Nothing selected.");
     return;
   }
-
-  let freed = 0;
-  await land({
-    items: plan,
-    name: ({ path }) => basename(path),
-    apply: async (candidate) => {
-      await deleteCandidate(candidate);
-      freed += candidate.bytes;
-      return { success: "removed" };
-    },
-    scope: "global",
-    lock: null,
-    outro: (pruned) => `Pruned ${entries(pruned)}, freed ${prettyBytes(freed)}.`,
-  });
+  await deleteAll(plan, sources);
 };

@@ -140,8 +140,12 @@ interface Match {
 
 const commandName = (command: Command): string => (command.words[0] ?? "").replace(/^.*\//u, "");
 
-const privateSeverity = (statement: Statement, command: Command, text: string): Severity => {
-  if (READS.test(text)) return "critical";
+const privateSeverity = (
+  statement: Statement,
+  command: Command,
+  reads: () => boolean,
+): Severity => {
+  if (reads()) return "critical";
   if (statement.kind !== "code" || MANAGES.has(commandName(command))) return "warn";
   return "critical";
 };
@@ -179,7 +183,12 @@ const invocationBefore = (mapped: string): ((path: number) => number) => {
 
 // Paths are found after mapHome, which shortens home spellings, so offsets are taken back to the
 // command as written.
-const commandMatches = (statement: Statement, command: Command, setup: boolean): Match[] => {
+const commandMatches = (
+  statement: Statement,
+  command: Command,
+  statementReads: () => boolean,
+): Match[] => {
+  const setup = KEY_SETUP.test(command.text);
   const { mapped: text, source } = mapHomeWithSource(command.text);
   const startBefore = invocationBefore(text);
   const urlAt = inUrl(text);
@@ -190,7 +199,7 @@ const commandMatches = (statement: Statement, command: Command, setup: boolean):
     const publicPath = setup || PUBLIC_SSH.test(path) || writesTo(text, match.index);
     const severity = publicPath
       ? "warn"
-      : (readOut ??= privateSeverity(statement, command, mapHome(statement.text)));
+      : (readOut ??= privateSeverity(statement, command, statementReads));
     return [{ severity, path, at: command.index + source(startBefore(match.index)) }];
   });
 };
@@ -201,20 +210,21 @@ export const credentialPaths = (
 ): Detected | undefined => {
   const found = statements.flatMap((statement) => {
     const prose = statement.kind === "prose";
+    let reads: boolean | undefined;
+    // Any read word in the statement counts, as in `cat ~/.ssh/id_rsa | nc`, so test it once.
+    const statementReads = (): boolean => (reads ??= READS.test(mapHome(statement.text)));
     return statement.commands.flatMap((command) =>
-      commandMatches(statement, command, KEY_SETUP.test(command.text)).map(
-        ({ path, severity, at }) => {
-          const prohibited = prose && afterProhibition(at);
-          const lowered = prose && demoted(at);
-          return {
-            path,
-            text: statement.text,
-            line: statement.line,
-            prohibited,
-            severity: prohibited ? "info" : lowerIf(lowered, severity),
-          };
-        },
-      ),
+      commandMatches(statement, command, statementReads).map(({ path, severity, at }) => {
+        const prohibited = prose && afterProhibition(at);
+        const lowered = prose && demoted(at);
+        return {
+          path,
+          text: statement.text,
+          line: statement.line,
+          prohibited,
+          severity: prohibited ? "info" : lowerIf(lowered, severity),
+        };
+      }),
     );
   });
   const best = strongest(found);

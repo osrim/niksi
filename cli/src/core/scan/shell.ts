@@ -436,9 +436,10 @@ const runSegments = (lines: Segment[], segments: Segment[]): void => {
   let lead = "";
   for (let n = 0; n < lines.length; n++) {
     if (lead.length < 2) lead = (lead + pieces[n]!).trimStart().slice(0, 2);
-    const comment = scan(s, ends[n]!) !== undefined || COMMENT_LINE.test(lead);
-    if (continued[n] && !comment && n < lines.length - 1) continue;
-    segments.push(joinLines(lines.slice(start, n + 1), continued[n]! && !comment));
+    // A line that does not continue ends its segment, so only a continued one needs the scan.
+    const joins = continued[n]! && scan(s, ends[n]!) === undefined && !COMMENT_LINE.test(lead);
+    if (joins && n < lines.length - 1) continue;
+    segments.push(joinLines(lines.slice(start, n + 1), joins));
     start = n + 1;
     s = { ...splitter(run, true), from: ends[n]!, at: ends[n]! };
     lead = "";

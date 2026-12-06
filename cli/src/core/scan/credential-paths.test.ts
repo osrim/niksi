@@ -154,6 +154,17 @@ test("a line of repeated credential paths scans in linear time", () => {
   expect(ratio, rounds).toBeLessThan(3);
 });
 
+test("a pipeline of many credential reads scans its statement once", () => {
+  const piped = shellStatements(`${"ls ~/.ssh/k | ".repeat(2_000)}ls ~/.ssh/k`, false);
+  const ownLines = shellStatements(`${"ls ~/.ssh/k\n".repeat(2_000)}ls ~/.ssh/k`, false);
+  expect(piped).toHaveLength(1);
+  const { ratio, rounds } = slowdown(
+    () => credentialPaths(piped, noProseContext),
+    () => credentialPaths(ownLines, noProseContext),
+  );
+  expect(ratio, rounds).toBeLessThan(3);
+});
+
 test("a write after tee options and a path inside a URL keep their verdicts", () => {
   expect(inScript("echo key | tee -a --x ~/.ssh/config")?.severity).toBe("warn");
   expect(inScript("echo key >>'~/.ssh/config'")?.severity).toBe("warn");

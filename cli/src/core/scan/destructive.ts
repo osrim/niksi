@@ -13,8 +13,18 @@ const IMPORTANT_PATHS = new Set(
 );
 const UNGUARDED_VAR_DIR = /^\$\{?\w+\}?\/\*?$/u;
 
+const TRAILING = new Set([".", ",", ":"]);
+
+// Drops trailing punctuation but keeps the first character. A regex anchored with `$` would
+// retry the run from each of its positions, which is quadratic in a long run of dots.
+const trimTrailing = (path: string): string => {
+  let end = path.length;
+  while (end > 1 && TRAILING.has(path.charAt(end - 1))) end -= 1;
+  return path.slice(0, end);
+};
+
 const isImportantTarget = (token: string): boolean => {
-  const target = token.replaceAll(/["']/gu, "").replace(/(?<=.)[.,:]+$/u, "");
+  const target = trimTrailing(token.replaceAll(/["']/gu, ""));
   return (
     UNGUARDED_VAR_DIR.test(target) || IMPORTANT_PATHS.has(target.replace(/\/\*?$/u, "") || "/")
   );

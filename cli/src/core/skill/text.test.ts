@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { quarterSlowdown } from "../../test-timing.ts";
 import { lineAt, lineWindow, stripFencedCode } from "./text.ts";
 
 test("a fenced block is blanked and the line count is preserved", () => {
@@ -14,10 +15,13 @@ test("lineAt gives the one-based line of an index, across texts", () => {
 });
 
 test("lineAt on every match of a long text takes linear time", () => {
-  const text = "spawn(a)\nx.unref()\n".repeat(10_000);
-  const started = performance.now();
-  for (let index = 0; index < text.length; index += 9) lineAt(text, index);
-  expect(performance.now() - started).toBeLessThan(250);
+  // lineAt keeps the index of the last text, so a number at the end makes each run's text new.
+  let run = 0;
+  const { ratio, rounds } = quarterSlowdown((times) => {
+    const text = "spawn(a)\nx.unref()\n".repeat(times) + String(run++);
+    for (let index = 0; index < text.length; index += 9) lineAt(text, index);
+  }, 20_000);
+  expect(ratio, rounds).toBeLessThan(3);
 });
 
 test("lineWindow gives the line around an index, cut at the reach on each side", () => {

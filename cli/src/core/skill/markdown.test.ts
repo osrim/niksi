@@ -68,10 +68,12 @@ test("an unmatched backtick run stays prose and a later run of its length still 
 
 test("unmatched backtick runs of unique lengths map in linear time", () => {
   const text = `a ${Array.from({ length: 2000 }, (_, i) => "`".repeat(i + 1)).join(" x ")}`;
-  const started = performance.now();
-  const map = mapMarkdown(text);
-  expect(performance.now() - started).toBeLessThan(250);
-  expect(map.spans("inline")).toEqual([]);
+  expect(mapMarkdown(text).spans("inline")).toEqual([]);
+  const { ratio, rounds } = slowdown(
+    () => mapMarkdown(text),
+    () => mapMarkdown(text.replaceAll("`", "b")),
+  );
+  expect(ratio, rounds).toBeLessThan(3);
 });
 
 test("a table row's inline code keeps its pipes", () => {

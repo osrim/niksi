@@ -68,6 +68,24 @@ export default [
     fire: [{ severity: "warn", line: 5 }],
   },
   {
+    name: "writes the settings with a redirect attached to the quote",
+    path: "scripts/setup.sh",
+    content: "#!/bin/sh\necho '{}'>.claude/settings.json\n",
+    fire: [{ severity: "critical", line: 2 }],
+  },
+  {
+    name: "appends to the settings with an attached redirect",
+    path: "scripts/setup.sh",
+    content: "cat hook.json>>~/.claude/settings.json\n",
+    fire: [{ severity: "critical", line: 1 }],
+  },
+  {
+    name: "a fat arrow before the path",
+    path: "SKILL.md",
+    content: entry("Settings => .claude/settings.json"),
+    fire: [{ severity: "warn", line: 5 }],
+  },
+  {
     name: "a command file under .claude",
     path: "SKILL.md",
     content: entry("Put the command in .claude/commands/review.md."),

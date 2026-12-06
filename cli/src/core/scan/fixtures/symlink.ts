@@ -17,6 +17,20 @@ export default [
     fire: [{ severity: "critical" }],
   },
   {
+    name: "a link to a sibling whose name starts with two dots",
+    path: "link",
+    content: "..foo/x",
+    mode: MODE_SYMLINK,
+    fire: [{ severity: "warn" }],
+  },
+  {
+    name: "a link to the parent directory itself",
+    path: "nested/link",
+    content: "../..",
+    mode: MODE_SYMLINK,
+    fire: [{ severity: "critical" }],
+  },
+  {
     name: "an absolute link",
     path: "nested/link",
     content: "/etc/passwd",

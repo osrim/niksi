@@ -33,6 +33,19 @@ export const slowdown = (
   };
 };
 
+// `run` at `size` against four runs at a quarter of it. A linear scan takes as long either way, and
+// a quadratic one four times as long at full size.
+export const quarterSlowdown = (
+  run: (size: number) => unknown,
+  size: number,
+): { ratio: number; rounds: string } =>
+  slowdown(
+    () => run(size),
+    () => {
+      for (let quarter = 0; quarter < 4; quarter++) run(size / 4);
+    },
+  );
+
 let calls = 0;
 
 // One long line of `word`, and the same text with `word` on lines of its own. A scan that rereads

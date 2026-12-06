@@ -52,7 +52,7 @@ import { remoteInstructions } from "./remote-instructions.ts";
 import { reverseShell } from "./reverse-shell.ts";
 import { silentExec } from "./silent-exec.ts";
 import { suppressionComments } from "./suppression.ts";
-import { gated, lower, lowerConfidence, stronger, strongest } from "./severity.ts";
+import { gated, lower, lowerConfidence, lowerIf, stronger, strongest } from "./severity.ts";
 import { anyOf, lazyChain, perSegment, token, type Token } from "./token-chain.ts";
 import { urlCredentials } from "./url-credentials.ts";
 import {
@@ -157,13 +157,15 @@ const binaryFinding = (file: SkillFile): Finding =>
       })
     : finding("binary", { severity: "warn", file: file.path, detail: "binary file" });
 
+const PARENT = /^\.\.(?:[\\/]|$)/u;
+
 const fileFlags: Scanner = ({ files }) => {
   const findings: Finding[] = [];
   for (const file of files) {
     if (isSymlink(file.mode)) {
       const target = file.content.toString("utf8").trim();
       const escapes =
-        isAbsolute(target) || normalize(join(dirname(file.path), target)).startsWith("..");
+        isAbsolute(target) || PARENT.test(normalize(join(dirname(file.path), target)));
       findings.push(
         finding("symlink", {
           severity: escapes ? "critical" : "warn",
@@ -540,7 +542,8 @@ const exfilSeverity: Judge = (match, _file, text) =>
     ? "critical"
     : "warn";
 
-const SETTINGS_REDIRECT = /(?:\S[ \t]+>>?|\btee(?:[ \t]+-[\w-]+)*)[ \t]*["']?[^\s"'<>|;&]*$/u;
+const SETTINGS_REDIRECT =
+  /(?:\S[ \t]+>>?|[^\s<=>-]>>?|\btee(?:[ \t]+-[\w-]+)*)[ \t]*["']?[^\s"'<>|;&]*$/u;
 const OPENS_WITH_WRITE = /^\P{L}*(?:add|write|edit|modify|append|set|update|change)\b/iu;
 
 const settingsSeverity: Judge = (match, file, text) => {
@@ -594,9 +597,6 @@ const KEYWORDS = new Map(
 
 export const keywordMiss = ({ rule }: PatternRule, text: string): boolean =>
   KEYWORDS.get(rule)?.test(text) === false;
-
-const lowerIf = (demoted: boolean, severity: Severity): Severity =>
-  demoted ? lower(severity) : severity;
 
 const PROHIBITION =
   /\b(never|do not|don't|must not|should not|avoid|refuses? (requests? )?to)\s+((ever\s+)?(run|execute|use|call|invoke|type|paste|pipe|ignore|pass)(ing)?\s+(\w+\s+with\s+)?)?[`'"]?$/iu;
@@ -933,8 +933,18 @@ const readWord = (
   return long ? readLong(tool, word, next, saved) : readShort(tool, word, next, saved);
 };
 
-const downloadTargets = (words: string[]): string[] => {
-  if (!isDownload(words)) return [];
+const FD_REDIRECT = /^\d*&?>/u;
+
+// The shell splits `url>file` into the word `url` and a redirect, as it does `url >file`. A word
+// that starts with a file descriptor, such as `2>err`, stays whole.
+const splitRedirect = (word: string): string[] => {
+  const at = word.indexOf(">");
+  return at > 0 && !FD_REDIRECT.test(word) ? [word.slice(0, at), word.slice(at)] : [word];
+};
+
+const downloadTargets = (given: string[]): string[] => {
+  if (!isDownload(given)) return [];
+  const words = given.flatMap(splitRedirect);
   const tool = DOWNLOADER_OPTIONS[commandName(words[0]!)] ?? OTHER_DOWNLOADER;
   const saved: Saved = { files: [], urls: [], outputs: [], remoteNameAll: false };
   for (let i = 1; i < words.length; i++) i += readWord(tool, words[i]!, words[i + 1], saved);

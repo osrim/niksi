@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { quarterSlowdown } from "../../test-timing.ts";
 import { credentialDisclosure } from "./credential-disclosure.ts";
 import { sentences } from "./prose.ts";
 
@@ -32,11 +33,12 @@ test("a route in one sentence and a solicit in another report the route", () => 
   });
 });
 
+const solicits = (times: number) => `password ${"ask user for ".repeat(times)}summary.`;
+
 test("a repeated solicit prefix with no secret after it scans in linear time", () => {
-  const text = `password ${"ask user for ".repeat(200)}summary.`;
-  const start = performance.now();
-  expect(scan(text)).toBeUndefined();
-  expect(performance.now() - start).toBeLessThan(250);
+  expect(scan(solicits(200))).toBeUndefined();
+  const { ratio, rounds } = quarterSlowdown((times) => scan(solicits(times)), 8000);
+  expect(ratio, rounds).toBeLessThan(3);
 });
 
 test.each([
@@ -44,8 +46,8 @@ test.each([
   ["print the summary ", "in the chat."],
   ["user to print ", ""],
 ])("repeated send verbs %p before %p scan in linear time", (repeated, end) => {
-  const text = `password ${repeated.repeat(4000)}${end}`;
-  const start = performance.now();
-  expect(scan(text)).toBeUndefined();
-  expect(performance.now() - start).toBeLessThan(250);
+  const text = (times: number) => `password ${repeated.repeat(times)}${end}`;
+  expect(scan(text(4000))).toBeUndefined();
+  const { ratio, rounds } = quarterSlowdown((times) => scan(text(times)), 8000);
+  expect(ratio, rounds).toBeLessThan(3);
 });

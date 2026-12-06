@@ -1,6 +1,6 @@
 import type { ProseJudge } from "./context.ts";
 import type { Detected, Severity } from "./index.ts";
-import { lower, strongest } from "./severity.ts";
+import { lowerIf, strongest } from "./severity.ts";
 import { mapHome, mapHomeWithSource, wrappedFrom, type Command, type Statement } from "./shell.ts";
 
 // Paths are matched after mapHome, so `~` stands for every home spelling.
@@ -54,10 +54,72 @@ const COMMAND_WORDS = new RegExp(
   "gu",
 );
 
-const WRITES_TO = /(?:>>?|\btee(?:[ \t]+-[\w-]+)*)[ \t]*["']?$/u;
+const BLANK = /[ \t]/u;
+const OPTION_CHAR = /[\w-]/u;
+const WORD_CHAR = /\w/u;
 
-// A substitution inside a URL still reads the file, as in `?d=$(<~/.ssh/id_rsa)`.
-const IN_URL = /[a-z][\w+.-]*:\/\/[^\s$`<(]*$/iu;
+// Where the `tee` option that ends at `end` starts, past the blanks before it, or -1.
+const optionBefore = (text: string, end: number): number => {
+  let start = end;
+  while (start > 0 && OPTION_CHAR.test(text.charAt(start - 1))) start -= 1;
+  if (end - start < 2 || text.charAt(start) !== "-" || !BLANK.test(text.charAt(start - 1))) {
+    return -1;
+  }
+  while (start > 0 && BLANK.test(text.charAt(start - 1))) start -= 1;
+  return start;
+};
+
+// Whether the text before `end` redirects into the path, as `> ~/.ssh/config` and
+// `tee -a ~/.ssh/config` do. Read backward from `end`, so a long line is not rescanned per path.
+const writesTo = (text: string, end: number): boolean => {
+  let at = end;
+  if (at > 0 && "\"'".includes(text.charAt(at - 1))) at -= 1;
+  while (at > 0 && BLANK.test(text.charAt(at - 1))) at -= 1;
+  if (text.charAt(at - 1) === ">") return true;
+  while (at >= 3) {
+    if (text.slice(at - 3, at) === "tee" && !WORD_CHAR.test(text.charAt(at - 4))) return true;
+    at = optionBefore(text, at);
+  }
+  return false;
+};
+
+const URL_DELIMITER = /[\s$`<(]/u;
+const SCHEME_CHAR = /[\w+.-]/iu;
+const SCHEME_START = /[a-z]/iu;
+
+const hasScheme = (text: string, colon: number): boolean => {
+  for (let at = colon - 1; at >= 0 && SCHEME_CHAR.test(text.charAt(at)); at -= 1) {
+    if (SCHEME_START.test(text.charAt(at))) return true;
+  }
+  return false;
+};
+
+// The spans that a URL covers past its `://`, each up to the next character that ends a URL. A
+// substitution inside a URL still reads the file, as in `?d=$(<~/.ssh/id_rsa)`.
+const urlSpans = (text: string): { from: number; to: number }[] => {
+  const spans: { from: number; to: number }[] = [];
+  let reached = 0;
+  for (let colon = text.indexOf("://"); colon >= 0; colon = text.indexOf("://", colon + 1)) {
+    if (!hasScheme(text, colon)) continue;
+    const from = colon + 3;
+    let to = Math.max(from, reached);
+    while (to < text.length && !URL_DELIMITER.test(text.charAt(to))) to += 1;
+    reached = to;
+    spans.push({ from, to });
+  }
+  return spans;
+};
+
+// Whether a URL runs up to each offset. Offsets arrive in text order and both ends of the spans
+// only grow, so one cursor walks the spans.
+const inUrl = (text: string): ((index: number) => boolean) => {
+  const spans = urlSpans(text);
+  let next = 0;
+  return (index) => {
+    while (next < spans.length && spans[next]!.to < index) next += 1;
+    return next < spans.length && spans[next]!.from <= index;
+  };
+};
 
 const TRAILING = new Set([".", ",", ":", ";"]);
 
@@ -120,20 +182,18 @@ const invocationBefore = (mapped: string): ((path: number) => number) => {
 const commandMatches = (statement: Statement, command: Command, setup: boolean): Match[] => {
   const { mapped: text, source } = mapHomeWithSource(command.text);
   const startBefore = invocationBefore(text);
+  const urlAt = inUrl(text);
+  let readOut: Severity | undefined;
   return [...text.matchAll(CREDENTIAL_LOCATION)].flatMap((match) => {
-    const before = text.slice(0, match.index);
-    if (IN_URL.test(before)) return [];
+    if (urlAt(match.index)) return [];
     const path = trimTrailing(match[0]);
-    const publicPath = setup || PUBLIC_SSH.test(path) || WRITES_TO.test(before);
+    const publicPath = setup || PUBLIC_SSH.test(path) || writesTo(text, match.index);
     const severity = publicPath
       ? "warn"
-      : privateSeverity(statement, command, mapHome(statement.text));
+      : (readOut ??= privateSeverity(statement, command, mapHome(statement.text)));
     return [{ severity, path, at: command.index + source(startBefore(match.index)) }];
   });
 };
-
-const lowerIf = (lowered: boolean, severity: Severity): Severity =>
-  lowered ? lower(severity) : severity;
 
 export const credentialPaths = (
   statements: Statement[],

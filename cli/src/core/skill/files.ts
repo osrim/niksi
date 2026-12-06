@@ -110,8 +110,17 @@ const decodeUnmarked = (buf: Buffer): DecodedText => {
   }
 };
 
+// FF FE 00 00 also starts UTF-16LE text whose first character is NUL, so UTF-32LE needs every
+// unit to be a code point.
+const looksUtf32le = (buf: Buffer): boolean => {
+  if (buf.length % 4 !== 0) return false;
+  for (let i = 4; i < buf.length; i += 4) if (buf.readUInt32LE(i) > 0x10ffff) return false;
+  return true;
+};
+
 const decodeCandidate = (buf: Buffer): DecodedText => {
-  if (startsWith(buf, 0xff, 0xfe, 0, 0)) return withoutNul(decodeUtf32(buf, true));
+  if (startsWith(buf, 0xff, 0xfe, 0, 0) && looksUtf32le(buf))
+    return withoutNul(decodeUtf32(buf, true));
   if (startsWith(buf, 0, 0, 0xfe, 0xff)) return withoutNul(decodeUtf32(buf, false));
   if (startsWith(buf, 0xff, 0xfe)) return withoutNul(new TextDecoder("utf-16le").decode(buf));
   if (startsWith(buf, 0xfe, 0xff)) return withoutNul(new TextDecoder("utf-16be").decode(buf));

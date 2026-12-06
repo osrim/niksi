@@ -19,6 +19,7 @@ import { tildify, type Scope } from "../core/paths.ts";
 import { CRITICAL_EXIT, criticalRules, type Finding } from "../core/scan/index.ts";
 import { readDirFiles } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
+import { IntegrityError } from "../core/install/store.ts";
 import { minReleaseAge, unixNow, type Cooldown } from "../core/source/release-age.ts";
 import { policyViolations, type PolicyViolation } from "../core/policy.ts";
 import {
@@ -48,7 +49,7 @@ import { recordVerdicts, renderUpdateReport } from "../core/update-report.ts";
 import { usageError } from "../core/usage.ts";
 import { checkExitCode, checkedSkill } from "../core/verdicts.ts";
 import { readOtherScopeLock, reportUpdateDeps, type UpdatedFiles } from "../ui/deps.ts";
-import { land, type Landed } from "../ui/flow.ts";
+import { land, restoreErrorText, type Landed } from "../ui/flow.ts";
 import { reviewDecisions } from "../ui/decisions.ts";
 import { confirmWrite, reviewSkills, type InstalledCopy, type ReviewOptions } from "../ui/gate.ts";
 import { findingsOf as bySeverity } from "../ui/plan.ts";
@@ -56,7 +57,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { pickUpdates } from "../ui/pick.ts";
 import { fail, intro, outro, noteInFrame, withSpinner } from "../ui/prompt.ts";
 import { finishRun, printRecap } from "../ui/recap.ts";
-import { logError, logInfo, logSkillError } from "../ui/report.ts";
+import { logError, logInfo } from "../ui/report.ts";
 import {
   changeLabel,
   checkSummary,
@@ -425,12 +426,14 @@ const landUpdates = (
       return applied;
     },
     onError: (item, error) => {
-      logSkillError(updateName(item), error);
-      report.skills.push({
-        kind: "failed",
-        name: updateName(item),
-        error: error instanceof Error ? error.message : String(error),
-      });
+      const message =
+        item.kind === "moved"
+          ? restoreErrorText(item.verdict.skill, loaded.scope, error)
+          : error instanceof Error
+            ? error.message
+            : String(error);
+      logError(`${skillName(updateName(item))}: ${message}`);
+      report.skills.push({ kind: "failed", name: updateName(item), error: message });
     },
     spinner: (item) =>
       item.kind === "moved" ? `Recording ${skillName(item.verdict.skill.name)}` : null,
@@ -438,6 +441,7 @@ const landUpdates = (
     lock: loaded,
   });
 
+// The tree did not change, so the write must be the content the gate passed for this entry.
 const recordMoved = async (
   verdict: MovedVerdict,
   destinationOf: DestinationOf,
@@ -451,7 +455,12 @@ const recordMoved = async (
       path: skill.path,
       root: skill.root,
       revision: verdict.upstream,
-      files: () => verdict.source.fetchFiles(verdict.upstream.commit, skill.path),
+      files: async () => {
+        const files = await verdict.source.fetchFiles(verdict.upstream.commit, skill.path);
+        const integrity = integrityOf(files);
+        if (integrity !== skill.integrity) throw new IntegrityError(skill.integrity, integrity);
+        return files;
+      },
     },
     destination,
   );

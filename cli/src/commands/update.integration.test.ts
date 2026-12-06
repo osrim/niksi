@@ -122,6 +122,22 @@ test("naming one skill leaves every other candidate unchanged and unmentioned", 
   expect(again.stdout).not.toContain("other");
 });
 
+test("a moved skill writes only the content its lockfile entry records", async () => {
+  const fixture = await setupUpdate("moved-integrity", ["moved"], [], LINK);
+  const lock = JSON.parse(await readFile(fixture.lockPath, "utf8"));
+  lock.skills.moved.integrity = `sha256-${"A".repeat(43)}=`;
+  await writeFile(fixture.lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+  await rm(join(fixture.project, ".agents"), { recursive: true, force: true });
+  await rm(join(fixture.project, ".claude"), { recursive: true, force: true });
+  const before = await readFile(fixture.lockPath, "utf8");
+
+  const result = await runCli(fixture.project, "update", "moved", "--yes");
+
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain("moved: source files do not match niksi-lock.json");
+  expect(await readFile(fixture.lockPath, "utf8")).toBe(before);
+});
+
 test("declining confirmation leaves a moved entry at its recorded revision", async () => {
   const fixture = await setupUpdate("declined", ["moved"], []);
   const before = await readFile(fixture.lockPath, "utf8");

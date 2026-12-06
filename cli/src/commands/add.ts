@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import { applySkill, type Applied } from "../core/install/apply.ts";
 import { addDestination } from "../core/install/destination.ts";
 import { normalizeCopyPath } from "../core/install/path-copy.ts";
@@ -12,7 +11,11 @@ import {
 import { shortSkillsDir, type AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
 import { sourceViolation } from "../core/policy.ts";
-import { PROJECT_CONFIG_NAME, readProjectConfig } from "../core/project-config.ts";
+import {
+  PROJECT_CONFIG_NAME,
+  readProjectConfig,
+  type ProjectConfig,
+} from "../core/project-config.ts";
 import type { RunReport, SkillOutcome } from "../core/run-report.ts";
 import {
   COMMIT_HASH,
@@ -20,7 +23,7 @@ import {
   type Labelled,
   type Revision,
 } from "../core/source/revision.ts";
-import type { ScopeOptions } from "../core/install/scope.ts";
+import { checkScopeFlags, type ScopeOptions } from "../core/install/scope.ts";
 import {
   describeAge,
   minReleaseAge,
@@ -42,13 +45,14 @@ import { confirm, land } from "../ui/flow.ts";
 import { confirmWrite, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { listSkills, pickSkillsToAdd, type Extension } from "../ui/pick.ts";
-import { createSpinner, fail } from "../ui/prompt.ts";
+import { createSpinner, fail, intro, outro } from "../ui/prompt.ts";
 import { printRecap } from "../ui/recap.ts";
 import { findingsOf, joinAnd } from "../ui/plan.ts";
-import { logError, logSkillError, logWarn, plural, reviewWarn } from "../ui/report.ts";
+import { logError, logSkillError, logWarn, reviewWarn } from "../ui/report.ts";
 import { reviewNewSkills, type ReviewedSkill, type ReviewResult } from "../ui/review.ts";
 import { escapeLine, shellWord, tildify } from "../ui/style.ts";
 import {
+  checkAgentFlag,
   chooseAgents,
   chooseScope,
   refuseUnsafeSkillsDirs,
@@ -56,6 +60,7 @@ import {
   warnScopeCollisions,
   type Mode,
 } from "../ui/destination.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description:
@@ -110,14 +115,15 @@ export const run = async (
 ): Promise<void> => {
   const copy = options.copy ?? false;
   const mode = MODES[copy ? "copy" : "link"];
-  p.intro(mode.intro);
+  const early = await preflight(coordinate, options);
+  intro(mode.intro);
 
-  const parsed = parseCoordinateOrFail(coordinate);
+  const { parsed } = early;
   if (parsed.skill) names = [parsed.skill, ...names];
 
   const source = sourceForCoordinate(parsed);
   const scope = await chooseAddScope(options, mode.where);
-  const { minimumReleaseAge, policy } = await readProjectConfig(scope);
+  const { minimumReleaseAge, policy } = early.config ?? (await readProjectConfig(scope));
   refuseSource(sourceViolation(policy, source.id));
   const fetched = await resolveSource(source, parsed);
   if (!fetched) return;
@@ -126,12 +132,12 @@ export const run = async (
   const { agents, copyPath } = await chooseDestination(options, scope, mode.verb);
   await warnInsideCooldown(source, rev, minReleaseAge(options.minReleaseAge, minimumReleaseAge));
   if (!(await confirmOutsideProject(parsed, coordinate, scope, options))) {
-    p.outro("Nothing added.");
+    outro("Nothing added.");
     return;
   }
   const listing = listSkills(names, scopeCoordinate(source, scope, fetched));
 
-  const loaded = await loadLock(scope);
+  const loaded = early.loaded ?? (await loadLock(scope));
   const picked = await pickSkillsToAdd({
     ...listing,
     lock: loaded.lock,
@@ -141,7 +147,7 @@ export const run = async (
     options: { all: options.all, copy, copyPath },
   });
   if (picked.skills.length === 0 && picked.extend.length === 0) {
-    p.outro(picked.asked ? "Nothing selected." : mode.nothingToDo);
+    outro(picked.asked ? "Nothing selected." : mode.nothingToDo);
     return;
   }
 
@@ -157,6 +163,8 @@ export const run = async (
           other: await readOtherScopeLock(scope),
           scope,
           agents,
+          copy,
+          copyPath,
           options: { ...options, denyWarn: policy?.denyWarn },
         })
       : { approved: [], declined: [], blocked: [] };
@@ -164,7 +172,7 @@ export const run = async (
   const retry = retryCommand({ coordinate, parsed, root: listing.root, scope, agents, options });
   const stopped = stoppedOutcomes(reviewed, retry);
   if (approved.length === 0 && picked.extend.length === 0) {
-    if (stopped.length === 0) p.outro("Nothing selected.");
+    if (stopped.length === 0) outro("Nothing selected.");
     else printRecap(addReport(scope, stopped, false));
     return;
   }
@@ -190,7 +198,7 @@ export const run = async (
     },
   );
   if (!proceed) {
-    p.outro("Nothing selected.");
+    outro("Nothing selected.");
     return;
   }
 
@@ -304,13 +312,38 @@ const parseCoordinateOrFail = (raw: string): Coordinate => {
   }
 };
 
-const chooseAddScope = (options: AddOptions, where: string): Promise<Scope> => {
-  if (options.path === undefined) return chooseScope(options, where);
-  if (!options.copy) throw usageError("Pass --copy with --path.");
-  if (options.global) throw usageError("Do not combine --path with --global.");
-  if (options.agent !== undefined) throw usageError("Do not combine --path with --agent.");
-  return Promise.resolve("project");
+const checkAddFlags = (options: AddOptions): void => {
+  if (options.path !== undefined) {
+    if (!options.copy) throw usageError("Pass --copy with --path.");
+    if (options.global) throw usageError("Do not combine --path with --global.");
+    if (options.agent !== undefined) throw usageError("Do not combine --path with --agent.");
+  }
+  checkScopeFlags(options);
+  checkAgentFlag(options.agent);
 };
+
+const flagScope = (options: AddOptions): Scope | undefined => {
+  if (options.path !== undefined || options.project) return "project";
+  return options.global ? "global" : undefined;
+};
+
+interface Preflight {
+  parsed: Coordinate;
+  config?: ProjectConfig;
+  loaded?: LoadedLockfile;
+}
+
+// A scope picked at the prompt is known only after the frame opens.
+const preflight = async (coordinate: string, options: AddOptions): Promise<Preflight> => {
+  const parsed = parseCoordinateOrFail(coordinate);
+  checkAddFlags(options);
+  const scope = flagScope(options);
+  if (scope === undefined) return { parsed };
+  return { parsed, config: await readProjectConfig(scope), loaded: await loadLock(scope) };
+};
+
+const chooseAddScope = (options: AddOptions, where: string): Promise<Scope> =>
+  options.path === undefined ? chooseScope(options, where) : Promise.resolve("project");
 
 const refuseSource = (reason: string | undefined): void => {
   if (reason === undefined) return;
@@ -394,14 +427,14 @@ const resolveSource = async (source: Source, coordinate: Coordinate): Promise<Fe
     const label = shownLabel(found.ref, found.rev);
     const at = label ? ` @ ${label}` : "";
     const listed = found.skills.filter((skill) => skill.shadowed !== true).length;
-    spinner.stop(`${source.display}${where}${at}: ${listed} skill(s)`);
+    spinner.stop(`${source.display}${where}${at}: ${plural(listed, "skill")}`);
   } catch (e) {
     spinner.error(coordinate.kind === "local" ? "Cannot read that directory" : "Fetch failed");
     return fail((e as Error).message);
   }
   const { rev, skills, dir } = found;
   if (skills.length === 0) {
-    p.outro(dir ? `No SKILL.md found under ${dir}/.` : "No SKILL.md found.");
+    outro(dir ? `No SKILL.md found under ${dir}/.` : "No SKILL.md found.");
     return null;
   }
   return { rev, skills, root: dir };

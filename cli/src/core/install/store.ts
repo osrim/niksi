@@ -6,7 +6,7 @@ import { integrityHex, integrityOfDir } from "../skill/integrity.ts";
 import { isInside } from "./target.ts";
 import { childPath, storeDir } from "../paths.ts";
 
-const sourceKey = (source: string): string =>
+export const sourceKey = (source: string): string =>
   source.replace(/^[a-z+]+:\/\//u, "").replace(/[^a-zA-Z0-9._-]/gu, "_");
 
 const entryDir = (source: string): string => {

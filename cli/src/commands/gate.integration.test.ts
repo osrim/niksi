@@ -284,8 +284,8 @@ test("--verbose lists every file and every info finding of every skill", async (
   const result = await runCli(root, ...ADD, "--yes", "--verbose");
 
   expect(result.exitCode).toBe(0);
-  expect(result.stdout).toContain("clean: 1 file(s)");
-  expect(result.stdout).toContain("linked: 2 file(s)");
+  expect(result.stdout).toContain("clean: 1 file");
+  expect(result.stdout).toContain("linked: 2 files");
   expect(result.stdout).toContain("notes.md (30 B)");
   expect(result.stdout).toContain("https://github.com/acme/x");
 });

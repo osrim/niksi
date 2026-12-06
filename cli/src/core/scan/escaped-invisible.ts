@@ -2,6 +2,7 @@ import type { Finding, Severity } from "./index.ts";
 import { invisibleHits, label, TAG_TEXT, type InvisibleHit } from "./invisible.ts";
 import { excerpt } from "./redact.ts";
 import { rank } from "./severity.ts";
+import { plural } from "../plural.ts";
 
 const ESCAPE =
   /\\u\{(\p{AHex}{1,6})\}|\\u(\p{AHex}{4})|\\U(\p{AHex}{8})|&#[xX](\p{AHex}{1,6});|&#(\d{1,7});|((?:%\p{AHex}{2})+)/gu;
@@ -96,7 +97,7 @@ export const escapedInvisibles = (
     return {
       severity: "critical",
       line: tagRuns[0]!.line,
-      detail: `${total} escaped invisible character(s): ${excerpt(codes, CODES_LENGTH)} (tags decode to "${tags.slice(0, TAG_TEXT)}")`,
+      detail: `${plural(total, "escaped invisible character")}: ${excerpt(codes, CODES_LENGTH)} (tags decode to "${tags.slice(0, TAG_TEXT)}")`,
     };
   }
   const ranked = hits.toSorted((a, b) => rank(cappedAtWarn(b)) - rank(cappedAtWarn(a)));
@@ -104,6 +105,6 @@ export const escapedInvisibles = (
   return {
     severity: cappedAtWarn(ranked[0]!),
     line: ranked[0]!.line,
-    detail: `${total} escaped invisible character(s): ${sample}`,
+    detail: `${plural(total, "escaped invisible character")}: ${sample}`,
   };
 };

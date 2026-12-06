@@ -14,9 +14,11 @@ import type { Scope } from "../core/paths.ts";
 import { displayLabel } from "../core/source/revision.ts";
 import { resolveScope, scopeFlag, type ScopeOptions } from "../core/install/scope.ts";
 import type { CommandHelp } from "../ui/help.ts";
+import { intro, outro, warnInFrame } from "../ui/prompt.ts";
 import { logWarn } from "../ui/report.ts";
 import { emptyScopeMessage, friendlySource, reportModified } from "../ui/status.ts";
 import { bold, dim, pad, skillName, softOrange, tildify } from "../ui/style.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description: "Show revisions, agents, missing installs, and modified files.",
@@ -50,11 +52,11 @@ const isMissing = (row: ListRow): boolean => stateOf(row) === "missing";
 export const run = async (options: ListOptions): Promise<void> => {
   if (options.json) return runJson(options);
 
-  p.intro("nik list");
-  const scope = resolveScope(options, logWarn) ?? "project";
+  const scope = resolveScope(options, warnInFrame) ?? "project";
   const { file, lock } = await loadLock(scope);
+  intro("nik list");
   if (Object.keys(lock.skills).length === 0) {
-    p.outro(await emptyScopeMessage(scope));
+    outro(await emptyScopeMessage(scope));
     return;
   }
 
@@ -64,7 +66,7 @@ export const run = async (options: ListOptions): Promise<void> => {
   printRows(rows);
   reportMissing(rows);
   reportModifiedRows(rows, scope);
-  p.outro(summaryLine(rows, scope));
+  outro(summaryLine(rows, scope));
 };
 
 const buildRows = async (lock: Lockfile, scope: Scope): Promise<ListRow[]> => {
@@ -141,8 +143,8 @@ const summaryLine = (rows: ListRow[], scope: Scope): string => {
   ];
   const verb = missing > 0 || disabled > 0 ? "recorded" : "installed";
   return notes.length > 0
-    ? `${rows.length} skill(s) ${verb} (${scope}); ${notes.join(", ")}.`
-    : `${rows.length} skill(s) installed (${scope}).`;
+    ? `${plural(rows.length, "skill")} ${verb} (${scope}); ${notes.join(", ")}.`
+    : `${plural(rows.length, "skill")} installed (${scope}).`;
 };
 
 const runJson = async (options: ListOptions): Promise<void> => {

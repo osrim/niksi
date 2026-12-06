@@ -102,7 +102,7 @@ test("remove stays quiet when nothing references the skill", async () => {
   expect(Object.keys(await readLockJson(project))).toEqual(["grilling"]);
 });
 
-const MODIFIED_WARNING = "1 skill(s) modified since install: grilling";
+const MODIFIED_WARNING = "1 skill modified since install: grilling";
 const DISCARDS = "Removing discards those edits and cannot be undone.";
 
 const addModified = async (name: string): Promise<string> => {

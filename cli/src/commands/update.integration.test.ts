@@ -136,7 +136,7 @@ test("--all updates moved and outdated skills and counts both", async () => {
   expect(after.moved?.commit).toBe(fixture.upstreamCommit);
   expect(after.changed?.commit).toBe(fixture.upstreamCommit);
   expect(result.stdout).toContain("no file changes");
-  expect(result.stdout).toContain("Updated 2 skill(s).");
+  expect(result.stdout).toContain("Updated 2 skills.");
   expect(result.stdout).not.toContain("\x1b");
 });
 
@@ -165,7 +165,7 @@ test("a pinned update's dependency hint adds the dependency at the reviewed tag"
 
   const updated = await runCli(fixture.project, "update", "pinned", "--yes");
   expect(updated.exitCode).toBe(0);
-  const hint = /Add them: nik add (\S+) (.+)$/mu.exec(updated.stdout);
+  const hint = /Add it: nik add (\S+) (\S+) /mu.exec(updated.stdout);
   expect(hint?.slice(1)).toEqual([`${pathToFileURL(fixture.repo).href}@v1.2.0`, "helper"]);
 
   await makeSkill(fixture.repo, "helper", "version three\n");
@@ -352,7 +352,7 @@ test("a skill added from a forge URL subtree keeps its root, and the dependency 
     });
     expect(updated.stderr).toContain("primary mentions helper");
     expect(updated.stderr).not.toContain("mentions friend");
-    const hint = /Add them: nik add (\S+) (.+)$/mu.exec(updated.stdout);
+    const hint = /Add it: nik add (\S+) (\S+) /mu.exec(updated.stdout);
     expect(hint?.slice(1)).toEqual([`${forge}/tree/main/plugins/x`, "helper"]);
 
     const pasted = await runCli(project, "add", hint![1]!, hint![2]!, ...LINK, "--yes");
@@ -751,7 +751,7 @@ test("--all --yes takes a moved skill inside the cooldown and keeps the outdated
   expect(await publishedSkill(fixture.project, "moved")).toContain("version one");
   expect(result.stdout).toContain("fresh: v2.0.0 available, 1 day old, waits for cooldown");
   expect(result.stdout).not.toContain("moved: v2.0.0 available");
-  expect(result.stdout).toContain("Updated 1 skill(s).");
+  expect(result.stdout).toContain("Updated 1 skill.");
 });
 
 test("naming a skill inside the cooldown updates it", async () => {
@@ -874,7 +874,7 @@ test("the picker shows each candidate's age and the cooldown, and an unpicked sk
 
   expect(result.exitCode).toBe(0);
   expect(result.stdout).toContain(
-    "fresh: 1 new commit(s) (v1.0.0 → v2.0.0), 1 day old, waits for cooldown",
+    "fresh: 1 new commit (v1.0.0 → v2.0.0), 1 day old, waits for cooldown",
   );
   expect(result.stdout).toContain("fresh: v2.0.0 available, 1 day old, waits for cooldown");
   expect(await readSkills(fixture.lockPath)).toEqual(fixture.before);

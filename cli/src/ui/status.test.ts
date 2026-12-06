@@ -3,6 +3,7 @@ import { sourceFor } from "../core/source/index.ts";
 import type { Revision } from "../core/source/revision.ts";
 import type { UpdatableVerdict, UpdateVerdict } from "../core/source/upstream.ts";
 import { captureOutput, type CapturedOutput } from "../test-output.ts";
+import { intro } from "./prompt.ts";
 import {
   checkSummary,
   describeUpdate,
@@ -43,19 +44,19 @@ describe("describeUpdate", () => {
   });
 
   test("an outdated skill keeps its commits and revision range", () => {
-    expect(describeUpdate(verdict("outdated"))).toBe("2 new commit(s) (aaaaaaaa → bbbbbbbb)");
+    expect(describeUpdate(verdict("outdated"))).toBe("2 new commits (aaaaaaaa → bbbbbbbb)");
   });
 
   test("a candidate with a known age names it", () => {
     expect(describeUpdate({ ...verdict("outdated"), age: 5 * 86_400 })).toBe(
-      "2 new commit(s) (aaaaaaaa → bbbbbbbb), 5 days old",
+      "2 new commits (aaaaaaaa → bbbbbbbb), 5 days old",
     );
     expect(describeUpdate({ ...verdict("moved"), age: 7200 })).toBe("no file changes, 2 hours old");
   });
 
   test("a waiting candidate says it waits for the cooldown", () => {
     expect(describeUpdate({ kind: "outdated", ...base(), age: 86_400, waiting: true })).toBe(
-      "2 new commit(s) (aaaaaaaa → bbbbbbbb), 1 day old, waits for cooldown",
+      "2 new commits (aaaaaaaa → bbbbbbbb), 1 day old, waits for cooldown",
     );
   });
 
@@ -362,6 +363,7 @@ describe("refuseViolations", () => {
   });
 
   test("names each entry and its refused source, then exits 1", () => {
+    intro("nik install");
     const exit = spyOn(process, "exit").mockImplementation((() => {
       throw new Error("exit");
     }) as typeof process.exit);

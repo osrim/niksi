@@ -29,6 +29,8 @@ export interface ReviewRequest {
   other: OtherScopeLock;
   scope: Scope;
   agents: AgentId[];
+  copy?: boolean;
+  copyPath?: string | undefined;
   options: ReviewOptions;
 }
 
@@ -117,11 +119,11 @@ const expandDependencies = async (
       reportNotInstalled(
         printed,
         { source: request.source.id, root: request.root, ...request.rev },
-        request.scope,
+        request,
       );
     }
     if (offerable.length === 0) return;
-    warnMentions(offerable, "not installed");
+    warnMentions(offerable, "Not installed");
 
     const picked = new Set(
       await decisions.pickDependencies(offerable.map((dep) => offerFor(request, dep))),

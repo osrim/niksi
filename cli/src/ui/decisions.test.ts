@@ -83,10 +83,12 @@ describe("reviewDecisions", () => {
       finding("warn"),
       finding("warn"),
     ]);
+    await decisions.approve(skill, "critical", [finding("critical"), finding("warn")]);
     await decisions.approve(skill, "critical", [finding("warn")]);
 
     expect(select.mock.calls.map(([call]) => call.message)).toEqual([
       "demo has 1 critical and 2 warn findings. Install it?",
+      "demo has 1 critical and 1 warn findings. Install it?",
       "demo has 1 warn finding. Install it?",
     ]);
   });
@@ -113,8 +115,8 @@ describe("reviewDecisions", () => {
     await updateDecisions.approve(skill, "warn", [finding("warn")]);
 
     expect(select.mock.calls.map(([call]) => [call.message, call.initialValue])).toEqual([
-      ["Approve demo with 1 critical and 1 warn finding(s)?", "no"],
-      ["Continue with demo and 1 warn finding(s)?", "yes"],
+      ["Approve demo with 1 critical and 1 warn findings?", "no"],
+      ["Continue with demo and 1 warn finding?", "yes"],
     ]);
   });
 

@@ -22,6 +22,7 @@ import {
 } from "./report.ts";
 import { renderFrontmatter, renderSkillReview } from "./skill-review.ts";
 import { escapeControl, skillName } from "./style.ts";
+import { plural } from "../core/plural.ts";
 
 type GateOutcome = "pass" | "declined" | "blocked";
 
@@ -52,7 +53,7 @@ const renderNote = (files: SkillFile[]): string => {
 
 const showSkill = (entry: Reviewable, findings: Finding[], verbose: boolean | undefined): void => {
   const { name, files } = entry;
-  if (verbose) p.note(renderNote(files), `${skillName(name)}: ${files.length} file(s)`);
+  if (verbose) p.note(renderNote(files), `${skillName(name)}: ${plural(files.length, "file")}`);
   for (const warning of entry.warnings ?? []) logWarn(escapeControl(warning));
   if (verbose) logFindings(name, findings);
   else logBySeverity(renderSkillReview(entry, findings), findings);

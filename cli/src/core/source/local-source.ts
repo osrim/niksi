@@ -26,8 +26,9 @@ export class LocalSource implements Source {
   constructor(
     readonly dir: string,
     readonly id = `${LOCAL_PREFIX}${dir}`,
+    display = dir,
   ) {
-    this.display = dir;
+    this.display = display;
   }
 
   private subtree(path: string): string {
@@ -36,7 +37,7 @@ export class LocalSource implements Source {
 
   forScope(scope: Scope): Anchored {
     const anchor = localAnchor(this.dir, scope);
-    return { source: new LocalSource(anchor.dir, anchor.id), root: anchor.root };
+    return { source: new LocalSource(anchor.dir, anchor.id, this.display), root: anchor.root };
   }
 
   private async requireDir(path = ""): Promise<string> {

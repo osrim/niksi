@@ -1,5 +1,5 @@
 import type { Finding } from "../core/scan/index.ts";
-import { plural } from "./report.ts";
+import { plural } from "../core/plural.ts";
 import { frameWidth, skillName, wrapItems } from "./style.ts";
 
 interface Reviewed {

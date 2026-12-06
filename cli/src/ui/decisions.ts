@@ -54,20 +54,15 @@ export const ask = async (
   return answer === "yes";
 };
 
-const tally = (findings: Finding[]): [Stop, number][] =>
-  (["critical", "warn"] as const).flatMap((severity): [Stop, number][] => {
-    const count = findings.filter((finding) => finding.severity === severity).length;
-    return count === 0 ? [] : [[severity, count]];
-  });
-
-const listed = (findings: Finding[]): string =>
-  tally(findings)
-    .map(([severity, count]) => `${count} ${severity}`)
-    .join(" and ");
-
-// "1 critical and 2 warn findings": the noun agrees with the last count.
-const counted = (findings: Finding[]): string =>
-  `${listed(findings)} ${tally(findings).at(-1)?.[1] === 1 ? "finding" : "findings"}`;
+// "1 critical and 2 warn findings": the noun agrees with the total.
+const counted = (findings: Finding[]): string => {
+  const shown = (["critical", "warn"] as const)
+    .map((severity) => [severity, findings.filter((f) => f.severity === severity).length] as const)
+    .filter(([, count]) => count > 0);
+  const total = shown.reduce((sum, [, count]) => sum + count, 0);
+  const named = shown.map(([severity, count]) => `${count} ${severity}`).join(" and ");
+  return `${named} ${total === 1 ? "finding" : "findings"}`;
+};
 
 const pickDependencies = async (offers: DependencyOffer[]): Promise<string[]> =>
   unwrap(
@@ -111,9 +106,7 @@ export const reviewDecisions = (verb: ReviewVerb): Decisions => ({
 export const updateDecisions: Decisions = {
   approve: (skill, stop, findings) =>
     stop === "critical"
-      ? ask(`Approve ${skillName(skill.name)} with ${listed(findings)} finding(s)?`, false, [skill])
-      : ask(`Continue with ${skillName(skill.name)} and ${listed(findings)} finding(s)?`, true, [
-          skill,
-        ]),
+      ? ask(`Approve ${skillName(skill.name)} with ${counted(findings)}?`, false, [skill])
+      : ask(`Continue with ${skillName(skill.name)} and ${counted(findings)}?`, true, [skill]),
   pickDependencies,
 };

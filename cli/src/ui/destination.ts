@@ -27,6 +27,7 @@ import { usageError } from "../core/usage.ts";
 import { fail, isInteractive, unwrap } from "./prompt.ts";
 import { logWarn } from "./report.ts";
 import { dim, escapeControl, pad, skillName, tildify } from "./style.ts";
+import { plural } from "../core/plural.ts";
 
 interface AgentSelection {
   agent?: string | string[];
@@ -285,6 +286,6 @@ export const hideLinksFromGit = async (scope: Scope): Promise<void> => {
   p.log.info(
     sync.patterns.length === 0
       ? "Cleared niksi's entries from .git/info/exclude."
-      : `${sync.patterns.length} link(s) hidden with .git/info/exclude. Commit niksi-lock.json.`,
+      : `${plural(sync.patterns.length, "link")} hidden with .git/info/exclude. Commit niksi-lock.json.`,
   );
 };

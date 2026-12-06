@@ -13,10 +13,10 @@ import { confirm, land } from "../ui/flow.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { pickRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
-import { fail, intro, outro } from "../ui/prompt.ts";
-import { logWarn } from "../ui/report.ts";
+import { fail, intro, outro, warnInFrame } from "../ui/prompt.ts";
 import { emptyScopeMessage, reportModified } from "../ui/status.ts";
 import { skillName } from "../ui/style.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description: "Remove selected lockfile entries and managed links or copies.",
@@ -29,10 +29,9 @@ interface RemoveOptions extends ScopeOptions {
 }
 
 export const run = async (names: string[], options: RemoveOptions): Promise<void> => {
-  intro("nik remove");
-  const scope = resolveScope(options, logWarn) ?? "project";
-
+  const scope = resolveScope(options, warnInFrame) ?? "project";
   const loaded = await loadLock(scope);
+  intro("nik remove");
   const installed = Object.keys(loaded.lock.skills).toSorted();
   if (installed.length === 0) {
     outro(await emptyScopeMessage(scope));
@@ -93,6 +92,6 @@ export const run = async (names: string[], options: RemoveOptions): Promise<void
     },
     scope,
     lock: loaded,
-    outro: (removed) => `Removed ${removed} skill(s). Scope: ${scope}.`,
+    outro: (removed) => `Removed ${plural(removed, "skill")}. Scope: ${scope}.`,
   });
 };

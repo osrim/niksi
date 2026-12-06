@@ -1,8 +1,18 @@
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PLATFORMS, mainPackage, platformPackage, writePackages } from "./npm-packages.ts";
+
+let tmp: string;
+
+beforeAll(async () => {
+  tmp = await mkdtemp(join(tmpdir(), "niksi-npm-"));
+});
+
+afterAll(async () => {
+  await rm(tmp, { recursive: true, force: true });
+});
 
 test("the main package pins one optional dependency per shipped platform", () => {
   const pkg = mainPackage("0.4.0");
@@ -35,7 +45,7 @@ test("a platform package is restricted to its os and cpu and ships only the bina
 });
 
 test("writePackages lays out one directory per package with the shim in the main one", async () => {
-  const out = await mkdtemp(join(tmpdir(), "niksi-npm-"));
+  const out = await mkdtemp(join(tmp, "packages-"));
   await writePackages("0.4.0", out);
   const main = JSON.parse(await readFile(join(out, "niksi", "package.json"), "utf8"));
   expect(main.name).toBe("niksi");
@@ -58,7 +68,7 @@ test("writePackages lays out one directory per package with the shim in the main
 });
 
 const installed = async (binary: string): Promise<string> => {
-  const root = await mkdtemp(join(tmpdir(), "niksi-npm-"));
+  const root = await mkdtemp(join(tmp, "installed-"));
   const staged = join(root, "staged");
   await writePackages("0.0.0", staged);
   const modules = join(root, "node_modules");

@@ -30,7 +30,7 @@ const blockPatterns = (text: string): string[] => {
   return lines.slice(start + 1, end === -1 ? undefined : end).filter(Boolean);
 };
 
-export const replaceBlock = (current: string, patterns: string[]): string => {
+const replaceBlock = (current: string, patterns: string[]): string => {
   const kept = stripBlock(current);
   if (patterns.length === 0) return kept;
   const block = [BLOCK_BEGIN, ...patterns, BLOCK_END].join("\n");
@@ -45,8 +45,9 @@ const excludeFile = async (root: string): Promise<string | null> => {
 
 const managedPatterns = async (toplevel: string): Promise<string[]> => {
   const patterns: string[] = [];
+  // A disabled skill gave up its location, so whatever is there now stays visible to Git.
   const links = installedSkills(await readLock("project")).filter(
-    (skill) => placementOf(skill).kind === "link",
+    (skill) => skill.disabled !== true && placementOf(skill).kind === "link",
   );
   for (const { name } of links) {
     for (const agent of await linkedAgents(name, "project")) {

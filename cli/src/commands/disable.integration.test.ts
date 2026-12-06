@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -14,6 +15,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
+import { $ } from "bun";
 import {
   cliRunner,
   commitAll,
@@ -353,7 +355,7 @@ test("remove deletes a disabled entry without an exclude line, since the block d
 
   const removed = await runCli(project, "remove", "alpha", "-y");
   expect(removed.exitCode).toBe(0);
-  expect(removed.stdout).toContain("alpha: removed");
+  expect(removed.stdout).toContain("alpha: removed from niksi-lock.json");
   expect(removed.stdout).not.toContain(".git/info/exclude");
   expect(lastLine(removed.stdout)).toBe("└  Removed 1 skill (project). Commit niksi-lock.json.");
   expect(await readLockJson(project)).toEqual({});
@@ -400,6 +402,162 @@ test("agent copies and path copies go through a disable and enable cycle", async
   expect(lock["gamma"]!["disabled"]).toBeUndefined();
   expect(lock["delta"]!["disabled"]).toBeUndefined();
 });
+
+test("a disabled skill's old path belongs to whatever replaced it: list, enable, and remove leave it alone", async () => {
+  const { project, source } = await setup("released");
+  await makeSkill(source, "gamma");
+  await makeSkill(source, "delta");
+  const added = [
+    await runCli(
+      project,
+      "add",
+      source,
+      "gamma",
+      "--project",
+      "--copy",
+      "--agent",
+      "universal",
+      "-y",
+    ),
+    await runCli(project, "add", source, "delta", "--copy", "--path", "published", "-y"),
+  ];
+  expect(added.map((result) => result.exitCode)).toEqual([0, 0]);
+  expect((await runCli(project, "disable", "--all", "-y")).exitCode).toBe(0);
+  const replacements = [
+    join(project, ".agents", "skills", "gamma"),
+    join(project, "published", "delta"),
+  ];
+  for (const dir of replacements) {
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "SKILL.md"), "someone else's skill\n");
+  }
+
+  const listed = await runCli(project, "list", "--json");
+  expect(listed.exitCode).toBe(0);
+  const rows = JSON.parse(listed.stdout).skills as Record<string, unknown>[];
+  expect(rows.map(({ name, state, modified }) => ({ name, state, modified }))).toEqual([
+    { name: "delta", state: "disabled", modified: false },
+    { name: "gamma", state: "disabled", modified: false },
+  ]);
+
+  const enabled = await runCli(project, "enable", "--all", "-y");
+  expect(enabled.exitCode).toBe(1);
+  const lock = await readLockJson(project);
+  expect(lock["gamma"]!["disabled"]).toBe(true);
+  expect(lock["delta"]!["disabled"]).toBe(true);
+
+  const removed = await runCli(project, "remove", "--all", "-y");
+  expect(removed.exitCode).toBe(0);
+  expect(removed.stdout).not.toContain("modified");
+  expect(removed.stdout).toContain("delta: removed from niksi-lock.json");
+  expect(removed.stdout).toContain("gamma: removed from niksi-lock.json");
+  expect(await readLockJson(project)).toEqual({});
+  for (const dir of replacements) {
+    expect(await readFile(join(dir, "SKILL.md"), "utf8")).toBe("someone else's skill\n");
+  }
+});
+
+test("enable refuses whatever took a disabled skill's old canonical or agent path, including a link into the canonical tree", async () => {
+  const { project, source } = await setup("released-links");
+  await rm(join(project, ".git"), { recursive: true });
+  await initRepo(project);
+  for (const name of ["alpha", "beta", "gamma"]) await makeSkill(source, name);
+  await addLink(project, source, "alpha");
+  await addLink(project, source, "beta");
+  const copied = await runCli(
+    project,
+    "add",
+    source,
+    "gamma",
+    "-p",
+    "--copy",
+    "--agent",
+    "universal",
+    "-y",
+  );
+  expect(copied.exitCode).toBe(0);
+  expect((await runCli(project, "disable", "--all", "-y")).exitCode).toBe(0);
+  const other = join(project, ".niksi", "skills", "other");
+  await mkdir(join(project, ".niksi", "skills", "alpha"), { recursive: true });
+  await writeFile(join(project, ".niksi", "skills", "alpha", "SKILL.md"), "someone else's skill\n");
+  await mkdir(other, { recursive: true });
+  await writeFile(join(other, "SKILL.md"), "another skill\n");
+  await symlink("../../.niksi/skills/other", join(project, ".claude", "skills", "beta"));
+  await mkdir(join(project, ".agents", "skills"), { recursive: true });
+  await symlink("../../.niksi/skills/other", join(project, ".agents", "skills", "gamma"));
+
+  const enabled = await runCli(project, "enable", "--all", "-y");
+
+  expect(enabled.exitCode).toBe(1);
+  const lock = await readLockJson(project);
+  expect(["alpha", "beta", "gamma"].map((name) => lock[name]!["disabled"])).toEqual([
+    true,
+    true,
+    true,
+  ]);
+  const listed = await runCli(project, "list", "--json");
+  expect(listed.exitCode).toBe(0);
+  const rows = JSON.parse(listed.stdout).skills as Record<string, unknown>[];
+  expect(rows.map(({ name, state }) => ({ name, state }))).toEqual([
+    { name: "alpha", state: "disabled" },
+    { name: "beta", state: "disabled" },
+    { name: "gamma", state: "disabled" },
+  ]);
+  for (const path of [".claude/skills/beta", ".agents/skills/gamma"]) {
+    expect((await $`git -C ${project} check-ignore -q ${path}`.nothrow().quiet()).exitCode).toBe(1);
+  }
+  expect(await readFile(join(project, ".niksi", "skills", "alpha", "SKILL.md"), "utf8")).toBe(
+    "someone else's skill\n",
+  );
+  expect(await readFile(join(other, "SKILL.md"), "utf8")).toBe("another skill\n");
+  for (const link of [
+    join(project, ".claude", "skills", "beta"),
+    join(project, ".agents", "skills", "gamma"),
+  ]) {
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+  }
+});
+
+// Root writes into a read-only directory, so the write this test needs to fail succeeds.
+test.skipIf(process.getuid?.() === 0)(
+  "an enable that fails partway removes what it wrote, so a retry can restore the skill",
+  async () => {
+    const { project, source } = await setup("partial-enable");
+    await makeSkill(source, "gamma");
+    const added = await runCli(
+      project,
+      "add",
+      source,
+      "gamma",
+      "-p",
+      "--copy",
+      "--agent",
+      "universal",
+      "-y",
+    );
+    expect(added.exitCode).toBe(0);
+    expect((await runCli(project, "disable", "gamma", "-y")).exitCode).toBe(0);
+    const lockfile = join(project, "niksi-lock.json");
+    const written = JSON.parse(await readFile(lockfile, "utf8"));
+    written.skills.gamma.agents = ["universal", "claude"];
+    await writeFile(lockfile, JSON.stringify(written));
+    const blocked = join(project, ".claude", "skills");
+    await mkdir(blocked, { recursive: true });
+    await chmod(blocked, 0o555);
+
+    const failed = await runCli(project, "enable", "gamma", "-y");
+    await chmod(blocked, 0o755);
+
+    expect(failed.exitCode).toBe(1);
+    expect(existsSync(join(project, ".agents", "skills", "gamma"))).toBe(false);
+    expect((await readLockJson(project))["gamma"]!["disabled"]).toBe(true);
+    const retried = await runCli(project, "enable", "gamma", "-y");
+    expect(retried.exitCode).toBe(0);
+    for (const dir of [".agents", ".claude"]) {
+      expect(existsSync(join(project, dir, "skills", "gamma", "SKILL.md"))).toBe(true);
+    }
+  },
+);
 
 test("disabling an adopted copy whose real directory is gone deletes its dangling link", async () => {
   const { project, source } = await setup("dangling-copy");
@@ -516,6 +674,25 @@ test("a link keeps its agents through disable, and enable records agents for an 
   expect(lock["alpha"]!["agents"]).toEqual(["claude"]);
   expect(lock["beta"]!["agents"]).toEqual(["opencode"]);
   expect(lock["beta"]!["disabled"]).toBeUndefined();
+});
+
+test("disable records the agent of a dangling link for an entry without agents", async () => {
+  const { project, source } = await setup("dangling-link-agents");
+  await makeSkill(source, "alpha");
+  await addLink(project, source, "alpha");
+  const lockfile = join(project, "niksi-lock.json");
+  const written = JSON.parse(await readFile(lockfile, "utf8"));
+  delete written.skills.alpha.agents;
+  await writeFile(lockfile, JSON.stringify(written));
+  await rm(join(project, ".niksi", "skills", "alpha"), { recursive: true });
+
+  expect((await runCli(project, "disable", "alpha", "-y")).exitCode).toBe(0);
+
+  expect(await lstat(join(project, ".claude", "skills", "alpha")).catch(() => null)).toBeNull();
+  expect((await readLockJson(project))["alpha"]).toMatchObject({
+    agents: ["claude"],
+    disabled: true,
+  });
 });
 
 test("enable restores nothing from a source that niksi.json does not allow", async () => {

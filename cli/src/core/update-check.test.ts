@@ -235,11 +235,11 @@ test.each([
 ])("%s fails silently without recording a check", async (_name, response) => {
   fetchMock.mockResolvedValueOnce(response());
   expect(await startUpdateCheck("1.1.0", false)).toBeNull();
-  expect(readFile(cachePath(), "utf8")).rejects.toThrow();
+  await expect(readFile(cachePath(), "utf8")).rejects.toThrow();
 });
 
 test("a rejected request fails silently without recording a check", async () => {
   fetchMock.mockRejectedValueOnce(new Error("offline"));
   expect(await startUpdateCheck("1.1.0", false)).toBeNull();
-  expect(readFile(cachePath(), "utf8")).rejects.toThrow();
+  await expect(readFile(cachePath(), "utf8")).rejects.toThrow();
 });

@@ -251,7 +251,7 @@ test("unlinkSkill removes links but refuses unmanaged dirs; removeCanonical drop
 
   const target = skillPath("real", "global", "claude");
   await mkdir(target, { recursive: true });
-  expect(unlinkSkill("real", "global", "claude")).rejects.toThrow("not managed by niksi");
+  await expect(unlinkSkill("real", "global", "claude")).rejects.toThrow("not managed by niksi");
 });
 
 test("a refusal names a path inside the project relative to it", async () => {
@@ -298,7 +298,7 @@ test("assertSkillsDirSafe rejects an agent skills dir that is the canonical dir"
   try {
     await symlink(join("..", ".niksi", "skills"), join(dir, ".claude", "skills"));
     await expect(assertSkillsDirSafe("project", "claude")).rejects.toThrow(
-      "are the same directory",
+      /are the same directory\.\nniksi keeps skill copies/u,
     );
     expect(await assertSkillsDirSafe("project", "opencode")).toBe(skillsDir("project", "opencode"));
     expect(await assertSkillsDirSafe("project", "universal")).toBe(
@@ -561,7 +561,9 @@ test("unlinkSkill refuses a symlink that does not point at the canonical dir", a
   const dir = skillsDir("global", "universal");
   await mkdir(dir, { recursive: true });
   await symlink(join(tmp, "their-skill"), join(dir, "theirs"));
-  expect(unlinkSkill("theirs", "global", "universal")).rejects.toThrow("not managed by niksi");
+  await expect(unlinkSkill("theirs", "global", "universal")).rejects.toThrow(
+    "not managed by niksi",
+  );
   expect((await lstat(join(dir, "theirs"))).isSymbolicLink()).toBe(true);
 });
 

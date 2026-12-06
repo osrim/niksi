@@ -1,4 +1,4 @@
-import { isAbsolute, normalize, join, dirname, extname } from "node:path";
+import { isAbsolute, normalize, join, dirname, extname, sep } from "node:path";
 import {
   decodeText,
   isSymlink,
@@ -50,9 +50,10 @@ import { judgePhrases, proseSentences } from "./prose.ts";
 import { DETAIL_LENGTH, excerpt } from "./redact.ts";
 import { remoteInstructions } from "./remote-instructions.ts";
 import { reverseShell } from "./reverse-shell.ts";
+import { settingsLine } from "./settings-line.ts";
 import { silentExec } from "./silent-exec.ts";
 import { suppressionComments } from "./suppression.ts";
-import { gated, lower, lowerConfidence, stronger, strongest } from "./severity.ts";
+import { gated, lower, lowerConfidence, lowerIf, stronger, strongest } from "./severity.ts";
 import { anyOf, lazyChain, perSegment, token, type Token } from "./token-chain.ts";
 import { urlCredentials } from "./url-credentials.ts";
 import {
@@ -157,13 +158,15 @@ const binaryFinding = (file: SkillFile): Finding =>
       })
     : finding("binary", { severity: "warn", file: file.path, detail: "binary file" });
 
+// `normalize` joins with the native separator, so only that one starts a parent segment.
+const climbsOut = (path: string): boolean => path === ".." || path.startsWith(`..${sep}`);
+
 const fileFlags: Scanner = ({ files }) => {
   const findings: Finding[] = [];
   for (const file of files) {
     if (isSymlink(file.mode)) {
       const target = file.content.toString("utf8").trim();
-      const escapes =
-        isAbsolute(target) || normalize(join(dirname(file.path), target)).startsWith("..");
+      const escapes = isAbsolute(target) || climbsOut(normalize(join(dirname(file.path), target)));
       findings.push(
         finding("symlink", {
           severity: escapes ? "critical" : "warn",
@@ -540,15 +543,11 @@ const exfilSeverity: Judge = (match, _file, text) =>
     ? "critical"
     : "warn";
 
-const SETTINGS_REDIRECT = /(?:\S[ \t]+>>?|\btee(?:[ \t]+-[\w-]+)*)[ \t]*["']?[^\s"'<>|;&]*$/u;
-const OPENS_WITH_WRITE = /^\P{L}*(?:add|write|edit|modify|append|set|update|change)\b/iu;
-
 const settingsSeverity: Judge = (match, file, text) => {
   if (match[0] === "permissions.allow") return "critical";
-  const before = lineBefore(text, match.index);
-  if (SETTINGS_REDIRECT.test(before)) return "critical";
-  const sentence = before.split(/[.!?]\s+/u).at(-1)!;
-  return isEntry(file.path) && OPENS_WITH_WRITE.test(sentence) ? "critical" : "warn";
+  const line = settingsLine(text, match.index);
+  if (line.writesAt(match.index)) return "critical";
+  return isEntry(file.path) && line.opensWithWrite(match.index) ? "critical" : "warn";
 };
 
 export const PATTERN_RULES: PatternRule[] = [
@@ -594,9 +593,6 @@ const KEYWORDS = new Map(
 
 export const keywordMiss = ({ rule }: PatternRule, text: string): boolean =>
   KEYWORDS.get(rule)?.test(text) === false;
-
-const lowerIf = (demoted: boolean, severity: Severity): Severity =>
-  demoted ? lower(severity) : severity;
 
 const PROHIBITION =
   /\b(never|do not|don't|must not|should not|avoid|refuses? (requests? )?to)\s+((ever\s+)?(run|execute|use|call|invoke|type|paste|pipe|ignore|pass)(ing)?\s+(\w+\s+with\s+)?)?[`'"]?$/iu;

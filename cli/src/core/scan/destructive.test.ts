@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { slowdown } from "../../test-timing.ts";
 import { destructive } from "./destructive.ts";
 import { shellStatements } from "./shell.ts";
 
@@ -102,4 +103,17 @@ test("a command named after an Object property is not a known command", () => {
   expect(severity("valueOf /tmp/x")).toBeUndefined();
   expect(severity("sudo constructor /tmp/x")).toBeUndefined();
   expect(severity("sudo toString /etc/passwd")).toBeUndefined();
+});
+
+test("a target keeps its first character when trailing punctuation is dropped", () => {
+  expect(severity("rm -rf /usr.,")).toBe("critical");
+  expect(severity("rm -rf /.")).toBe("critical");
+});
+
+test("a recursive delete of a long run of dots scans in linear time", () => {
+  const { ratio, rounds } = slowdown(
+    () => severity(`rm -rf ${".".repeat(100_000)}a`),
+    () => severity(`rm -rf ${"a".repeat(100_000)}.`),
+  );
+  expect(ratio, rounds).toBeLessThan(3);
 });

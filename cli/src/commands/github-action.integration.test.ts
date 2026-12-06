@@ -72,9 +72,11 @@ const runAction = async (
   script: string,
   cwd: string,
   inputs: Record<string, string> = {},
+  staleReport?: string,
 ): Promise<ActionResult> => {
   const runner = join(tmp, `runner-${++runs}`);
   await mkdir(runner);
+  if (staleReport) await writeFile(join(runner, "niksi-update-report.md"), staleReport);
   const outputsPath = join(runner, "outputs");
   const summaryPath = join(runner, "summary");
   await writeFile(outputsPath, "");
@@ -223,7 +225,7 @@ test("update mode opens a pull request with the review report", async () => {
   );
   expect(result.body).toContain("## nik update (project)");
   expect(result.body).toContain("hello");
-  expect(result.body).toContain("close and reopen this pull request");
+  expect(result.body).toContain("Approve workflows to run");
   expect(result.summary).toContain("## nik update (project)");
   expect(result.outputs).toContain("pull-request-url=https://github.com/owner/repo/pull/8");
 });
@@ -266,6 +268,22 @@ test("update mode with pull-request false writes the report and pushes nothing",
   expect(result.summary).toContain("## nik update (project)");
   expect(result.gh).toBe("");
   expect(await $`git -C ${project.remote} branch --list niksi-update`.text()).toBe("");
+});
+
+test("update mode ignores a report left by an earlier step", async () => {
+  const project = await gitProject("update-stale", "hello");
+
+  const result = await runAction(
+    "update.sh",
+    project.checkout,
+    { ...PR_RUN, INPUT_SOURCE: "missing-source" },
+    "stale report from an earlier run\n",
+  );
+
+  expect(result.exitCode).toBe(2);
+  expect(result.summary).not.toContain("stale report");
+  expect(result.outputs).not.toContain("report=");
+  expect(result.gh).toBe("");
 });
 
 test("update mode refuses to open a pull request from a ref that is not a branch", async () => {
@@ -414,7 +432,7 @@ test("update mode pushes and calls gh with the token input", async () => {
   expect(result.exitCode).toBe(0);
   expect(result.ghToken).toBe("app-token");
   expect(result.stdout).toContain(`::add-mask::${btoa("x-access-token:app-token")}`);
-  expect(result.body).not.toContain("close and reopen this pull request");
+  expect(result.body).not.toContain("Approve workflows to run");
   expect(await $`git -C ${project.remote} branch --list niksi-update`.text()).toContain(
     "niksi-update",
   );

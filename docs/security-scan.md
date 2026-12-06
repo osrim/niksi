@@ -1,10 +1,11 @@
 # Security scan
 
-Three commands scan:
+Four commands scan:
 
 | command | scans | when |
 | --- | --- | --- |
 | `add` | every new skill and offered dependency | before writing |
+| `adopt` | every unmanaged skill it records | before writing |
 | `update` | skills whose files changed | before writing |
 | `audit` | every installed, enabled skill | on demand, with no writes |
 
@@ -40,9 +41,9 @@ Rules change between `niksi` versions. A skill approved under older rules can ha
 
 ## Accepted findings
 
-When `add` or `update` writes a skill with critical findings, approved in a terminal or skipped with `--dangerous-skip-critical-approval`, it records their rule ids in the lockfile entry's `review.acceptedRules`. See [lockfile.md](lockfile.md#review) for the field. Both ways are recorded the same, with no marker for the flag. Review each accepted rule id in the lockfile diff of the pull request.
+When `add`, `adopt`, or `update` writes a skill with critical findings, approved in a terminal or skipped with `--dangerous-skip-critical-approval`, it records their rule ids in the lockfile entry's `review.acceptedRules`. See [lockfile.md](lockfile.md#review) for the field. Both ways are recorded the same, with no marker for the flag. Review each accepted rule id in the lockfile diff of the pull request.
 
-The record holds only for the entry's current `integrity`. When `add` or `update` writes new content, it records the critical findings of that review and drops the earlier ones. `update` also keeps an accepted rule whose matches are all unchanged (see [New findings in an update](#new-findings-in-an-update)). A write that keeps the content, such as a moved revision or a skill added to another agent, keeps the record.
+The record holds only for the entry's current `integrity`. When `add`, `adopt`, or `update` writes new content, it records the critical findings of that review and drops the earlier ones. `update` also keeps an accepted rule whose matches are all unchanged (see [New findings in an update](#new-findings-in-an-update)). A write that keeps the content, such as a moved revision or a skill added to another agent, keeps the record.
 
 `nik audit` names a skill whose only critical findings are accepted in its last line, as `1 accepted: theta`, and prints no block for it. A skill that also has a warn finding or another critical finding gets a block, which marks the accepted finding `(accepted)`. `nik audit --verbose` prints every skill's findings and marks each accepted one. An accepted finding does not change the exit code, so an audit whose only findings are accepted exits `0`. A critical finding from any other rule still exits `3`, so a critical finding that nobody approved for this content still fails the audit. The record holds only while the installed files, including every agent copy, match the entry's `integrity`. When they differ, `audit` says that the skill is modified and accepts none of its findings, so content planted after the review cannot borrow an accepted rule. The record is not signed: whoever can edit `niksi-lock.json` can also edit `acceptedRules`, so treat a change to it like any other dependency change.
 

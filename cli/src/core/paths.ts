@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { homedir } from "node:os";
 import * as find from "empathic/find";
 
@@ -15,10 +15,17 @@ export const childPath = (dir: string, name: string): string => {
   return child;
 };
 
+// Keeps `..` and other segments as written, since a symlink before `..` changes where it leads.
+const withoutTrailingSep = (path: string): string => {
+  let end = path.length;
+  while (end > 1 && path[end - 1] === sep) end -= 1;
+  return path.slice(0, end);
+};
+
 export const envPath = (name: string, required = true): string | undefined => {
   const value = process.env[name]?.trim();
   if (value === undefined || value === "") return undefined;
-  if (isAbsolute(value)) return value;
+  if (isAbsolute(value)) return withoutTrailingSep(value);
   if (!required) return undefined;
   const hint = value.startsWith("~") ? " Environment variables do not expand `~`." : "";
   throw new Error(`${name} must be an absolute path, got ${JSON.stringify(value)}.${hint}`);
@@ -34,12 +41,16 @@ const systemHome = (): string | undefined => {
 
 export const userHome = (): string => {
   const home = envPath("HOME") ?? systemHome();
-  if (home !== undefined && isAbsolute(home)) return home;
+  if (home !== undefined && isAbsolute(home)) return withoutTrailingSep(home);
   throw new Error("Cannot determine your home directory. Set HOME to an absolute path.");
 };
 
-export const tildify = (path: string): string =>
-  path.startsWith(userHome()) ? path.replace(userHome(), "~") : path;
+export const tildify = (path: string): string => {
+  const home = userHome();
+  if (path === home) return "~";
+  const prefix = home.endsWith(sep) ? home : home + sep;
+  return path.startsWith(prefix) ? `~${sep}${path.slice(prefix.length)}` : path;
+};
 
 export const claudeDir = (): string => envPath("CLAUDE_HOME") ?? join(userHome(), ".claude");
 

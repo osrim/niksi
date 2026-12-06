@@ -196,11 +196,28 @@ test("a URL carrying credentials is refused without echoing them", () => {
     "https://alice:ghp_secret@github.com/acme/private.git",
     "https://alice@github.com/acme/private.git",
     "https://alice:ghp_secret@github.com/acme/private/tree/main/skills",
+    "https://alice:ghp_secret@github.com",
+    "https://alice@github.com",
+    "https://alice:ghp_secret@github.com@v1%zz",
+    "http://github.com:ghp_secret@v1%zz",
   ]) {
     expect(() => parseCoordinate(url)).toThrow(
       "Remove the credentials from the URL.\nUse SSH or a git credential helper.",
     );
   }
+});
+
+test("a web URL keeps a non-default port", () => {
+  expect(parseCoordinate("https://git.example.com:8443/o/r/tree/main/skills")).toMatchObject({
+    repo: "https://git.example.com:8443/o/r",
+    tree: ["main", "skills"],
+  });
+});
+
+test("malformed percent-encoding in a web URL is a clear error", () => {
+  expect(() => parseCoordinate("https://github.com/o/r/tree/main/%E0%A4%A")).toThrow(
+    'Invalid percent-encoding in URL path segment "%E0%A4%A".',
+  );
 });
 
 test("an ssh URL keeps its username and refuses a password", () => {

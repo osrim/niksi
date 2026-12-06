@@ -14,7 +14,7 @@ interface CaseBase {
   path: string;
   content: string | Uint8Array;
   mode?: string;
-  // Today's wrong result, pinned until the named entry of docs/research/ski-128-static-scan.md fixes it.
+  // Today's wrong result, pinned under a short label until the change that fixes it.
   known?: string;
 }
 

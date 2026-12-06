@@ -7,6 +7,7 @@ import {
   linkedAgents,
   linkReachesCanonical,
   occupiedAgents,
+  refusePresent,
   removeCanonical,
   removeCopy,
   resolvedAgents,
@@ -27,19 +28,18 @@ export const installedSkills = (lock: Lockfile): InstalledSkill[] =>
   Object.entries(lock.skills).map(([name, entry]) => Object.assign({ name }, entry));
 
 export type Location =
-  | { kind: "link"; agents: AgentId[]; present: boolean }
-  | { kind: "agent-copy"; agents: AgentId[]; occupied: AgentId[] }
+  | { kind: "link" | "agent-copy"; agents: AgentId[]; occupied: AgentId[] }
   | { kind: "path-copy"; copyPath: string; present: boolean };
 
 export const locationAgents = (location: Location): AgentId[] =>
   location.kind === "path-copy" ? [] : location.agents;
 
-// Includes dangling links, which hold no copy but still need removing.
+// Includes dangling or retargeted links, which hold no working copy but still need removing.
 export const occupiedLocationAgents = (location: Location): AgentId[] =>
-  location.kind === "agent-copy" ? location.occupied : locationAgents(location);
+  location.kind === "path-copy" ? [] : location.occupied;
 
 export const locationPresent = (location: Location): boolean =>
-  location.kind === "agent-copy" ? location.agents.length > 0 : location.present;
+  location.kind === "path-copy" ? location.present : location.agents.length > 0;
 
 export const locationDisplayPath = (name: string, location: Location): string =>
   location.kind === "path-copy"
@@ -51,14 +51,23 @@ const presentAgents = (name: string, scope: Scope, recorded: AgentId[]): AgentId
 
 type DestinationResult = { destination: Destination; defaulted: boolean };
 
+// Disabling a skill releases its disk location, so whatever sits there now is not its own.
+const releasedLocation = (skill: InstalledSkill): Location => {
+  const placement = placementOf(skill);
+  return placement.kind === "path-copy"
+    ? { kind: "path-copy", copyPath: placement.copyPath, present: false }
+    : { kind: placement.kind, agents: [], occupied: [] };
+};
+
 export const locationOf = async (skill: InstalledSkill, scope: Scope): Promise<Location> => {
+  if (skill.disabled === true) return releasedLocation(skill);
   const placement = placementOf(skill);
   if (placement.kind === "link") {
-    const agents = await linkedAgents(skill.name, scope);
+    const occupied = await linkedAgents(skill.name, scope);
     const reached = await Promise.all(
-      agents.map((agent) => linkReachesCanonical(skill.name, scope, agent)),
+      occupied.map((agent) => linkReachesCanonical(skill.name, scope, agent)),
     );
-    return { kind: "link", agents, present: reached.includes(true) };
+    return { kind: "link", agents: occupied.filter((_, i) => reached[i]), occupied };
   }
   if (placement.kind === "agent-copy") {
     return {
@@ -102,6 +111,7 @@ export const modifiedSkills = async (
 ): Promise<Set<string>> => {
   const hits = await Promise.all(
     skills.map(async (skill) => {
+      if (skill.disabled === true) return null;
       const placement = placementOf(skill);
       if (placement.kind === "link") {
         return (await dirModified(canonicalPath(skill.name, scope), skill.integrity))
@@ -225,11 +235,42 @@ export const updateDestination = async (
   };
 };
 
+const targetPaths = async (name: string, destination: Destination): Promise<string[]> => {
+  if (destination.kind === "path-copy") return [await pathCopyTarget(name, destination.root)];
+  const paths = destination.agents.map((agent) => skillPath(name, destination.scope, agent));
+  return destination.kind === "link" ? [canonicalPath(name, destination.scope), ...paths] : paths;
+};
+
+const releasedTarget = (skill: InstalledSkill, scope: Scope, chosen: AgentId[]): Destination => {
+  const placement = placementOf(skill);
+  const createOnly = true;
+  if (placement.kind === "path-copy") {
+    return { kind: "path-copy", scope, createOnly, root: placement.copyPath, managed: false };
+  }
+  if (placement.kind === "agent-copy") {
+    return { kind: "agent-copy", scope, createOnly, agents: placement.agents, managed: [] };
+  }
+  const agents = placement.agents.length > 0 ? placement.agents : chosen;
+  return { kind: "link", scope, createOnly, agents };
+};
+
+// A released location may now hold anything, so every path the restore would write must be free.
+const releasedDestination = async (
+  skill: InstalledSkill,
+  scope: Scope,
+  chosen: AgentId[],
+): Promise<Destination> => {
+  const destination = releasedTarget(skill, scope, chosen);
+  for (const path of await targetPaths(skill.name, destination)) refusePresent(path);
+  return destination;
+};
+
 export const installDestination = async (
   skill: InstalledSkill,
   scope: Scope,
   chosen: AgentId[],
 ): Promise<Destination> => {
+  if (skill.disabled === true) return releasedDestination(skill, scope, chosen);
   const placement = placementOf(skill);
   if (placement.kind === "link") {
     return { kind: "link", scope, agents: placement.agents.length > 0 ? placement.agents : chosen };
@@ -251,14 +292,14 @@ export const removeInstalledSkill = async (
   scope: Scope,
   location: Location,
 ): Promise<void> => {
-  if (location.kind === "link") {
-    for (const agent of location.agents) await unlinkSkill(name, scope, agent);
-    await removeCanonical(name, scope);
+  if (location.kind === "path-copy") {
+    await removePathCopy(name, location.copyPath);
     return;
   }
   if (location.kind === "agent-copy") {
-    for (const agent of occupiedLocationAgents(location)) await removeCopy(name, scope, agent);
+    for (const agent of location.occupied) await removeCopy(name, scope, agent);
     return;
   }
-  await removePathCopy(name, location.copyPath);
+  for (const agent of location.occupied) await unlinkSkill(name, scope, agent);
+  await removeCanonical(name, scope);
 };

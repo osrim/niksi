@@ -180,3 +180,31 @@ test("pin to a full commit: no pinnedAs (nothing symbolic to drift)", async () =
   const rev = await resolveRevision(clone, upstream, first);
   expect(rev).toEqual({ commit: first, branch: "main", track: "pin" });
 });
+
+test("pin to a tag whose name looks like a SHA-256 commit: pinnedAs records it", async () => {
+  const name = "a".repeat(64);
+  await $`git -C ${upstream} -c tag.gpgSign=false tag ${name} ${first}`.quiet();
+  const clone = await ensureClone(upstream);
+  await $`git -C ${clone} fetch -q --tags origin`.quiet();
+  expect(await resolveRevision(clone, upstream, name)).toEqual({
+    commit: first,
+    branch: "main",
+    track: "pin",
+    pinnedAs: name,
+  });
+});
+
+test("pin to a full SHA-256 commit: no pinnedAs (nothing symbolic to drift)", async () => {
+  const repo = join(tmp, "sha256");
+  await mkdir(repo, { recursive: true });
+  await $`git -C ${repo} init -q -b main --object-format=sha256 --template=`.quiet();
+  await writeFile(join(repo, "SKILL.md"), "one\n");
+  const head = await commitAt(repo, "one");
+  expect(head).toHaveLength(64);
+  const clone = await ensureClone(repo);
+  expect(await resolveRevision(clone, repo, head)).toEqual({
+    commit: head,
+    branch: "main",
+    track: "pin",
+  });
+});

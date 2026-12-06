@@ -127,9 +127,21 @@ interface Draft {
   background: boolean;
 }
 
+type FdPrefix = "digits" | "ampersand" | "arrows" | "none";
+
+const nextFd = (fd: FdPrefix, ch: string): FdPrefix => {
+  if (ch === ">") return fd === "none" ? "none" : "arrows";
+  if (fd !== "digits") return "none";
+  if (ch === "&") return "ampersand";
+  return ch >= "0" && ch <= "9" ? "digits" : "none";
+};
+
 interface Splitter {
   text: string;
   shell: boolean;
+  // Where this statement run starts in `text`, and where reading resumes.
+  from: number;
+  at: number;
   drafts: Draft[];
   stack: Frame[];
   commands: Command[];
@@ -137,6 +149,8 @@ interface Splitter {
   starts: number[];
   substitutions: Substitution[];
   word: string | undefined;
+  // How far the word reads as a file descriptor and redirect, such as `2>` or `&>>`.
+  fd: FdPrefix;
   statementStart: number;
   commandStart: number;
 }
@@ -149,13 +163,24 @@ const ESCAPABLE = /[\s"'`$\\|&;<>()#*?[\]{}!~]/u;
 const touch = (s: Splitter, i: number): void => {
   if (s.statementStart < 0) s.statementStart = i;
   if (s.commandStart < 0) s.commandStart = i;
-  if (s.word === undefined) s.starts.push(i);
-  s.word ??= "";
+  if (s.word === undefined) {
+    s.starts.push(i);
+    s.word = "";
+    s.fd = "digits";
+  }
 };
 
 const append = (s: Splitter, chars: string, i: number): void => {
   touch(s, i);
   s.word += chars;
+  for (const ch of chars) s.fd = nextFd(s.fd, ch);
+};
+
+// An unquoted `>` starts a redirect, so `url>file` is the word `url` and `>file`. A file
+// descriptor such as the `2` in `2>err` stays with it.
+const appendUnquoted = (s: Splitter, ch: string, i: number): void => {
+  if (ch === ">" && s.word !== undefined && s.fd === "none") endWord(s);
+  append(s, ch, i);
 };
 
 const endWord = (s: Splitter): void => {
@@ -251,7 +276,8 @@ const nested = (s: Splitter, ch: string, i: number): number => {
 
 const endsStatement = (s: Splitter, i: number): boolean => {
   const next = s.text[i + 1];
-  return !/[<>]/u.test(s.text[i - 1] ?? "") && (next === undefined || /\s/u.test(next));
+  const previous = i > s.from ? s.text[i - 1]! : "";
+  return !/[<>]/u.test(previous) && (next === undefined || /\s/u.test(next));
 };
 
 const topLevel = (s: Splitter, ch: string, i: number): number | "comment" => {
@@ -266,7 +292,7 @@ const topLevel = (s: Splitter, ch: string, i: number): number | "comment" => {
   } else if (ch === "|") {
     endCommand(s, i);
     return next === "&" ? i + 1 : i;
-  } else return opening(s, ch, i, false) ?? (append(s, ch, i), i);
+  } else return opening(s, ch, i, false) ?? (appendUnquoted(s, ch, i), i);
   return i;
 };
 
@@ -278,37 +304,52 @@ const escape = (s: Splitter, i: number): number | undefined => {
   return i + 1;
 };
 
-// Splits one logical line into statements. Shell text honors quotes, escapes, backticks and `#`.
-const split = (text: string, shell: boolean): { drafts: Draft[]; commentAt?: number } => {
-  const s: Splitter = {
-    text,
-    shell,
-    drafts: [],
-    stack: [],
-    commands: [],
-    words: [],
-    starts: [],
-    substitutions: [],
-    word: undefined,
-    statementStart: -1,
-    commandStart: -1,
-  };
-  for (let i = 0; i < text.length; i++) {
+const splitter = (text: string, shell: boolean): Splitter => ({
+  text,
+  shell,
+  from: 0,
+  at: 0,
+  drafts: [],
+  stack: [],
+  commands: [],
+  words: [],
+  starts: [],
+  substitutions: [],
+  word: undefined,
+  fd: "digits",
+  statementStart: -1,
+  commandStart: -1,
+});
+
+// Reads on from where the last call stopped, up to `to`. Returns where a comment starts, if one does.
+const scan = (s: Splitter, to: number): number | undefined => {
+  let i = s.at;
+  for (; i < to; i++) {
     const escaped = escape(s, i);
     if (escaped !== undefined) {
       i = escaped;
       continue;
     }
-    const ch = text[i]!;
+    const ch = s.text[i]!;
     const consumed = s.stack.length > 0 ? nested(s, ch, i) : topLevel(s, ch, i);
     if (consumed === "comment") {
-      endStatement(s, i);
-      return { drafts: s.drafts, commentAt: i + 1 };
+      s.at = i + 1;
+      return i;
     }
     i = consumed;
   }
-  endStatement(s, text.length);
-  return { drafts: s.drafts };
+  s.at = i;
+  return undefined;
+};
+
+// Splits one logical line into statements. Shell text honors quotes, escapes, backticks and `#`.
+const split = (text: string, shell: boolean): { drafts: Draft[]; commentAt?: number } => {
+  const s = splitter(text, shell);
+  const comment = scan(s, text.length);
+  endStatement(s, comment ?? text.length);
+  return comment === undefined
+    ? { drafts: s.drafts }
+    : { drafts: s.drafts, commentAt: comment + 1 };
 };
 
 interface Segment {
@@ -317,17 +358,8 @@ interface Segment {
   index: number;
 }
 
-const segmentStatements = (segment: Segment, shell: boolean, kind: StatementKind): Statement[] => {
-  if (shell && kind !== "comment" && /^\s*\/\//u.test(segment.text)) {
-    const at = segment.text.indexOf("//") + 2;
-    return segmentStatements(
-      { ...segment, text: segment.text.slice(at), index: segment.index + at },
-      true,
-      "comment",
-    );
-  }
-  const { drafts, commentAt } = split(segment.text, shell);
-  const statements = drafts.map((draft): Statement => ({
+const draftStatements = (segment: Segment, kind: StatementKind, drafts: Draft[]): Statement[] =>
+  drafts.map((draft): Statement => ({
     kind,
     line: segment.line,
     index: segment.index + draft.start,
@@ -343,13 +375,33 @@ const segmentStatements = (segment: Segment, shell: boolean, kind: StatementKind
     })),
     background: draft.background,
   }));
-  if (commentAt === undefined) return statements;
-  const rest = {
-    ...segment,
-    text: segment.text.slice(commentAt),
-    index: segment.index + commentAt,
-  };
-  return [...statements, ...segmentStatements(rest, true, "comment")];
+
+// A comment is read again as shell, and so is a comment inside it, until one holds no `#`.
+const segmentStatements = (
+  first: Segment,
+  shell: boolean,
+  firstKind: StatementKind,
+): Statement[] => {
+  const statements: Statement[] = [];
+  let segment: Segment | undefined = first;
+  let kind = firstKind;
+  while (segment) {
+    if (shell && kind !== "comment" && /^\s*\/\//u.test(segment.text)) {
+      const at: number = segment.text.indexOf("//") + 2;
+      segment = { ...segment, text: segment.text.slice(at), index: segment.index + at };
+      kind = "comment";
+      continue;
+    }
+    const { drafts, commentAt } = split(segment.text, shell);
+    for (const statement of draftStatements(segment, kind, drafts)) statements.push(statement);
+    segment =
+      commentAt === undefined
+        ? undefined
+        : { ...segment, text: segment.text.slice(commentAt), index: segment.index + commentAt };
+    shell = true;
+    kind = "comment";
+  }
+  return statements;
 };
 
 const linesOf = (text: string): Segment[] => {
@@ -364,44 +416,95 @@ const linesOf = (text: string): Segment[] => {
 const CONTINUED = /(?<!\\)(?:\\\\)*\\$/u;
 const COMMENT_LINE = /^\s*(?:#|\/\/)/u;
 
-// A comment runs to the end of its line, so a backslash inside one does not continue it.
-const endsInComment = (text: string): boolean =>
-  COMMENT_LINE.test(text) || split(text, true).commentAt !== undefined;
+// The last line that trailing backslashes join to the line at `start`, before comments end any.
+const continuedRun = (lines: Segment[], start: number): number => {
+  let end = start;
+  while (end < lines.length && CONTINUED.test(lines[end]!.text)) end++;
+  return Math.min(end, lines.length - 1);
+};
+
+const pieceOf = (line: Segment, head: boolean, strip: boolean): string => {
+  const text = head ? line.text : line.text.trimStart();
+  return strip ? text.slice(0, -1) : text;
+};
+
+// Joins lines into one segment. Each line but the last drops its continuing backslash.
+const joinLines = (lines: Segment[], stripLast: boolean): Segment => ({
+  text: lines.map((line, k) => pieceOf(line, k === 0, k < lines.length - 1 || stripLast)).join(""),
+  line: lines[0]!.line,
+  index: lines[0]!.index,
+});
+
+// A comment runs to the end of its line, so a backslash inside one does not continue it. One
+// splitter reads the joined run once, and starts afresh after each line that a comment ends.
+const runSegments = (lines: Segment[], segments: Segment[]): void => {
+  const continued = lines.map(({ text }) => CONTINUED.test(text));
+  const pieces = lines.map((line, n) => pieceOf(line, n === 0, continued[n]!));
+  const ends: number[] = [];
+  let length = 0;
+  for (const piece of pieces) ends.push((length += piece.length));
+  const run = pieces.join("");
+  let start = 0;
+  let s = splitter(run, true);
+  // The segment's first two characters past blanks, which say whether the whole segment is a comment.
+  let lead = "";
+  for (let n = 0; n < lines.length; n++) {
+    if (lead.length < 2) lead = (lead + pieces[n]!).trimStart().slice(0, 2);
+    // A line that does not continue ends its segment, so only a continued one needs the scan.
+    const joins = continued[n]! && scan(s, ends[n]!) === undefined && !COMMENT_LINE.test(lead);
+    if (joins && n < lines.length - 1) continue;
+    segments.push(joinLines(lines.slice(start, n + 1), joins));
+    start = n + 1;
+    s = { ...splitter(run, true), from: ends[n]!, at: ends[n]! };
+    lead = "";
+  }
+};
 
 const codeSegments = (lines: Segment[]): Segment[] => {
   const segments: Segment[] = [];
-  let current: Segment | undefined;
-  for (const { text, line, index } of lines) {
-    if (current) current.text += text.trimStart();
-    else current = { text, line, index };
-    if (CONTINUED.test(text) && !endsInComment(current.text)) {
-      current.text = current.text.slice(0, -1);
-      continue;
-    }
-    segments.push(current);
-    current = undefined;
+  for (let first = 0; first < lines.length;) {
+    const last = continuedRun(lines, first);
+    runSegments(lines.slice(first, last + 1), segments);
+    first = last + 1;
   }
-  return current ? [...segments, current] : segments;
+  return segments;
 };
 
 const TABLE_ROW = /^\s*\|/u;
 
-// A table row's pipes separate cells, so only its inline code is shell text.
-const proseSegments = ({ text, line, index }: Segment, inline: Span[]): Segment[] => {
+// Widens a code span's [from, to) over its backtick delimiters, back to no earlier than `kept`.
+const withBackticks = (text: string, from: number, to: number, kept: number): [number, number] => {
+  let first = from;
+  let past = to;
+  while (first > kept && text[first - 1] === "`") first--;
+  while (text[past] === "`") past++;
+  return [first, past];
+};
+
+// A table row's pipes separate cells, so only its inline code is shell text. `inline` is sorted,
+// and `cursor` skips the spans that end before this line, so each span is read once per line.
+const proseSegments = (
+  { text, line, index }: Segment,
+  inline: Span[],
+  cursor: { at: number },
+): Segment[] => {
   const end = index + text.length;
+  while (cursor.at < inline.length && inline[cursor.at]!.end <= index) cursor.at++;
   const spans: Segment[] = [];
-  let rest = text;
-  for (const span of inline.filter((s) => s.start < end && s.end > index)) {
+  const parts: string[] = [];
+  let kept = 0;
+  for (let k = cursor.at; k < inline.length && inline[k]!.start < end; k++) {
+    const span = inline[k]!;
+    if (span.end <= index) continue;
     const from = Math.max(span.start, index) - index;
     const to = Math.min(span.end, end) - index;
     spans.push({ text: text.slice(from, to), line, index: index + from });
-    let first = from;
-    let past = to;
-    while (text[first - 1] === "`") first--;
-    while (text[past] === "`") past++;
-    rest = rest.slice(0, first) + ";".padEnd(past - first) + rest.slice(past);
+    const [first, past] = withBackticks(text, from, to, kept);
+    parts.push(text.slice(kept, first), ";".padEnd(past - first));
+    kept = past;
   }
-  return TABLE_ROW.test(text) ? spans : [{ text: rest, line, index }, ...spans];
+  parts.push(text.slice(kept));
+  return TABLE_ROW.test(text) ? spans : [{ text: parts.join(""), line, index }, ...spans];
 };
 
 const markdownStatements = (text: string): Statement[] => {
@@ -414,9 +517,10 @@ const markdownStatements = (text: string): Statement[] => {
       statements.push(...segmentStatements(segment, true, "code"));
     }
   }
-  const inline = map.spans("inline");
+  const inline = map.spans("inline").toSorted((x, y) => x.start - y.start);
+  const cursor = { at: 0 };
   for (const line of lines.filter((segment) => !map.isCode(segment.index))) {
-    for (const segment of proseSegments(line, inline)) {
+    for (const segment of proseSegments(line, inline, cursor)) {
       statements.push(...segmentStatements(segment, false, "prose"));
     }
   }

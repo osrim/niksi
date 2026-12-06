@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { quarterSlowdown } from "../../test-timing.ts";
 import { moneyMovement } from "./money-movement.ts";
 import { sentences } from "./prose.ts";
 
@@ -35,11 +36,12 @@ test("each transfer verb is judged on its own clause", () => {
   );
 });
 
+const gatedTransfers = (times: number) => `funds ${"ask send funds ".repeat(times)}x`;
+
 test("a sentence of many gated transfer verbs scans in linear time", () => {
-  const text = `funds ${"ask send funds ".repeat(1000)}x`;
-  const start = performance.now();
-  expect(scan(text)?.severity).toBe("warn");
-  expect(performance.now() - start).toBeLessThan(250);
+  expect(scan(gatedTransfers(1000))?.severity).toBe("warn");
+  const { ratio, rounds } = quarterSlowdown((times) => scan(gatedTransfers(times)), 8000);
+  expect(ratio, rounds).toBeLessThan(3);
 });
 
 test("an API name is info wherever it appears", () => {

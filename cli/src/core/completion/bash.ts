@@ -22,6 +22,7 @@ const valueArms = (command: CompletionCommand, agents: string[]): string[] =>
       ];
     if (flag.value === "directory") return [`        ${names}) _nik_files -d; return ;;`];
     if (flag.value === "file") return [`        ${names}) _nik_files -f; return ;;`];
+    if (flag.value === "text") return [`        ${names}) return ;;`];
     return [];
   });
 
@@ -74,6 +75,8 @@ _nik_skills() {
 _nik() {
   local cur=\${COMP_WORDS[COMP_CWORD]} prev=\${COMP_WORDS[COMP_CWORD-1]}
   local i at=0 command="" flags="" words=""
+  # Bash breaks words at =, so --flag=value arrives as --flag, =, value.
+  [[ $prev == = ]] && prev=\${COMP_WORDS[COMP_CWORD-2]}
   for ((i = 1; i < COMP_CWORD; i++)); do
     if [[ \${COMP_WORDS[i]} != -* ]]; then
       command=\${COMP_WORDS[i]}

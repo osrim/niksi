@@ -65,7 +65,7 @@ export const run = async (options: ListOptions): Promise<void> => {
 
   log.step(`Installed skills (${tildify(file)})`);
   printRows(rows);
-  reportMissing(rows);
+  reportMissing(rows, scope);
   reportModifiedRows(rows, scope);
   outro(summaryLine(rows, scope));
 };
@@ -116,11 +116,11 @@ const printRows = (rows: ListRow[]): void => {
   }
 };
 
-const reportMissing = (rows: ListRow[]): void => {
+const reportMissing = (rows: ListRow[], scope: Scope): void => {
   const missing = rows.filter(isMissing);
   if (missing.length === 0) return;
   log.info(
-    `${missing.length} missing: ${missing.map((row) => skillName(row.name)).join(", ")}\nRun \`nik install\`.`,
+    `${missing.length} missing: ${missing.map((row) => skillName(row.name)).join(", ")}\nRun \`nik install${scopeFlag(scope)}\`.`,
   );
 };
 

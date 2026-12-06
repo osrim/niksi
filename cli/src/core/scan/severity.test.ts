@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { gated, lower, lowerConfidence, stronger, strongest } from "./severity.ts";
+import { gated, lower, lowerConfidence, lowerIf, stronger, strongest } from "./severity.ts";
 
 test("critical is stronger than warn, and warn than info", () => {
   expect(stronger("critical", "warn")).toBe(true);
@@ -22,6 +22,11 @@ test("the strongest is the first match at the highest severity", () => {
   ] as const;
   expect(strongest(found)).toEqual({ severity: "critical", at: 2 });
   expect(strongest([])).toBeUndefined();
+});
+
+test("lowering on a condition drops one level only when the condition holds", () => {
+  expect(lowerIf(true, "critical")).toBe("warn");
+  expect(lowerIf(false, "critical")).toBe("critical");
 });
 
 test("a cross-file partner lowers confidence one level, to no lower than low", () => {

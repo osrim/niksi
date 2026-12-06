@@ -67,7 +67,7 @@ const buildCli = (): CAC => {
     );
   cli
     .command("adopt [...skills]", "Record skills already in agent skills directories")
-    .option("-g, --global", "Use the global scope")
+    .option("-g, --global", "Use global scope")
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all unmanaged skills")
     .option("-y, --yes", "Skip ordinary confirmations")
@@ -80,7 +80,7 @@ const buildCli = (): CAC => {
   cli
     .command("install", "Restore skills from niksi-lock.json")
     .alias("i")
-    .option("-g, --global", "Use the global scope")
+    .option("-g, --global", "Use global scope")
     .option("-p, --project", "Use project scope")
     .option("-y, --yes", "Accept defaults and restore edits")
     .option("--frozen-lockfile", "Fail when there is no niksi-lock.json")
@@ -92,7 +92,7 @@ const buildCli = (): CAC => {
   cli
     .command("update [...skills]", "Update skills from upstream")
     .alias("up")
-    .option("-g, --global", "Use the global scope")
+    .option("-g, --global", "Use global scope")
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all outdated skills")
     .option(
@@ -115,7 +115,7 @@ const buildCli = (): CAC => {
   cli
     .command("remove [...skills]", "Remove installed skills")
     .alias("rm")
-    .option("-g, --global", "Use the global scope")
+    .option("-g, --global", "Use global scope")
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all installed skills")
     .option("-y, --yes", "Confirm removal")
@@ -125,20 +125,20 @@ const buildCli = (): CAC => {
   cli
     .command("list", "Show installed skills")
     .alias("ls")
-    .option("-g, --global", "Use the global scope")
+    .option("-g, --global", "Use global scope")
     .option("-p, --project", "Use project scope")
     .option("--json", "Write JSON")
     .action(async (options) => (await LOADERS.list()).run(options));
   cli
     .command("audit", "Scan installed skills with the current rules")
-    .option("-g, --global", "Use the global scope")
+    .option("-g, --global", "Use global scope")
     .option("-p, --project", "Use project scope")
     .option("--json", "Write JSON")
     .option("--verbose", "List every skill and every info finding")
     .action(async (options) => (await LOADERS.audit()).run(options));
   cli
     .command("disable [...skills]", "Disable installed skills and keep their lockfile entries")
-    .option("-g, --global", "Use the global scope")
+    .option("-g, --global", "Use global scope")
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all enabled skills")
     .option("-y, --yes", "Confirm disabling")
@@ -147,7 +147,7 @@ const buildCli = (): CAC => {
     );
   cli
     .command("enable [...skills]", "Restore disabled skills from niksi-lock.json")
-    .option("-g, --global", "Use the global scope")
+    .option("-g, --global", "Use global scope")
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all disabled skills")
     .option("-y, --yes", "Accept defaults")
@@ -233,6 +233,7 @@ try {
   if (!cli.matchedCommand) {
     const typo = argv.length > 2 && !argv[2]!.startsWith("-") ? argv[2]! : null;
     if (typo === null) {
+      cli.globalCommand.checkUnknownOptions();
       cli.outputHelp();
       await printNotice(notice);
       process.exit(0);

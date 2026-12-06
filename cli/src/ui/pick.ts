@@ -43,15 +43,17 @@ import { log } from "./log.ts";
 const COORDINATE_REMEDY = "Pass skill names, owner/repo/skill, or --all.";
 const SELECTION_REMEDY = "Pass skill names or --all.";
 
-const groupOptionsBySource = <T>(
+export const groupOptionsBySource = <T>(
   items: T[],
   sourceOf: (item: T) => string,
   labelOf: (source: string, items: T[]) => string,
   optionOf: (item: T) => PickerOption,
 ): Record<string, PickerOption[]> => {
-  const groups: Record<string, PickerOption[]> = {};
+  // A label such as `constructor` must not read an inherited property.
+  const groups = Object.create(null) as Record<string, PickerOption[]>;
   for (const [source, rows] of Map.groupBy(items, sourceOf)) {
-    groups[labelOf(source, rows)] = rows.map(optionOf);
+    const label = labelOf(source, rows);
+    groups[label] = [...(groups[label] ?? []), ...rows.map(optionOf)];
   }
   return groups;
 };

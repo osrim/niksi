@@ -19,7 +19,7 @@ export interface Revision {
   tag?: string;
 }
 
-export const COMMIT_HASH = /^[0-9a-f]{40}$/u;
+export const COMMIT_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
 export const shortId = (entry: { commit?: string; integrity?: string }): string =>
   (entry.commit ?? (entry.integrity === undefined ? "" : integrityHex(entry.integrity))).slice(
@@ -93,7 +93,8 @@ export const resolveRevision = async (
       commit,
       branch: branchPin ? userRef : await defaultBranch(clone),
       track: "pin",
-      ...(branchPin || COMMIT_HASH.test(userRef) ? {} : { pinnedAs: userRef }),
+      // A full commit ID resolves to itself and has no name that could move. A tag can look like one.
+      ...(branchPin || commit === userRef ? {} : { pinnedAs: userRef }),
     };
   }
   const branch = await defaultBranch(clone);

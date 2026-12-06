@@ -15,6 +15,7 @@ const VALUES: Record<CompletionFlag["value"], (agents: string[]) => string> = {
   agent: (agents) => `:agent:(${agents.join(" ")})`,
   directory: () => ":directory:_files -/",
   file: () => ":file:_files",
+  text: () => ":value: ",
 };
 
 const flagSpec = (flag: CompletionFlag, exclusive: string, value = ""): string => {

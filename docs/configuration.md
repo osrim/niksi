@@ -90,7 +90,7 @@ When you pick a scope or agents in a prompt, or pass `-g`, `-p`, or `--agent`, `
 
 ## Project configuration
 
-Commit a `niksi.json` at the project root, next to `niksi-lock.json`, to set the cooldown for the project, the sources its skills may come from, and whether a warn finding needs approval. `niksi` reads it in project scope only. `add`, `update`, `install`, `enable`, and `audit` read it. Global scope ignores it.
+Commit a `niksi.json` at the project root, next to `niksi-lock.json`, to set the cooldown for the project, the sources its skills may come from, and whether a warn finding needs approval. `niksi` reads it in project scope only. `add`, `adopt`, `update`, `install`, `enable`, and `audit` read it. Global scope ignores it.
 
 ```json
 {

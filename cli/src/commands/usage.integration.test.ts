@@ -110,6 +110,7 @@ test.each([
   { args: ["enable", "demo", "--agent", ",", "-y"], message: "--agent needs at least one agent." },
   { args: ["install", "demo"], message: "nik install takes no arguments." },
   { args: ["prune", "-g"], message: "Unknown option `-g`\nSee `nik prune --help`." },
+  { args: ["--bogus"], message: "Unknown option `--bogus`\nSee `nik --help`." },
   {
     args: ["update", "--chek"],
     message: "Unknown option `--chek`\nDid you mean `--check`? See `nik update --help`.",
@@ -123,6 +124,19 @@ test.each([
   expect(result.stderr).toContain(message);
   expect(result.stdout).not.toContain("┌");
   expect(await readFile(join(root, "niksi-lock.json"), "utf8")).toBe(lock);
+});
+
+test.each([
+  { flags: ["-g", "--agent", "nope"] },
+  { flags: ["-g", "--copy", "--path", "../outside"] },
+])("add $flags exits 2 before it remembers the scope", async ({ flags }) => {
+  const config = join(tmp, "niksi-home", "config.json");
+  const before = await readFile(config, "utf8");
+
+  const result = await runCli(root, "add", "./skills/demo", ...flags, "-y");
+
+  expect(result.exitCode).toBe(2);
+  expect(await readFile(config, "utf8")).toBe(before);
 });
 
 test.each([["install"], ["update"], ["list"], ["audit"], ["enable"], ["disable"], ["remove"]])(

@@ -71,7 +71,7 @@ A local path that is not absolute resolves from the project root. In project sco
 | --- | --- | --- |
 | Git, followed | `auto` | `commit` and `branch`, the default branch. `tag` when `commit` is the latest stable release tag. Otherwise `commit` is the head of `branch` and there is no `tag`. [Tag or branch](commands.md#tag-or-branch) says which one an entry follows. |
 | Git, pinned to a branch | `pin` | `commit` and `branch`, the pinned branch. |
-| Git, pinned to a full 40-character commit | `pin` | `commit` and `branch`, the default branch. |
+| Git, pinned to a full commit (40 characters, or 64 for SHA-256) | `pin` | `commit` and `branch`, the default branch. |
 | Git, pinned to a tag or any other ref | `pin` | `commit`, `branch`, the default branch, and `pinnedAs`, the ref you typed. |
 | Git, after `nik adopt` | `auto`, or `pin` for a pinned ref | `commit` and `branch` as above, with `tag` and `pinnedAs` as above when `commit` is the commit `nik add` would record. Otherwise `commit` is an older commit, or a newer commit on `branch` than the latest release tag, whose skill files match the adopted copy, and there is no `tag`. |
 | Git, pinned, after `nik update` names it | `pin` | `branch`, unchanged. When the source has a stable release tag, `commit` is the commit of the latest one, and `tag` and `pinnedAs` both name it. Otherwise `commit` is the head of `branch`, with no `tag` or `pinnedAs`. |
@@ -99,14 +99,14 @@ An agent id must be one of `universal`, `claude`, `opencode`, `kiro`, `cline`, a
 
 ## Review
 
-`review` holds only for the entry's current `integrity`. When `add` or `update` reviews content, it replaces `acceptedRules` with the outcome of that review, and keeps `external` while `integrity` stays the same. A write without a new review, such as adding a skill to another agent or moving the revision of unchanged files, keeps `review` while `integrity` stays the same. When you write a new `integrity` yourself, remove `review` as well, or the old review applies to new content.
+`review` holds only for the entry's current `integrity`. When `add`, `adopt`, or `update` reviews content, it replaces `acceptedRules` with the outcome of that review, and keeps `external` while `integrity` stays the same. A write without a new review, such as adding a skill to another agent or moving the revision of unchanged files, keeps `review` while `integrity` stays the same. When you write a new `integrity` yourself, remove `review` as well, or the old review applies to new content.
 
 A `review` object must contain at least one of its fields. `niksi` leaves `review` out when there is nothing to record.
 
 | field | type | required | meaning |
 | --- | --- | --- | --- |
 | `acceptedRules` | array of strings | no | Rule ids of the critical findings approved for this integrity. It must name at least one. Each id must be lowercase letters and digits in groups joined by `-`, such as `curl-pipe-shell`. When the installed files still match `integrity`, `nik audit` reports the findings of these rules as accepted, and they do not change its exit code. See [security-scan.md](security-scan.md#accepted-findings). |
-| `external` | object | no | Verdict of an external scanner. No current command writes it. A review by `add` or `update` keeps it while `integrity` stays the same. |
+| `external` | object | no | Verdict of an external scanner. No current command writes it. A review by `add`, `adopt`, or `update` keeps it while `integrity` stays the same. |
 
 The record is not signed. Whoever can edit the file can edit `acceptedRules`, so review a change to it like any other dependency change.
 

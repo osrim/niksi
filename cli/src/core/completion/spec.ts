@@ -9,7 +9,7 @@ export type Shell = (typeof SHELLS)[number];
 export interface CompletionFlag {
   short?: string;
   long: string;
-  value: "none" | "agent" | "directory" | "file";
+  value: "none" | "agent" | "directory" | "file" | "text";
   description: string;
 }
 
@@ -33,10 +33,16 @@ export const parseShell = (value: string): Shell => {
   return shell;
 };
 
+const PLACEHOLDER_VALUES: Record<string, CompletionFlag["value"]> = {
+  directory: "directory",
+  file: "file",
+  coordinate: "file",
+};
+
 const flagValue = (long: string, placeholder: string | undefined): CompletionFlag["value"] => {
   if (placeholder === undefined) return "none";
   if (long === "agent") return "agent";
-  return placeholder === "directory" ? "directory" : "file";
+  return PLACEHOLDER_VALUES[placeholder] ?? "text";
 };
 
 const toFlag = (option: { rawName: string; description: string }): CompletionFlag => {

@@ -95,7 +95,7 @@ export const assertSkillsDirSafe = async (scope: Scope, agent: AgentId): Promise
   const realCanonical = await realpathOrNearest(canonical);
   if (paths.includes(realCanonical)) {
     throw new Error(
-      `${dest} and ${canonical} are the same directory.\nski keeps skill copies in ${canonical} and links agents to them. Remove the symlink and re-run.`,
+      `${dest} and ${canonical} are the same directory.\nniksi keeps skill copies in ${canonical} and links agents to them. Remove the symlink and re-run.`,
     );
   }
   const forbidden = await forbiddenRoots(scope);
@@ -136,6 +136,10 @@ export const refuseUnmanaged = async (
 ): Promise<void> => {
   const path = skillPath(name, scope, agent);
   if (await isUnmanaged(path, scope)) throw unmanagedError(displayPath(path));
+};
+
+export const refusePresent = (path: string): void => {
+  if (present(path)) throw unmanagedError(displayPath(path));
 };
 
 export const linkedAgents = async (name: string, scope: Scope): Promise<AgentId[]> => {

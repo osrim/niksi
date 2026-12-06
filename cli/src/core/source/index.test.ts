@@ -107,6 +107,17 @@ test("an emptied skill directory reports gone, not outdated", async () => {
   expect(r.outdated).toBe(false);
 });
 
+test("a skill directory without SKILL.md reports gone, not outdated", async () => {
+  const source = sourceForCoordinate({ repo: dir, kind: "local" });
+  await mkdir(join(dir, "skills", "orphan"), { recursive: true });
+  await writeFile(join(dir, "skills", "orphan", "helper.md"), "helper\n");
+  const r = await source.upstream(
+    installed("orphan", "skills/orphan", "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+  );
+  expect(r.gone).toBe(true);
+  expect(r.outdated).toBe(false);
+});
+
 test("a deleted skill directory reports gone, not an error", async () => {
   const source = sourceForCoordinate({ repo: dir, kind: "local" });
   const r = await source.upstream(

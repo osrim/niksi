@@ -256,7 +256,7 @@ test("refs resolve branches, lightweight tags, annotated tags, and commits", asy
   expect(await findRef(clone, firstSha)).toBe(firstSha);
   expect(await findRef(clone, "missing")).toBeNull();
   expect(await resolveRef(clone, "topic")).toBe(firstSha);
-  expect(resolveRef(clone, "missing")).rejects.toThrow('ref "missing" not found upstream');
+  await expect(resolveRef(clone, "missing")).rejects.toThrow('ref "missing" not found upstream');
   expect(await isBranch(clone, "topic")).toBe(true);
   expect(await isBranch(clone, "preview")).toBe(false);
   expect(await listTags(clone)).toEqual([
@@ -304,7 +304,7 @@ test("defaultBranch reports an ls-remote failure", async () => {
   const clone = await ensureClone(remote);
   await git(["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"], clone);
   await git(["remote", "set-url", "origin", join(tmp, "missing.git")], clone);
-  expect(defaultBranch(clone)).rejects.toThrow("cannot determine the default branch");
+  await expect(defaultBranch(clone)).rejects.toThrow("cannot determine the default branch");
 });
 
 test("diff operations report fixture changes at the repo and subtree levels", async () => {
@@ -315,6 +315,23 @@ test("diff operations report fixture changes at the repo and subtree levels", as
   expect(diff).toContain("-first");
   expect(diff).toContain("+second");
   expect(diff).toContain("notes.txt");
+});
+
+test("diffSubtree ignores a user's external diff tool, text converter, order file, and color setting", async () => {
+  const clone = await ensureClone(remote);
+  const secondSha = await addSecondCommit();
+  await cloneOrFetch(remote);
+  const attributes = join(tmp, "textconv-attributes");
+  await writeFile(attributes, "*.md diff=conv\n");
+  await writeFile(
+    process.env.GIT_CONFIG_GLOBAL!,
+    `[diff]\n\texternal = echo EXTERNAL\n\torderFile = ${join(tmp, "missing-order-file")}\n[diff "conv"]\n\ttextconv = echo CONVERTED\n[core]\n\tattributesFile = ${attributes}\n[color]\n\tdiff = always\n\tui = always\n`,
+  );
+  const diff = await diffSubtree(clone, firstSha, secondSha, "skills/demo");
+  expect(diff).toContain("+second");
+  expect(diff).not.toContain("EXTERNAL");
+  expect(diff).not.toContain("CONVERTED");
+  expect(diff).not.toContain("\u001b[");
 });
 
 test("splitDiff separates the stat from the patch at the first diff header", () => {
@@ -333,9 +350,9 @@ test("splitDiff keeps text without a diff header as the stat", () => {
 
 test("missing branches and invalid trees use the documented failure values", async () => {
   const clone = await ensureClone(remote);
-  expect(headCommit(clone, "missing")).rejects.toThrow("branch missing not found upstream");
+  await expect(headCommit(clone, "missing")).rejects.toThrow("branch missing not found upstream");
   expect(await lsTreeEntries(clone, "missing", "")).toEqual([]);
-  expect(await diffSubtree(clone, "missing", firstSha, "")).toBe("");
+  expect(await diffSubtree(clone, "missing", firstSha, "")).toStartWith("(git diff failed: ");
 });
 
 test("pathHistory lists each content of a path and reports a start that does not exist", async () => {
@@ -376,7 +393,9 @@ test("commitTime reads the committer date, and rejects a commit the clone lacks"
       .text()
   ).trim();
   expect(await commitTime(clone, dated)).toBe(1_700_000_000);
-  expect(commitTime(clone, "f".repeat(40))).rejects.toThrow(`cannot read the date of ffffffff`);
+  await expect(commitTime(clone, "f".repeat(40))).rejects.toThrow(
+    `cannot read the date of ffffffff`,
+  );
 });
 
 test("commitTime reads a signed commit's date when log.showSignature is on", async () => {
@@ -411,7 +430,7 @@ test("subtreeOid reads a dash-prefixed revision as a revision", async () => {
 
 test("commitTime reads a dash-prefixed revision as a revision", async () => {
   const clone = await ensureClone(remote);
-  expect(commitTime(clone, optionProbe())).rejects.toThrow("cannot read the date");
+  await expect(commitTime(clone, optionProbe())).rejects.toThrow("cannot read the date");
   expect(await probeFiles()).toEqual([]);
 });
 
@@ -423,8 +442,10 @@ test("lsTreeEntries reads a dash-prefixed revision as a revision", async () => {
 
 test("diffSubtree reads dash-prefixed revisions as revisions", async () => {
   const clone = await ensureClone(remote);
-  expect(await diffSubtree(clone, optionProbe(), firstSha, "skills/demo")).toBe("");
-  expect(await diffSubtree(clone, firstSha, optionProbe(), "")).toBe("");
+  expect(await diffSubtree(clone, optionProbe(), firstSha, "skills/demo")).toStartWith(
+    "(git diff failed: ",
+  );
+  expect(await diffSubtree(clone, firstSha, optionProbe(), "")).toStartWith("(git diff failed: ");
   expect(await probeFiles()).toEqual([]);
 });
 

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import {
   projectRoot,
@@ -24,10 +24,20 @@ const userPath = (...segments: string[]): string => join(userHome(), ...segments
 
 const xdgConfigDir = (name: string): string => join(xdgRoot("XDG_CONFIG_HOME", ".config"), name);
 
+const isExecutableFile = (path: string): boolean => {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export const onPath = (binary: string): boolean =>
   (process.env.PATH ?? "")
     .split(delimiter)
-    .some((dir) => dir !== "" && existsSync(join(dir, binary)));
+    .some((dir) => dir !== "" && isExecutableFile(join(dir, binary)));
 
 const inProject = (dir: string): boolean => existsSync(join(projectRoot(), dir));
 

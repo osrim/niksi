@@ -100,6 +100,28 @@ test("a global add of a local directory names that directory in its fetch line",
   expect(result.stdout).not.toContain("from /\n");
 });
 
+test("list -g names the global install command for a missing skill", async () => {
+  const root = await project("global-missing", "demo");
+  const home = join(tmp, "global-missing-home");
+  const ownHome = cliRunner(home);
+  const added = await ownHome(
+    root,
+    "add",
+    join(root, "skills", "demo"),
+    "-g",
+    "--agent",
+    "claude",
+    "--yes",
+  );
+  expect(added.exitCode).toBe(0);
+  await rm(join(home, ".claude", "skills", "demo"), { recursive: true, force: true });
+
+  const result = await ownHome(root, "list", "-g");
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("Run `nik install -g`.");
+});
+
 const listedRow = async (root: string): Promise<Record<string, unknown>> => {
   const listed = await runCli(root, "list", "--json");
   expect(listed.exitCode).toBe(0);
@@ -476,12 +498,13 @@ test("list --json reports link and agent-copy entries, installed, modified, and 
   });
   expect(keptRow).toMatchObject({ name: "kept", state: "installed", modified: false });
   expect(unlinkedRow).toMatchObject({ name: "unlinked", state: "missing", modified: true });
-  expect(danglingRow).toMatchObject({ name: "dangling", state: "missing" });
+  expect(danglingRow).toMatchObject({ name: "dangling", state: "missing", agents: [], links: [] });
   expect(retargetedRow).toMatchObject({
     name: "retargeted",
     state: "missing",
     modified: false,
-    agents: ["claude"],
+    agents: [],
+    links: [],
   });
 });
 

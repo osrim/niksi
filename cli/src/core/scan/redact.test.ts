@@ -166,9 +166,14 @@ test.each([
   ["?", 100_000],
   [`ey${"A".repeat(17)}.`, 5000],
 ])("an excerpt of %p repeated %p times scans in linear time", (repeated, times) => {
-  const start = performance.now();
-  expect(excerpt(repeated.repeat(times), 160)).toHaveLength(161);
-  expect(performance.now() - start).toBeLessThan(250);
+  const text = repeated.repeat(times);
+  const words = "x ".repeat(Math.ceil(text.length / 2)).slice(0, text.length);
+  expect(excerpt(text, 160)).toHaveLength(161);
+  const { ratio, rounds } = slowdown(
+    () => excerpt(text, 160),
+    () => excerpt(words, 160),
+  );
+  expect(ratio, rounds).toBeLessThan(3);
 });
 
 test("a match detail marks a warning and counts matches", () => {

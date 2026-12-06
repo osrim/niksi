@@ -9,7 +9,8 @@ const fixtureCli = () => {
     .option("-g, --global", "Use global scope")
     .option("--agent <id>", "Agents to install to: universal, claude")
     .option("--path <directory>", "Write below a root")
-    .option("--report <file>", "Write a report");
+    .option("--report <file>", "Write a report")
+    .option("--min-release-age <days>", "Wait this many days");
   cli
     .command("remove [...skills]", "Remove skills")
     .alias("rm")
@@ -30,6 +31,7 @@ test("flags keep their short and long names and what their value is", () => {
     { long: "agent", value: "agent", description: "Agents to install to: universal, claude" },
     { long: "path", value: "directory", description: "Write below a root" },
     { long: "report", value: "file", description: "Write a report" },
+    { long: "min-release-age", value: "text", description: "Wait this many days" },
     { short: "h", long: "help", value: "none", description: "Display this message" },
   ]);
 });

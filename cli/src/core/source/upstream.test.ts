@@ -49,6 +49,11 @@ beforeAll(async () => {
   await $`git -C ${upstream} init -q -b main --template=`.quiet();
   await writeFile(join(upstream, "skills", "demo", "SKILL.md"), "v1\n");
   await writeFile(join(upstream, "skills", "demo", "extra.md"), "extra\n");
+  await mkdir(join(upstream, "skills", "orphan"), { recursive: true });
+  await writeFile(join(upstream, "skills", "orphan", "SKILL.md"), "orphan\n");
+  await writeFile(join(upstream, "skills", "orphan", "helper.md"), "helper\n");
+  await mkdir(join(upstream, "skills", "hollow"), { recursive: true });
+  await writeFile(join(upstream, "skills", "hollow", "SKILL.md"), "hollow\n");
   v1 = await commitAll("v1");
   await $`git -C ${upstream} -c tag.gpgSign=false -c tag.forceSignAnnotated=false tag pinned-tag`.quiet();
 
@@ -66,6 +71,10 @@ beforeAll(async () => {
   await writeFile(join(upstream, "skills", "demo", "SKILL.md"), "v2\n");
   await rm(join(upstream, "skills", "demo", "extra.md"));
   await writeFile(join(upstream, "skills", "demo", "new.md"), "new\n");
+  await rm(join(upstream, "skills", "orphan", "SKILL.md"));
+  await rm(join(upstream, "skills", "hollow", "SKILL.md"));
+  await mkdir(join(upstream, "skills", "hollow", "SKILL.md"));
+  await writeFile(join(upstream, "skills", "hollow", "SKILL.md", "inner.md"), "inner\n");
   v2 = await commitAll("v2");
   await cloneOrFetch(upstream);
 });
@@ -142,6 +151,24 @@ test("verdict is clean once the commit matches head", async () => {
 
 test("gone: upstream removed the skill's path", async () => {
   const [verdict] = await computeVerdicts([{ ...skill, path: "skills/removed" }], [], NO_COOLDOWN);
+  expect(verdict!.kind).toBe("gone");
+});
+
+test("gone: upstream deleted SKILL.md but kept supporting files", async () => {
+  const [verdict] = await computeVerdicts(
+    [{ ...skill, name: "orphan", path: "skills/orphan" }],
+    [],
+    NO_COOLDOWN,
+  );
+  expect(verdict!.kind).toBe("gone");
+});
+
+test("gone: upstream replaced SKILL.md with a directory", async () => {
+  const [verdict] = await computeVerdicts(
+    [{ ...skill, name: "hollow", path: "skills/hollow" }],
+    [],
+    NO_COOLDOWN,
+  );
   expect(verdict!.kind).toBe("gone");
 });
 

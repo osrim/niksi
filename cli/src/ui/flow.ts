@@ -84,18 +84,16 @@ export const restoreSkill = async (
     const { gone, outdated } = await source.upstream(entry);
     if (gone || outdated) throw new LocalSourceError(gone ? "gone" : "changed");
   }
-  return applySkill(
-    {
-      name: entry.name,
-      source: entry.source,
-      path: entry.path,
-      root: entry.root,
-      revision: entry,
-      integrity: entry.integrity,
-      files: () => source.fetchFiles(entry.commit, entry.path),
-    },
-    destination,
-  );
+  const plan = {
+    name: entry.name,
+    source: entry.source,
+    path: entry.path,
+    root: entry.root,
+    revision: entry,
+    integrity: entry.integrity,
+    files: () => source.fetchFiles(entry.commit, entry.path),
+  };
+  return applySkill(plan, destination);
 };
 
 export const restoreErrorText = (entry: InstalledSkill, scope: Scope, error: unknown): string => {

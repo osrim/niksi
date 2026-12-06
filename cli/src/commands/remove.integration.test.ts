@@ -209,3 +209,16 @@ test("remove catches a referrer installed from another source", async () => {
   expect(removed.stderr).toContain("grilling is referenced by planner");
   expect(Object.keys(await readLockJson(project))).toEqual(["planner"]);
 });
+
+test("remove counts a repeated name once", async () => {
+  const { project, source } = await setup("duplicate-names");
+  await addLink(project, source, "grilling");
+
+  const removed = await runCli(project, "remove", "grilling", "grilling", "-y");
+
+  expect(removed.exitCode).toBe(0);
+  expect(removed.stdout.match(/grilling: removed/gu)).toHaveLength(1);
+  expect(removed.stdout).toContain("Removed 1 skill (project).");
+  expect(await readLockJson(project)).toEqual({});
+  expect(existsSync(join(project, ".claude", "skills", "grilling"))).toBe(false);
+});

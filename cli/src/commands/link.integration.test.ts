@@ -163,7 +163,7 @@ test("prompted add asks for the scope and the agents, then links", async () => {
     [
       { on: "Add where?", send: "\r" },
       { on: "Link to which agents?", send: "\r" },
-      { on: "Add demo?", send: "\r" },
+      { on: "Add 1 skill?", send: "\r" },
     ],
     "add",
     "./skills/demo",
@@ -190,7 +190,7 @@ test.skipIf(existsSync("/etc/codex"))(
         [
           { on: "Add where?", send: "\r" },
           { on: "Link to which agents?", send: "\r" },
-          { on: "Add demo?", send: "\r" },
+          { on: "Add 1 skill?", send: "\r" },
         ],
         "add",
         "./skills/demo",

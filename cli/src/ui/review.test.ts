@@ -440,8 +440,8 @@ describe("reviewNewSkills", () => {
     );
 
     expect(result.approved.map(({ skill, acceptedRules }) => [skill.name, acceptedRules])).toEqual([
-      ["risky", ["agent-config"]],
       ["other", []],
+      ["risky", ["agent-config"]],
     ]);
   });
 

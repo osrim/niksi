@@ -87,7 +87,7 @@ test.each([false, true])(
       project,
       [
         { on: "Add these dependencies?", send: " \r" },
-        { on: "Copy primary, helper?", send: "\r" },
+        { on: "Copy 2 skills?", send: "\r" },
       ],
       "add",
       sourceDir,
@@ -99,6 +99,9 @@ test.each([false, true])(
     );
 
     expect(result.exitCode).toBe(0);
+    const plan = result.stdout.slice(0, result.stdout.indexOf("Copy 2 skills?"));
+    expect(plan).toContain("2 skills to published");
+    expect(plan.includes("1 with critical findings: helper")).toBe(critical);
     expect(existsSync(join(project, "published", "primary", "SKILL.md"))).toBe(true);
     expect(existsSync(join(project, "published", "helper", "SKILL.md"))).toBe(true);
     const lock = JSON.parse(await readFile(join(project, "niksi-lock.json"), "utf8"));
@@ -107,7 +110,7 @@ test.each([false, true])(
     if (critical) {
       expect(result.stdout).toContain("critical");
       expect(result.stdout).toContain("hooks.json");
-      expect(result.stdout).not.toContain("Approve helper with");
+      expect(result.stdout).not.toContain("helper has 1 critical finding");
     }
   },
 );

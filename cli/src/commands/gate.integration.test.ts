@@ -17,9 +17,8 @@ let runCli: RunCli;
 let runTerminal: RunTerminal;
 const restoreEnv = captureEnv("HOME", "NIKSI_HOME");
 
-const WARN_PROMPT = "Continue with warned and 1 warn finding(s)?";
+const WARN_PROMPT = "Install warned with 1 warn finding?";
 const DOWN = "\u001b[B";
-const UP = "\u001b[A";
 
 beforeAll(async () => {
   tmp = await realpath(await mkdtemp(join(tmpdir(), "niksi-gate-cli-test-")));
@@ -70,9 +69,9 @@ test("a warn finding pauses once, and reading files at the confirmation pages fi
       root,
       [
         { on: WARN_PROMPT, send: "\r" },
-        { on: "Add clean, warned?", send: `${DOWN}${DOWN}\r` },
+        { on: "Add 2 skills?", send: `${DOWN}${DOWN}\r` },
         { on: "pager closed", send: "" },
-        { on: "Add clean, warned?", send: "\r" },
+        { on: "Add 2 skills?", send: "\r" },
       ],
       ...ADD,
     );
@@ -88,7 +87,7 @@ test("a warn finding pauses once, and reading files at the confirmation pages fi
     expect(warnedSection.indexOf("executable")).toBeLessThan(warnedSection.indexOf("SKILL.md ("));
     const between = result.stdout.slice(
       result.stdout.indexOf("pager closed"),
-      result.stdout.lastIndexOf("Add clean, warned?"),
+      result.stdout.lastIndexOf("Add 2 skills?"),
     );
     expect(between).not.toContain("echo hi");
     expect(between).not.toContain("==>");
@@ -104,7 +103,7 @@ test("declining a warn finding skips only that skill", async () => {
     root,
     [
       { on: WARN_PROMPT, send: `${DOWN}\r` },
-      { on: "Add clean?", send: "\r" },
+      { on: "Add 1 skill?", send: "\r" },
     ],
     ...ADD,
   );
@@ -136,8 +135,8 @@ test("approving a critical finding in a terminal records its rule as accepted", 
   const result = await runTerminal(
     root,
     [
-      { on: "Approve dangerous with 1 critical finding(s)?", send: `${UP}\r` },
-      { on: "Add clean, dangerous?", send: "\r" },
+      { on: "dangerous has 1 critical finding. Install it?", send: `${DOWN}\r` },
+      { on: "Add 2 skills?", send: "\r" },
     ],
     ...ADD,
   );
@@ -190,8 +189,8 @@ test("a critical finding without a terminal exits 3 and the rest of the batch la
   const pasted = await runTerminal(
     root,
     [
-      { on: "Approve dangerous with 1 critical finding(s)?", send: `${UP}\r` },
-      { on: "Add dangerous?", send: "\r" },
+      { on: "dangerous has 1 critical finding. Install it?", send: `${DOWN}\r` },
+      { on: "Add 1 skill?", send: "\r" },
     ],
     ...retry!.split(" ").slice(1),
   );
@@ -226,26 +225,55 @@ test("a failed write and a blocked skill both show in the recap, and the run exi
   expect(lastLine(result.stdout)).toBe("└  Added 0 of 2 skills (project). 1 failed, 1 blocked.");
 });
 
-test("a critical skill declined in the middle of a batch is named on the last screen", async () => {
+test("in a 9-skill batch the critical skill is reviewed last, and the plan sits directly above the confirmation", async () => {
   const root = join(tmp, "declined-batch");
   await mkdir(join(root, ".git"), { recursive: true });
-  const names = ["alpha", "bravo", "charlie", "delta", "india", "echo", "foxtrot", "golf", "hotel"];
+  const names = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india"];
   for (const name of names) await makeSkill(join(root, "skills"), name);
-  await writeFile(join(root, "skills", "india", "hooks.json"), "echo hi\n");
+  await writeFile(join(root, "skills", "bravo", "hooks.json"), "echo hi\n");
+  for (const name of ["delta", "golf"]) {
+    await writeFile(join(root, "skills", name, "run.sh"), "echo hi\n");
+    await chmod(join(root, "skills", name, "run.sh"), 0o755);
+  }
+  const critical = "bravo has 1 critical finding. Install it?";
 
   const result = await runTerminal(
     root,
     [
-      { on: "Approve india with 1 critical finding(s)?", send: "\r" },
-      { on: "Add alpha,", send: "\r" },
+      { on: "Install delta with 1 warn finding?", send: "\r" },
+      { on: "Install golf with 1 warn finding?", send: "\r" },
+      { on: critical, send: "\r" },
+      { on: "Add 8 skills?", send: "\r" },
     ],
     ...ADD,
   );
 
   expect(result.exitCode).toBe(0);
-  const screen = Bun.stripANSI(result.stdout).trimEnd().split(/\r?\n/u).slice(-24).join("\n");
+  expect(await recorded(root)).not.toContain("bravo");
+  expect(await recorded(root)).toContain("delta");
+  const out = Bun.stripANSI(result.stdout);
+  for (const name of ["delta", "golf"]) {
+    expect(out.indexOf(`Install ${name} with`)).toBeLessThan(out.indexOf(critical));
+  }
+  const options = out.slice(out.indexOf(critical)).split(/\r?\n/u).slice(1, 4).join("\n");
+  expect(options).toMatch(/Skip bravo[\s\S]*Install anyway[\s\S]*Read files…/u);
+  const block = out.slice(out.lastIndexOf("bravo: security scan"), out.indexOf(critical));
+  for (const other of names.filter((name) => name !== "bravo")) {
+    expect(block).not.toContain(`${other}:`);
+  }
+  const plan = out
+    .slice(out.lastIndexOf("8 skills to"), out.indexOf("Add 8 skills?"))
+    .split(/\r?\n/u)
+    .map((line) => line.replace(/^[│◆◇]\s*/u, "").trim())
+    .filter(Boolean);
+  expect(plan).toEqual([
+    "8 skills to .claude/skills",
+    "2 with warn findings: delta, golf",
+    "1 not added: bravo (declined)",
+  ]);
+  const screen = out.trimEnd().split(/\r?\n/u).slice(-24).join("\n");
   expect(screen).toContain("Declined (1)");
-  expect(screen).toContain("india: 1 critical finding, agent-config at hooks.json");
+  expect(screen).toContain("bravo: 1 critical finding, agent-config at hooks.json");
   expect(screen).toContain("Added 8 of 9 skills (project). 1 declined. Commit niksi-lock.json.");
 });
 

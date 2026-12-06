@@ -447,11 +447,12 @@ test("in a terminal, the picker selects skills and the write is confirmed", asyn
     dir,
     [
       { on: "Select skills to adopt", send: " \r" },
-      { on: "Adopt notes?", send: "\r" },
+      { on: "Adopt 1 skill?", send: "\r" },
     ],
     "adopt",
   );
   expect(adopted.exitCode).toBe(0);
+  expect(adopted.stdout).toContain("1 skill to record in niksi-lock.json");
   expect((await readLockJson(dir))["notes"]).toMatchObject({ source: "local:.", copy: true });
   expect(existsSync(join(dir, ".claude", "skills", "notes", "SKILL.md"))).toBe(true);
   expect(await listJson(dir)).toMatchObject([

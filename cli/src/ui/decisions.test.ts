@@ -3,7 +3,7 @@ import * as p from "@clack/prompts";
 import type { Finding } from "../core/scan/index.ts";
 import { MODE_FILE } from "../core/skill/files.ts";
 import { captureOutput } from "../test-output.ts";
-import { clackDecisions } from "./decisions.ts";
+import { reviewDecisions, updateDecisions } from "./decisions.ts";
 import * as pager from "./pager.ts";
 
 const skill = {
@@ -24,48 +24,104 @@ afterEach(() => {
   mock.restore();
 });
 
-describe("clackDecisions", () => {
-  test("a critical stop defaults to no and a warn stop defaults to yes", async () => {
-    const select = spyOn(p, "select").mockResolvedValue("yes");
+const labels = (call: unknown[]): string[] =>
+  (call[0] as { options: { label: string }[] }).options.map(({ label }) => label);
 
-    expect(await clackDecisions.approve(skill, "critical", [finding("critical")])).toBe(true);
-    expect(await clackDecisions.approve(skill, "warn", [finding("warn"), finding("warn")])).toBe(
+describe("reviewDecisions", () => {
+  test.each([
+    ["Install", "demo has 1 critical finding. Install it?", "Install anyway"],
+    ["Record", "demo has 1 critical finding. Record it?", "Record anyway"],
+  ] as const)(
+    "%s: a critical question offers to skip the skill, and Enter skips it",
+    async (verb, message, anyway) => {
+      const select = spyOn(p, "select").mockResolvedValue("skip");
+
+      expect(await reviewDecisions(verb).approve(skill, "critical", [finding("critical")])).toBe(
+        false,
+      );
+
+      const [call] = select.mock.calls;
+      expect(call![0].message).toBe(message);
+      expect(labels(call!)).toEqual(["Skip demo", anyway, "Read files…"]);
+      expect(call![0].initialValue).toBe("skip");
+    },
+  );
+
+  test("installing anyway approves the skill", async () => {
+    spyOn(p, "select").mockResolvedValue("anyway");
+
+    expect(await reviewDecisions("Install").approve(skill, "critical", [finding("critical")])).toBe(
       true,
     );
-
-    expect(select.mock.calls.map(([options]) => options.initialValue)).toEqual(["no", "yes"]);
-    expect(select.mock.calls.map(([options]) => options.message)).toEqual([
-      "Approve demo with 1 critical finding(s)?",
-      "Continue with demo and 2 warn finding(s)?",
-    ]);
   });
 
-  test("a critical stop names the warn findings that need approval", async () => {
-    const select = spyOn(p, "select").mockResolvedValue("no");
+  test.each([
+    ["Install", "Install demo with 2 warn findings?"],
+    ["Record", "Record demo with 2 warn findings?"],
+  ] as const)(
+    "%s: a warn question is a plain yes or no, and Enter says yes",
+    async (verb, message) => {
+      const select = spyOn(p, "select").mockResolvedValue("yes");
 
-    await clackDecisions.approve(skill, "critical", [finding("warn")]);
-    await clackDecisions.approve(skill, "critical", [finding("critical"), finding("warn")]);
+      expect(
+        await reviewDecisions(verb).approve(skill, "warn", [finding("warn"), finding("warn")]),
+      ).toBe(true);
 
-    expect(select.mock.calls.map(([options]) => options.message)).toEqual([
-      "Approve demo with 1 warn finding(s)?",
-      "Approve demo with 1 critical and 1 warn finding(s)?",
+      const [call] = select.mock.calls;
+      expect(call![0].message).toBe(message);
+      expect(labels(call!)).toEqual(["Yes", "No", "Read files…"]);
+      expect(call![0].initialValue).toBe("yes");
+    },
+  );
+
+  test("a critical question counts the warn findings it covers", async () => {
+    const select = spyOn(p, "select").mockResolvedValue("skip");
+    const decisions = reviewDecisions("Install");
+
+    await decisions.approve(skill, "critical", [
+      finding("critical"),
+      finding("warn"),
+      finding("warn"),
+    ]);
+    await decisions.approve(skill, "critical", [finding("warn")]);
+
+    expect(select.mock.calls.map(([call]) => call.message)).toEqual([
+      "demo has 1 critical and 2 warn findings. Install it?",
+      "demo has 1 warn finding. Install it?",
     ]);
   });
 
   test("reading the files asks the same question again", async () => {
-    const select = spyOn(p, "select").mockResolvedValueOnce("read").mockResolvedValueOnce("no");
+    const select = spyOn(p, "select").mockResolvedValueOnce("read").mockResolvedValueOnce("skip");
     const paged = spyOn(pager, "pageSkills").mockResolvedValue();
 
-    expect(await clackDecisions.approve(skill, "critical", [finding("critical")])).toBe(false);
+    expect(await reviewDecisions("Install").approve(skill, "critical", [finding("critical")])).toBe(
+      false,
+    );
 
     expect(paged).toHaveBeenCalledWith([skill]);
-    expect(select).toHaveBeenCalledTimes(2);
+    expect(select.mock.calls.map(([call]) => call.message)).toEqual([
+      "demo has 1 critical finding. Install it?",
+      "demo has 1 critical finding. Install it?",
+    ]);
+  });
+
+  test("update keeps its questions", async () => {
+    const select = spyOn(p, "select").mockResolvedValue("no");
+
+    await updateDecisions.approve(skill, "critical", [finding("critical"), finding("warn")]);
+    await updateDecisions.approve(skill, "warn", [finding("warn")]);
+
+    expect(select.mock.calls.map(([call]) => [call.message, call.initialValue])).toEqual([
+      ["Approve demo with 1 critical and 1 warn finding(s)?", "no"],
+      ["Continue with demo and 1 warn finding(s)?", "yes"],
+    ]);
   });
 
   test("dependency offers return the picked names", async () => {
     const multiselect = spyOn(p, "multiselect").mockResolvedValue(["helper"]);
 
-    const picked = await clackDecisions.pickDependencies([
+    const picked = await reviewDecisions("Install").pickDependencies([
       { name: "helper", hint: "helps" },
       { name: "other", hint: "mentioned by demo" },
     ]);
@@ -83,9 +139,9 @@ describe("clackDecisions", () => {
       throw new Error("exited");
     }) as typeof process.exit);
 
-    await expect(clackDecisions.pickDependencies([{ name: "helper", hint: "" }])).rejects.toThrow(
-      "exited",
-    );
+    await expect(
+      reviewDecisions("Install").pickDependencies([{ name: "helper", hint: "" }]),
+    ).rejects.toThrow("exited");
     output.restore();
 
     expect(exit).toHaveBeenCalledWith(130);
@@ -95,7 +151,9 @@ describe("clackDecisions", () => {
     const multiselect = spyOn(p, "multiselect").mockResolvedValue(["evil\u001B[2J"]);
 
     expect(
-      await clackDecisions.pickDependencies([{ name: "evil\u001B[2J", hint: "a hint" }]),
+      await reviewDecisions("Install").pickDependencies([
+        { name: "evil\u001B[2J", hint: "a hint" },
+      ]),
     ).toEqual(["evil\u001B[2J"]);
 
     expect(multiselect.mock.calls[0]![0].options).toEqual([

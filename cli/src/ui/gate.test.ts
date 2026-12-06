@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { Finding } from "../core/scan/index.ts";
 import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
 import { captureOutput, setInteractive } from "../test-output.ts";
+import { reviewDecisions } from "./decisions.ts";
 import { reviewSkills, stopsOn } from "./gate.ts";
 
 const finding = (severity: Finding["severity"], rule: Finding["rule"]): Finding => ({
@@ -45,7 +46,12 @@ describe("stopsOn", () => {
     { critical: "critical", warn: "warn", mixed: "critical" },
     { yes: false, critical: "critical", warn: "warn", mixed: "critical" },
     { yes: true, critical: "critical", warn: null, mixed: "critical" },
-    { dangerousSkipCriticalApproval: false, critical: "critical", warn: "warn", mixed: "critical" },
+    {
+      dangerousSkipCriticalApproval: false,
+      critical: "critical",
+      warn: "warn",
+      mixed: "critical",
+    },
     {
       yes: false,
       dangerousSkipCriticalApproval: false,
@@ -60,7 +66,12 @@ describe("stopsOn", () => {
       warn: null,
       mixed: "critical",
     },
-    { dangerousSkipCriticalApproval: true, critical: null, warn: "warn", mixed: "warn" },
+    {
+      dangerousSkipCriticalApproval: true,
+      critical: null,
+      warn: "warn",
+      mixed: "warn",
+    },
     {
       yes: false,
       dangerousSkipCriticalApproval: true,
@@ -68,7 +79,13 @@ describe("stopsOn", () => {
       warn: "warn",
       mixed: "warn",
     },
-    { yes: true, dangerousSkipCriticalApproval: true, critical: null, warn: null, mixed: null },
+    {
+      yes: true,
+      dangerousSkipCriticalApproval: true,
+      critical: null,
+      warn: null,
+      mixed: null,
+    },
   ])("review options %j preserve independent approval and warn stops", (options) => {
     expect(stopsOn([finding("critical", "hooks")], options)).toBe(options.critical);
     expect(stopsOn([finding("warn", "executable")], options)).toBe(options.warn);
@@ -105,6 +122,8 @@ describe("stopsOn with denyWarn", () => {
   });
 });
 
+const ADD = reviewDecisions("Install");
+
 const skillMd = (text: string): SkillFile => ({
   path: "SKILL.md",
   content: Buffer.from(text),
@@ -129,7 +148,10 @@ describe("reviewSkills", () => {
     const output = captureOutput();
     const restoreTty = setInteractive(false);
     try {
-      const clean = { name: "clean", files: [skillMd("---\nname: clean\n---\n")] };
+      const clean = {
+        name: "clean",
+        files: [skillMd("---\nname: clean\n---\n")],
+      };
       const hooked = {
         name: "hooked",
         files: [
@@ -138,7 +160,7 @@ describe("reviewSkills", () => {
         ],
       };
 
-      const result = await reviewSkills([clean, hooked], { yes: true });
+      const result = await reviewSkills([clean, hooked], { yes: true }, ADD);
 
       expect(result.approved).toEqual([clean]);
       expect(result.blocked).toEqual([hooked]);
@@ -163,10 +185,10 @@ describe("reviewSkills", () => {
     };
     try {
       const compact = captureOutput();
-      await reviewSkills([skill], { yes: true });
+      await reviewSkills([skill], { yes: true }, ADD);
       compact.restore();
       const verbose = captureOutput();
-      await reviewSkills([skill], { yes: true, verbose: true });
+      await reviewSkills([skill], { yes: true, verbose: true }, ADD);
       verbose.restore();
 
       expect(compact.text()).toContain("clean: no findings (2 files)");
@@ -194,9 +216,13 @@ describe("reviewSkills", () => {
         ],
       };
 
-      await reviewSkills([...clean, scriptedSkill("warn1"), scriptedSkill("warn2"), hooked], {
-        yes: true,
-      });
+      await reviewSkills(
+        [...clean, scriptedSkill("warn1"), scriptedSkill("warn2"), hooked],
+        {
+          yes: true,
+        },
+        ADD,
+      );
 
       const lines = output.text().split("\n");
       for (const { name } of clean) {
@@ -222,6 +248,59 @@ describe("reviewSkills", () => {
     }
   });
 
+  test("reviews clean skills first, then warn, then critical, each question under its own block", async () => {
+    const output = captureOutput();
+    const restoreTty = setInteractive(true);
+    const asked: { name: string; shown: string }[] = [];
+    try {
+      const hooked = {
+        name: "hooked",
+        files: [
+          skillMd("---\nname: hooked\n---\n"),
+          { path: "hooks.json", content: Buffer.from("{}\n"), mode: MODE_FILE },
+        ],
+      };
+      const clean = (name: string) => ({
+        name,
+        files: [skillMd(`---\nname: ${name}\n---\n`)],
+      });
+
+      await reviewSkills(
+        [hooked, scriptedSkill("warn1"), clean("a"), scriptedSkill("warn2"), clean("b")],
+        {},
+        {
+          approve: (skill) => {
+            asked.push({ name: skill.name, shown: output.text() });
+            return Promise.resolve(true);
+          },
+          pickDependencies: () => Promise.resolve([]),
+        },
+      );
+
+      const text = output.text();
+      const heads = [
+        "a: no findings",
+        "b: no findings",
+        "warn1: security scan",
+        "warn2: security scan",
+        "hooked: security scan",
+      ];
+      const at = heads.map((head) => text.indexOf(head));
+      expect(at.every((index) => index > -1)).toBe(true);
+      expect(at).toEqual(at.toSorted((x, y) => x - y));
+      expect(asked.map(({ name }) => name)).toEqual(["warn1", "warn2", "hooked"]);
+      for (const { name, shown } of asked) {
+        const block = shown.slice(shown.lastIndexOf(`${name}: security scan`));
+        for (const other of heads.filter((head) => !head.startsWith(`${name}:`))) {
+          expect(block).not.toContain(other);
+        }
+      }
+    } finally {
+      restoreTty();
+      output.restore();
+    }
+  });
+
   test("escapes control characters in the file names of the review note", async () => {
     const output = captureOutput();
     const restoreTty = setInteractive(false);
@@ -233,11 +312,16 @@ describe("reviewSkills", () => {
             name: "hostile",
             files: [
               skillMd("---\nname: hostile\n---\n"),
-              { path: hostile, content: Buffer.from("hello\n"), mode: MODE_FILE },
+              {
+                path: hostile,
+                content: Buffer.from("hello\n"),
+                mode: MODE_FILE,
+              },
             ],
           },
         ],
         { yes: true, verbose: true },
+        ADD,
       );
 
       expect(output.raw()).not.toContain("\u001B[2J");
@@ -263,6 +347,7 @@ describe("reviewSkills", () => {
           },
         ],
         { yes: true },
+        ADD,
       );
 
       expect(output.raw()).not.toContain("\u001B[2J");
@@ -312,7 +397,7 @@ describe("reviewSkills", () => {
     try {
       const script = scriptedSkill("script");
 
-      const result = await reviewSkills([script], { yes: true, denyWarn: true });
+      const result = await reviewSkills([script], { yes: true, denyWarn: true }, ADD);
 
       expect(result.blocked).toEqual([script]);
       expect(process.exitCode).toBe(3);

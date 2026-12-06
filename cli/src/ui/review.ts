@@ -6,7 +6,7 @@ import { missingDeps, type MissingDep } from "../core/skill/deps.ts";
 import type { DiscoveredSkill } from "../core/source/discover.ts";
 import type { Source } from "../core/source/index.ts";
 import type { Revision } from "../core/source/revision.ts";
-import { clackDecisions, type Decisions, type DependencyOffer } from "./decisions.ts";
+import { reviewDecisions, type Decisions, type DependencyOffer } from "./decisions.ts";
 import {
   reportNotInstalled,
   reportRecordedElsewhere,
@@ -136,7 +136,7 @@ const expandDependencies = async (
 
 export const reviewNewSkills = async (
   request: ReviewRequest,
-  decisions: Decisions = clackDecisions,
+  decisions: Decisions = reviewDecisions("Install"),
 ): Promise<ReviewResult> => {
   logSourceCaution();
   const result: ReviewResult = { approved: [], declined: [], blocked: [] };

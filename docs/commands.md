@@ -60,6 +60,17 @@ When a skill in `plugins/<plugin>/skills/` has the same name as one in `skills/`
 - `@ref` pins the skill. A pinned skill updates only when you name it in `nik update`.
 - Without `@ref`, `add` installs the upstream revision, a tag or the head of a branch (see [Tag or branch](#tag-or-branch)), even when it is younger than the [cooldown](#cooldown), and prints one warning with its age: `v2.0.0 is 1 day old, inside the 3-day cooldown.` `--min-release-age 0` turns the warning off.
 - `add` scans every file before writing and shows what it found. A skill with no warn or critical finding takes one line. A flagged skill shows its findings, then its notable files. `--verbose` lists every file and every `info` finding. `Read files…` at the review questions opens the files in a pager. See [security-scan.md](security-scan.md#review).
+- `add` reviews clean skills first and the worst skill last: skills with warn findings, then skills with critical findings, each with its question directly under it. A critical question asks `india has 1 critical finding. Install it?`, and Enter picks `Skip india`. A warn question asks `Install delta with 2 warn findings?`, and Enter picks `Yes`. Dependencies picked from the offer follow the same order.
+- Before it writes, `add` prints a plan and asks once. The plan names the destination, the skills with findings, and the skills not added, with the reason:
+
+  ```text
+  8 skills to .claude/skills and .agents/skills
+  2 with warn findings: delta, golf
+  1 not added: india (declined)
+  Add 8 skills?
+  ```
+
+  `--yes` skips the question and the plan.
 - In project scope, `add` checks the source against the policy in `niksi.json` before it fetches anything, so it asks for the scope first. When the policy doesn't allow the source, `add` names it, adds nothing, and exits `1`. See [Project configuration](configuration.md#project-configuration).
 - When `niksi.json` sets `policy.denyWarn`, a warn finding needs approval like a critical one, and `--yes` doesn't accept it. See [security-scan.md](security-scan.md#severities).
 - `add` offers to review missing dependencies mentioned by approved skills. With
@@ -162,7 +173,12 @@ that ref only.
 
 Every entry is an agent copy for the skills directories that hold the skill.
 Before it writes, `adopt` shows each skill with its source and revision, scans
-its files and shows what it found as `add` does, and asks once to confirm. `--yes` accepts
+its files and shows what it found as `add` does, worst last, then prints a plan
+and asks once to confirm, as in `3 skills to record in niksi-lock.json` and
+`Adopt 3 skills?`. A critical question asks
+`india has 1 critical finding. Record it?` with `Skip india` (default),
+`Record anyway`, and `Read files…`. A warn question asks
+`Record delta with 2 warn findings?`. `--yes` accepts
 warn findings and the confirmation, unless `niksi.json` sets
 `policy.denyWarn`: then a warn finding needs approval like a critical one. A
 critical finding needs a terminal, or

@@ -20,9 +20,29 @@ Every prompt has a flag replacement, and the replacements do not overlap:
 
 Without a terminal, `install` keeps modified skills and installs the other entries, because restoring silently would destroy edits.
 
-Each skill gets at most one review question.
+Each skill gets at most one review question. There is no typed confirmation.
 
-A review question and the write confirmation of `add` and `update` are a select with `Yes`, `No`, and `Read files…`. `Read files…` opens the pager and then asks the same question again, so reading adds no question. Its hint is `press q to return`. The pager opens on the alternate screen, so after `q` the question sits under its findings and the paged text leaves nothing in the scrollback. The defaults stay `Yes` for warn and write, and `No` for critical. A question with nothing to read stays a yes/no confirm. The session contents are in [security-scan.md](../security-scan.md#reading-files).
+Worst last: within any list, the worst item comes last. `add` and `adopt` review clean skills first, then each skill with warn findings, then each skill with critical findings. Each question sits directly under its skill's block, with no other skill between them. Dependencies picked from the offer follow the same order. Then one plan sits directly above the one write confirmation:
+
+```text
+8 skills to .claude/skills and .agents/skills
+2 with warn findings: delta, golf
+1 not added: india (declined)
+Add 8 skills?
+```
+
+The plan names the destination, the skills that carry warn or critical findings, and the skills left out with the reason. Its height does not grow with the number of clean skills. `adopt` says `3 skills to record in niksi-lock.json`, `not adopted`, and `Adopt 3 skills?`. With `--yes` there is no confirmation and no plan.
+
+The questions of `add` and `adopt` say what each option does:
+
+| Finding | Question | Options |
+| --- | --- | --- |
+| critical | `india has 1 critical finding. Install it?` | `Skip india` (default), `Install anyway`, `Read files…` |
+| warn | `Install delta with 2 warn findings?` | `Yes` (default), `No`, `Read files…` |
+
+`adopt` says `Record it?`, `Record anyway`, and `Record delta with…`. A critical question that also covers warn findings counts both: `india has 1 critical and 2 warn findings. Install it?` Under `denyWarn`, a warn finding gets the critical question. `update` asks `Approve india with 1 critical finding(s)?` (default `No`) and `Continue with delta and 2 warn finding(s)?` (default `Yes`), with `Yes`, `No`, and `Read files…`.
+
+The write confirmation is a select with `Yes` (default), `No`, and `Read files…`. `Read files…` opens the pager and then asks the same question again, so reading adds no question. Its hint is `press q to return`. The pager opens on the alternate screen, so after `q` the question sits under its findings and the paged text leaves nothing in the scrollback. A question with nothing to read stays a yes/no confirm. The session contents are in [security-scan.md](../security-scan.md#reading-files).
 
 Cancel exits `130` with `Cancelled.` Completed writes remain completed.
 

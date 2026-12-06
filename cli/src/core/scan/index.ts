@@ -1,6 +1,6 @@
 import type { SkillFile } from "../skill/files.ts";
 import { readArchives } from "./archive.ts";
-import { redact } from "./redact.ts";
+import { capDetail, redact } from "./redact.ts";
 import { defaultScanners, finding } from "./rules.ts";
 import type { Rule } from "./rules.ts";
 import { rank } from "./severity.ts";
@@ -59,6 +59,6 @@ export const runScanners = (skill: ScannedSkill): Finding[] => {
   );
   const files = [...skill.files, ...members];
   return [...defaultScanners.flatMap((scan) => scan({ ...skill, files })), ...unscanned]
-    .map((found) => Object.assign(found, { detail: redact(found.detail) }))
+    .map((found) => Object.assign(found, { detail: capDetail(redact(found.detail)) }))
     .toSorted((a, b) => rank(b.severity) - rank(a.severity));
 };

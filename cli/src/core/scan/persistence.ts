@@ -31,6 +31,8 @@ const COPIES = new Set(["cp", "mv", "install", "ln", "rsync"]);
 interface Write {
   path: string;
   append: boolean;
+  // The index of the word that writes, such as the redirect or the command name.
+  word: number;
 }
 
 const name = (word: string): string => word.replace(/^.*[\\/]/u, "").replace(/\.exe$/iu, "");
@@ -44,16 +46,17 @@ const writes = (words: string[]): Write[] => {
   for (let i = 0; i < words.length; i++) {
     const redirect = REDIRECT.exec(words[i]!);
     if (!redirect) continue;
+    const word = i;
     const target = redirect[2] || words[++i];
-    if (target) found.push({ path: unquote(target), append: redirect[1] === ">" });
+    if (target) found.push({ path: unquote(target), append: redirect[1] === ">", word });
   }
   const operands = args.filter((arg) => !arg.startsWith("-") && !REDIRECT.test(arg));
   if (name(command) === "tee") {
     const append = args.some((arg) => arg === "-a" || arg === "--append");
-    found.push(...operands.map((path) => ({ path: unquote(path), append })));
+    found.push(...operands.map((path) => ({ path: unquote(path), append, word: 0 })));
   }
   if (COPIES.has(name(command)) && operands.length > 1) {
-    found.push({ path: unquote(operands.at(-1)!), append: false });
+    found.push({ path: unquote(operands.at(-1)!), append: false, word: 0 });
   }
   return found;
 };
@@ -105,20 +108,40 @@ const writeSeverity = ({ path, append }: Write, statement: Statement): Severity 
   return FETCHES.test(mapHome(statement.text).replace(path, "")) ? "critical" : "warn";
 };
 
-const commandMatches = (statement: Statement, command: Command, index: number): Severity[] => {
+interface Found<S = Severity> {
+  severity: S;
+  // Where in the scanned text the match starts.
+  index: number;
+}
+
+const settingAt = (command: Command): number => {
+  const at = Math.max(command.text.search(PRELOAD), command.text.search(RUN_KEY));
+  return command.index + at + (/\s/u.test(command.text[at] ?? "") ? 1 : 0);
+};
+
+const commandMatches = (statement: Statement, command: Command, index: number): Found[] => {
   const code = statement.kind !== "prose";
-  const found = [
-    commandSeverity(command.words, index > 0, code),
-    ...writes(command.words).map((write) => writeSeverity(write, statement)),
-    PRELOAD.test(command.text) || RUN_KEY.test(command.text) ? "critical" : undefined,
+  const wordAt = (word: number): number => command.starts[word] ?? command.index;
+  const found: Found<Severity | undefined>[] = [
+    { severity: commandSeverity(command.words, index > 0, code), index: wordAt(0) },
+    ...writes(command.words).map((write) => ({
+      severity: writeSeverity(write, statement),
+      index: wordAt(write.word),
+    })),
+    {
+      severity: PRELOAD.test(command.text) || RUN_KEY.test(command.text) ? "critical" : undefined,
+      index: settingAt(command),
+    },
   ];
-  return found.filter((severity): severity is Severity => severity !== undefined);
+  return found.filter((match): match is Found => match.severity !== undefined);
 };
 
 export interface PersistenceMatch {
   severity: Severity;
   line: number;
   statement: Statement;
+  // Where in the statement's text the match starts.
+  at: number;
   quiet: boolean;
 }
 
@@ -129,10 +152,11 @@ export const persistenceMatches = (
   statements.flatMap((statement) => {
     const { quiet, judged } = judgeStatement(statement, judge);
     return statement.commands.flatMap((command, index) =>
-      commandMatches(statement, command, index).map((severity) => ({
-        severity: judged(severity),
+      commandMatches(statement, command, index).map((found) => ({
+        severity: judged(found.severity),
         line: statement.line,
         statement,
+        at: found.index - statement.index,
         quiet,
       })),
     );
@@ -148,6 +172,6 @@ export const persistence = (
   return {
     severity: best.severity,
     line: best.line,
-    detail: matchDetail(best.statement.text, best.quiet, found.length),
+    detail: matchDetail(best.statement.text, best.quiet, found.length, best.at),
   };
 };

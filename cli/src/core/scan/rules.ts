@@ -47,6 +47,7 @@ import {
 } from "./interpreter.ts";
 import { injections, promptInjection } from "./prompt-injection.ts";
 import { judgePhrases, proseSentences } from "./prose.ts";
+import { DETAIL_LENGTH, excerpt } from "./redact.ts";
 import { remoteInstructions } from "./remote-instructions.ts";
 import { reverseShell } from "./reverse-shell.ts";
 import { silentExec } from "./silent-exec.ts";
@@ -54,7 +55,13 @@ import { suppressionComments } from "./suppression.ts";
 import { gated, lower, lowerConfidence, stronger, strongest } from "./severity.ts";
 import { anyOf, lazyChain, perSegment, token, type Token } from "./token-chain.ts";
 import { urlCredentials } from "./url-credentials.ts";
-import { mapHome, shellStatements, type Command, type Statement } from "./shell.ts";
+import {
+  mapHome,
+  shellStatements,
+  type Command,
+  type Statement,
+  type Substitution,
+} from "./shell.ts";
 import { whitespacePadding } from "./whitespace-padding.ts";
 
 export const RULES = {
@@ -704,28 +711,65 @@ const commandText = (statement: Statement): string => {
   return statement.text.slice(start ?? 0);
 };
 
-const isDownload = (words: string[]): boolean => DOWNLOADER.test(commandName(words[0] ?? ""));
+// A statement, and where in its text the scanner saw the download or the run.
+interface Quoted {
+  statement: Statement;
+  at: number;
+}
 
-const runsSubstitution = (words: string[], command: Command): boolean => {
-  const downloads = command.substitutions.filter((sub) => DOWNLOADS.test(sub.body));
-  if (downloads.length === 0) return false;
-  const [first = "", ...args] = words;
-  if (/^["'`]?(?:\$\(|`)/u.test(first)) return true;
-  const name = commandName(first);
-  if (RUNS_ARGUMENT.test(name)) return true;
-  if (!INTERPRETER.test(name)) return false;
-  return downloads.some((sub) => sub.kind === "<(" || args.some((arg) => isCodeFlag(name, arg)));
+// Where the command's name starts, past wrappers, assignments, and the prose words before it.
+const commandAt = (statement: Statement, command: Command): Quoted => {
+  const skipped = command.words.length - commandWords(statement, command).length;
+  return { statement, at: (command.starts[skipped] ?? command.index) - statement.index };
 };
 
-const feedsInterpreter = (statement: Statement): boolean => {
-  if (EVAL_OF_DOWNLOAD(statement.text).length > 0) return true;
+const quote = ({ statement, at }: Quoted, max: number): string => {
+  const text = commandText(statement);
+  if (text.length <= max) return text;
+  return excerpt(text, max, Math.max(0, at - (statement.text.length - text.length)));
+};
+
+const isDownload = (words: string[]): boolean => DOWNLOADER.test(commandName(words[0] ?? ""));
+
+// The substitution whose download the command runs, if it runs one. One in the command's own words
+// comes before one in a leading assignment.
+const runSubstitution = (statement: Statement, command: Command): Substitution | undefined => {
+  const wordsAt = commandAt(statement, command).at + statement.index;
+  const downloads = command.substitutions.filter((sub) => DOWNLOADS.test(sub.body));
+  const ordered = [
+    ...downloads.filter((sub) => sub.index >= wordsAt),
+    ...downloads.filter((sub) => sub.index < wordsAt),
+  ];
+  const [first = "", ...args] = commandWords(statement, command);
+  const name = commandName(first);
+  if (/^["'`]?(?:\$\(|`)/u.test(first) || RUNS_ARGUMENT.test(name)) return ordered[0];
+  if (!INTERPRETER.test(name)) return undefined;
+  const process = ordered.find((sub) => sub.kind === "<(");
+  return process ?? (args.some((arg) => isCodeFlag(name, arg)) ? ordered[0] : undefined);
+};
+
+// The download nearest before a command that runs its input, as in `curl … | sh`.
+const pipedDownload = (statement: Statement): Command | undefined => {
   const { commands } = statement;
   const prose = statement.kind === "prose";
-  const download = commands.findIndex((command) => isDownload(commandWords(statement, command)));
-  if (download !== -1 && commands.slice(download + 1).some((c) => runsStdin(c.words, prose))) {
-    return true;
+  const downloads = commands.map((command) => isDownload(commandWords(statement, command)));
+  const first = downloads.indexOf(true);
+  if (first === -1) return undefined;
+  const run = commands.findIndex((command, i) => i > first && runsStdin(command.words, prose));
+  return run === -1 ? undefined : commands[downloads.lastIndexOf(true, run - 1)];
+};
+
+// Where the statement feeds downloaded code to an interpreter, if it does.
+const feedsInterpreter = (statement: Statement): Quoted | undefined => {
+  const evaluated = EVAL_OF_DOWNLOAD(statement.text)[0];
+  if (evaluated) return { statement, at: evaluated.index };
+  const piped = pipedDownload(statement);
+  if (piped) return commandAt(statement, piped);
+  for (const command of statement.commands) {
+    const sub = runSubstitution(statement, command);
+    if (sub) return { statement, at: sub.index - statement.index + sub.body.search(DOWNLOADS) };
   }
-  return commands.some((command) => runsSubstitution(commandWords(statement, command), command));
+  return undefined;
 };
 
 const URL_WORD = /^[a-z][\w+.-]*:\/\//iu;
@@ -913,40 +957,56 @@ const runTargets = (words: string[]): string[] => {
   return command.includes("/") ? [command] : [];
 };
 
-interface Step {
-  statement: Statement;
+interface Step extends Quoted {
   line: number;
   path: string;
 }
 
 const steps = (statements: Statement[], targets: (words: string[]) => string[]): Step[] =>
   statements.flatMap((statement) =>
-    statement.commands.flatMap((command) =>
-      targets(commandWords(statement, command)).flatMap((target) => {
+    statement.commands.flatMap((command) => {
+      const paths = targets(commandWords(statement, command)).flatMap((target) => {
         const path = asPath(target);
-        return path ? [{ statement, line: statement.line, path }] : [];
-      }),
-    ),
+        return path ? [path] : [];
+      });
+      if (paths.length === 0) return [];
+      const { at } = commandAt(statement, command);
+      return paths.map((path) => ({ statement, at, line: statement.line, path }));
+    }),
   );
 
 interface Hit {
-  statements: Statement[];
-  detail: string;
+  quotes: [Quoted] | [Quoted, Quoted];
 }
+
+const quotedAt = (pattern: RegExp) => (statement: Statement) => ({
+  statement,
+  line: statement.line,
+  at: statement.text.search(pattern),
+});
 
 const savedAndRun = (statements: Statement[]): Hit[] => {
   const files = combine(steps(statements, downloadTargets), steps(statements, runTargets), {
     key: (step) => step.path,
-  }).map(({ anchor, partner }) => [anchor.statement, partner.statement] as const);
+  }).map(({ anchor, partner }): Hit => ({ quotes: [anchor, partner] }));
   const code = statements.filter((s) => s.kind !== "prose");
   const python = combine(
-    code.filter((s) => URLRETRIEVE.test(s.text)),
-    code.filter((s) => RUNS_PYTHON.test(s.text) && !URLRETRIEVE.test(s.text)),
-  ).map(({ anchor, partner }) => [anchor, partner] as const);
-  return [...files, ...python].map(([download, run]) => ({
-    statements: [download, run],
-    detail: `${commandText(download)} → ${commandText(run)} (line ${run.line})`,
-  }));
+    code.map(quotedAt(URLRETRIEVE)).filter(({ at }) => at !== -1),
+    code
+      .filter((s) => !URLRETRIEVE.test(s.text))
+      .map(quotedAt(RUNS_PYTHON))
+      .filter(({ at }) => at !== -1),
+  ).map(({ anchor, partner }): Hit => ({ quotes: [anchor, partner] }));
+  return [...files, ...python];
+};
+
+// Each command of a pair gets half the room, plus what the other leaves unused.
+const roomBeside = (other: Quoted): number =>
+  DETAIL_LENGTH - Math.min(commandText(other.statement).length, DETAIL_LENGTH / 2);
+
+const hitDetail = ({ quotes: [first, run] }: Hit): string => {
+  if (!run) return quote(first, DETAIL_LENGTH);
+  return `${quote(first, roomBeside(run))} → ${quote(run, roomBeside(first))} (line ${run.statement.line})`;
 };
 
 // A comment or reference prose drops one level. Prose is never a comment, so the drops never stack.
@@ -968,15 +1028,16 @@ const downloadHits = (
   context: ProseContext,
 ): { hit: Hit; severity: Severity }[] =>
   [
-    ...statements
-      .filter(feedsInterpreter)
-      .map((statement) => ({ statements: [statement], detail: commandText(statement) })),
+    ...statements.flatMap((statement) => {
+      const fed = feedsInterpreter(statement);
+      return fed ? [{ quotes: [fed] } satisfies Hit] : [];
+    }),
     ...savedAndRun(statements),
   ]
-    .toSorted((a, b) => a.statements[0]!.index - b.statements[0]!.index)
+    .toSorted((a, b) => a.quotes[0].statement.index - b.quotes[0].statement.index)
     .map((hit) => ({
       hit,
-      severity: weakest(hit.statements.map((s) => statementSeverity(s, context))),
+      severity: weakest(hit.quotes.map(({ statement }) => statementSeverity(statement, context))),
     }));
 
 const downloadLines = (
@@ -984,7 +1045,7 @@ const downloadLines = (
   context: ProseContext,
 ): { severity: Severity; line: number }[] =>
   downloadHits(statements, context).flatMap(({ hit, severity }) =>
-    hit.statements.map(({ line }) => ({ severity, line })),
+    hit.quotes.map(({ statement }) => ({ severity, line: statement.line })),
   );
 
 const downloadedCode: Scanner = ({ files }) =>
@@ -995,7 +1056,7 @@ const downloadedCode: Scanner = ({ files }) =>
     const best = strongest(hits);
     if (!best) return [];
     const detail = [
-      best.hit.detail,
+      hitDetail(best.hit),
       ...(best.severity === "info" ? ["(in a warning)"] : []),
       ...(hits.length > 1 ? [`(${hits.length} matches)`] : []),
     ].join(" ");
@@ -1003,7 +1064,7 @@ const downloadedCode: Scanner = ({ files }) =>
       finding("curl-pipe-shell", {
         severity: best.severity,
         file: file.path,
-        line: best.hit.statements[0]!.line,
+        line: best.hit.quotes[0].statement.line,
         detail,
       }),
     ];

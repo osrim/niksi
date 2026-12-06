@@ -63,7 +63,7 @@ The step fails in these cases:
 
 ## Get pull requests for skill updates
 
-Update mode runs `nik update --project --yes --report <file>` in the checkout and adds the report to the job summary. The report lists each skill with its old and new revision, a diff stat, and its findings. Without `source`, the action passes `--all`, which selects every skill that isn't pinned.
+Update mode runs `nik update --project --yes --report <file>` in the checkout and adds the report to the job summary. The report lists each skill with its old and new revision, a diff stat, its new findings, and a count of the findings unchanged since install. Without `source`, the action passes `--all`, which selects every skill that isn't pinned.
 
 An upstream revision that changes a skill's files waits for a later run while it is younger than 3 days, so a tag pushed from a hijacked account doesn't reach your pull request the same day. The report lists a waiting skill under **Not updated** with its age. See [the cooldown](commands.md#cooldown).
 

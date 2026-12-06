@@ -108,7 +108,7 @@ describe("reviewDecisions", () => {
     ]);
   });
 
-  test("Update: a critical question offers to keep the installed version, and Enter keeps it", async () => {
+  test("Update: a critical question counts new findings, offers to keep the installed version, and Enter keeps it", async () => {
     const select = spyOn(p, "select").mockResolvedValue("skip");
 
     expect(await reviewDecisions("Update").approve(skill, "critical", [finding("critical")])).toBe(
@@ -116,12 +116,12 @@ describe("reviewDecisions", () => {
     );
 
     const [call] = select.mock.calls;
-    expect(call![0].message).toBe("demo has 1 critical finding. Update it?");
+    expect(call![0].message).toBe("demo has 1 new critical finding. Update it?");
     expect(labels(call!)).toEqual(["Keep the installed version", "Update anyway", "Read files…"]);
     expect(call![0].initialValue).toBe("skip");
   });
 
-  test("Update: a warn question is a plain yes or no, and Enter says yes", async () => {
+  test("Update: a warn question counts new findings, is a plain yes or no, and Enter says yes", async () => {
     const select = spyOn(p, "select").mockResolvedValue("yes");
 
     expect(
@@ -129,7 +129,7 @@ describe("reviewDecisions", () => {
     ).toBe(true);
 
     const [call] = select.mock.calls;
-    expect(call![0].message).toBe("Update demo with 2 warn findings?");
+    expect(call![0].message).toBe("Update demo with 2 new warn findings?");
     expect(labels(call!)).toEqual(["Yes", "No", "Read files…"]);
     expect(call![0].initialValue).toBe("yes");
   });

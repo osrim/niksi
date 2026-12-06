@@ -9,8 +9,16 @@ export interface Change {
   stat?: string;
 }
 
+// `unchanged` counts an update's warn and critical findings that the installed copy already had.
 export type Blocked =
-  | { kind: "blocked"; name: string; findings: Finding[]; retry: string; change?: Change }
+  | {
+      kind: "blocked";
+      name: string;
+      findings: Finding[];
+      retry: string;
+      change?: Change;
+      unchanged?: number;
+    }
   | { kind: "blocked"; name: string; reason: string; remedy: string; source: string };
 
 // A check that stops a skill before selection. A requested one fails the run.
@@ -39,10 +47,11 @@ export type SkillOutcome =
       label: string;
       findings: Finding[];
       change?: Change;
+      unchanged?: number;
       // Set when the skill was already on disk with its recorded content before the run.
       alreadyPresent?: boolean;
     }
-  | { kind: "declined"; name: string; findings: Finding[] }
+  | { kind: "declined"; name: string; findings: Finding[]; unchanged?: number }
   | { kind: "waiting"; name: string; to: Labelled; age: number }
   | { kind: "kept"; name: string }
   | { kind: "failed"; name: string; error: string }

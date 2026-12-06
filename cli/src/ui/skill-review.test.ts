@@ -100,6 +100,28 @@ test("a flagged skill shows its findings, its info line, its notable files, then
   expect(lines.join("\n")).not.toContain("note-1.md");
 });
 
+test("a flagged skill lists scripts, binaries, and flagged files, and folds other text files into the count", () => {
+  const files = [
+    file("SKILL.md", "---\nname: golf\n---\n"),
+    file("references/setup.md", "Fix it:\n\n```sh\nchmod 777 /etc\n```\n"),
+    file("assets/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg"></svg>\n'),
+    file("assets/data.json", '{"a": 1}\n'),
+    file("scripts/run.py", "print('hi')\n"),
+    {
+      path: "assets/icon.png",
+      content: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]),
+      mode: MODE_FILE,
+    },
+  ];
+
+  expect(review("golf", files).split("\n").slice(-4)).toEqual([
+    "references/setup.md (34 B)",
+    "scripts/run.py (12 B)",
+    "assets/icon.png (8 B)",
+    "and 3 more files (list them with --verbose)",
+  ]);
+});
+
 const STAT = [
   " SKILL.md            | 2 +-",
   " references/setup.md | 5 +++++",

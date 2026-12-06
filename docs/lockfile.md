@@ -71,7 +71,7 @@ A local path that is not absolute resolves from the project root. In project sco
 | --- | --- | --- |
 | Git, followed | `auto` | `commit` and `branch`, the default branch. `tag` when `commit` is the latest stable release tag. Otherwise `commit` is the head of `branch` and there is no `tag`. [Tag or branch](commands.md#tag-or-branch) says which one an entry follows. |
 | Git, pinned to a branch | `pin` | `commit` and `branch`, the pinned branch. |
-| Git, pinned to a full 40-character commit | `pin` | `commit` and `branch`, the default branch. |
+| Git, pinned to a full commit (40 characters, or 64 for SHA-256) | `pin` | `commit` and `branch`, the default branch. |
 | Git, pinned to a tag or any other ref | `pin` | `commit`, `branch`, the default branch, and `pinnedAs`, the ref you typed. |
 | Git, after `nik adopt` | `auto`, or `pin` for a pinned ref | `commit` and `branch` as above, with `tag` and `pinnedAs` as above when `commit` is the commit `nik add` would record. Otherwise `commit` is an older commit, or a newer commit on `branch` than the latest release tag, whose skill files match the adopted copy, and there is no `tag`. |
 | Git, pinned, after `nik update` names it | `pin` | `branch`, unchanged. When the source has a stable release tag, `commit` is the commit of the latest one, and `tag` and `pinnedAs` both name it. Otherwise `commit` is the head of `branch`, with no `tag` or `pinnedAs`. |

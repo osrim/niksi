@@ -194,6 +194,23 @@ const tagged = (name: string): UpdatableVerdict => ({
 const movedFrom = (name: string, source: string): UpdatableVerdict =>
   from(source, { kind: "moved", ...base(name) });
 
+const atColumns = (columns: number): (() => void) => {
+  const saved = { isTTY: process.stdout.isTTY, columns: process.stdout.columns };
+  process.stdout.isTTY = true;
+  process.stdout.columns = columns;
+  return () => {
+    process.stdout.isTTY = saved.isTTY;
+    process.stdout.columns = saved.columns;
+  };
+};
+
+const waitingRow = (name: string): UpdatableVerdict => ({
+  kind: "outdated",
+  ...base(name),
+  age: 600,
+  waiting: true,
+});
+
 describe("reportOutdated", () => {
   let output: CapturedOutput;
 
@@ -246,16 +263,35 @@ describe("reportOutdated", () => {
     expect(output.text()).not.toContain("epsilon  ");
   });
 
-  test("rows stay within 80 columns for a 20-character name that waits for cooldown", () => {
+  test("in an 80-column terminal, a 20-character name that waits for cooldown wraps under the age", () => {
     const name = "a-skill-named-twenty";
-
-    reportOutdated([{ kind: "outdated", ...base(name), age: 600, waiting: true }]);
+    const restore = atColumns(80);
+    try {
+      reportOutdated([waitingRow(name)]);
+    } finally {
+      restore();
+    }
 
     const lines = output.text().split("\n");
     for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(80);
     const row = lines.findIndex((line) => line.includes(name));
     expect(lines[row]).toBe(`│    ${name}  aaaaaaaa → bbbbbbbb  less than an hour old,`);
     expect(lines[row + 1]).toBe(`│${" ".repeat(47)}waits for cooldown`);
+  });
+
+  test("piped, a long row stays on one line", () => {
+    const name = "a-skill-named-twenty";
+    const saved = process.stdout.isTTY;
+    process.stdout.isTTY = false;
+    try {
+      reportOutdated([waitingRow(name)]);
+    } finally {
+      process.stdout.isTTY = saved;
+    }
+
+    expect(output.text().split("\n")).toContain(
+      `│    ${name}  aaaaaaaa → bbbbbbbb  less than an hour old, waits for cooldown`,
+    );
   });
 
   test("a local source with no upstream label prints no empty range", () => {

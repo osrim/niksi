@@ -17,7 +17,7 @@ import { fail, markFailed } from "./prompt.ts";
 import { logError, logWarn } from "./report.ts";
 import { bold, dim, escapeLine, pad, skillName, tildify } from "./style.ts";
 import { plural } from "../core/plural.ts";
-import { log } from "./log.ts";
+import { frameWidth, log } from "./log.ts";
 
 export const emptyScopeMessage = async (scope: Scope): Promise<string> => {
   const other = otherScope(scope);
@@ -144,18 +144,17 @@ const ageNotes = (verdict: OutdatedVerdict): string[] => [
 export const changeLabel = (verdict: OutdatedVerdict): string =>
   revisionRange(verdict) || "content changed";
 
-// An 80-column terminal minus the 3-column gutter of a Clack log line.
-const ROW_WIDTH = 77;
-
-// Notes that pass the row width continue on lines aligned under the first note.
-const wrapNotes = (lead: string, notes: string[]): string[] => {
+// In a terminal, notes that pass the frame width continue on lines aligned under the first note.
+// Piped, the row stays whole.
+const wrapNotes = (lead: string, notes: string[], width = frameWidth()): string[] => {
+  if (width === undefined) return [`${lead}${notes.join(", ")}`.trimEnd()];
   const indent = Bun.stringWidth(lead);
   const lines: string[] = [];
   for (const [index, note] of notes.entries()) {
     const piece = index < notes.length - 1 ? `${note},` : note;
     const last = lines.at(-1);
     const joined = `${last} ${piece}`;
-    if (last !== undefined && indent + Bun.stringWidth(joined) <= ROW_WIDTH)
+    if (last !== undefined && indent + Bun.stringWidth(joined) <= width)
       lines[lines.length - 1] = joined;
     else lines.push(piece);
   }

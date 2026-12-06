@@ -46,7 +46,7 @@ test("-v after a command still prints the version, and --verbose is in the comma
   expect(version.exitCode).toBe(0);
   expect(version.stdout.trim()).toStartWith(`nik/${pkg.version} `);
 
-  for (const command of ["add", "adopt"]) {
+  for (const command of ["add", "adopt", "audit"]) {
     const help = await runCli(root, command, "--help");
     expect(help.exitCode).toBe(0);
     expect(help.stdout).toContain("--verbose");

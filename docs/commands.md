@@ -442,15 +442,17 @@ A link or agent copy counts as at its recorded location when at least one agent 
 ## `audit`
 
 ```text
-nik audit [-g|-p] [--json]
+nik audit [-g|-p] [--json] [--verbose]
 ```
 
 `audit` scans every installed skill with the current rules. `add` and `update` scan a skill once, when they write it. Run `audit` after you upgrade `niksi` to check skills you approved under older rules.
 
 - `audit` reads the files on disk, not the store. A link entry reads its canonical copy. An agent copy reads every copy present in a recorded agent's skills directory and scans copies with the same content once. A path copy reads its destination.
 - `audit` does not use the network and does not write. It skips the update notice and its release check.
-- It prints the findings of each skill with their severities. It asks nothing, so a critical finding never needs a terminal.
-- A critical finding whose rule id the lockfile entry lists in `review.acceptedRules` is accepted: `add` or `update` approved it for that content. `audit` still prints it with its severity, marks it `(accepted)`, and counts it in the summary as `N accepted finding(s)`, apart from the other findings. It does not change the exit code. See [security-scan.md](security-scan.md#accepted-findings).
+- It prints a block only for a skill with a warn finding or a critical finding that is not accepted: skills with warn findings first, skills with critical findings last. A block lists the warn and critical findings, then the `info` findings on one line, such as `9 links to 2 hosts: github.com, example.com`. The other skills fold into one line, such as `7 skills with no warn or critical findings`. It asks nothing, so a critical finding never needs a terminal.
+- The last line names the flagged skills, worst last, for example `Scanned 13 skills (project). 1 accepted: theta. 4 with warn findings: beta, delta, eta, nu. 1 with critical findings: gamma.` A skill is named once, under its worst finding.
+- `--verbose` prints a block for every skill, in the same order, with every `info` finding.
+- A critical finding whose rule id the lockfile entry lists in `review.acceptedRules` is accepted: `add` or `update` approved it for that content. A skill whose only critical findings are accepted gets no block, and the last line names it as accepted. A block marks an accepted finding `(accepted)`. It does not change the exit code. See [security-scan.md](security-scan.md#accepted-findings).
 - An acceptance holds only while the files on disk match the entry's `integrity`. For an agent copy, every present copy must match. For a modified skill, `audit` accepts no finding and says that the skill is modified.
 - It skips disabled and missing skills and names them. Run `nik install` to restore a missing skill, then audit again.
 - It reports a modified skill only when the entry accepts rules. `list` reports every modified skill.
@@ -588,7 +590,7 @@ An unknown shell exits `2`.
 | `-a`, `--all` | `add`, `adopt`, `update`, `remove`, `disable`, `enable` | Select every skill. `disable` selects enabled skills and `enable` selects disabled skills. It does not confirm or approve anything. |
 | `-y`, `--yes` | `add`, `adopt`, `install`, `update`, `remove`, `disable`, `enable`, `prune` | Accept ordinary confirmations and defaults. It cannot approve critical findings, or warn findings under `policy.denyWarn`. |
 | `--dangerous-skip-critical-approval` | `add`, `adopt`, `update` | Skip approval for critical findings. Dangerous. Findings remain visible. |
-| `--verbose` | `add`, `adopt` | List every file and every `info` finding of each skill in the review. It has no short form: `-v` is `--version`. |
+| `--verbose` | `add`, `adopt`, `audit` | List every file and every `info` finding of each skill in the review. In `audit`, print every skill and every `info` finding. It has no short form: `-v` is `--version`. |
 | `--copy` | `add` | Write directories instead of links. |
 | `--path <directory>` | `add` | With `--copy`, write named skill directories below a project destination root. |
 | `--check` | `update` | Only show which skills have updates. Install and record nothing, and never ask. |

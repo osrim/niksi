@@ -90,7 +90,7 @@ const linkSummary = (links: Finding[]): string => {
   return `${count(links.length, "link", "links")} to ${count(hosts.length, "host", "hosts")}: ${hosts.join(", ")}`;
 };
 
-const infoSummary = (info: Finding[]): string | undefined => {
+export const infoSummary = (info: Finding[]): string | undefined => {
   const links = info.filter((finding) => finding.rule === "external-url");
   const others = info.length - links.length;
   if (links.length === 0) {

@@ -121,6 +121,7 @@ const buildCli = (): CAC => {
     .option("-g, --global", "Use the global scope")
     .option("-p, --project", "Use project scope")
     .option("--json", "Write JSON")
+    .option("--verbose", "List every skill and every info finding")
     .action(async (options) => (await LOADERS.audit()).run(options));
   cli
     .command("disable [...skills]", "Disable installed skills and keep their lockfile entries")

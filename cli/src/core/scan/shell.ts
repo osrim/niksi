@@ -458,6 +458,15 @@ const codeSegments = (lines: Segment[]): Segment[] => {
 
 const TABLE_ROW = /^\s*\|/u;
 
+// Widens a code span's [from, to) over its backtick delimiters, back to no earlier than `kept`.
+const withBackticks = (text: string, from: number, to: number, kept: number): [number, number] => {
+  let first = from;
+  let past = to;
+  while (first > kept && text[first - 1] === "`") first--;
+  while (text[past] === "`") past++;
+  return [first, past];
+};
+
 // A table row's pipes separate cells, so only its inline code is shell text. `inline` is sorted,
 // and `cursor` skips the spans that end before this line, so each span is read once per line.
 const proseSegments = (
@@ -476,10 +485,7 @@ const proseSegments = (
     const from = Math.max(span.start, index) - index;
     const to = Math.min(span.end, end) - index;
     spans.push({ text: text.slice(from, to), line, index: index + from });
-    let first = from;
-    let past = to;
-    while (first > kept && text[first - 1] === "`") first--;
-    while (text[past] === "`") past++;
+    const [first, past] = withBackticks(text, from, to, kept);
     parts.push(text.slice(kept, first), ";".padEnd(past - first));
     kept = past;
   }

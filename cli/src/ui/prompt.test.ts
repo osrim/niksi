@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import * as p from "@clack/prompts";
+import { spawnTerminal } from "../test-cli.ts";
+import { captureEnv } from "../test-env.ts";
 import { captureOutput, setInteractive, type CapturedOutput } from "../test-output.ts";
 import {
   fail,
@@ -17,6 +19,43 @@ import {
 let output: CapturedOutput;
 let restoreTty: () => void;
 let exits: number[];
+
+const controlSpinnerTicks = (): (() => void) => {
+  let tick: () => void;
+  spyOn(globalThis, "setInterval").mockImplementation(((callback: () => void) => {
+    tick = callback;
+    return setTimeout(() => {}, 30_000).unref();
+  }) as typeof setInterval);
+  return () => tick();
+};
+
+const runSpinnerWithInput = (input: string, signal?: "SIGINT" | "SIGTERM") => {
+  let sent = false;
+  return spawnTerminal(
+    [
+      process.execPath,
+      "-e",
+      `import { withSpinner } from "./prompt.ts";
+      await withSpinner("Loading fixture", () => new Promise((resolve) => {
+        process.stdin.once("data", () => {
+          const signal = ${JSON.stringify(signal ?? null)};
+          if (signal) {
+            process.once(signal, () => setImmediate(resolve));
+            process.kill(process.pid, signal);
+          } else {
+            setImmediate(resolve);
+          }
+        });
+      }), () => "Finished fixture");`,
+    ],
+    { cwd: import.meta.dir, env: { ...process.env, TERM: "xterm-256color", NO_COLOR: "1" } },
+    (text, terminal) => {
+      if (sent || !text.includes("Loading fixture")) return;
+      sent = true;
+      terminal.write(input);
+    },
+  );
+};
 
 beforeEach(() => {
   output = captureOutput();
@@ -165,6 +204,107 @@ describe("requireTTY", () => {
 });
 
 describe("withSpinner", () => {
+  let restoreEnv: () => void;
+
+  beforeEach(() => {
+    restoreEnv = captureEnv("CI", "ACCESSIBLE");
+    delete process.env.CI;
+    delete process.env.ACCESSIBLE;
+  });
+
+  afterEach(() => restoreEnv());
+
+  test("animation keeps the loading text visible between frames", async () => {
+    setInteractive(true);
+    const tick = controlSpinnerTicks();
+
+    await withSpinner(
+      "Fetching skills",
+      () => {
+        tick();
+        expect(output.text()).toContain("Fetching skills");
+        const firstFrame = output.raw();
+        tick();
+        const update = output.raw().slice(firstFrame.length);
+        expect(update).not.toContain("\u001B[J");
+        expect(update).not.toContain("Fetching skills");
+        expect(update).toContain(p.unicode ? "◐" : "o");
+        return Promise.resolve();
+      },
+      () => "Fetched skills",
+    );
+  });
+
+  test("animation and cleanup move back to the first row of a wrapped label", async () => {
+    setInteractive(true);
+    const tick = controlSpinnerTicks();
+    const columns = process.stdout.columns;
+    process.stdout.columns = 18;
+    try {
+      await withSpinner(
+        "Fetching demo skills",
+        () => {
+          tick();
+          expect(output.text()).toContain("Fetching demo\n│    skills");
+          const firstFrame = output.raw();
+          tick();
+          const update = output.raw().slice(firstFrame.length);
+          expect(update).toContain("\u001B[1A\r");
+          expect(update).not.toContain("skills");
+          return Promise.resolve();
+        },
+        () => null,
+      );
+      expect(output.raw()).toContain("\u001B[1A\r\u001B[J");
+    } finally {
+      process.stdout.columns = columns;
+    }
+  });
+
+  test("typing while the spinner runs leaves its label alone", async () => {
+    const result = await runSpinnerWithInput("\u007F\u001B[D\r");
+    expect(result.exitCode).toBe(0);
+    expect(result.output).toContain("Finished fixture");
+    expect(result.output).not.toContain("\u001B[0K");
+  });
+
+  test.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const)("%s restores the cursor and interrupts the work", async (signal, code) => {
+    const result = await runSpinnerWithInput("x", signal);
+    expect(result.exitCode).toBe(code);
+    expect(result.output).toContain("\u001B[?25h");
+    expect(result.output).not.toContain("Finished fixture");
+  });
+
+  test("Ctrl+C restores the cursor and interrupts the work", async () => {
+    const result = await runSpinnerWithInput("\u0003");
+    expect(result.exitCode).toBe(130);
+    expect(result.output).toContain("\u001B[?25h");
+    expect(result.output).toContain(p.settings.messages.cancel);
+    expect(result.output).not.toContain("Finished fixture");
+  });
+
+  test.each([
+    ["CI", "Reading..."],
+    ["ACCESSIBLE", "Reading\n"],
+  ])("%s keeps Clack's loading output", async (mode, loading) => {
+    setInteractive(true);
+    process.env[mode] = "true";
+    const tick = controlSpinnerTicks();
+    await withSpinner(
+      "Reading",
+      () => {
+        tick();
+        expect(output.text()).toContain(loading);
+        return Promise.resolve();
+      },
+      () => "Read skills",
+    );
+    expect(output.text()).toContain("Read skills\n");
+  });
+
   test("returns the work's result and prints the done line", async () => {
     setInteractive(true);
     expect(
@@ -179,19 +319,20 @@ describe("withSpinner", () => {
 
   test("a null done line clears the spinner instead of stopping it", async () => {
     setInteractive(true);
-    const spinner = p.spinner();
-    const clear = spyOn(spinner, "clear");
-    const stop = spyOn(spinner, "stop");
-    spyOn(p, "spinner").mockReturnValue(spinner);
+    const tick = controlSpinnerTicks();
 
     await withSpinner(
       "Checking",
-      () => Promise.resolve(0),
+      () => {
+        tick();
+        return Promise.resolve(0);
+      },
       () => null,
     );
 
-    expect(clear).toHaveBeenCalledTimes(1);
-    expect(stop).not.toHaveBeenCalled();
+    expect(output.raw()).toContain("\r\u001B[J");
+    expect(output.raw()).toEndWith("\u001B[?25h");
+    expect(output.text()).not.toContain("◇");
   });
 
   test("a failure marks the spinner failed and rethrows", async () => {

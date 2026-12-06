@@ -24,6 +24,7 @@ export const red: Paint = ansi.red;
 export const green: Paint = ansi.green;
 export const blue: Paint = ansi.blue;
 export const cyan: Paint = ansi.cyan;
+export const magenta: Paint = ansi.magenta;
 export const bold: Paint = ansi.bold;
 export const dim: Paint = ansi.dim;
 

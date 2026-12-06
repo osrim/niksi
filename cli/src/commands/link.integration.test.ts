@@ -87,6 +87,18 @@ test("add with flags writes a link, a canonical copy, and a lockfile entry", asy
   });
 });
 
+test("a global add of a local directory names that directory in its fetch line", async () => {
+  const root = await project("fetch-line", "demo");
+  const dir = join(root, "skills", "demo");
+  const ownHome = cliRunner(join(tmp, "fetch-line-home"));
+
+  const result = await ownHome(root, "add", dir, "-g", "--agent", "claude", "--yes");
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain(`from ${dir}\n`);
+  expect(result.stdout).not.toContain("from /\n");
+});
+
 const listedRow = async (root: string): Promise<Record<string, unknown>> => {
   const listed = await runCli(root, "list", "--json");
   expect(listed.exitCode).toBe(0);

@@ -309,6 +309,7 @@ test.each([
   },
   { args: ["--report", "report.md"], message: "Do not combine --check with --report." },
   { args: ["--min-release-age", "0"], message: "Do not combine --check with --min-release-age." },
+  { args: ["--verbose"], message: "Do not combine --check with --verbose." },
 ])("update --check with $args exits 2 and writes nothing", async ({ args, message }) => {
   const before = await readFile(lockPath, "utf8");
 

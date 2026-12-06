@@ -617,6 +617,7 @@ const CHECK_CONFLICTS = [
   ["dangerousSkipCriticalApproval", "--dangerous-skip-critical-approval"],
   ["report", "--report"],
   ["minReleaseAge", "--min-release-age"],
+  ["verbose", "--verbose"],
 ] as const;
 
 const refuseCheckConflicts = (names: string[], options: UpdateOptions): void => {

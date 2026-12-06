@@ -48,8 +48,7 @@ Linking to claude.
 Use `name: result` for one skill. Name the skill once. Put a remedy on the next line when there is one. Never print a stack trace.
 
 ```text
-grilling: installed @ v1.2.0
-grilling: restored @ v1.2.0
+grilling: enabled @ v1.2.0
 grilling: removed from custom-directory/grilling
 grilling: source no longer has skills/grilling
 grilling: v2.0.0 available, 1 day old, waits for cooldown
@@ -59,7 +58,7 @@ A failed skill does not stop the batch. The command continues, writes state that
 
 ## Recap
 
-`add` prints no result line per skill. It ends with a recap, rendered from the run report, that names every skill that is not a plain success:
+`add` and `install` print no result line per skill. They end with a recap, rendered from the run report, that names every skill that is not a plain success:
 
 ```text
 Blocked (1)
@@ -72,14 +71,16 @@ Added @ v1.3.2: alpha, bravo, charlie, delta, echo, foxtrot, golf, hotel
 └  Added 8 of 9 skills (project). 1 blocked. Commit niksi-lock.json.
 ```
 
-- Headings, in this order when present: `Declined`, `Waiting`, `Failed`, `Blocked`, then `Added with findings`. A heading with no skill does not print.
+- Headings, in this order when present: `Declined`, `Waiting`, `Kept your edits`, `Failed`, `Blocked`, then `Added with findings`. A heading with no skill does not print.
 - A listed skill shows its worst finding: the count at its worst severity, the rule, and the file and line. A failed skill shows the first line of its error, which also goes to stderr.
 - A blocked skill shows `Run in a terminal:` and a command with the coordinate, the skill, and the run's scope, `--agent`, `--copy`, and `--path` flags.
 - Plain successes fold into one line of names per revision, wrapped to the terminal width. A local source has no revision label, so its line is `Added: <names>`.
+- `install` folds its successes into one line of counts instead: `13 skills in place: 2 written, 11 already present`. A skill is already present when it was on disk with its recorded content before the run. A run where no skill landed prints no counts line.
+- A skill whose restore `install` did not do is listed under `Kept your edits` as `alpha: modified since install`, with no remedy, since the user chose to keep the edits.
 
-The last line is `Added N of M skills (<scope>). <other outcomes, worst last>. Commit niksi-lock.json.` `of M` appears only when a skill was left out. The other outcomes are counts such as `1 declined, 1 failed, 1 blocked`. The commit hint appears only when the project lockfile changed.
+The last line is `Added N of M skills (<scope>). <other outcomes, worst last>. Commit niksi-lock.json.`, with `Installed` for `install`. `of M` appears only when a skill was left out. The other outcomes are counts such as `1 declined, 2 kept your edits, 1 failed, 1 blocked`. The commit hint appears only when the project lockfile changed.
 
-No-op messages are `Nothing selected.`, `Nothing to add|adopt|copy|install|update.`, `Nothing added.` after a declined warning, or `Nothing adopted.` when no selected skill could be checked. When the project policy refuses an entry, `install` and `enable` end with `Nothing installed.` or `Nothing enabled.` and a remedy line. `install --frozen-lockfile` without a lockfile names the path it looked for, then `Nothing installed.` and a remedy line. When it refuses the source, `add` ends with `Nothing added.`, and `adopt` with `Nothing adopted.` for a `--source`, each with a remedy line. `update`, and `adopt` for a source found on disk, print the refusal and its remedy as the skill's result line and continue.
+No-op messages are `Nothing selected.`, `Nothing to add|adopt|copy|install|update.`, `Nothing added.` after a declined warning, or `Nothing adopted.` when no selected skill could be checked. When the project policy refuses an entry, `install` and `enable` end with `Nothing installed.` or `Nothing enabled.` and a remedy line. `install` without a lockfile names the path it looked for and a remedy line, then `Nothing to install.` With `--frozen-lockfile`, it names the path, then `Nothing installed.` and a remedy line. When it refuses the source, `add` ends with `Nothing added.`, and `adopt` with `Nothing adopted.` for a `--source`, each with a remedy line. `update`, and `adopt` for a source found on disk, print the refusal and its remedy as the skill's result line and continue.
 
 ## Color
 

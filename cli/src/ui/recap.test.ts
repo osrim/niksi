@@ -163,3 +163,58 @@ test("successes fold into wrapped lines of names, one group per revision", () =>
   expect(text).toContain("Added: local-one");
   expect(lines().at(-1)).toContain("Added 39 skills (project).");
 });
+
+const present = (name: string): SkillOutcome => ({
+  kind: "landed",
+  name,
+  label: "abc1234",
+  findings: [],
+  alreadyPresent: true,
+});
+
+test("an install recap counts skills in place, lists kept edits before failures, and names no success", () => {
+  printRecap(
+    report(
+      [
+        landed("alpha", [], "abc1234"),
+        present("bravo"),
+        present("charlie"),
+        { kind: "failed", name: "delta", error: "source changed since niksi-lock.json\nRun it." },
+        { kind: "kept", name: "echo" },
+        { kind: "kept", name: "foxtrot" },
+      ],
+      { verb: "Installed", fold: "counts", lockfileChanged: false },
+    ),
+  );
+
+  const text = output.text();
+  const order = [
+    "Kept your edits (2)",
+    "Failed (1)",
+    "3 skills in place: 1 written, 2 already present",
+  ];
+  for (const part of order) expect(text).toContain(part);
+  expect(order.map((part) => text.indexOf(part))).toEqual(
+    order.map((part) => text.indexOf(part)).toSorted((a, b) => a - b),
+  );
+  expect(text).toContain("echo: modified since install");
+  expect(text).toContain("delta: source changed since niksi-lock.json");
+  expect(text).not.toContain("alpha");
+  expect(text).not.toContain("Installed @");
+  expect(lines().at(-1)).toContain(
+    "Installed 3 of 6 skills (project). 2 kept your edits, 1 failed.",
+  );
+});
+
+test("an install recap where nothing landed prints no counts line", () => {
+  printRecap(
+    report([{ kind: "kept", name: "echo" }], {
+      verb: "Installed",
+      fold: "counts",
+      lockfileChanged: false,
+    }),
+  );
+
+  expect(output.text()).not.toContain("in place");
+  expect(lines().at(-1)).toContain("Installed 0 of 1 skill (project). 1 kept your edits.");
+});

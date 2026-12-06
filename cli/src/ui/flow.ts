@@ -82,26 +82,21 @@ export const restoreSkill = async (
   );
 };
 
+export const restoreErrorText = (entry: InstalledSkill, scope: Scope, error: unknown): string => {
+  if (error instanceof LocalSourceError) return LOCAL_SOURCE_REPORT[error.state](entry, scope);
+  if (!(error instanceof IntegrityError)) return (error as Error).message;
+  return [
+    "source files do not match niksi-lock.json",
+    `  expected  ${error.expected}`,
+    `  actual    ${error.actual}`,
+    sourceFor(entry.source).kind === "local"
+      ? updateHint(entry.name, scope)
+      : "Run `nik add` to re-review the content.",
+  ].join("\n");
+};
+
 export const reportRestoreError = (entry: InstalledSkill, scope: Scope, error: unknown): void => {
-  const { name } = entry;
-  if (error instanceof LocalSourceError) {
-    logError(`${skillName(name)}: ${LOCAL_SOURCE_REPORT[error.state](entry, scope)}`);
-    return;
-  }
-  if (!(error instanceof IntegrityError)) {
-    logSkillError(name, error);
-    return;
-  }
-  logError(
-    [
-      `${skillName(name)}: source files do not match niksi-lock.json`,
-      `  expected  ${error.expected}`,
-      `  actual    ${error.actual}`,
-      sourceFor(entry.source).kind === "local"
-        ? updateHint(name, scope)
-        : "Run `nik add` to re-review the content.",
-    ].join("\n"),
-  );
+  logError(`${skillName(entry.name)}: ${restoreErrorText(entry, scope, error)}`);
 };
 
 interface ConfirmOptions {

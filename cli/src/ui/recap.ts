@@ -41,6 +41,8 @@ const describe = (skill: SkillOutcome): string[] => {
         `${name}: ${describeFindings(skill.findings)}`,
         `${INDENT}Run in a terminal: ${dim(skill.retry)}`,
       ];
+    case "kept":
+      return [`${name}: modified since install`];
     case "failed":
       return [`${name}: ${firstLine(skill.error)}`];
     case "waiting":
@@ -50,11 +52,12 @@ const describe = (skill: SkillOutcome): string[] => {
 
 type Log = (message: string) => void;
 
-const HEADINGS: Record<(typeof LEFT_OUT)[number], { title: string; log: Log }> = {
-  declined: { title: "Declined", log: p.log.info },
-  waiting: { title: "Waiting", log: p.log.info },
-  failed: { title: "Failed", log: p.log.error },
-  blocked: { title: "Blocked", log: p.log.warn },
+const HEADINGS: Record<(typeof LEFT_OUT)[number], { title: string; count: string; log: Log }> = {
+  declined: { title: "Declined", count: "declined", log: p.log.info },
+  waiting: { title: "Waiting", count: "waiting", log: p.log.info },
+  kept: { title: "Kept your edits", count: "kept your edits", log: p.log.info },
+  failed: { title: "Failed", count: "failed", log: p.log.error },
+  blocked: { title: "Blocked", count: "blocked", log: p.log.warn },
 };
 
 const printGroup = (title: string, skills: SkillOutcome[], log: Log): void => {
@@ -107,6 +110,15 @@ const printLanded = (report: RunReport): void => {
   }
 };
 
+const printCounts = (report: RunReport): void => {
+  const landed = outcomesOf(report, "landed");
+  if (landed.length === 0) return;
+  const present = landed.filter((skill) => skill.alreadyPresent).length;
+  p.log.success(
+    `${plural(landed.length, "skill")} in place: ${landed.length - present} written, ${present} already present`,
+  );
+};
+
 const lastLine = (report: RunReport): string => {
   const total = report.skills.length;
   const added = outcomesOf(report, "landed").length;
@@ -118,7 +130,7 @@ const lastLine = (report: RunReport): string => {
   const parts = [
     `${report.verb} ${counted} (${report.scope}).`,
     ...(others.length > 0
-      ? [`${others.map(([kind, count]) => `${count} ${kind}`).join(", ")}.`]
+      ? [`${others.map(([kind, count]) => `${count} ${HEADINGS[kind].count}`).join(", ")}.`]
       : []),
     ...(report.lockfileChanged && report.scope === "project" ? ["Commit niksi-lock.json."] : []),
   ];
@@ -135,6 +147,7 @@ export const printRecap = (report: RunReport): void => {
     outcomesOf(report, "landed").filter((skill) => hasFindings(skill.findings)),
     p.log.warn,
   );
-  printLanded(report);
+  if (report.fold === "counts") printCounts(report);
+  else printLanded(report);
   p.outro(lastLine(report));
 };

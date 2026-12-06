@@ -181,7 +181,7 @@ test("install restores enabled entries only and reports the disabled ones", asyn
   expect(installed.stdout).toContain("1 disabled: alpha");
   expect(installed.stdout).toContain("nik enable");
   expect(installed.stdout).not.toContain("Linking to");
-  expect(installed.stdout).toContain("Installed 1/1 skill(s)");
+  expect(installed.stdout).toContain("Installed 1 skill (project).");
   expect(existsSync(join(project, "published", "delta", "SKILL.md"))).toBe(true);
   expect(existsSync(join(project, ".claude", "skills", "alpha"))).toBe(false);
   expect(existsSync(join(project, ".niksi", "skills", "alpha"))).toBe(false);

@@ -1,5 +1,5 @@
 import type { Lockfile } from "../core/install/lockfile.ts";
-import { criticalRules } from "../core/scan/index.ts";
+import { criticalRules, type Finding } from "../core/scan/index.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
 import { missingDeps, type MissingDep } from "../core/skill/deps.ts";
@@ -36,6 +36,7 @@ export interface ReviewRequest {
 
 export interface ReviewedSkill extends SkillFiles {
   acceptedRules: string[];
+  findings: Finding[];
 }
 
 export interface ReviewResult {
@@ -62,11 +63,10 @@ const reviewBatch = async (
     decisions,
   );
   result.approved.push(
-    ...review.approved.map(({ name, skill, files }) => ({
-      skill,
-      files,
-      acceptedRules: criticalRules(review.findings.get(name) ?? []),
-    })),
+    ...review.approved.map(({ name, skill, files }) => {
+      const findings = review.findings.get(name) ?? [];
+      return { skill, files, acceptedRules: criticalRules(findings), findings };
+    }),
   );
   result.declined.push(...review.declined.map(({ name }) => name));
   result.blocked.push(...review.blocked.map(({ name }) => name));

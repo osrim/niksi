@@ -57,20 +57,42 @@ const recorded = async (root: string): Promise<string[]> =>
 
 const ADD = ["add", "./skills", "--all", "-p", "--agent", "claude"];
 
-test("a warn finding pauses once in a terminal and lands when accepted", async () => {
+test("a warn finding pauses once, and reading files at the confirmation pages findings first and leaves nothing behind", async () => {
   const root = await warned("warn-accepted");
+  const recording = join(root, "pager");
+  const restore = captureEnv("PAGER", "LESS");
+  delete process.env.LESS;
+  process.env.PAGER = `printf %s "\${LESS-unset}" > '${recording}.less'; cat > '${recording}.session'; echo pager closed`;
+  try {
+    const result = await runTerminal(
+      root,
+      [
+        { on: WARN_PROMPT, send: "\r" },
+        { on: "Add clean, warned?", send: `${DOWN}${DOWN}\r` },
+        { on: "pager closed", send: "" },
+        { on: "Add clean, warned?", send: "\r" },
+      ],
+      ...ADD,
+    );
 
-  const result = await runTerminal(
-    root,
-    [
-      { on: WARN_PROMPT, send: "\r" },
-      { on: "Add clean, warned?", send: "\r" },
-    ],
-    ...ADD,
-  );
-
-  expect(result.exitCode).toBe(0);
-  expect(await recorded(root)).toEqual(["clean", "warned"]);
+    expect(result.exitCode).toBe(0);
+    expect(await recorded(root)).toEqual(["clean", "warned"]);
+    expect(await readFile(`${recording}.less`, "utf8")).toBe("R");
+    const session = Bun.stripANSI(await readFile(`${recording}.session`, "utf8"));
+    const clean = session.slice(0, session.indexOf("==> warned"));
+    expect(clean).not.toContain("finding");
+    const warnedSection = session.slice(session.indexOf("==> warned"));
+    expect(warnedSection.indexOf("executable")).toBeGreaterThan(-1);
+    expect(warnedSection.indexOf("executable")).toBeLessThan(warnedSection.indexOf("SKILL.md ("));
+    const between = result.stdout.slice(
+      result.stdout.indexOf("pager closed"),
+      result.stdout.lastIndexOf("Add clean, warned?"),
+    );
+    expect(between).not.toContain("echo hi");
+    expect(between).not.toContain("==>");
+  } finally {
+    restore();
+  }
 });
 
 test("declining a warn finding skips only that skill", async () => {

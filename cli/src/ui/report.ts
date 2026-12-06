@@ -74,35 +74,36 @@ const locationOf = (finding: Finding): string => {
   return finding.line ? `${file}:${finding.line}` : file;
 };
 
-export const renderFindings = (name: string, findings: Finding[]): string => {
-  if (findings.length === 0) {
-    return `${skillName(name)}: no findings`;
+const renderRuleGroup = (group: Finding[]): string[] => {
+  const lines = [`  ${bold(group[0]!.rule)}${dim(`: ${group[0]!.help}`)}`];
+  const width = Math.max(...group.map((finding) => Bun.stringWidth(locationOf(finding))));
+  let previous: Finding | undefined;
+  for (const finding of group) {
+    const where = locationOf(finding);
+    const repeated = finding.file === previous?.file && finding.line === previous?.line;
+    const shown = repeated ? "" : where;
+    previous = finding;
+    const detail = detailOf(finding);
+    lines.push(where ? `    ${pad(shown, width)}  ${detail}` : `    ${detail}`);
   }
-
-  const lines = [`${skillName(name)}: ${bold("security scan")}`];
-
-  for (const severity of ["critical", "warn", "info"] as const) {
-    const bucket = findings.filter((finding) => finding.severity === severity);
-    if (bucket.length === 0) continue;
-
-    lines.push("", bold(SEVERITY_COLOR[severity](sectionTitle(severity, bucket))));
-    for (const [rule, group] of Map.groupBy(bucket, (finding) => finding.rule)) {
-      lines.push(`  ${bold(rule)}${dim(`: ${group[0]!.help}`)}`);
-      const width = Math.max(...group.map((finding) => Bun.stringWidth(locationOf(finding))));
-      let previous: Finding | undefined;
-      for (const finding of group) {
-        const where = locationOf(finding);
-        const repeated = finding.file === previous?.file && finding.line === previous?.line;
-        const shown = repeated ? "" : where;
-        previous = finding;
-        const detail = detailOf(finding);
-        lines.push(where ? `    ${pad(shown, width)}  ${detail}` : `    ${detail}`);
-      }
-    }
-  }
-
-  return lines.join("\n");
+  return lines;
 };
+
+export const renderFindingSections = (findings: Finding[]): string[] =>
+  (["critical", "warn", "info"] as const).flatMap((severity) => {
+    const bucket = findings.filter((finding) => finding.severity === severity);
+    if (bucket.length === 0) return [];
+    const groups = [...Map.groupBy(bucket, (finding) => finding.rule).values()];
+    const heading = bold(SEVERITY_COLOR[severity](sectionTitle(severity, bucket)));
+    return [[heading, ...groups.flatMap(renderRuleGroup)].join("\n")];
+  });
+
+export const renderFindings = (name: string, findings: Finding[]): string =>
+  findings.length === 0
+    ? `${skillName(name)}: no findings`
+    : [`${skillName(name)}: ${bold("security scan")}`, ...renderFindingSections(findings)].join(
+        "\n\n",
+      );
 
 export const logFindings = (name: string, findings: Finding[]): void => {
   const message = renderFindings(name, findings);

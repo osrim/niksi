@@ -77,7 +77,7 @@ test("one clean skill is counted in the singular, and none prints no count line"
 });
 
 const block = (name: string, findings: Finding[]): string =>
-  Bun.stripANSI(renderAuditBlock({ name, findings }, 80));
+  Bun.stripANSI(renderAuditBlock({ name, findings }));
 
 test("a flagged skill's block lists its warn findings and folds its info findings into one line", () => {
   const lines = block("delta", [warn, link, { ...link, detail: "https://acme.dev/a" }]).split("\n");

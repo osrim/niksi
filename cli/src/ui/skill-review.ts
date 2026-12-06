@@ -1,5 +1,4 @@
 import { extname } from "node:path";
-import { wrapAnsi } from "fast-wrap-ansi";
 import type { Finding } from "../core/scan/index.ts";
 import { plural } from "../core/plural.ts";
 import { ARCHIVE_EXTS } from "../core/scan/rules.ts";
@@ -147,18 +146,17 @@ const renderChange = (
   name: string,
   change: SkillChange,
   { stops, summary, unchanged, listUnchanged }: ChangeParts,
-  width: number,
 ): string => {
   const head = `${skillName(name)}: ${escapeLine(change.range)}`;
   const fold = unchanged.length === 0 ? undefined : unchangedLine(unchanged.length);
   if (stops.length === 0 && (fold === undefined || !listUnchanged)) {
     const facts = [summary ?? (fold ? "no new findings" : "no findings"), ...(fold ? [fold] : [])];
-    return [wrapAnsi(`${head}, ${facts.join(", ")}`, width), ...renderStat(change.stat)].join("\n");
+    return [`${head}, ${facts.join(", ")}`, ...renderStat(change.stat)].join("\n");
   }
   return [
     [head, ...renderStat(change.stat)].join("\n"),
     ...renderFindingSections(stops),
-    ...(summary === undefined ? [] : [wrapAnsi(summary, width)]),
+    ...(summary === undefined ? [] : [summary]),
     ...(fold === undefined ? [] : [fold]),
     ...(listUnchanged ? renderFindingSections(unchanged) : []),
   ].join("\n\n");
@@ -168,25 +166,23 @@ export const renderSkillChange = (
   name: string,
   change: SkillChange,
   findings: Finding[],
-  { verbose = false, width = (process.stdout.columns || 80) - 3, unchanged = [] as Finding[] } = {},
+  { verbose = false, unchanged = [] as Finding[] } = {},
 ): string => {
   if (verbose) {
     const parts = { stops: findings, summary: undefined, unchanged, listUnchanged: true };
-    return renderChange(name, change, parts, width);
+    return renderChange(name, change, parts);
   }
   const summary = infoSummary(findings.filter((finding) => finding.severity === "info"));
   const stops = findings.filter((finding) => finding.severity !== "info");
-  return renderChange(name, change, { stops, summary, unchanged, listUnchanged: false }, width);
+  return renderChange(name, change, { stops, summary, unchanged, listUnchanged: false });
 };
 
 export const renderSkillReview = (
   skill: { name: string; files: SkillFile[] },
   findings: Finding[],
-  width = (process.stdout.columns || 80) - 3,
 ): string => {
   const summary = infoSummary(findings.filter((finding) => finding.severity === "info"));
   const stops = findings.filter((finding) => finding.severity !== "info");
-  if (stops.length > 0) return renderFlagged(skill, stops, summary && wrapAnsi(summary, width));
-  const line = `${skillName(skill.name)}: ${summary ?? "no findings"} (${fileCounts(skill.files)})`;
-  return wrapAnsi(line, width);
+  if (stops.length > 0) return renderFlagged(skill, stops, summary);
+  return `${skillName(skill.name)}: ${summary ?? "no findings"} (${fileCounts(skill.files)})`;
 };

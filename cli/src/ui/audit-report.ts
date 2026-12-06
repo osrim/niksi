@@ -1,6 +1,5 @@
 import type { Scope } from "../core/paths.ts";
 import type { Finding } from "../core/scan/index.ts";
-import { wrapAnsi } from "fast-wrap-ansi";
 import { plural } from "../core/plural.ts";
 import { renderFindings } from "./report.ts";
 import { infoSummary } from "./skill-review.ts";
@@ -38,16 +37,10 @@ const named = (label: string, skills: AuditedSkill[]): string[] =>
     ? []
     : [`${skills.length} ${label}: ${skills.map(({ name }) => escapeLine(name)).join(", ")}.`];
 
-export const renderAuditBlock = (
-  { name, findings }: AuditedSkill,
-  width = (process.stdout.columns || 80) - 3,
-): string => {
+export const renderAuditBlock = ({ name, findings }: AuditedSkill): string => {
   const summary = infoSummary(findings.filter(({ severity }) => severity === "info"));
   const stops = findings.filter(({ severity }) => severity !== "info");
-  return [
-    renderFindings(name, stops),
-    ...(summary === undefined ? [] : [wrapAnsi(summary, width)]),
-  ].join("\n\n");
+  return [renderFindings(name, stops), ...(summary === undefined ? [] : [summary])].join("\n\n");
 };
 
 export const cleanCountLine = ({ clean }: AuditGroups): string | undefined =>

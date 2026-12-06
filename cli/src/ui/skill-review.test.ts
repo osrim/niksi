@@ -12,8 +12,8 @@ const file = (path: string, text = "plain words\n", mode = MODE_FILE): SkillFile
 const notes = (count: number): SkillFile[] =>
   Array.from({ length: count }, (_, i) => file(`references/note-${i + 1}.md`));
 
-const review = (name: string, files: SkillFile[], width = 80): string =>
-  Bun.stripANSI(renderSkillReview({ name, files }, runScanners({ name, files }), width));
+const review = (name: string, files: SkillFile[]): string =>
+  Bun.stripANSI(renderSkillReview({ name, files }, runScanners({ name, files })));
 
 test("a skill with 63 files and no findings is one line", () => {
   const files = [file("SKILL.md", "---\nname: alpha\n---\n"), ...notes(62)];
@@ -56,19 +56,18 @@ test("other info findings are counted after the links", () => {
     file(`scripts/${name}.sh`, "#!/bin/sh\necho hi\n", MODE_EXEC),
   );
 
-  expect(review("charlie", linkSkill("charlie", urls, scripts), 120)).toBe(
+  expect(review("charlie", linkSkill("charlie", urls, scripts))).toBe(
     "charlie: 4 links to 1 host: github.com, 3 other info findings (9 files, 3 scripts)",
   );
 });
 
-test("every host is listed, wrapped inside the width", () => {
+test("every host is listed on one line, which the logger wraps only in a terminal", () => {
   const urls = Array.from({ length: 12 }, (_, i) => `https://host-number-${i}.acme.dev/x`);
 
   const lines = review("delta", linkSkill("delta", urls)).split("\n");
 
-  expect(lines.length).toBeGreaterThan(1);
-  expect(lines.every((line) => Bun.stringWidth(line) <= 80)).toBe(true);
-  for (let i = 0; i < 12; i++) expect(lines.join(" ")).toContain(`host-number-${i}.acme.dev`);
+  expect(lines).toHaveLength(1);
+  for (let i = 0; i < 12; i++) expect(lines[0]).toContain(`host-number-${i}.acme.dev`);
 });
 
 const flagged = (): SkillFile[] => [
@@ -128,14 +127,9 @@ const STAT = [
   " 2 files changed, 6 insertions(+), 1 deletion(-)",
 ].join("\n");
 
-const changed = (name: string, files: SkillFile[], width = 80): string =>
+const changed = (name: string, files: SkillFile[]): string =>
   Bun.stripANSI(
-    renderSkillChange(
-      name,
-      { range: "v1.0.0 → v1.1.0", stat: STAT },
-      runScanners({ name, files }),
-      { width },
-    ),
+    renderSkillChange(name, { range: "v1.0.0 → v1.1.0", stat: STAT }, runScanners({ name, files })),
   );
 
 test("a changed skill with no warn or critical finding shows its range, then its diff stat", () => {

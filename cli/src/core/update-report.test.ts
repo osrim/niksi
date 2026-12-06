@@ -379,3 +379,15 @@ test("a low-confidence finding says so", () => {
     "- `prompt-injection` (asks the agent to hide actions) in `SKILL.md:7`: `do not tell the user` (low confidence)",
   );
 });
+
+test("the approval command quotes each skill name for the shell", () => {
+  const change: Change = { from: { commit: OLD }, to: { commit: NEW }, stat: "" };
+
+  const markdown = renderUpdateReport(
+    empty({
+      skills: [blocked("my skill", change, [criticalHook]), blocked("pdf", change, [criticalHook])],
+    }),
+  );
+
+  expect(markdown).toContain("`nik update 'my skill' pdf`");
+});

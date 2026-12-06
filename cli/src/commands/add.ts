@@ -45,7 +45,8 @@ import { printRecap } from "../ui/recap.ts";
 import { findingsOf, joinAnd, type Plan } from "../ui/plan.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { reviewNewSkills, type ReviewedSkill, type ReviewResult } from "../ui/review.ts";
-import { escapeLine, shellWord, tildify } from "../ui/style.ts";
+import { escapeLine, tildify } from "../ui/style.ts";
+import { shellWord } from "../core/shell-word.ts";
 import {
   checkAgentFlag,
   chooseAgents,

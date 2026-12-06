@@ -16,7 +16,8 @@ import type { Revision } from "../core/source/revision.ts";
 import type { OutdatedVerdict } from "../core/source/upstream.ts";
 import { withSpinner } from "./prompt.ts";
 import { logInfo, logWarn } from "./report.ts";
-import { dim, escapeLine, shellWord, skillName } from "./style.ts";
+import { dim, escapeLine, skillName } from "./style.ts";
+import { shellWord } from "../core/shell-word.ts";
 import { log } from "./log.ts";
 
 export const noteMentions = (missing: MissingDep[], note: string): void => {

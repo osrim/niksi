@@ -39,7 +39,8 @@ import { findingsOf } from "../ui/plan.ts";
 import { printRecap } from "../ui/recap.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { friendlySource } from "../ui/status.ts";
-import { bold, dim, escapeControl, pad, shellWord, skillName } from "../ui/style.ts";
+import { bold, dim, escapeControl, pad, skillName } from "../ui/style.ts";
+import { shellWord } from "../core/shell-word.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "../ui/log.ts";
 

@@ -1,4 +1,5 @@
 import * as p from "@clack/prompts";
+import { shellWord } from "../core/shell-word.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import { applySkill, PlacementError, type Applied } from "../core/install/apply.ts";
 import { installDestination, type InstalledSkill } from "../core/install/destination.ts";
@@ -61,7 +62,7 @@ class LocalSourceError extends Error {
 }
 
 const updateHint = (name: string, scope: Scope): string =>
-  `Run ${dim(`nik update ${name}${scopeFlag(scope)}`)} to review the new content.`;
+  `Run ${dim(`nik update ${shellWord(name)}${scopeFlag(scope)}`)} to review the new content.`;
 
 const LOCAL_SOURCE_REPORT: Record<
   LocalSourceState,

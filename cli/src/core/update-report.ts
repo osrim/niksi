@@ -1,6 +1,7 @@
 import { scopeFlag } from "./install/scope.ts";
 import { plural } from "./plural.ts";
 import { PROJECT_CONFIG_NAME } from "./project-config.ts";
+import { shellWord } from "./shell-word.ts";
 import type { Blocked, Change, RunReport, SkillOutcome } from "./run-report.ts";
 import type { Finding, Severity } from "./scan/index.ts";
 import { describeWaiting } from "./source/release-age.ts";
@@ -125,7 +126,7 @@ const hasCritical = ({ findings }: Reviewed): boolean =>
   findings.some((finding) => finding.severity === "critical");
 
 const blockedIntro = (blocked: Reviewed[], scope: RunReport["scope"]): string[] => {
-  const names = blocked.map((change) => change.name).join(" ");
+  const names = blocked.map((change) => shellWord(change.name)).join(" ");
   const command = code(`nik update ${names}${scopeFlag(scope)}`);
   return [
     blocked.every(hasCritical)

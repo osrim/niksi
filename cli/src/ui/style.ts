@@ -43,9 +43,6 @@ export const escapeControl = (text: string): string => text.replace(CONTROL, mar
 // For a single value such as a name or a path: tabs and newlines show as ^I and ^J.
 export const escapeLine = (text: string): string => text.replace(LINE_CONTROL, marker);
 
-export const shellWord = (word: string): string =>
-  /^[\w./:@%+=-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
-
 export const skillName: Paint = (text) => ansi.cyan(escapeLine(text));
 
 export const unstruck: Paint = (text) => `${ansi.strikethrough.close}${text}`;

@@ -20,6 +20,7 @@ import { CRITICAL_EXIT, criticalRules, type Finding } from "../core/scan/index.t
 import { readDirFiles } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
 import { IntegrityError } from "../core/install/store.ts";
+import { shellWord } from "../core/shell-word.ts";
 import { minReleaseAge, unixNow, type Cooldown } from "../core/source/release-age.ts";
 import { policyViolations, type PolicyViolation } from "../core/policy.ts";
 import {
@@ -259,7 +260,7 @@ const blockSources = (
       kind: "blocked",
       name,
       reason,
-      remedy: `Remove it with nik remove ${name} ${flag}, or allow its source in ${PROJECT_CONFIG_NAME}.`,
+      remedy: `Remove it with nik remove ${shellWord(name)} ${flag}, or allow its source in ${PROJECT_CONFIG_NAME}.`,
       source: skills.find((skill) => skill.name === name)?.source ?? "",
     });
   }
@@ -271,7 +272,7 @@ const refuseDisabled = (names: string[], disabledNames: string[], scope: Scope):
   const named = names.filter((name) => disabledNames.includes(name));
   if (named.length === 0) return;
   fail(
-    `${named.map((name) => `${skillName(name)}: disabled`).join("\n")}\nRun \`nik enable ${named.join(" ")}${scopeFlag(scope)}\` first.`,
+    `${named.map((name) => `${skillName(name)}: disabled`).join("\n")}\nRun \`nik enable ${named.map(shellWord).join(" ")}${scopeFlag(scope)}\` first.`,
   );
 };
 
@@ -576,7 +577,7 @@ const recordReview = (
       name,
       findings: found.findings(name),
       unchanged: found.unchanged(name).length,
-      retry: `nik update ${name} ${flag}`,
+      retry: `nik update ${shellWord(name)} ${flag}`,
       change: {
         from: verdict.skill,
         to: { ...verdict.upstream, integrity: integrityOf(files) },

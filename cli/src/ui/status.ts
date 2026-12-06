@@ -1,4 +1,5 @@
 import { readLock } from "../core/install/lockfile.ts";
+import { shellWord } from "../core/shell-word.ts";
 import type { Scope } from "../core/paths.ts";
 import type { PolicyViolation } from "../core/policy.ts";
 import { PROJECT_CONFIG_NAME } from "../core/project-config.ts";
@@ -32,7 +33,7 @@ export const sourceGone = (path: string): string => `source no longer has ${path
 export const removeHint = (name: string, scope: Scope): string => {
   // From the home directory, a command without -p acts on the global scope.
   const flag = scope === "global" ? "-g" : "-p";
-  return `Run ${dim(`nik remove ${name} ${flag}`)} to remove it.`;
+  return `Run ${dim(`nik remove ${shellWord(name)} ${flag}`)} to remove it.`;
 };
 
 export const reportModified = (names: string[], remedy: string): void => {
@@ -61,7 +62,7 @@ export const refuseViolations = (violations: PolicyViolation[], outcome: string)
 
 export const logSourceBlocked = ({ name, reason }: PolicyViolation): void => {
   logError(
-    `${skillName(name)}: ${reason}\nRemove it with \`nik remove ${name}\`, or allow its source in ${PROJECT_CONFIG_NAME}.`,
+    `${skillName(name)}: ${reason}\nRemove it with \`nik remove ${shellWord(name)}\`, or allow its source in ${PROJECT_CONFIG_NAME}.`,
   );
 };
 
@@ -106,7 +107,7 @@ export const reportVerdicts = (
         break;
       case "pinned":
         log.info(
-          `${skillName(skill.name)}: pinned at ${displayLabel(skill)}. Latest: ${displayLabel(verdict.upstream)}.\nRun ${dim(`nik update ${skill.name}${scopeFlag(scope)}`)} to update.`,
+          `${skillName(skill.name)}: pinned at ${displayLabel(skill)}. Latest: ${displayLabel(verdict.upstream)}.\nRun ${dim(`nik update ${shellWord(skill.name)}${scopeFlag(scope)}`)} to update.`,
         );
         break;
       case "moved":
@@ -211,7 +212,7 @@ export const checkSummary = (verdicts: UpdateVerdict[], blocked: number, scope: 
 export const reportWaiting = (verdict: UpdatableVerdict, scope: Scope): void => {
   const { skill, upstream, age = 0 } = verdict;
   log.info(
-    `${skillName(skill.name)}: ${describeWaiting(displayLabel(upstream), age)}\nRun ${dim(`nik update ${skill.name}${scopeFlag(scope)}`)} to update it now.`,
+    `${skillName(skill.name)}: ${describeWaiting(displayLabel(upstream), age)}\nRun ${dim(`nik update ${shellWord(skill.name)}${scopeFlag(scope)}`)} to update it now.`,
   );
 };
 

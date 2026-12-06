@@ -84,3 +84,12 @@ test("a long statement quotes the persistence command it matched", () => {
   const detail = inScript(`printf '${"a".repeat(3000)}' | crontab -`)?.detail;
   expect(detail).toContain("| crontab -");
 });
+
+test.each([
+  ["a leading assignment", `X=${"a".repeat(300)} crontab -l`, "crontab -l"],
+  ["a wrapper after an assignment", `X=${"a".repeat(300)} sudo crontab -e`, "crontab -e"],
+  ["a redirect past a long argument", `echo ${"a".repeat(300)} >> /etc/crontab`, ">> /etc/crontab"],
+  ["a preload assignment", `X=${"a".repeat(300)} LD_PRELOAD=/tmp/x.so ls`, "LD_PRELOAD="],
+])("a long statement with %s quotes the persistence match", (_, line, shown) => {
+  expect(inScript(line)?.detail).toContain(shown);
+});

@@ -378,6 +378,8 @@ Without names or `--all`, it opens a picker. `--all` selects every installed ski
 
 `remove` also deletes disabled entries. The picker labels them `[disabled]`.
 
+Before it confirms, `remove` warns when a selected skill is modified, because removing it discards the edits. The warning prints with `--yes` too.
+
 Before it confirms, `remove` warns when another installed skill in the same scope still mentions a selected skill. It prints one line per mentioned skill and names the skills that mention it:
 
 ```text

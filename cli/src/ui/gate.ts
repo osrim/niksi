@@ -23,7 +23,9 @@ export interface ReviewOptions {
   denyWarn?: boolean | undefined;
 }
 
-interface Reviewable extends PagedSkill {
+type Unscanned = Omit<PagedSkill, "findings">;
+
+interface Reviewable extends Unscanned {
   warnings?: string[];
 }
 
@@ -98,7 +100,7 @@ const blockedMessage = (name: string, stopping: Finding[]): string =>
     : `${skillName(name)}: review warn findings in a terminal. ${PROJECT_CONFIG_NAME} sets policy.denyWarn.`;
 
 const reviewSkill = async (
-  entry: PagedSkill,
+  entry: Unscanned,
   findings: Finding[],
   options: ReviewOptions,
   decisions: Decisions,
@@ -113,7 +115,7 @@ const reviewSkill = async (
     process.exitCode = CRITICAL_EXIT;
     return "blocked";
   }
-  return (await decisions.approve(entry, stop, stopping)) ? "pass" : "declined";
+  return (await decisions.approve({ ...entry, findings }, stop, stopping)) ? "pass" : "declined";
 };
 
 export const confirmWrite = (

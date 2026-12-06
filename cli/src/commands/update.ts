@@ -313,12 +313,22 @@ const writeUpdates = async (
   report: UpdateReport,
 ): Promise<string> => {
   const { scope } = loaded;
-  const approved = prepared.flatMap((item) => (item.kind === "update" ? [item.updated] : []));
-  await reportUpdateDeps(approved, loaded.lock, await readOtherScopeLock(scope), scope);
+  const approved = prepared.flatMap((item) => (item.kind === "update" ? [item] : []));
+  await reportUpdateDeps(
+    approved.map((item) => item.updated),
+    loaded.lock,
+    await readOtherScopeLock(scope),
+    scope,
+  );
 
   const proceed = await confirmWrite(
     `Update ${prepared.map((item) => skillName(updateName(item))).join(", ")} (${scope})?`,
-    approved.map(({ verdict, files, diff }) => ({ name: verdict.skill.name, files, diff })),
+    approved.map(({ updated: { verdict, files, diff }, findings }) => ({
+      name: verdict.skill.name,
+      files,
+      diff,
+      findings,
+    })),
     { yes: options.yes, command: "update" },
   );
   if (!proceed) {

@@ -4,7 +4,7 @@ For contributors. Rules for what `niksi` prints and asks. User-facing behavior o
 
 ## Streams
 
-Human output goes to stdout inside a Clack frame. Runtime warnings, errors, and the update notice go to stderr. The review stays on stdout: the security findings, the `declined` or `blocked` line of a skill the gate stopped, the cooldown note of `add`, and the recap. So do the notes that `audit` prints after its findings: the `policy.denyWarn` note and the advice to read the flagged files. The `audit` warning that a modified skill gets no accepted critical finding is a runtime warning, so it goes to stderr. `list --json`, `audit --json`, and `update --check --json` write only JSON to stdout.
+Human output goes to stdout inside a Clack frame. Runtime warnings, errors, and the update notice go to stderr. The review stays on stdout: the security findings, the `declined` or `blocked` line of a skill the gate stopped, the collision warnings and the cooldown line of `add`, and the recap. So do the notes that `audit` prints after its findings: the `policy.denyWarn` note and the advice to read the flagged files. The `audit` warning that a modified skill gets no accepted critical finding is a runtime warning, so it goes to stderr. `list --json`, `audit --json`, and `update --check --json` write only JSON to stdout.
 
 A command checks its flags, `niksi-lock.json`, and `niksi.json` before it opens the frame. An error found then is one plain block on stderr and stdout stays empty: the first line says what happened and why, the next says what to do. A usage error ends with `` See `nik <command> --help`. ``, and an unknown option first suggests the nearest option of that command. A `niksi.json` error links to the configuration docs instead. A note from those checks, such as `Home directory. Using global scope.`, prints once the frame opens. An error after the frame opens goes to stderr, and the frame closes on stdout with `Stopped.`, so stdout never holds an open frame.
 
@@ -39,6 +39,8 @@ Add 8 skills?
 ```
 
 The plan names the destination, the skills that carry warn or critical findings, and the skills left out with the reason. Its height does not grow with the number of clean skills. `adopt` says `3 skills to record in niksi-lock.json`, `not adopted`, and `Adopt 3 skills?`. With `--yes` there is no confirmation and no plan.
+
+Facts sit directly above the question they inform. `add` asks about a local source outside the project right after the scope, before the agent picker. A collision warning prints directly above the plan, and the age of a revision inside the cooldown is the plan's last line. With `--yes`, both print in the same place without the plan.
 
 The questions of `add` and `adopt` say what each option does:
 

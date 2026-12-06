@@ -25,6 +25,8 @@ export interface Plan {
   critical: string[];
   leftOut: LeftOut[];
   notDone: string;
+  cooldown?: string | undefined;
+  collisions?: string[];
 }
 
 const withSeverity = (reviewed: Reviewed[], severity: "warn" | "critical"): string[] =>
@@ -49,6 +51,7 @@ export const renderPlan = (plan: Plan, columns = frameWidth()): string =>
       plan.leftOut.map(({ name, reason }) => `${skillName(name)} (${reason})`),
       columns,
     ),
+    ...(plan.cooldown === undefined ? [] : [plan.cooldown]),
   ].join("\n");
 
 // "a", "a and b", "a, b, and c"

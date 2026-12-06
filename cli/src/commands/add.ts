@@ -42,8 +42,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { listSkills, pickSkillsToAdd, type Extension } from "../ui/pick.ts";
 import { createSpinner, fail, intro, outro } from "../ui/prompt.ts";
 import { printRecap } from "../ui/recap.ts";
-import { log } from "../ui/log.ts";
-import { findingsOf, joinAnd } from "../ui/plan.ts";
+import { findingsOf, joinAnd, type Plan } from "../ui/plan.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { reviewNewSkills, type ReviewedSkill, type ReviewResult } from "../ui/review.ts";
 import { escapeLine, shellWord, tildify } from "../ui/style.ts";
@@ -52,8 +51,8 @@ import {
   chooseAgents,
   chooseScope,
   refuseUnsafeSkillsDirs,
-  warnAncestorCollisions,
-  warnScopeCollisions,
+  ancestorCollisions,
+  scopeCollisions,
   type Mode,
 } from "../ui/destination.ts";
 import { plural } from "../core/plural.ts";
@@ -124,13 +123,17 @@ export const run = async (
   const fetched = await resolveSource(source, parsed);
   if (!fetched) return;
   const { rev } = fetched;
-
-  const { agents, copyPath } = await chooseDestination(options, scope, mode.verb);
-  await warnInsideCooldown(source, rev, minReleaseAge(options.minReleaseAge, minimumReleaseAge));
   if (!(await confirmOutsideProject(parsed, coordinate, scope, options))) {
     outro("Nothing added.");
     return;
   }
+
+  const { agents, copyPath } = await chooseDestination(options, scope, mode.verb);
+  const cooldown = await cooldownLine(
+    source,
+    rev,
+    minReleaseAge(options.minReleaseAge, minimumReleaseAge),
+  );
   const listing = listSkills(names, scopeCoordinate(source, scope, fetched));
 
   const loaded = early.loaded ?? (await loadLock(scope));
@@ -147,20 +150,24 @@ export const run = async (
     return;
   }
 
+  const context: AddContext = {
+    source: listing.source,
+    rev,
+    ref: parsed.ref,
+    root: listing.root,
+    scope,
+    agents,
+    copyPath,
+    lock: loaded.lock,
+    copy,
+  };
   const reviewed: ReviewResult =
     picked.skills.length > 0
       ? await reviewNewSkills({
-          source: listing.source,
-          rev,
-          root: listing.root,
+          ...context,
           skills: listing.known,
           selected: picked.skills,
-          lock: loaded.lock,
           other: await readOtherScopeLock(scope),
-          scope,
-          agents,
-          copy,
-          copyPath,
           options: { ...options, denyWarn: policy?.denyWarn },
         })
       : { approved: [], declined: [], blocked: [] };
@@ -179,17 +186,7 @@ export const run = async (
     {
       yes: options.yes,
       command: "add",
-      plan: {
-        count: landing.length,
-        where: `to ${destinationOf(scope, agents, copyPath)}`,
-        ...findingsOf(approved.map(({ skill, findings }) => ({ name: skill.name, findings }))),
-        leftOut: stopped.flatMap((skill) =>
-          skill.kind === "declined" || skill.kind === "blocked"
-            ? [{ name: skill.name, reason: skill.kind }]
-            : [],
-        ),
-        notDone: "not added",
-      },
+      plan: addPlan({ landing, approved, stopped, context, cooldown }),
     },
   );
   if (!proceed) {
@@ -197,20 +194,6 @@ export const run = async (
     return;
   }
 
-  if (!copyPath && scope === "project") warnAncestorCollisions(landing);
-  if (!copyPath) warnScopeCollisions(landing, scope, agents);
-
-  const context = {
-    source: listing.source,
-    rev,
-    ref: parsed.ref,
-    root: listing.root,
-    scope,
-    agents,
-    copyPath,
-    lock: loaded.lock,
-    copy,
-  };
   const { outcomes, lockfileChanged } = await landSkills(
     [...approved, ...picked.extend],
     context,
@@ -218,6 +201,36 @@ export const run = async (
   );
   printRecap(addReport(scope, [...outcomes, ...stopped], lockfileChanged));
 };
+
+interface PlanInput {
+  landing: string[];
+  approved: ReviewedSkill[];
+  stopped: SkillOutcome[];
+  context: AddContext;
+  cooldown: string | undefined;
+}
+
+const addPlan = ({ landing, approved, stopped, context, cooldown }: PlanInput): Plan => {
+  const { scope, agents, copyPath } = context;
+  return {
+    count: landing.length,
+    where: `to ${destinationOf(scope, agents, copyPath)}`,
+    ...findingsOf(approved.map(({ skill, findings }) => ({ name: skill.name, findings }))),
+    leftOut: stopped.flatMap((skill) =>
+      skill.kind === "declined" || skill.kind === "blocked"
+        ? [{ name: skill.name, reason: skill.kind }]
+        : [],
+    ),
+    notDone: "not added",
+    cooldown,
+    collisions: copyPath ? [] : collisionsOf(landing, scope, agents),
+  };
+};
+
+const collisionsOf = (names: string[], scope: Scope, agents: AgentId[]): string[] => [
+  ...(scope === "project" ? ancestorCollisions(names) : []),
+  ...scopeCollisions(names, scope, agents),
+];
 
 const destinationOf = (scope: Scope, agents: AgentId[], copyPath: string | undefined): string => {
   if (copyPath === undefined) return joinAnd(agents.map((agent) => shortSkillsDir(scope, agent)));
@@ -398,13 +411,17 @@ const confirmOutsideProject = (
 const shownLabel = (userRef: string | undefined, entry: Labelled): string =>
   userRef && !COMMIT_HASH.test(userRef) ? userRef : displayLabel(entry);
 
-const warnInsideCooldown = async (source: Source, rev: Revision, days: number): Promise<void> => {
-  if (rev.track !== "auto") return;
+const cooldownLine = async (
+  source: Source,
+  rev: Revision,
+  days: number,
+): Promise<string | undefined> => {
+  if (rev.track !== "auto") return undefined;
   const committedAt = await source.committedAt(rev);
-  if (committedAt === undefined) return;
+  if (committedAt === undefined) return undefined;
   const age = unixNow() - committedAt;
-  if (!waitsForCooldown(age, days)) return;
-  log.info(`${displayLabel(rev)} is ${describeAge(age)}, inside the ${days}-day cooldown.`);
+  if (!waitsForCooldown(age, days)) return undefined;
+  return `${displayLabel(rev)} is ${describeAge(age)}, inside the ${days}-day cooldown.`;
 };
 
 interface Fetched {

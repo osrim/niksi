@@ -946,6 +946,88 @@ test("add does not warn with --min-release-age 0 or an explicit ref", async () =
   for (const root of [offRoot, pinnedRoot]) await expectInstalledRelease(root, commit);
 });
 
+const COOLDOWN_LINE = "v2.0.0 is 1 day old, inside the 3-day cooldown.";
+const COLLISION_LINE =
+  "shadowed is also at ~/.claude/skills. Claude Code loads that one and ignores this install.";
+
+const occurrences = (text: string, needle: string): number => text.split(needle).length - 1;
+
+test("the collision warning and the cooldown line sit directly above the write confirmation", async () => {
+  const repo = join(tmp, "facts-source");
+  await makeSkill(repo, "shadowed", "version one\n");
+  await initRepo(repo);
+  await commitAll(repo, "version one", Math.floor(Date.now() / 1000) - 86_400);
+  await tagHead(repo, "v2.0.0");
+  const other = join(tmp, ".claude", "skills", "shadowed");
+  await mkdir(other, { recursive: true });
+  try {
+    const coordinate = pathToFileURL(repo).href;
+    const flags = ["-p", "--agent", "claude"];
+    const preview = await runCli(await project("facts-preview"), "add", coordinate, ...flags);
+    const prompted = await runTerminal(
+      await project("facts-terminal"),
+      [{ on: "Add 1 skill?", send: "\r" }],
+      "add",
+      coordinate,
+      ...flags,
+    );
+
+    expect(preview.exitCode).toBe(2);
+    expect(preview.stderr).not.toContain("is also at");
+    const lines = preview.stdout.split("\n");
+    const plan = lines.findIndex((line) => line.includes("1 skill to .claude/skills"));
+    const collision = lines.findIndex((line) => line.includes(COLLISION_LINE));
+    const review = lines.findIndex((line) => line.includes("shadowed: no findings"));
+    expect(lines[plan + 1]).toContain(COOLDOWN_LINE);
+    expect(occurrences(preview.stdout, COOLDOWN_LINE)).toBe(1);
+    expect(review).toBeLessThan(collision);
+    expect(collision).toBeLessThan(plan);
+
+    expect(prompted.exitCode).toBe(0);
+    const output = prompted.stdout;
+    expect(occurrences(output, COOLDOWN_LINE)).toBe(1);
+    // A terminal wraps the collision warning inside the gutter.
+    const wrapped = output.indexOf("shadowed is also at ~/.claude/skills.");
+    expect(output.indexOf("shadowed: no findings")).toBeLessThan(wrapped);
+    expect(wrapped).toBeLessThan(output.indexOf("1 skill to .claude/skills"));
+    const between = output.slice(
+      output.indexOf(COOLDOWN_LINE) + COOLDOWN_LINE.length,
+      output.indexOf("Add 1 skill?"),
+    );
+    expect(Bun.stripANSI(between).replace(/[\s│◆◇]/gu, "")).toBe("");
+  } finally {
+    await rm(other, { recursive: true, force: true });
+  }
+});
+
+test("add asks about a local source outside the project before it picks agents", async () => {
+  const source = join(tmp, "outside-source");
+  await makeSkill(source, "faraway");
+
+  const preview = await runCli(await project("outside-preview"), "add", source, "-p");
+  const root = await project("outside-terminal");
+  const prompted = await runTerminal(
+    root,
+    [
+      { on: "Add where?", send: "\r" },
+      { on: "Record it anyway?", send: "y" },
+      { on: "Link to which agents?", send: "\r" },
+      { on: "Add 1 skill?", send: "\r" },
+    ],
+    "add",
+    join(source, "faraway"),
+  );
+
+  expect(preview.exitCode).toBe(2);
+  expect(preview.stderr).toContain("is outside this project");
+  expect(preview.stdout).not.toContain("Linking to");
+  expect(prompted.exitCode).toBe(0);
+  expect(prompted.stdout.indexOf("Record it anyway?")).toBeLessThan(
+    prompted.stdout.indexOf("Link to which agents?"),
+  );
+  expect(Object.keys(await readSkills(root))).toEqual(["faraway"]);
+}, 20_000);
+
 const clonedRepos = (): Promise<string[]> =>
   readdir(join(tmp, ".cache", "niksi", "repos")).catch(() => []);
 

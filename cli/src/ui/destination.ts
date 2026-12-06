@@ -280,6 +280,18 @@ export const warnLinkCollisions = (
   }
 };
 
+export const excludeChange = (previous: string[], patterns: string[]): string | null => {
+  const hid = patterns.filter((pattern) => !previous.includes(pattern)).length;
+  const unhid = previous.filter((pattern) => !patterns.includes(pattern)).length;
+  const parts = [
+    ...(hid > 0 ? [`hid ${plural(hid, "new link")}`] : []),
+    ...(unhid > 0 ? [`stopped hiding ${plural(unhid, "removed link")}`] : []),
+  ];
+  if (parts.length === 0) return null;
+  const sentence = parts.join(" and ");
+  return `${sentence[0]!.toUpperCase()}${sentence.slice(1)} from Git (.git/info/exclude).`;
+};
+
 export const hideLinksFromGit = async (scope: Scope): Promise<void> => {
   if (scope !== "project") return;
   const sync = await syncExcludes().catch((e: Error) => {
@@ -287,9 +299,6 @@ export const hideLinksFromGit = async (scope: Scope): Promise<void> => {
     return null;
   });
   if (!sync?.changed) return;
-  log.info(
-    sync.patterns.length === 0
-      ? "Cleared niksi's entries from .git/info/exclude."
-      : `${plural(sync.patterns.length, "link")} hidden with .git/info/exclude. Commit niksi-lock.json.`,
-  );
+  const change = excludeChange(sync.previous, sync.patterns);
+  if (change !== null) log.info(change);
 };

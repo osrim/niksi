@@ -292,7 +292,7 @@ test("remove deletes the link, the canonical copy, and the entry, and nothing el
   const result = await runCli(root, "remove", "demo", "--yes");
 
   expect(result.exitCode).toBe(0);
-  expect(result.stdout).toContain("Removed 1 skill.");
+  expect(result.stdout).toContain("Removed 1 skill (project).");
   expect(existsSync(join(root, ".claude", "skills", "demo"))).toBe(false);
   expect(existsSync(join(root, ".niksi", "skills", "demo"))).toBe(false);
   expect(Object.keys(await readSkills(root))).toEqual(["other"]);
@@ -308,7 +308,7 @@ test("remove --all deletes every link entry", async () => {
   const result = await runCli(root, "remove", "--all", "--yes");
 
   expect(result.exitCode).toBe(0);
-  expect(result.stdout).toContain("Removed 2 skills.");
+  expect(result.stdout).toContain("Removed 2 skills (project).");
   expect(await readSkills(root)).toEqual({});
   for (const name of ["demo", "other"]) {
     expect(existsSync(join(root, ".claude", "skills", name))).toBe(false);

@@ -10,13 +10,13 @@ import {
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { warnReferrers } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
+import { countLine } from "../ui/recap.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { pickRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { fail, intro, outro, warnInFrame } from "../ui/prompt.ts";
 import { emptyScopeMessage, reportModified } from "../ui/status.ts";
 import { skillName } from "../ui/style.ts";
-import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description: "Remove selected lockfile entries and managed links or copies.",
@@ -92,6 +92,7 @@ export const run = async (names: string[], options: RemoveOptions): Promise<void
     },
     scope,
     lock: loaded,
-    outro: (removed) => `Removed ${plural(removed, "skill")}. Scope: ${scope}.`,
+    outro: ({ applied, failed }) =>
+      countLine({ verb: "Removed", scope, done: applied, others: { failed } }),
   });
 };

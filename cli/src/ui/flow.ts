@@ -5,7 +5,7 @@ import { installDestination, type InstalledSkill } from "../core/install/destina
 import type { DiscoveredSkill } from "../core/source/discover.ts";
 import { sourceFor, type Source } from "../core/source/index.ts";
 import type { SkillFile } from "../core/skill/files.ts";
-import { writeLock, type LoadedLockfile } from "../core/install/lockfile.ts";
+import { serializeLock, writeLock, type LoadedLockfile } from "../core/install/lockfile.ts";
 import { IntegrityError } from "../core/install/store.ts";
 import type { Scope } from "../core/paths.ts";
 import { scopeFlag } from "../core/install/scope.ts";
@@ -23,6 +23,7 @@ import { dim, skillName } from "./style.ts";
 import { hideLinksFromGit } from "./destination.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "./log.ts";
+import { withCommitHint } from "./recap.ts";
 
 export interface SkillFiles {
   skill: DiscoveredSkill;
@@ -127,6 +128,11 @@ export const confirm = async (message: string, options: ConfirmOptions): Promise
   return unwrap(await p.confirm({ message, initialValue: options.initialValue ?? true }));
 };
 
+interface LandingSummary {
+  applied: number;
+  failed: number;
+}
+
 interface Landing<T> {
   items: T[];
   name: (item: T) => string;
@@ -135,7 +141,8 @@ interface Landing<T> {
   spinner?: (item: T) => string | null;
   scope: Scope;
   lock: LoadedLockfile | null;
-  outro?: (applied: number) => string;
+  // Without it, the command prints its own last line. The commit hint joins the line when it applies.
+  outro?: (summary: LandingSummary) => string;
   quiet?: boolean;
 }
 
@@ -146,48 +153,53 @@ interface LandingResult {
   leftovers?: string[];
 }
 
-export const land = async <T>({
-  items,
-  name,
-  apply,
-  onError,
-  spinner,
-  scope,
-  lock,
-  outro,
-  quiet = false,
-}: Landing<T>): Promise<number> => {
-  let applied = 0;
-  let failed = 0;
-  for (const item of items) {
-    try {
-      const message = spinner?.(item);
-      const result = message
-        ? await withSpinner(
-            message,
-            () => apply(item),
-            (outcome) =>
-              outcome.success === undefined ? null : `${skillName(name(item))}: ${outcome.success}`,
-          )
-        : await apply(item);
-      if (result.restored) warnRestored(name(item));
-      for (const leftover of result.leftovers ?? []) warnLeftover(name(item), leftover);
-      if (!message && !quiet && result.success !== undefined) {
-        log.success(`${skillName(name(item))}: ${result.success}`);
-      }
-      applied++;
-    } catch (e) {
-      if (onError) onError(item, e);
-      else logSkillError(name(item), e);
-      if (e instanceof PlacementError) {
-        for (const leftover of e.leftovers) warnLeftover(name(item), leftover);
-      }
-      failed++;
+export interface Landed {
+  applied: number;
+  lockfileChanged: boolean;
+}
+
+const landOne = async <T>(
+  item: T,
+  { name, apply, onError, spinner, quiet = false }: Landing<T>,
+): Promise<boolean> => {
+  try {
+    const message = spinner?.(item);
+    const result = message
+      ? await withSpinner(
+          message,
+          () => apply(item),
+          (outcome) =>
+            outcome.success === undefined ? null : `${skillName(name(item))}: ${outcome.success}`,
+        )
+      : await apply(item);
+    if (result.restored) warnRestored(name(item));
+    for (const leftover of result.leftovers ?? []) warnLeftover(name(item), leftover);
+    if (!message && !quiet && result.success !== undefined) {
+      log.success(`${skillName(name(item))}: ${result.success}`);
     }
+    return true;
+  } catch (e) {
+    if (onError) onError(item, e);
+    else logSkillError(name(item), e);
+    if (e instanceof PlacementError) {
+      for (const leftover of e.leftovers) warnLeftover(name(item), leftover);
+    }
+    return false;
   }
+};
+
+export const land = async <T>(landing: Landing<T>): Promise<Landed> => {
+  const { items, scope, lock, outro } = landing;
+  const before = lock === null ? null : serializeLock(lock.lock);
+  let applied = 0;
+  for (const item of items) {
+    if (await landOne(item, landing)) applied++;
+  }
+  const failed = items.length - applied;
   if (failed > 0) markFailed();
+  const lockfileChanged = lock !== null && serializeLock(lock.lock) !== before;
   if (lock) await writeLock(lock);
   await hideLinksFromGit(scope);
-  if (outro) closeFrame(outro(applied));
-  return applied;
+  if (outro) closeFrame(withCommitHint(outro({ applied, failed }), scope, lockfileChanged));
+  return { applied, lockfileChanged };
 };

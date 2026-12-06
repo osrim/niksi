@@ -11,13 +11,13 @@ import {
 import { resolveScope, scopeFlag, type ScopeOptions } from "../core/install/scope.ts";
 import { warnReferrers } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
+import { countLine } from "../ui/recap.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { selectRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { intro, outro, warnInFrame } from "../ui/prompt.ts";
 import { emptyScopeMessage, reportModified } from "../ui/status.ts";
 import { skillName } from "../ui/style.ts";
-import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description:
@@ -96,6 +96,7 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
     },
     scope,
     lock: loaded,
-    outro: (disabled) => `Disabled ${plural(disabled, "skill")}. Scope: ${scope}.`,
+    outro: ({ applied, failed }) =>
+      countLine({ verb: "Disabled", scope, done: applied, others: { failed } }),
   });
 };

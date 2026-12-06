@@ -86,6 +86,10 @@ Added @ v1.3.2: alpha, bravo, charlie, delta, echo, foxtrot, golf, hotel
 
 The last line is `Added N of M skills (<scope>). <other outcomes, worst last>. Commit niksi-lock.json.` `of M` appears only when a skill was left out. The other outcomes are counts such as `1 declined, 1 failed, 1 blocked`. The commit hint appears only when the project lockfile changed.
 
+`remove`, `disable`, and `enable` print a result line per skill and no recap. Their last line has the same form with their own verb and a `failed` count, as in `Removed 1 of 2 skills (project). 1 failed. Commit niksi-lock.json.` `update` and `adopt` add the commit hint to their last line under the same condition.
+
+The exclude line reports what this run changed in the exclude block, as in `Hid 2 new links from Git (.git/info/exclude).` or `Stopped hiding 1 removed link from Git (.git/info/exclude).` It does not print when the block stayed the same.
+
 No-op messages are `Nothing selected.`, `Nothing to add|adopt|copy|install|update.`, `Nothing added.` after a declined warning, or `Nothing adopted.` when no selected skill could be checked. When the project policy refuses an entry, `install` and `enable` end with `Nothing installed.` or `Nothing enabled.` and a remedy line. `install --frozen-lockfile` without a lockfile names the path it looked for, then `Nothing installed.` and a remedy line. When it refuses the source, `add` ends with `Nothing added.`, and `adopt` with `Nothing adopted.` for a `--source`, each with a remedy line. `update`, and `adopt` for a source found on disk, print the refusal and its remedy as the skill's result line and continue.
 
 ## Color

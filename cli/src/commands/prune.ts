@@ -95,7 +95,7 @@ const deleteAll = async (plan: PruneCandidate[], sources: Map<string, string>): 
     scope: "global",
     lock: null,
     quiet: true,
-    outro: (pruned) => `Pruned ${entries(pruned)}, freed ${prettyBytes(freed)}.`,
+    outro: ({ applied }) => `Pruned ${entries(applied)}, freed ${prettyBytes(freed)}.`,
   });
 };
 

@@ -6,12 +6,12 @@ import { readProjectConfig } from "../core/project-config.ts";
 import { displayLabel } from "../core/source/revision.ts";
 import { checkAgentFlag, restoreAgents, warnLinkCollisions } from "../ui/destination.ts";
 import { land, reportRestoreError, restoreSkill } from "../ui/flow.ts";
+import { countLine } from "../ui/recap.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { selectRecorded } from "../ui/pick.ts";
 import { intro, outro, warnInFrame } from "../ui/prompt.ts";
 import { emptyScopeMessage, refuseViolations } from "../ui/status.ts";
 import { skillName } from "../ui/style.ts";
-import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description:
@@ -72,6 +72,7 @@ export const run = async (args: string[], options: EnableOptions): Promise<void>
     spinner: (entry) => `Enabling ${skillName(entry.name)}`,
     scope,
     lock: loaded,
-    outro: (enabled) => `Enabled ${plural(enabled, "skill")}. Scope: ${scope}.`,
+    outro: ({ applied, failed }) =>
+      countLine({ verb: "Enabled", scope, done: applied, others: { failed } }),
   });
 };

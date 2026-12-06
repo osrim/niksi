@@ -65,7 +65,7 @@ export const run = async (options: InstallOptions): Promise<void> => {
     );
   }
 
-  const installed = await land({
+  const { applied: installed } = await land({
     items: skills,
     name: ({ name }) => name,
     apply: async (entry) => {

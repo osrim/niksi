@@ -141,7 +141,7 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     },
     scope,
     lock: loaded,
-    outro: (adopted) => `Adopted ${plural(adopted, "skill")} (${scope}).`,
+    outro: ({ applied }) => `Adopted ${plural(applied, "skill")} (${scope}).`,
   });
 };
 

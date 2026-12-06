@@ -6,6 +6,7 @@ import { captureOutput } from "../test-output.ts";
 import {
   agentRows,
   checkAgentFlag,
+  excludeChange,
   needsAgents,
   preferredAgents,
   restoreAgents,
@@ -177,4 +178,18 @@ test("restoring entries that record their agents ignores --agent with a warning 
   expect(output.stderr()).toContain(
     "Ignoring --agent. Every skill to restore records its destination.",
   );
+});
+
+test("the exclude line reports only the links this run hid or stopped hiding", () => {
+  const kept = ".claude/skills/kept";
+  expect(excludeChange([kept], [kept, ".claude/skills/a", ".agents/skills/a"])).toBe(
+    "Hid 2 new links from Git (.git/info/exclude).",
+  );
+  expect(excludeChange([kept, ".claude/skills/a"], [kept])).toBe(
+    "Stopped hiding 1 removed link from Git (.git/info/exclude).",
+  );
+  expect(excludeChange([kept, ".claude/skills/a"], [kept, ".claude/skills/b"])).toBe(
+    "Hid 1 new link and stopped hiding 1 removed link from Git (.git/info/exclude).",
+  );
+  expect(excludeChange([kept], [kept])).toBeNull();
 });

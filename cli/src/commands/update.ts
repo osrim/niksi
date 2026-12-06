@@ -66,6 +66,7 @@ import {
   revisionRange,
 } from "../ui/status.ts";
 import { dim, escapeControl, skillName } from "../ui/style.ts";
+import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
   description:
@@ -131,7 +132,7 @@ export const run = async (names: string[], options: UpdateOptions): Promise<void
 const writeReport = async (path: string, report: UpdateReport): Promise<void> => {
   try {
     await writeFile(path, renderUpdateReport(report));
-    p.log.info(`Wrote ${tildify(path)}`);
+    log.info(`Wrote ${tildify(path)}`);
   } catch (cause) {
     logError(`Could not write the report: ${(cause as Error).message}`);
     if (!process.exitCode) process.exitCode = 1;
@@ -275,7 +276,7 @@ const chooseUpdates = async (
 ): Promise<UpdatableVerdict[]> => {
   const selection = selectUpdates(candidates, names, all);
   for (const name of selection.skipped.filter((skipped) => upToDate.includes(skipped))) {
-    p.log.info(`${skillName(name)}: up to date`);
+    log.info(`${skillName(name)}: up to date`);
   }
 
   let selected = selection.selected;
@@ -288,7 +289,7 @@ const chooseUpdates = async (
     if (selectedNames.has(verdict.skill.name)) continue;
     if (holdsBack(verdict, names)) recordWaiting(verdict, report);
     else {
-      p.log.info(`${skillName(verdict.skill.name)}: update available, not selected`);
+      log.info(`${skillName(verdict.skill.name)}: update available, not selected`);
       report.skipped.push({ kind: "not-selected", name: verdict.skill.name });
     }
   }
@@ -603,10 +604,10 @@ const reportCheck = (verdicts: UpdateVerdict[], scope: Scope): string => {
       verdict.kind === "moved" || verdict.kind === "outdated",
   );
   for (const verdict of updatable) {
-    p.log.info(`${skillName(verdict.skill.name)}: ${describeUpdate(verdict)}`);
+    log.info(`${skillName(verdict.skill.name)}: ${describeUpdate(verdict)}`);
   }
   if (updatable.length > 0) {
-    p.log.info(`Run ${dim(`nik update${scopeFlag(scope)}`)} to choose which updates to install.`);
+    log.info(`Run ${dim(`nik update${scopeFlag(scope)}`)} to choose which updates to install.`);
   }
   return checkSummary(verdicts, scope);
 };

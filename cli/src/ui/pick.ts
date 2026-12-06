@@ -36,6 +36,7 @@ import {
   summarize,
   unstruck,
 } from "./style.ts";
+import { log } from "./log.ts";
 
 const COORDINATE_REMEDY = "Pass skill names, owner/repo/skill, or --all.";
 const SELECTION_REMEDY = "Pass skill names or --all.";
@@ -221,7 +222,7 @@ const pickFrom = async (
 
 const listHeld = (held: PickerRow[], skipped: (row: PickerRow) => string): void => {
   for (const row of held) {
-    p.log.info(`${skillName(row.skill.name)}: ${row.why ?? skipped(row)}`);
+    log.info(`${skillName(row.skill.name)}: ${row.why ?? skipped(row)}`);
   }
 };
 
@@ -333,7 +334,7 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     ? `already at ${options.copyPath}, skipped`
     : `already in ${agents.join(", ")}, skipped`;
   const skipComplete = (skill: DiscoveredSkill): void =>
-    p.log.info(`${skillName(skill.name)}: ${alreadyIn}`);
+    log.info(`${skillName(skill.name)}: ${alreadyIn}`);
   const split = (chosen: DiscoveredSkill[], asked: boolean): Picked => {
     const picked: Picked = { skills: [], extend: [], asked };
     for (const skill of chosen) {
@@ -504,7 +505,7 @@ export const selectRecorded = async (
   }
   for (const name of requested) {
     if (!offered.includes(name)) {
-      p.log.info(`${skillName(name)}: already ${REQUESTED_STATE[command]}`);
+      log.info(`${skillName(name)}: already ${REQUESTED_STATE[command]}`);
     }
   }
   return { names: requested.filter((name) => offered.includes(name)), asked: false };

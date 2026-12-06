@@ -2,6 +2,7 @@ import * as p from "@clack/prompts";
 import { CRITICAL_EXIT } from "../core/scan/index.ts";
 import { logError } from "./report.ts";
 import { red } from "./style.ts";
+import { log, withGutter } from "./log.ts";
 
 export const isInteractive = (): boolean => Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
@@ -41,12 +42,23 @@ const noop = (): void => undefined;
 // Clack's spinner hides and shows the cursor even when stdout is piped.
 const lineSpinner = (): Spinner => ({
   start: noop,
-  stop: (message = "") => p.log.step(message),
-  error: (message = "") => p.log.message(message, { symbol: red(p.S_STEP_ERROR) }),
+  stop: (message = "") => log.step(message),
+  error: (message = "") => log.message(message, { symbol: red(p.S_STEP_ERROR) }),
   clear: noop,
 });
 
-export const createSpinner = (): Spinner => (process.stdout.isTTY ? p.spinner() : lineSpinner());
+const terminalSpinner = (): Spinner => {
+  const spinner = p.spinner();
+  return {
+    start: spinner.start,
+    stop: (message = "") => spinner.stop(withGutter(message)),
+    error: (message = "") => spinner.error(withGutter(message)),
+    clear: spinner.clear,
+  };
+};
+
+export const createSpinner = (): Spinner =>
+  process.stdout.isTTY ? terminalSpinner() : lineSpinner();
 
 export const withSpinner = async <T>(
   message: string,

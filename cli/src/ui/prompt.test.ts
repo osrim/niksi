@@ -141,6 +141,30 @@ describe("withSpinner", () => {
     expect(output.text()).toContain("Fetching: failed");
   });
 
+  test("a done line longer than the terminal wraps inside the gutter", async () => {
+    setInteractive(true);
+    const columns = process.stdout.columns;
+    process.stdout.columns = 40;
+    try {
+      await withSpinner(
+        "Fetching",
+        () => Promise.resolve(0),
+        () => "/Users/someone/projects/a-very-long-directory-name/skills: 12 skill(s)",
+      );
+    } finally {
+      process.stdout.columns = columns;
+    }
+    const lines = output.text().trimEnd().split("\n");
+    const done = lines.findIndex((line) => line.startsWith("◇  /Users"));
+    expect(done).toBeGreaterThan(-1);
+    expect(lines.length - done).toBeGreaterThan(1);
+    for (const line of lines.slice(done)) {
+      expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+    }
+    for (const line of lines.slice(done + 1)) expect(line).toStartWith("│  ");
+    expect(lines.slice(done).join("")).toContain("12 skill(s)");
+  });
+
   describe("without a terminal", () => {
     const CURSOR_CODE = "\u001B[?";
 

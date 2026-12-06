@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import prettyBytes from "pretty-bytes";
 import { isSymlink, type SkillFile } from "../core/skill/files.ts";
 import type { Finding, Severity } from "../core/scan/index.ts";
@@ -13,6 +12,7 @@ import {
   red,
   skillName,
 } from "./style.ts";
+import { log } from "./log.ts";
 
 const headline =
   (paint: (text: string) => string) =>
@@ -22,15 +22,15 @@ const headline =
   };
 
 export const logError = (message: string): void =>
-  p.log.error(headline(red)(message), { output: process.stderr });
+  log.error(headline(red)(message), { output: process.stderr });
 
 export const logWarn = (message: string): void =>
-  p.log.warn(headline(orange)(message), { output: process.stderr });
+  log.warn(headline(orange)(message), { output: process.stderr });
 
 export const logSkillError = (name: string, cause: unknown): void =>
   logError(`${skillName(name)}: ${(cause as Error).message}`);
 
-export const reviewWarn = (message: string): void => p.log.warn(headline(orange)(message));
+export const reviewWarn = (message: string): void => log.warn(headline(orange)(message));
 
 export const fileLabel = (file: SkillFile): string =>
   `${escapeLine(file.path)} (${isSymlink(file.mode) ? "symlink" : prettyBytes(file.content.length)})`;
@@ -38,9 +38,9 @@ export const fileLabel = (file: SkillFile): string =>
 export const renderFiles = (files: SkillFile[]): string => files.map(fileLabel).join("\n");
 
 const LOG_BY_SEVERITY: Record<Severity, (message: string) => void> = {
-  info: p.log.info,
-  warn: p.log.warn,
-  critical: p.log.error,
+  info: log.info,
+  warn: log.warn,
+  critical: log.error,
 };
 
 export const logSourceCaution = (): void => {
@@ -108,7 +108,7 @@ export const renderFindings = (name: string, findings: Finding[]): string => {
 export const logFindings = (name: string, findings: Finding[]): void => {
   const message = renderFindings(name, findings);
   if (findings.length === 0) {
-    p.log.success(message);
+    log.success(message);
     return;
   }
   const worst: Severity = findings.some(

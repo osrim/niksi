@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import { mentionKey, missingDeps, referrersTo, type MissingDep } from "../core/skill/deps.ts";
 import { pathInRoot, type DiscoveredSkill } from "../core/source/discover.ts";
 import type { SkillFile } from "../core/skill/files.ts";
@@ -18,6 +17,7 @@ import type { OutdatedVerdict } from "../core/source/upstream.ts";
 import { withSpinner } from "./prompt.ts";
 import { logWarn } from "./report.ts";
 import { dim, escapeLine, skillName } from "./style.ts";
+import { log } from "./log.ts";
 
 export const warnMentions = (missing: MissingDep[], note: string): void => {
   for (const dep of missing) {
@@ -79,7 +79,7 @@ export const reportNotInstalled = (
     ...missing.filter((dep) => dep.shadowed === true).map((dep) => [selectorOf(dep)]),
   ].filter((selectors) => selectors.length > 0);
   for (const selectors of commands) {
-    p.log.info(
+    log.info(
       `Add them: ${dim(`nik add ${coordinate}${at} ${selectors.join(" ")}${scopeFlag(scope)}`)}`,
     );
   }
@@ -116,7 +116,7 @@ export const reportRecordedElsewhere = async (
       remaining.push(dep);
       continue;
     }
-    p.log.info(
+    log.info(
       `${skillName(dep.from)} mentions ${skillName(dep.name)}, recorded in ${other.scope} scope.`,
     );
   }

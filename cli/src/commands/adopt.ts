@@ -36,6 +36,7 @@ import { fail, requireTTY, unwrap, withSpinner } from "../ui/prompt.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { friendlySource } from "../ui/status.ts";
 import { bold, dim, escapeControl, pad, skillName } from "../ui/style.ts";
+import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
   description:
@@ -199,7 +200,7 @@ const selectSkills = async (
 ): Promise<{ selected: UnmanagedSkill[]; asked: boolean }> => {
   if (names.length > 0) {
     for (const name of names) {
-      if (lock.skills[name] !== undefined) p.log.info(`${skillName(name)}: already recorded`);
+      if (lock.skills[name] !== undefined) log.info(`${skillName(name)}: already recorded`);
     }
     const known = (name: string): boolean =>
       lock.skills[name] !== undefined ||
@@ -319,9 +320,9 @@ const preview = (resolved: Resolved[], file: string): void => {
     displayLabel({ ...item.revision, integrity: item.integrity });
   const nameWidth = Math.max(...resolved.map((item) => Bun.stringWidth(item.skill.name)));
   const labelWidth = Math.max(...resolved.map((item) => Bun.stringWidth(label(item))));
-  p.log.step(`Skills to record in ${tildify(file)}`);
+  log.step(`Skills to record in ${tildify(file)}`);
   for (const [source, items] of Map.groupBy(resolved, (item) => item.source)) {
-    p.log.message([
+    log.message([
       bold(friendlySource(source)),
       ...items.map((item) => {
         const cells = [

@@ -12,6 +12,7 @@ import { storeDir, type Scope } from "../core/paths.ts";
 import { confirm, land } from "../ui/flow.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { bold, dim, pad, tildify } from "../ui/style.ts";
+import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
   description: [
@@ -44,7 +45,7 @@ const printPlan = (plan: PruneCandidate[]): void => {
   const nameWidth = Math.max(...plan.map(({ path }) => Bun.stringWidth(basename(path))));
   for (const [dir, items] of Map.groupBy(plan, ({ path }) => dirname(path))) {
     const source = relative(storeDir(), dir);
-    p.log.message([
+    log.message([
       bold(source === "" ? tildify(dir) : source),
       ...items.map(
         ({ path, bytes }) => `  ${pad(basename(path), nameWidth)}  ${dim(prettyBytes(bytes))}`,

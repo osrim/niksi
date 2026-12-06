@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import { readLock } from "../core/install/lockfile.ts";
 import type { Scope } from "../core/paths.ts";
 import type { PolicyViolation } from "../core/policy.ts";
@@ -16,6 +15,7 @@ import {
 import { fail, markFailed } from "./prompt.ts";
 import { logError, logWarn } from "./report.ts";
 import { bold, dim, skillName, tildify } from "./style.ts";
+import { log } from "./log.ts";
 
 export const emptyScopeMessage = async (scope: Scope): Promise<string> => {
   const other = otherScope(scope);
@@ -45,7 +45,7 @@ export const reportModified = (names: string[], remedy: string): void => {
 
 export const reportDisabled = (names: string[], scope: Scope): void => {
   if (names.length === 0) return;
-  p.log.info(
+  log.info(
     `${names.length} disabled: ${names.map(skillName).join(", ")}\nRun \`nik enable${scopeFlag(scope)}\`.`,
   );
 };
@@ -104,7 +104,7 @@ export const reportVerdicts = (
         );
         break;
       case "pinned":
-        p.log.info(
+        log.info(
           `${skillName(skill.name)}: pinned at ${displayLabel(skill)}. Latest: ${displayLabel(verdict.upstream)}.\nRun ${dim(`nik update ${skill.name}${scopeFlag(scope)}`)} to update.`,
         );
         break;
@@ -140,7 +140,7 @@ export const describeUpdate = (verdict: UpdatableVerdict): string =>
 
 export const reportWaiting = (verdict: UpdatableVerdict, scope: Scope): void => {
   const { skill, upstream, age = 0 } = verdict;
-  p.log.info(
+  log.info(
     `${skillName(skill.name)}: ${describeWaiting(displayLabel(upstream), age)}\nRun ${dim(`nik update ${skill.name}${scopeFlag(scope)}`)} to update it now.`,
   );
 };

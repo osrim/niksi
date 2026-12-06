@@ -287,8 +287,22 @@ nik update --check [-g|-p] [--json]
 
 With `--check`, `update` checks every enabled skill against its source and shows which skills have an update. It doesn't install, update, or record anything. It never asks: ssh fails instead of asking for a host key or a passphrase. It runs the same with or without a terminal. Run `nik update` to choose which updates to install.
 
+```text
+acme/toolkit
+  alpha  503c279e → v1.1.0    9 days old
+  beta   503c279e → v1.1.0    9 days old
+acme/extras
+  eta    0851120b → ac0b453d  less than an hour old, waits for cooldown
+5 moved without file changes: epsilon, kappa, lambda, theta, zeta
+Run nik update to choose which updates to install.
+Checked 9 skills (project). 1 up to date, 5 moved, 3 outdated.
+```
+
 - It checks the same upstream revision as `update`: the latest stable tag, or the head of the branch (see [Tag or branch](#tag-or-branch)). A pinned skill shows the revision that `nik update <skill>` would move it to.
-- It ignores the [cooldown](#cooldown). A skill with a young upstream revision still counts as outdated.
+- It lists the skills whose files changed under their source, one row each, with the revision range and the age of the upstream revision. A local source has no revisions, so its row says `content changed`.
+- A skill whose upstream revision is younger than the [cooldown](#cooldown) says `waits for cooldown`, because `nik update --all` would leave it out. It still counts as outdated.
+- It names the skills whose revision moved without file changes on one line.
+- The last line counts each verdict, worst last. When the policy leaves skills out, it reads `Checked 8 of 9 skills (project).` and ends with `1 blocked`.
 - It doesn't check disabled skills. It names them in one info line.
 - In project scope, it doesn't check a skill whose source the policy in `niksi.json` doesn't allow. It names each such skill and its source. See [Project configuration](configuration.md#project-configuration).
 - It takes only `-g`, `-p`, and `--json`. Skill names, `--all`, `--source`, `--yes`, `--dangerous-skip-critical-approval`, `--report`, and `--min-release-age` with `--check` exit `2`. So does `--json` without `--check`.
@@ -363,6 +377,8 @@ nik remove [...skills] [-g|-p] [-a] [-y]
 Without names or `--all`, it opens a picker. `--all` selects every installed skill. `--yes` skips the confirmation.
 
 `remove` also deletes disabled entries. The picker labels them `[disabled]`.
+
+Before it confirms, `remove` warns when a selected skill is modified, because removing it discards the edits. The warning prints with `--yes` too.
 
 Before it confirms, `remove` warns when another installed skill in the same scope still mentions a selected skill. It prints one line per mentioned skill and names the skills that mention it:
 

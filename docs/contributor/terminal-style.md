@@ -85,13 +85,23 @@ Added @ v1.3.2: alpha, bravo, charlie, delta, echo, foxtrot, golf, hotel
 - `install` folds its successes into one line of counts instead: `13 skills in place: 2 written, 11 already present`. A skill is already present when it was on disk with its recorded content before the run. A run where no skill landed prints no counts line.
 - A skill whose restore `install` did not do is listed under `Kept your edits` as `alpha: modified since install`, with no remedy, since the user chose to keep the edits.
 
-The last line is `Added N of M skills (<scope>). <other outcomes, worst last>. Commit niksi-lock.json.`, with `Installed` for `install`. `of M` appears only when a skill was left out. The other outcomes are counts such as `1 declined, 2 kept your edits, 1 failed, 1 blocked`. The commit hint appears only when the project lockfile changed.
+The last line is `Added N of M skills (<scope>). <other outcomes, worst last>. Commit niksi-lock.json.`, with `Installed` for `install`. `of M` appears only when a skill was left out. The other outcomes are counts such as `1 declined, 2 kept your edits, 1 failed, 1 blocked`. The commit hint appears only when the project lockfile changed. When no skill landed, the last line starts with `Nothing added.` (or `Nothing installed.`) instead, for example `Nothing added. 1 declined.`
 
 `remove`, `disable`, and `enable` print a result line per skill and no recap. Their last line has the same form with their own verb and a `failed` count, as in `Removed 1 of 2 skills (project). 1 failed. Commit niksi-lock.json.` `update` and `adopt` add the commit hint to their last line under the same condition.
 
 The exclude line reports what this run changed in the exclude block, as in `Hid 2 new links from Git (.git/info/exclude).` or `Stopped hiding 1 removed link from Git (.git/info/exclude).` It does not print when the block stayed the same.
 
-No-op messages are `Nothing selected.`, `Nothing to add|adopt|copy|install|update.`, `Nothing added.` after a declined warning, or `Nothing adopted.` when no selected skill could be checked. When the project policy refuses an entry, `install` and `enable` end with `Nothing installed.` or `Nothing enabled.` and a remedy line. `install` without a lockfile names the path it looked for and a remedy line, then `Nothing to install.` With `--frozen-lockfile`, it names the path, then `Nothing installed.` and a remedy line. When it refuses the source, `add` ends with `Nothing added.`, and `adopt` with `Nothing adopted.` for a `--source`, each with a remedy line. `update`, and `adopt` for a source found on disk, print the refusal and its remedy as the skill's result line and continue.
+A run that does nothing ends with one message for its cause:
+
+| Cause | Last line |
+| --- | --- |
+| A picker was left empty | `Nothing selected.` |
+| The picker had nothing to offer | `Nothing to add\|adopt\|copy\|disable\|enable\|install\|prune\|update.` |
+| The user answered No at the confirmation | `Nothing added\|adopted\|disabled\|pruned\|removed\|updated.` |
+| Every selected skill was declined, blocked, waiting, or failed | `Nothing added.` under the recap, `Nothing adopted.`, or `Nothing updated.` |
+| Every skill the user named is current | `alpha is up to date.` |
+
+`Nothing selected.` never ends a run that exits `3`: when `update` refused a source before its picker, an empty picker ends with `Nothing updated.` When the project policy refuses an entry, `install` and `enable` end with `Nothing installed.` or `Nothing enabled.` and a remedy line. `install` without a lockfile names the path it looked for and a remedy line, then `Nothing to install.` With `--frozen-lockfile`, it names the path, then `Nothing installed.` and a remedy line. When it refuses the source, `add` ends with `Nothing added.`, and `adopt` with `Nothing adopted.` for a `--source`, each with a remedy line. `update`, and `adopt` for a source found on disk, print the refusal and its remedy as the skill's result line and continue.
 
 ## Color
 

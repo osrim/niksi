@@ -116,7 +116,7 @@ export const run = async (options: PruneOptions): Promise<void> => {
     initialValue: false,
   });
   if (!proceed) {
-    outro("Nothing selected.");
+    outro("Nothing pruned.");
     return;
   }
   await deleteAll(plan, sources);

@@ -111,7 +111,7 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     { ...options, denyWarn: policy?.denyWarn },
   );
   if (review.approved.length === 0) {
-    outro("Nothing selected.");
+    outro("Nothing adopted.");
     return;
   }
   const approved = review.approved.map(({ item, name }) =>
@@ -127,7 +127,7 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     { yes: options.yes, command: "adopt" },
   );
   if (!proceed) {
-    outro("Nothing selected.");
+    outro("Nothing adopted.");
     return;
   }
   await land({

@@ -141,7 +141,7 @@ export const countLine = ({ verb, scope, done, others = {} }: Count): string => 
   const total = done + left.reduce((sum, [, count]) => sum + count, 0);
   const counted = left.length > 0 ? `${done} of ${plural(total, "skill")}` : plural(done, "skill");
   return [
-    `${verb} ${counted} (${scope}).`,
+    done === 0 ? `Nothing ${verb.toLowerCase()}.` : `${verb} ${counted} (${scope}).`,
     ...(left.length > 0
       ? [`${left.map(([kind, count]) => `${count} ${HEADINGS[kind].count}`).join(", ")}.`]
       : []),

@@ -212,14 +212,19 @@ const updateScope = async (
   recordVerdicts(report, verdicts);
   const requested = requestedNames(skills, names, all) ?? [];
   const { moved, outdated, upToDate } = reportVerdicts(verdicts, requested, scope);
+  if (names.length > 0 && names.every((name) => upToDate.includes(name))) {
+    return `${names.map(skillName).join(", ")} ${names.length === 1 ? "is" : "are"} up to date.`;
+  }
   const candidates: UpdatableVerdict[] = [...moved, ...outdated];
   if (candidates.length === 0) return "Nothing to update.";
 
-  const selected = await chooseUpdates(candidates, names, all, upToDate, report);
-  if (selected.length === 0) return "Nothing selected.";
+  const { selected, asked } = await chooseUpdates(candidates, names, all, upToDate, report);
+  if (selected.length === 0) {
+    return asked && report.sourceBlocked.length === 0 ? "Nothing selected." : "Nothing updated.";
+  }
   if (selected.some((verdict) => verdict.kind === "outdated")) logSourceCaution();
   const prepared = await previewAndReview(selected, scope, options, report);
-  if (prepared.length === 0) return "Nothing selected.";
+  if (prepared.length === 0) return "Nothing updated.";
   return writeUpdates(prepared, loaded, options, report);
 };
 
@@ -278,7 +283,7 @@ const chooseUpdates = async (
   all: boolean,
   upToDate: string[],
   report: UpdateReport,
-): Promise<UpdatableVerdict[]> => {
+): Promise<{ selected: UpdatableVerdict[]; asked: boolean }> => {
   const selection = selectUpdates(candidates, names, all);
   for (const name of selection.skipped.filter((skipped) => upToDate.includes(skipped))) {
     log.info(`${skillName(name)}: up to date`);
@@ -294,11 +299,13 @@ const chooseUpdates = async (
     if (selectedNames.has(verdict.skill.name)) continue;
     if (holdsBack(verdict, names)) recordWaiting(verdict, report);
     else {
-      log.info(`${skillName(verdict.skill.name)}: update available, not selected`);
+      if (names.length === 0) {
+        log.info(`${skillName(verdict.skill.name)}: update available, not selected`);
+      }
       report.skipped.push({ kind: "not-selected", name: verdict.skill.name });
     }
   }
-  return selected;
+  return { selected, asked: selection.needsPrompt };
 };
 
 const recordWaiting = (verdict: UpdatableVerdict, report: UpdateReport): void => {
@@ -340,7 +347,7 @@ const writeUpdates = async (
     report.skipped.push(
       ...prepared.map((item) => ({ kind: "not-confirmed" as const, name: updateName(item) })),
     );
-    return "Nothing selected.";
+    return "Nothing updated.";
   }
 
   const destinationOf = (skill: InstalledSkill): Promise<Destination> =>

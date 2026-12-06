@@ -175,7 +175,7 @@ test("install asks before restoring a modified link skill in a terminal", async 
   expect(kept.stdout).toContain("demo: modified since install");
   expect(kept.stdout).not.toContain("skipped");
   expect(kept.stdout).not.toContain("nik install -y");
-  expect(kept.stdout).toContain("Installed 0 of 1 skill (project). 1 kept your edits.");
+  expect(kept.stdout).toContain("Nothing installed. 1 kept your edits.");
 
   const restored = await runTerminal(
     root,

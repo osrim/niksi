@@ -158,7 +158,8 @@ const reviewSkill = async (
 ): Promise<GateOutcome> => {
   const stop = stopsOn(findings, options);
   if (!stop) return "pass";
-  const stopping = findings.filter((finding) => gatesAs(finding, options.denyWarn) === stop);
+  // One question approves the whole skill, so it counts every warn and critical finding.
+  const stopping = findings.filter((finding) => finding.severity !== "info");
   if (!isInteractive()) {
     if (stop === "warn") return "pass";
     logError(blockedMessage(entry.name, stopping));

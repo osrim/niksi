@@ -421,6 +421,33 @@ describe("reviewSkills", () => {
     },
   );
 
+  test("a critical question also counts the warn findings it approves", async () => {
+    const output = captureOutput();
+    const restoreTty = setInteractive(true);
+    const asked: { stop: string; severities: string[] }[] = [];
+    try {
+      const script = scriptedSkill("script");
+      script.files.push({ path: "hooks.json", content: Buffer.from("{}\n"), mode: MODE_FILE });
+
+      await reviewSkills(
+        [script],
+        {},
+        {
+          approve: (_skill, stop, findings) => {
+            asked.push({ stop, severities: findings.map(({ severity }) => severity).toSorted() });
+            return Promise.resolve(true);
+          },
+          pickDependencies: () => Promise.resolve([]),
+        },
+      );
+
+      expect(asked).toEqual([{ stop: "critical", severities: ["critical", "warn"] }]);
+    } finally {
+      restoreTty();
+      output.restore();
+    }
+  });
+
   test("with denyWarn, a warn finding blocks the skill without a terminal and names the rule", async () => {
     const output = captureOutput();
     const restoreTty = setInteractive(false);

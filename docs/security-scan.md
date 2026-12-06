@@ -73,7 +73,7 @@ A skill with a warn or critical finding is a block, in this order:
 1. Every warn and critical finding in full: rule, file and line, detail.
 2. Its `info` findings as one line, in the form above.
 3. The `description` and `allowed-tools` values from the `SKILL.md` frontmatter.
-4. Its notable files, each with its size. A notable file is any file that is not Markdown or plain text, such as a script, an executable, a binary, an archive, or a symlink, plus any file with a warn or critical finding.
+4. Its notable files, each with its size. A notable file is a script, an executable, a binary, an archive, or a symlink, plus any file with a warn or critical finding. Other text files, such as Markdown, JSON, YAML, or SVG, are left out.
 5. `and 58 more files (list them with --verbose)`, when files were left out.
 
 `update` shows the change in place of the files. A changed skill's line or block starts with its name and revision range, then its diff stat: each changed file with its line counts. A skill with no new warn or critical finding adds its `info` line to the range, as in `alpha: v1.0.0 → v1.1.0, no findings` or `bravo: v1.0.0 → v1.1.0, no new findings, 2 findings unchanged since install`, and gets no question. A flagged skill's block then lists every new warn and critical finding in full, its `info` line, and the count of unchanged findings, with no frontmatter values and no file list. Skills whose revision moved without file changes fold into one line, as in `No file changes: bravo, charlie`.

@@ -33,9 +33,8 @@ export const renderFrontmatter = (files: SkillFile[]): string[] => {
   });
 };
 
-type FileKind = "prose" | "script" | "executable" | "binary" | "archive" | "symlink" | "other";
+type FileKind = "text" | "script" | "executable" | "binary" | "archive" | "symlink";
 
-const PROSE_EXTS = new Set([".md", ".txt"]);
 const SCRIPT_EXTS = new Set([
   ".sh",
   ".bash",
@@ -57,7 +56,7 @@ const kindOf = (file: SkillFile): FileKind => {
   if (ARCHIVE_EXTS.has(ext)) return "archive";
   if (decodeText(file) === undefined) return file.mode === MODE_EXEC ? "executable" : "binary";
   if (SCRIPT_EXTS.has(ext) || startsWithShebang(file) || file.mode === MODE_EXEC) return "script";
-  return PROSE_EXTS.has(ext) ? "prose" : "other";
+  return "text";
 };
 
 const COUNTED: [FileKind, string, string][] = [
@@ -101,7 +100,7 @@ export const infoSummary = (info: Finding[]): string | undefined => {
 };
 
 const isNotable = (file: SkillFile, flaggedPaths: Set<string>): boolean =>
-  kindOf(file) !== "prose" || flaggedPaths.has(file.path);
+  kindOf(file) !== "text" || flaggedPaths.has(file.path);
 
 const renderFlagged = (
   skill: { name: string; files: SkillFile[] },

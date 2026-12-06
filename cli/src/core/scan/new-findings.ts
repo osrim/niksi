@@ -12,27 +12,47 @@ export interface ComparedScan {
 
 type Scanned = ReturnType<typeof scanMatches>[number];
 
-// The strongest severity of each matched text, by rule and file. Lines are left out, so a match
-// that only moved is not new. Matched texts are map keys, never joined, so a long text is not copied.
-type Baseline = Map<string, Map<string, number>>;
+// How many times each matched text occurs, by rule, file, and severity rank. Lines are left out, so
+// a match that only moved is not new. Matched texts are map keys, never joined, so a long text is not copied.
+type Baseline = Map<string, Map<string, number[]>>;
 
 const placeOf = ({ rule, file = "" }: Finding): string => `${rule}\0${file}`;
 
 const baselineOf = (scanned: Scanned[]): Baseline => {
   const baseline: Baseline = new Map();
   for (const found of scanned) {
-    const texts = baseline.get(placeOf(found)) ?? new Map<string, number>();
+    const texts = baseline.get(placeOf(found)) ?? new Map<string, number[]>();
     baseline.set(placeOf(found), texts);
     for (const { text, severity } of found.matches) {
-      texts.set(text, Math.max(texts.get(text) ?? -1, rank(severity)));
+      const counts = texts.get(text) ?? [0, 0, 0];
+      counts[rank(severity)]!++;
+      texts.set(text, counts);
     }
   }
   return baseline;
 };
 
-// A match that got stronger than its installed copy counts as new.
-const isUnchanged = (baseline: Baseline, found: Finding, match: Match): boolean =>
-  (baseline.get(placeOf(found))?.get(match.text) ?? -1) >= rank(match.severity);
+// Takes the weakest installed occurrence at least as strong as the match. A match that got
+// stronger than its installed copy, or that occurs more often, is new.
+const takeInstalled = (baseline: Baseline, found: Finding, match: Match): boolean => {
+  const counts = baseline.get(placeOf(found))?.get(match.text);
+  if (!counts) return false;
+  for (let at = rank(match.severity); at < counts.length; at++) {
+    if (counts[at]! > 0) {
+      counts[at]!--;
+      return true;
+    }
+  }
+  return false;
+};
+
+// The strongest matches take installed occurrences first, so a weaker copy is the one left new.
+const unchangedOf = (baseline: Baseline, found: Finding, stops: Match[]): Set<Match> =>
+  new Set(
+    stops
+      .toSorted((a, b) => rank(b.severity) - rank(a.severity))
+      .filter((match) => takeInstalled(baseline, found, match)),
+  );
 
 // Past the excerpt and its masking margin, so many matches in one long text each cost the same.
 const QUOTE_REACH = 4096;
@@ -75,8 +95,9 @@ export const newFindings = (
       continue;
     }
     const stops = found.matches.filter((match) => match.severity !== "info");
-    const kept = stops.filter((match) => isUnchanged(baseline, found, match));
-    const fresh = stops.filter((match) => !isUnchanged(baseline, found, match));
+    const held = unchangedOf(baseline, found, stops);
+    const kept = stops.filter((match) => held.has(match));
+    const fresh = stops.filter((match) => !held.has(match));
     for (const match of fresh) findings.push(fromMatches(found, [match]));
     if (kept.length > 0) unchanged.push(fromMatches(found, kept));
   }

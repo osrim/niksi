@@ -106,6 +106,16 @@ test("a match that got stronger is new", () => {
   expect(unchanged.map(({ rule }) => rule)).not.toContain("embedded-secret");
 });
 
+test("each installed match covers one upstream match, so a copied line is new", () => {
+  const before = skill({ "run.sh": "git clean -fdx\n" });
+  const after = skill({ "run.sh": "git clean -fdx\necho hi\ngit clean -fdx\n" });
+
+  const { findings, unchanged } = compare(before, after);
+
+  expect(shown(findings)).toEqual(["warn destructive run.sh:3 git clean -fdx"]);
+  expect(shown(unchanged)).toEqual(["warn destructive run.sh:1 git clean -fdx"]);
+});
+
 test("info findings are kept whole, never folded as unchanged", () => {
   const links = { "SKILL.md": `${ENTRY}See https://other.dev/docs.\n` };
 

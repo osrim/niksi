@@ -11,10 +11,9 @@ import { describeWaiting } from "../core/source/release-age.ts";
 import { displayLabel } from "../core/source/revision.ts";
 import { outro } from "./prompt.ts";
 import { plural } from "../core/plural.ts";
-import { bold, dim, escapeLine, skillName } from "./style.ts";
+import { bold, dim, escapeLine, skillName, wrapItems } from "./style.ts";
 import { log } from "./log.ts";
 
-const GUTTER = 3;
 const INDENT = "  ";
 
 const worstOf = (findings: Finding[]): Finding[] => {
@@ -78,41 +77,14 @@ const printGroup = (title: string, skills: SkillOutcome[], write: Log): void => 
   );
 };
 
-const width = (): number => Math.max(40, (process.stdout.columns || 80) - GUTTER);
-
-interface Row {
-  text: string;
-  width: number;
-  empty: boolean;
-}
-
-// Names wrap at commas, and continuation rows indent under the heading.
-const wrapNames = (head: string, names: string[], columns: number): string => {
-  const rows: Row[] = [{ text: head, width: Bun.stringWidth(head), empty: false }];
-  for (const [index, name] of names.entries()) {
-    const comma = index < names.length - 1 ? "," : "";
-    const wide = Bun.stringWidth(escapeLine(name) + comma);
-    let row = rows.at(-1)!;
-    if (!row.empty && row.width + 1 + wide > columns) {
-      row = { text: INDENT, width: INDENT.length, empty: true };
-      rows.push(row);
-    }
-    row.text += `${row.empty ? "" : " "}${skillName(name)}${comma}`;
-    row.width += (row.empty ? 0 : 1) + wide;
-    row.empty = false;
-  }
-  return rows.map((row) => row.text).join("\n");
-};
-
 const printLanded = (report: RunReport): void => {
   const landed = outcomesOf(report, "landed");
   for (const [label, group] of Map.groupBy(landed, (skill) => skill.label)) {
     const head = label === "" ? `${report.verb}:` : `${report.verb} @ ${escapeLine(label)}:`;
     log.success(
-      wrapNames(
+      wrapItems(
         head,
-        group.map((skill) => skill.name),
-        width(),
+        group.map((skill) => skillName(skill.name)),
       ),
     );
   }

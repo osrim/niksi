@@ -18,9 +18,10 @@ A coordinate is `owner/repo`, `owner/repo/skill`, `owner/repo@v1.2.0`, a reposit
    - `needs to know which skills`: ask the user which, or pass `--all`.
    - `Linking to <ids>.`: the skills directories it will fill. Your id is `claude` for Claude Code, and `universal` for Codex, Gemini CLI, and most others ([agents table](https://raw.githubusercontent.com/osrim/niksi/main/docs/configuration.md)). If yours is missing, pass `--agent` with the listed ids plus yours, such as `--agent universal,claude`.
    - `is outside this project`: ask the user for `--copy` (files go into the project) or `-g`, then preview again.
+   - `N skills to <directories>`: the plan above the stop. It names where the skills go, the skills `with warn findings` or `with critical findings`, and `N not added: <name> (blocked)`.
 
    `nik` saves `-p`, `-g`, and `--agent` for later runs, even from a preview run. Tell the user when you change them.
-2. Triage the findings. A skill with no warn or critical finding is one line, such as `alpha: no findings (6 files, 1 script)`. A flagged skill lists its findings, then its scripts, binaries, and flagged files, then `and N more files`. Add `--verbose` to list every file and every `info` finding when the user asks what a skill contains.
+2. Triage the findings. Clean skills print first and the skill with the worst finding last. A skill with no warn or critical finding is one line, such as `alpha: no findings (6 files, 1 script)`. A flagged skill lists its findings, then its scripts, binaries, and flagged files, then `and N more files`. Add `--verbose` to list every file and every `info` finding when the user asks what a skill contains.
 3. Rerun with `--yes`, naming only the approved skills. Done when it exits `0`.
 4. Read `nik list -p --json`: the skill is installed (see Installed state) and its `agents` holds your id. Report the name, source, label (from the `Added @ <label>:` line), agents, and every finding.
 

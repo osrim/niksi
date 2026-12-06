@@ -48,7 +48,7 @@ The record holds only for the entry's current `integrity`. When `add` or `update
 
 ## Review
 
-`add` and `adopt` show each skill in one of two forms. A run without a terminal prints the same forms.
+`add` and `adopt` show each skill in one of two forms. A run without a terminal prints the same forms. Clean skills come first, then skills with warn findings, then skills with critical findings, so the worst skill is reviewed last. Each review question sits directly under its skill's block. A plan of the write then sits above the write confirmation (see [commands.md](commands.md#add)).
 
 A skill with no warn or critical finding takes one line: its file count, its links with every host they point to, and a count of its other `info` findings.
 
@@ -70,13 +70,13 @@ A skill with a warn or critical finding is a block, in this order:
 
 ## Reading files
 
-A warn or critical question and the final write confirmation offer `Read files…`. It opens one pager session, then asks the same question again. From a warn or critical question, the session holds that skill. From the write confirmation, it holds every reviewed skill in the batch, in batch order.
+A warn or critical question and the final write confirmation offer `Read files…`. It opens one pager session, then asks the same question again. From a warn or critical question, the session holds that skill. From the write confirmation, it holds every approved skill in the batch, in review order.
 
 Each skill's section starts with its findings: the rule, the file and line, and the detail. A skill with no findings has no findings section. Then the section shows the full diff during `update`, then `SKILL.md`, then the other files by path. Each file starts with its path and size, and its lines are numbered. A symlink shows its target. A binary file shows its size. A text file shows the text the scan reads: without NUL bytes, and decoded from UTF-16 or UTF-32 when it starts with a byte-order mark.
 
 Control characters in files and diffs show as caret markers, for example `^[` for ESC. Other control and format characters, such as a bidi override, show as their code point, for example `<U+202E>`. Skill names, file paths, and finding details show the same way in the file list, the findings, and the session, so a skill cannot hide text or change the screen with escape codes. A finding shortens a long line, with `…` where text is cut, and the session shows the whole line. Files are syntax-colored when `bat` is on `PATH`. The session goes to `$PAGER`, else `less`. When `LESS` is unset, `niksi` sets `LESS=R`, so `less` opens on the alternate screen. Press `q` to leave the pager: the screen is as it was, the question sits under its findings, and nothing you paged through stays in the scrollback. A `PAGER` or `LESS` you set is used as it is. If the pager does not start or exits nonzero, `niksi` prints the session inline.
 
-`--yes` skips the warn question and the write confirmation, so it offers no `Read files…`. A critical question still offers it. A run without a terminal asks no question and never starts a pager.
+`--yes` skips the warn question and the write confirmation, so it offers no `Read files…`. A critical question still offers it. In `add` and `adopt`, a critical question offers `Skip <name>` (the default), `Install anyway` or `Record anyway`, and `Read files…`. A warn question offers `Yes` (the default), `No`, and `Read files…`. A run without a terminal asks no question and never starts a pager.
 
 ## What is scanned
 

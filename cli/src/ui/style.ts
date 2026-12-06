@@ -82,3 +82,33 @@ export const summarize = (text: string | undefined, width = 60): string | undefi
     : cliTruncate(escapeLine(text.replace(/\s+/gu, " ").trim()), width, {
         preferTruncationOnSpace: true,
       });
+
+const GUTTER = 3;
+
+// The width a framed line can use: the terminal (80 when piped) less the gutter.
+export const frameWidth = (): number => Math.max(40, (process.stdout.columns || 80) - GUTTER);
+
+interface Row {
+  text: string;
+  width: number;
+  empty: boolean;
+}
+
+// Items, already painted, wrap at commas, and continuation rows indent under the head.
+export const wrapItems = (head: string, items: string[], columns = frameWidth()): string => {
+  const indent = "  ";
+  const rows: Row[] = [{ text: head, width: Bun.stringWidth(head), empty: false }];
+  for (const [index, painted] of items.entries()) {
+    const item = painted + (index < items.length - 1 ? "," : "");
+    const wide = Bun.stringWidth(item);
+    let row = rows.at(-1)!;
+    if (!row.empty && row.width + 1 + wide > columns) {
+      row = { text: indent, width: indent.length, empty: true };
+      rows.push(row);
+    }
+    row.text += `${row.empty ? "" : " "}${item}`;
+    row.width += (row.empty ? 0 : 1) + wide;
+    row.empty = false;
+  }
+  return rows.map((row) => row.text).join("\n");
+};

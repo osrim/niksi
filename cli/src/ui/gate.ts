@@ -8,8 +8,9 @@ import {
   type Finding,
   type Severity,
 } from "../core/scan/index.ts";
-import { ask, clackDecisions, type Decisions } from "./decisions.ts";
+import { ask, type Decisions } from "./decisions.ts";
 import type { PagedSkill } from "./pager.ts";
+import { renderPlan, type Plan } from "./plan.ts";
 import { isInteractive, requireTTY } from "./prompt.ts";
 import {
   logBySeverity,
@@ -58,23 +59,40 @@ const showSkill = (entry: Reviewable, findings: Finding[], verbose: boolean | un
   else logBySeverity(renderSkillReview(entry, findings), findings);
 };
 
+export type ReviewOrder = "worst-last" | "source";
+
+const RANK: Record<Severity, number> = { info: 0, warn: 1, critical: 2 };
+
+const worst = (findings: Finding[], denyWarn: boolean | undefined): number =>
+  Math.max(0, ...findings.map((finding) => RANK[gatesAs(finding, denyWarn)]));
+
 export const reviewSkills = async <T extends Reviewable>(
   selection: T[],
   options: ReviewOptions,
-  decisions: Decisions = clackDecisions,
+  decisions: Decisions,
+  order: ReviewOrder = "worst-last",
 ): Promise<GateResult<T>> => {
   const result: GateResult<T> = { approved: [], declined: [], blocked: [], findings: new Map() };
-  for (const entry of selection) {
-    const { name, files } = entry;
-    const findings = runScanners({ name, files });
-    result.findings.set(name, findings);
+  const scanned = selection.map((entry) => ({
+    entry,
+    findings: runScanners({ name: entry.name, files: entry.files }),
+  }));
+  // Array.prototype.toSorted is stable, so skills of one rank keep their source order.
+  const reviewed =
+    order === "source"
+      ? scanned
+      : scanned.toSorted(
+          (a, b) => worst(a.findings, options.denyWarn) - worst(b.findings, options.denyWarn),
+        );
+  for (const { entry, findings } of reviewed) {
+    result.findings.set(entry.name, findings);
     showSkill(entry, findings, options.verbose);
     const outcome = await reviewSkill(entry, findings, options, decisions);
     if (outcome === "pass") {
       result.approved.push(entry);
     } else {
       result[outcome].push(entry);
-      reviewWarn(`${skillName(name)}: ${outcome}`);
+      reviewWarn(`${skillName(entry.name)}: ${outcome}`);
     }
   }
   return result;
@@ -118,9 +136,10 @@ const reviewSkill = async (
 export const confirmWrite = (
   message: string,
   reviewed: PagedSkill[],
-  options: { yes?: boolean | undefined; command: string },
+  options: { yes?: boolean | undefined; command: string; plan?: Plan },
 ): Promise<boolean> => {
   if (options.yes) return Promise.resolve(true);
+  if (options.plan) p.log.message(renderPlan(options.plan));
   requireTTY(`nik ${options.command} needs confirmation`, "Pass -y to proceed.");
   return ask(message, true, reviewed);
 };

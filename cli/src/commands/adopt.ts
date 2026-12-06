@@ -30,9 +30,11 @@ import { ghSkillHint, readSkillsLockHints, type UpstreamHint } from "../core/sou
 import { displayLabel, type Revision } from "../core/source/revision.ts";
 import { usageError, USAGE_ERROR } from "../core/usage.ts";
 import { land } from "../ui/flow.ts";
+import { reviewDecisions } from "../ui/decisions.ts";
 import { confirmWrite, reviewSkills, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { fail, intro, outro, requireTTY, unwrap, warnInFrame, withSpinner } from "../ui/prompt.ts";
+import { findingsOf } from "../ui/plan.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { friendlySource } from "../ui/status.ts";
 import { bold, dim, escapeControl, pad, skillName } from "../ui/style.ts";
@@ -109,6 +111,7 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
   const review = await reviewSkills(
     resolved.map((item) => ({ name: item.skill.name, files: item.files, item })),
     { ...options, denyWarn: policy?.denyWarn },
+    reviewDecisions("Record"),
   );
   if (review.approved.length === 0) {
     outro("Nothing adopted.");
@@ -117,15 +120,25 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
   const approved = review.approved.map(({ item, name }) =>
     Object.assign({ acceptedRules: criticalRules(review.findings.get(name) ?? []) }, item),
   );
-  const proceed = await confirmWrite(
-    `Adopt ${approved.map((item) => skillName(item.skill.name)).join(", ")}?`,
-    approved.map((item) => ({
-      name: item.skill.name,
-      files: item.files,
-      findings: review.findings.get(item.skill.name) ?? [],
-    })),
-    { yes: options.yes, command: "adopt" },
-  );
+  const reviewed = approved.map((item) => ({
+    name: item.skill.name,
+    files: item.files,
+    findings: review.findings.get(item.skill.name) ?? [],
+  }));
+  const proceed = await confirmWrite(`Adopt ${plural(approved.length, "skill")}?`, reviewed, {
+    yes: options.yes,
+    command: "adopt",
+    plan: {
+      count: approved.length,
+      where: `to record in ${shown(loaded.file)}`,
+      ...findingsOf(reviewed),
+      leftOut: [
+        ...review.declined.map(({ name }) => ({ name, reason: "declined" as const })),
+        ...review.blocked.map(({ name }) => ({ name, reason: "blocked" as const })),
+      ],
+      notDone: "not adopted",
+    },
+  });
   if (!proceed) {
     outro("Nothing adopted.");
     return;

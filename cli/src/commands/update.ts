@@ -49,6 +49,7 @@ import { usageError } from "../core/usage.ts";
 import { checkExitCode, checkedSkill } from "../core/verdicts.ts";
 import { readOtherScopeLock, reportUpdateDeps, type UpdatedFiles } from "../ui/deps.ts";
 import { land, type Landed } from "../ui/flow.ts";
+import { updateDecisions } from "../ui/decisions.ts";
 import { withCommitHint } from "../ui/recap.ts";
 import { confirmWrite, reviewSkills, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
@@ -491,6 +492,8 @@ const previewAndReview = async (
   const review = await reviewSkills(
     pending.map(({ verdict, files, diff }) => ({ name: verdict.skill.name, files, diff, verdict })),
     { ...options, verbose: true },
+    updateDecisions,
+    "source",
   );
   const findingsOf = (name: string): Finding[] => review.findings.get(name) ?? [];
   recordReview(review, findingsOf, report);

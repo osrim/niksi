@@ -376,7 +376,7 @@ test("an interactive add offers a skill that a relative Markdown link names, and
     project,
     [
       { on: "Add these dependencies?", send: " \r" },
-      { on: "Add full-stop, full-send?", send: "\r" },
+      { on: "Add 2 skills?", send: "\r" },
     ],
     "add",
     dirname(skills),

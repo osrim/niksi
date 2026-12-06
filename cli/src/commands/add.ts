@@ -3,7 +3,7 @@ import { addDestination } from "../core/install/destination.ts";
 import { normalizeCopyPath } from "../core/install/path-copy.ts";
 import { pathInRoot, type DiscoveredSkill } from "../core/source/discover.ts";
 import { loadLock, type LoadedLockfile, type Lockfile } from "../core/install/lockfile.ts";
-import type { AgentId } from "../core/install/agents.ts";
+import { shortSkillsDir, type AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
 import { sourceViolation } from "../core/policy.ts";
 import {
@@ -42,9 +42,10 @@ import type { CommandHelp } from "../ui/help.ts";
 import { listSkills, pickSkillsToAdd, type Extension } from "../ui/pick.ts";
 import { createSpinner, fail, intro, outro } from "../ui/prompt.ts";
 import { printRecap } from "../ui/recap.ts";
+import { findingsOf, joinAnd } from "../ui/plan.ts";
 import { logError, logSkillError, logWarn, reviewWarn } from "../ui/report.ts";
 import { reviewNewSkills, type ReviewedSkill, type ReviewResult } from "../ui/review.ts";
-import { shellWord, skillName, tildify } from "../ui/style.ts";
+import { escapeLine, shellWord, tildify } from "../ui/style.ts";
 import {
   checkAgentFlag,
   chooseAgents,
@@ -172,9 +173,23 @@ export const run = async (
 
   const landing = [...approved, ...picked.extend].map((item) => item.skill.name);
   const proceed = await confirmWrite(
-    `${mode.confirm} ${landing.map(skillName).join(", ")}?`,
+    `${mode.confirm} ${plural(landing.length, "skill")}?`,
     approved.map(({ skill, files, findings }) => ({ name: skill.name, files, findings })),
-    { yes: options.yes, command: "add" },
+    {
+      yes: options.yes,
+      command: "add",
+      plan: {
+        count: landing.length,
+        where: `to ${destinationOf(scope, agents, copyPath)}`,
+        ...findingsOf(approved.map(({ skill, findings }) => ({ name: skill.name, findings }))),
+        leftOut: stopped.flatMap((skill) =>
+          skill.kind === "declined" || skill.kind === "blocked"
+            ? [{ name: skill.name, reason: skill.kind }]
+            : [],
+        ),
+        notDone: "not added",
+      },
+    },
   );
   if (!proceed) {
     outro("Nothing added.");
@@ -201,6 +216,11 @@ export const run = async (
     loaded,
   );
   printRecap(addReport(scope, [...outcomes, ...stopped], lockfileChanged));
+};
+
+const destinationOf = (scope: Scope, agents: AgentId[], copyPath: string | undefined): string => {
+  if (copyPath === undefined) return joinAnd(agents.map((agent) => shortSkillsDir(scope, agent)));
+  return copyPath === "." ? "the project root" : escapeLine(copyPath);
 };
 
 const addReport = (scope: Scope, skills: SkillOutcome[], lockfileChanged: boolean): RunReport => ({

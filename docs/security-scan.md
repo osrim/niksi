@@ -42,9 +42,19 @@ Rules change between `niksi` versions. A skill approved under older rules can ha
 
 When `add` or `update` writes a skill with critical findings, approved in a terminal or skipped with `--dangerous-skip-critical-approval`, it records their rule ids in the lockfile entry's `review.acceptedRules`. See [lockfile.md](lockfile.md#review) for the field. Both ways are recorded the same, with no marker for the flag. Review each accepted rule id in the lockfile diff of the pull request.
 
-The record holds only for the entry's current `integrity`. When `add` or `update` writes new content, it records the critical findings of that review and drops the earlier ones. A write that keeps the content, such as a moved revision or a skill added to another agent, keeps the record.
+The record holds only for the entry's current `integrity`. When `add` or `update` writes new content, it records the critical findings of that review and drops the earlier ones. `update` also keeps an accepted rule whose matches are all unchanged (see [New findings in an update](#new-findings-in-an-update)). A write that keeps the content, such as a moved revision or a skill added to another agent, keeps the record.
 
 `nik audit` names a skill whose only critical findings are accepted in its last line, as `1 accepted: theta`, and prints no block for it. A skill that also has a warn finding or another critical finding gets a block, which marks the accepted finding `(accepted)`. `nik audit --verbose` prints every skill's findings and marks each accepted one. An accepted finding does not change the exit code, so an audit whose only findings are accepted exits `0`. A critical finding from any other rule still exits `3`, so a critical finding that nobody approved for this content still fails the audit. The record holds only while the installed files, including every agent copy, match the entry's `integrity`. When they differ, `audit` says that the skill is modified and accepts none of its findings, so content planted after the review cannot borrow an accepted rule. The record is not signed: whoever can edit `niksi-lock.json` can also edit `acceptedRules`, so treat a change to it like any other dependency change.
+
+## New findings in an update
+
+`update` scans the upstream content and the installed copy on disk with the current rules, and asks only about new warn and critical matches. A match is new when the installed copy has no match of the same rule, in the same file, with the same matched text. Line numbers don't count, so a match that only moved is not new. A match in a renamed or added file is new, and so is a match that got stronger, such as a secret that now sits next to a network call. When the installed copy is missing, or its files differ from the entry's `integrity`, every match is new.
+
+The scan keeps every match of a rule, so a line added to a file that already had a finding of that rule shows on its own, with its file, line, and matched text. The other warn and critical findings fold into one line, as in `2 findings unchanged since install`, and `--verbose` lists them. `info` findings show in full.
+
+A skill with only unchanged findings gets no question, and without a terminal it is not blocked. A rule that a newer `niksi` added and that matches unchanged content does not ask during `update` either. `nik audit` scans all installed content, old and new, and reports it.
+
+An accepted rule carries over to the updated entry while all its matches are unchanged. A new match of an accepted rule asks again, and approving it records the rule for the new content.
 
 ## Review
 
@@ -66,7 +76,7 @@ A skill with a warn or critical finding is a block, in this order:
 4. Its notable files, each with its size. A notable file is a script, an executable, a binary, an archive, or a symlink, plus any file with a warn or critical finding. Other text files, such as Markdown, JSON, YAML, or SVG, are left out.
 5. `and 58 more files (list them with --verbose)`, when files were left out.
 
-`update` shows the change in place of the files. A changed skill's line or block starts with its name and revision range, then its diff stat: each changed file with its line counts. A skill with no warn or critical finding adds its `info` line to the range, as in `alpha: v1.0.0 → v1.1.0, no findings`, and gets no question. A flagged skill's block then lists every warn and critical finding in full and its `info` line, with no frontmatter values and no file list. Skills whose revision moved without file changes fold into one line, as in `No file changes: bravo, charlie`.
+`update` shows the change in place of the files. A changed skill's line or block starts with its name and revision range, then its diff stat: each changed file with its line counts. A skill with no new warn or critical finding adds its `info` line to the range, as in `alpha: v1.0.0 → v1.1.0, no findings` or `bravo: v1.0.0 → v1.1.0, no new findings, 2 findings unchanged since install`, and gets no question. A flagged skill's block then lists every new warn and critical finding in full, its `info` line, and the count of unchanged findings, with no frontmatter values and no file list. Skills whose revision moved without file changes fold into one line, as in `No file changes: bravo, charlie`.
 
 `--verbose` lists every file of every skill, with the frontmatter values above the paths, and every `info` finding. In `update`, it lists them for each changed skill, above its range and diff stat.
 

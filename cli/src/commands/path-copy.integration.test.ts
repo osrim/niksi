@@ -515,6 +515,7 @@ test("a path-copy update needs a fresh critical approval override on each invoca
   expect(updatedLock).not.toContain("dangerousSkipCriticalApproval");
 
   await makeSkill(source, "demo", "version three\n");
+  await writeFile(join(source, "demo", "settings.json"), "{}\n");
   expect((await runCli(project, "update", "--all", "--yes")).exitCode).toBe(3);
   expect(await readFile(installed, "utf8")).toContain("version two");
   expect(await readFile(lockPath, "utf8")).toBe(updatedLock);

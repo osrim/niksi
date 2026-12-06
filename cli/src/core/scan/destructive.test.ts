@@ -14,7 +14,7 @@ const inMarkdown = (text: string) => destructive(text, shellStatements(text, tru
 const severity = (...lines: string[]) => inScript(...lines)?.severity;
 
 test("rm -r keeps its targets and sudo rules", () => {
-  expect(inScript("sudo rm -rf /usr/local/*")).toEqual({
+  expect(inScript("sudo rm -rf /usr/local/*")).toMatchObject({
     severity: "critical",
     line: 1,
     detail: "sudo rm -rf /usr/local/*",

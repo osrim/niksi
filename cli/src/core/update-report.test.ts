@@ -16,12 +16,18 @@ const empty = (over: Partial<RunReport> = {}): RunReport => ({
   ...over,
 });
 
-const updated = (name: string, change: Change, findings: Finding[] = []): SkillOutcome => ({
+const updated = (
+  name: string,
+  change: Change,
+  findings: Finding[] = [],
+  unchanged?: number,
+): SkillOutcome => ({
   kind: "landed",
   name,
   label: "",
   findings,
   change,
+  ...(unchanged === undefined ? {} : { unchanged }),
 });
 
 const blocked = (name: string, change: Change, findings: Finding[]): SkillOutcome => ({
@@ -91,13 +97,54 @@ test("an updated skill shows its revision range, diff stat, and findings by seve
       " 1 file changed, 1 insertion(+), 1 deletion(-)",
       "```",
       "",
-      "Critical:",
+      "New critical:",
       "",
       "- `hooks` (runs a configured command) in `hooks.json`: `PreToolUse`",
       "",
-      "Warn:",
+      "New warn:",
       "",
       "- `prompt-injection` (asks the agent to hide actions) in `SKILL.md:7`: `do not tell the user`",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("an updated skill counts the findings unchanged since install after its new findings", () => {
+  const change: Change = {
+    from: { tag: "v1.0.0", commit: OLD },
+    to: { tag: "v1.1.0", commit: NEW },
+    stat: " SKILL.md | 2 +-\n",
+  };
+  const markdown = renderUpdateReport(
+    empty({
+      skills: [updated("pdf", change, [warnLink], 2), updated("docx", change, [], 1)],
+    }),
+  );
+
+  expect(markdown).toContain(
+    [
+      "New warn:",
+      "",
+      "- `prompt-injection` (asks the agent to hide actions) in `SKILL.md:7`: `do not tell the user`",
+      "",
+      "2 findings unchanged since install.",
+      "",
+      "#### `docx`",
+    ].join("\n"),
+  );
+  expect(markdown).toContain(
+    [
+      "#### `docx`",
+      "",
+      "`v1.0.0` (`aaaaaaaa`) → `v1.1.0` (`bbbbbbbb`)",
+      "",
+      "```text",
+      " SKILL.md | 2 +-",
+      "```",
+      "",
+      "No new findings.",
+      "",
+      "1 finding unchanged since install.",
       "",
     ].join("\n"),
   );
@@ -175,7 +222,7 @@ test("blocked skills ask for a person, and skipped skills give their reason", ()
       " hooks.json | 1 +",
       "```",
       "",
-      "Critical:",
+      "New critical:",
       "",
       "- `hooks` (runs a configured command) in `hooks.json`: `PreToolUse`",
       "",
@@ -231,7 +278,7 @@ test("skills the project policy blocks need a person and name the rule", () => {
       " SKILL.md | 1 +",
       "```",
       "",
-      "Warn:",
+      "New warn:",
       "",
       "- `prompt-injection` (asks the agent to hide actions) in `SKILL.md:7`: `do not tell the user`",
       "",

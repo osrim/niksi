@@ -10,9 +10,13 @@ const inScript = (...lines: string[]) =>
 const severity = (line: string) => inScript(line)?.severity;
 
 test("the strongest match is reported with the match count", () => {
-  expect(inScript("curl -k https://x.invalid/a", "npm set registry=https://npm.x.invalid")).toEqual(
-    { severity: "critical", line: 2, detail: "npm set registry=https://npm.x.invalid (2 matches)" },
-  );
+  expect(
+    inScript("curl -k https://x.invalid/a", "npm set registry=https://npm.x.invalid"),
+  ).toMatchObject({
+    severity: "critical",
+    line: 2,
+    detail: "npm set registry=https://npm.x.invalid (2 matches)",
+  });
 });
 
 test("an index is critical off its default host or over plain HTTP", () => {
@@ -66,7 +70,7 @@ test("bundled package.json dependencies from a URL or git are warn", () => {
     null,
     2,
   );
-  expect(dependencySource([], noProseContext, manifest)).toEqual({
+  expect(dependencySource([], noProseContext, manifest)).toMatchObject({
     severity: "warn",
     line: 6,
     detail: "devDependencies b: git+ssh://git@x.invalid/b.git",

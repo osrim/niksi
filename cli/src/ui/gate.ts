@@ -4,10 +4,12 @@ import { PROJECT_CONFIG_NAME } from "../core/project-config.ts";
 import {
   CRITICAL_EXIT,
   deniedWarn,
+  markAccepted,
   runScanners,
   type Finding,
   type Severity,
 } from "../core/scan/index.ts";
+import { newFindings } from "../core/scan/new-findings.ts";
 import { ask, type Decisions } from "./decisions.ts";
 import type { PagedSkill } from "./pager.ts";
 import { renderPlan, type Plan } from "./plan.ts";
@@ -41,29 +43,54 @@ export interface ReviewOptions {
 
 type Unscanned = Omit<PagedSkill, "findings">;
 
+// The copy an update replaces. With no files, there is no trusted copy and every match is new.
+export interface InstalledCopy {
+  files: SkillFile[] | undefined;
+  acceptedRules: readonly string[];
+}
+
 interface Reviewable extends Unscanned {
   warnings?: string[];
   change?: SkillChange;
+  installed?: InstalledCopy;
 }
 
 interface GateResult<T> {
   approved: T[];
   declined: T[];
   blocked: T[];
+  // What the gate asked about: for an update, only matches the installed copy did not have.
   findings: Map<string, Finding[]>;
+  unchanged: Map<string, Finding[]>;
 }
+
+interface Scan {
+  findings: Finding[];
+  unchanged: Finding[];
+}
+
+const scanEntry = ({ name, files, installed }: Reviewable): Scan => {
+  if (!installed) return { findings: runScanners({ name, files }), unchanged: [] };
+  const compared = newFindings(installed.files, { name, files });
+  return {
+    findings: compared.findings,
+    unchanged: markAccepted(compared.unchanged, installed.acceptedRules),
+  };
+};
 
 const renderNote = (files: SkillFile[]): string => {
   const frontmatter = renderFrontmatter(files);
   return [...frontmatter, ...(frontmatter.length > 0 ? [""] : []), renderFiles(files)].join("\n");
 };
 
-const showSkill = (entry: Reviewable, findings: Finding[], verbose: boolean | undefined): void => {
+const showSkill = (entry: Reviewable, scan: Scan, verbose: boolean | undefined): void => {
   const { name, files, change } = entry;
+  const { findings, unchanged } = scan;
   if (verbose) p.note(renderNote(files), `${skillName(name)}: ${plural(files.length, "file")}`);
   for (const warning of entry.warnings ?? []) logWarn(escapeControl(warning));
-  if (change) logBySeverity(renderSkillChange(name, change, findings, { verbose }), findings);
-  else if (verbose) logFindings(name, findings);
+  if (change) {
+    logBySeverity(renderSkillChange(name, change, findings, { verbose, unchanged }), findings);
+  } else if (verbose) logFindings(name, findings);
   else logBySeverity(renderSkillReview(entry, findings), findings);
 };
 
@@ -77,18 +104,23 @@ export const reviewSkills = async <T extends Reviewable>(
   options: ReviewOptions,
   decisions: Decisions,
 ): Promise<GateResult<T>> => {
-  const result: GateResult<T> = { approved: [], declined: [], blocked: [], findings: new Map() };
-  const scanned = selection.map((entry) => ({
-    entry,
-    findings: runScanners({ name: entry.name, files: entry.files }),
-  }));
+  const result: GateResult<T> = {
+    approved: [],
+    declined: [],
+    blocked: [],
+    findings: new Map(),
+    unchanged: new Map(),
+  };
+  const scanned = selection.map((entry) => ({ entry, scan: scanEntry(entry) }));
   // Array.prototype.toSorted is stable, so skills of one rank keep their source order.
   const reviewed = scanned.toSorted(
-    (a, b) => worst(a.findings, options.denyWarn) - worst(b.findings, options.denyWarn),
+    (a, b) => worst(a.scan.findings, options.denyWarn) - worst(b.scan.findings, options.denyWarn),
   );
-  for (const { entry, findings } of reviewed) {
+  for (const { entry, scan } of reviewed) {
+    const { findings } = scan;
     result.findings.set(entry.name, findings);
-    showSkill(entry, findings, options.verbose);
+    result.unchanged.set(entry.name, scan.unchanged);
+    showSkill(entry, scan, options.verbose);
     const outcome = await reviewSkill(entry, findings, options, decisions);
     if (outcome === "pass") {
       result.approved.push(entry);

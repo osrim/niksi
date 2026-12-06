@@ -1,4 +1,5 @@
 import { scopeFlag } from "./install/scope.ts";
+import { plural } from "./plural.ts";
 import { PROJECT_CONFIG_NAME } from "./project-config.ts";
 import type { Blocked, Change, RunReport, SkillOutcome } from "./run-report.ts";
 import type { Finding, Severity } from "./scan/index.ts";
@@ -11,9 +12,10 @@ type Refused = Exclude<Blocked, Reviewed>;
 // `install` alone keeps edits, so an update report never lists that outcome.
 type NotUpdated = Exclude<SkillOutcome, { kind: "landed" | "blocked" | "up-to-date" | "kept" }>;
 
+// Warn and critical findings are only the new ones, info findings are all of them.
 const SEVERITIES: [Severity, string][] = [
-  ["critical", "Critical"],
-  ["warn", "Warn"],
+  ["critical", "New critical"],
+  ["warn", "New warn"],
   ["info", "Info"],
 ];
 
@@ -64,19 +66,32 @@ const renderFindings = (findings: Finding[]): string[] => {
   return lines;
 };
 
-const renderChange = (name: string, change: Change, findings: Finding[]): string[] => [
-  `#### ${code(name)}`,
-  "",
-  `${revision(change.from)} → ${revision(change.to)}`,
-  "",
-  ...(change.stat === undefined
-    ? ["No file changes.", ""]
-    : [
-        ...fence(change.stat),
-        "",
-        ...(findings.length === 0 ? ["No findings.", ""] : renderFindings(findings)),
-      ]),
+interface Reported {
+  name: string;
+  change?: Change;
+  findings: Finding[];
+  unchanged?: number;
+}
+
+const renderReviewed = (findings: Finding[], unchanged: number): string[] => [
+  ...(findings.length > 0
+    ? renderFindings(findings)
+    : [unchanged > 0 ? "No new findings." : "No findings.", ""]),
+  ...(unchanged > 0 ? [`${plural(unchanged, "finding")} unchanged since install.`, ""] : []),
 ];
+
+const renderChange = ({ name, change, findings, unchanged = 0 }: Reported): string[] =>
+  change === undefined
+    ? []
+    : [
+        `#### ${code(name)}`,
+        "",
+        `${revision(change.from)} → ${revision(change.to)}`,
+        "",
+        ...(change.stat === undefined
+          ? ["No file changes.", ""]
+          : [...fence(change.stat), "", ...renderReviewed(findings, unchanged)]),
+      ];
 
 const reason = (skip: NotUpdated): string => {
   switch (skip.kind) {
@@ -121,14 +136,7 @@ const blockedIntro = (blocked: Reviewed[], scope: RunReport["scope"]): string[] 
 };
 
 const renderBlocked = (blocked: Reviewed[], scope: RunReport["scope"]): string[] =>
-  blocked.length === 0
-    ? []
-    : [
-        ...blockedIntro(blocked, scope),
-        ...blocked.flatMap((skill) =>
-          skill.change ? renderChange(skill.name, skill.change, skill.findings) : [],
-        ),
-      ];
+  blocked.length === 0 ? [] : [...blockedIntro(blocked, scope), ...blocked.flatMap(renderChange)];
 
 const renderSourceBlocked = (refused: Refused[]): string[] =>
   refused.length === 0
@@ -150,11 +158,7 @@ const isNotUpdated = (skill: SkillOutcome): skill is NotUpdated =>
   skill.kind !== "kept";
 
 const renderUpdated = ({ skills }: RunReport): string[] =>
-  skills.flatMap((skill) =>
-    skill.kind === "landed" && skill.change
-      ? renderChange(skill.name, skill.change, skill.findings)
-      : [],
-  );
+  skills.flatMap((skill) => (skill.kind === "landed" ? renderChange(skill) : []));
 
 const renderNeedsPerson = ({ skills, scope }: RunReport): string[] => {
   const blocked = skills.filter((skill): skill is Blocked => skill.kind === "blocked");

@@ -5,7 +5,7 @@ import { urlCredentials } from "./url-credentials.ts";
 test("a URL credential is reported up to its host, strongest first, with the count", () => {
   expect(
     urlCredentials(`a postgres://u:password@db/x\nb mysql://root:${DB_PASSWORD}@sql.dev:3306/x\n`),
-  ).toEqual({
+  ).toMatchObject({
     severity: "warn",
     line: 2,
     detail: `mysql://root:${DB_PASSWORD}@sql.dev (2 matches)`,

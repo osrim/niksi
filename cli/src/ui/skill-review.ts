@@ -132,25 +132,35 @@ export interface SkillChange {
 const renderStat = (stat: string): string[] =>
   stat === "" ? [] : [colorStat(escapeControl(stat))];
 
+export const unchangedLine = (count: number): string =>
+  `${plural(count, "finding")} unchanged since install`;
+
+interface ChangeParts {
+  stops: Finding[];
+  summary: string | undefined;
+  unchanged: Finding[];
+  listUnchanged: boolean;
+}
+
 // An update shows the change in place of the inventory: range and diff stat, no file list.
 const renderChange = (
   name: string,
   change: SkillChange,
-  stops: Finding[],
-  summary: string | undefined,
+  { stops, summary, unchanged, listUnchanged }: ChangeParts,
   width: number,
 ): string => {
   const head = `${skillName(name)}: ${escapeLine(change.range)}`;
-  if (stops.length === 0) {
-    return [
-      wrapAnsi(`${head}, ${summary ?? "no findings"}`, width),
-      ...renderStat(change.stat),
-    ].join("\n");
+  const fold = unchanged.length === 0 ? undefined : unchangedLine(unchanged.length);
+  if (stops.length === 0 && (fold === undefined || !listUnchanged)) {
+    const facts = [summary ?? (fold ? "no new findings" : "no findings"), ...(fold ? [fold] : [])];
+    return [wrapAnsi(`${head}, ${facts.join(", ")}`, width), ...renderStat(change.stat)].join("\n");
   }
   return [
     [head, ...renderStat(change.stat)].join("\n"),
     ...renderFindingSections(stops),
     ...(summary === undefined ? [] : [wrapAnsi(summary, width)]),
+    ...(fold === undefined ? [] : [fold]),
+    ...(listUnchanged ? renderFindingSections(unchanged) : []),
   ].join("\n\n");
 };
 
@@ -158,12 +168,15 @@ export const renderSkillChange = (
   name: string,
   change: SkillChange,
   findings: Finding[],
-  { verbose = false, width = (process.stdout.columns || 80) - 3 } = {},
+  { verbose = false, width = (process.stdout.columns || 80) - 3, unchanged = [] as Finding[] } = {},
 ): string => {
-  if (verbose) return renderChange(name, change, findings, undefined, width);
+  if (verbose) {
+    const parts = { stops: findings, summary: undefined, unchanged, listUnchanged: true };
+    return renderChange(name, change, parts, width);
+  }
   const summary = infoSummary(findings.filter((finding) => finding.severity === "info"));
   const stops = findings.filter((finding) => finding.severity !== "info");
-  return renderChange(name, change, stops, summary, width);
+  return renderChange(name, change, { stops, summary, unchanged, listUnchanged: false }, width);
 };
 
 export const renderSkillReview = (

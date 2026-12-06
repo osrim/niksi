@@ -440,3 +440,179 @@ describe("reviewSkills", () => {
     }
   });
 });
+
+const withFiles = (name: string, files: Record<string, string>): SkillFile[] => [
+  skillMd(`---\nname: ${name}\n---\n`),
+  ...Object.entries(files).map(([path, text]) => ({
+    path,
+    content: Buffer.from(text),
+    mode: MODE_FILE,
+  })),
+];
+
+const update = (
+  name: string,
+  installed: Record<string, string> | undefined,
+  upstream: Record<string, string>,
+  acceptedRules: string[] = [],
+) => ({
+  name,
+  files: withFiles(name, upstream),
+  change: { range: "v1.0.0 → v1.1.0", stat: "" },
+  installed: {
+    files: installed && withFiles(name, installed),
+    acceptedRules,
+  },
+});
+
+const recording = (answer: boolean) => {
+  const asked: { name: string; stop: string; findings: Finding[] }[] = [];
+  return {
+    asked,
+    decisions: {
+      approve: (skill: { name: string }, stop: string, findings: Finding[]) => {
+        asked.push({ name: skill.name, stop, findings });
+        return Promise.resolve(answer);
+      },
+      pickDependencies: () => Promise.resolve([]),
+    },
+  };
+};
+
+const RESET = "git reset --hard origin/main\n";
+
+describe("reviewSkills against the installed copy", () => {
+  const savedExitCode = process.exitCode;
+  afterEach(() => {
+    process.exitCode = savedExitCode;
+  });
+
+  test("a line added to a file that already matched asks about that line only", async () => {
+    const output = captureOutput();
+    const restoreTty = setInteractive(true);
+    const { asked, decisions } = recording(true);
+    try {
+      const skill = update(
+        "golf",
+        { "reset.sh": RESET },
+        { "reset.sh": `${RESET}git clean -fdx\n` },
+      );
+
+      const result = await reviewSkills([skill], {}, decisions);
+
+      expect(asked.map(({ stop, findings }) => [stop, findings.map((f) => f.detail)])).toEqual([
+        ["warn", ["git clean -fdx"]],
+      ]);
+      expect(result.approved).toEqual([skill]);
+      expect(output.text()).toContain("reset.sh:2  git clean -fdx");
+      expect(output.text()).not.toContain("git reset --hard origin/main");
+      expect(output.text()).toContain("1 finding unchanged since install");
+      expect(result.unchanged.get("golf")?.map((f) => f.detail)).toEqual([
+        "git reset --hard origin/main",
+      ]);
+    } finally {
+      restoreTty();
+      output.restore();
+    }
+  });
+
+  test("a change with no new warn or critical match asks nothing, even with old warn findings", async () => {
+    const output = captureOutput();
+    const restoreTty = setInteractive(true);
+    const { asked, decisions } = recording(false);
+    try {
+      const skill = update(
+        "delta",
+        { "reset.sh": RESET, "notes.md": "one\n" },
+        { "reset.sh": `echo first\n${RESET}`, "notes.md": "two\n" },
+      );
+
+      const result = await reviewSkills([skill], {}, decisions);
+
+      expect(asked).toEqual([]);
+      expect(result.approved).toEqual([skill]);
+      expect(result.findings.get("delta")).toEqual([]);
+      expect(output.text()).toContain(
+        "delta: v1.0.0 → v1.1.0, no new findings, 1 finding unchanged since install",
+      );
+    } finally {
+      restoreTty();
+      output.restore();
+    }
+  });
+
+  test("--verbose lists the unchanged findings", async () => {
+    const output = captureOutput();
+    const restoreTty = setInteractive(false);
+    try {
+      const skill = update("delta", { "reset.sh": RESET }, { "reset.sh": RESET });
+
+      await reviewSkills([skill], { yes: true, verbose: true }, ADD);
+
+      expect(output.text()).toContain("1 finding unchanged since install");
+      expect(output.text()).toContain("reset.sh:1  git reset --hard origin/main");
+    } finally {
+      restoreTty();
+      output.restore();
+    }
+  });
+
+  test("without a terminal, a new critical match blocks and an unchanged one does not", async () => {
+    const output = captureOutput();
+    const restoreTty = setInteractive(false);
+    try {
+      const hooks = { "hooks.json": "{}\n" };
+      const kept = update("kept", hooks, { ...hooks, "notes.md": "more\n" }, ["agent-config"]);
+      const moved = update("moved", hooks, { "sub/hooks.json": "{}\n" }, ["agent-config"]);
+
+      const result = await reviewSkills([kept, moved], { yes: true }, ADD);
+
+      expect(result.approved).toEqual([kept]);
+      expect(result.blocked).toEqual([moved]);
+      expect(process.exitCode).toBe(3);
+      expect(result.unchanged.get("kept")?.map(({ rule, accepted }) => [rule, accepted])).toEqual([
+        ["agent-config", true],
+      ]);
+    } finally {
+      restoreTty();
+      output.restore();
+    }
+  });
+
+  test("a skill with no trusted installed copy has every match new", async () => {
+    const output = captureOutput();
+    const restoreTty = setInteractive(true);
+    const { asked, decisions } = recording(true);
+    try {
+      await reviewSkills([update("gone", undefined, { "reset.sh": RESET })], {}, decisions);
+
+      expect(asked.map(({ findings }) => findings.map((f) => f.detail))).toEqual([
+        ["git reset --hard origin/main"],
+      ]);
+    } finally {
+      restoreTty();
+      output.restore();
+    }
+  });
+
+  test("under denyWarn a new warn match gets the critical question, an unchanged one asks nothing", async () => {
+    const output = captureOutput();
+    const restoreTty = setInteractive(true);
+    const { asked, decisions } = recording(true);
+    try {
+      await reviewSkills(
+        [
+          update("fresh", { "reset.sh": RESET }, { "reset.sh": `${RESET}git clean -fdx\n` }),
+          update("old", { "reset.sh": RESET }, { "reset.sh": `echo hi\n${RESET}` }),
+        ],
+        { denyWarn: true },
+        decisions,
+      );
+
+      expect(asked.map(({ name, stop }) => [name, stop])).toEqual([["fresh", "critical"]]);
+    } finally {
+      restoreTty();
+      output.restore();
+    }
+  });
+});

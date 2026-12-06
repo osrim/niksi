@@ -66,7 +66,8 @@ test("a non-interactive add and update print the review and never start a pager"
   expect(updated.stdout).not.toContain("+version two");
   expect(updated.stdout).not.toContain("description: test");
   expect(updated.stdout).not.toContain("run.sh (");
-  expect(updated.stdout).toContain("executable");
+  expect(updated.stdout).not.toContain("executable");
+  expect(updated.stdout).toContain("1 finding unchanged");
   expect(updated.stdout).toContain("1 link to 1 host: docs.niksi.dev");
   expect(existsSync(pagerRan)).toBe(false);
 });
@@ -262,7 +263,7 @@ test("a NUL in SKILL.md cannot hide a critical command from a non-interactive ad
   expect(existsSync(join(project, "out", "hidden"))).toBe(false);
 });
 
-test("a critical fixture blocks a linked add and a changed-content update unless the dangerous flag is set", async () => {
+test("a critical fixture blocks a linked add and an update that adds it again unless the dangerous flag is set", async () => {
   const project = join(tmp, "fixture-project");
   const source = join(tmp, "fixture-source");
   await mkdir(join(project, ".git"), { recursive: true });
@@ -285,6 +286,7 @@ test("a critical fixture blocks a linked add and a changed-content update unless
   expect(existsSync(join(installed, critical.path))).toBe(true);
 
   await makeSkill(source, "risky", "version two\n");
+  await writeFile(join(source, "risky", "again.sh"), critical.content);
   const update = (...flags: string[]) => runCli(project, "update", "--all", "--yes", ...flags);
 
   const blockedUpdate = await update();

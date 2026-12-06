@@ -43,12 +43,13 @@ export const oncePerLine = <T extends LineMatch>(matches: readonly T[]): T[] => 
 
 export const strongestLine = (
   found: readonly LineMatch[],
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+): Pick<Finding, "severity" | "line" | "detail" | "matches"> | undefined => {
   const best = strongest(found);
   if (!best) return undefined;
   return {
     severity: best.severity,
     line: best.line,
     detail: matchDetail(best.text, best.quiet, found.length),
+    matches: found.map(({ severity, line, text, quiet }) => ({ severity, line, text, quiet })),
   };
 };

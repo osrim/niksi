@@ -17,6 +17,7 @@ import {
 } from "../core/install/destination.ts";
 import { tildify, type Scope } from "../core/paths.ts";
 import { CRITICAL_EXIT, criticalRules, type Finding } from "../core/scan/index.ts";
+import { readDirFiles } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
 import { minReleaseAge, unixNow, type Cooldown } from "../core/source/release-age.ts";
 import { policyViolations, type PolicyViolation } from "../core/policy.ts";
@@ -49,7 +50,7 @@ import { checkExitCode, checkedSkill } from "../core/verdicts.ts";
 import { readOtherScopeLock, reportUpdateDeps, type UpdatedFiles } from "../ui/deps.ts";
 import { land, type Landed } from "../ui/flow.ts";
 import { reviewDecisions } from "../ui/decisions.ts";
-import { confirmWrite, reviewSkills, type ReviewOptions } from "../ui/gate.ts";
+import { confirmWrite, reviewSkills, type InstalledCopy, type ReviewOptions } from "../ui/gate.ts";
 import { findingsOf as bySeverity } from "../ui/plan.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { pickUpdates } from "../ui/pick.ts";
@@ -388,7 +389,7 @@ const destinationFor = async (
 
 type UpdateAction =
   | { kind: "moved"; verdict: MovedVerdict }
-  | { kind: "update"; updated: UpdatedFiles; findings: Finding[] };
+  | { kind: "update"; updated: UpdatedFiles; findings: Finding[]; unchanged: Finding[] };
 
 const updateName = (item: UpdateAction): string =>
   item.kind === "moved" ? item.verdict.skill.name : item.updated.verdict.skill.name;
@@ -402,6 +403,7 @@ const landedOutcome = (item: UpdateAction, integrity: string): SkillOutcome => {
     label: revisionRange(verdict),
     findings: item.kind === "moved" ? [] : item.findings,
     change: item.kind === "moved" ? change : { ...change, stat: item.updated.diff.stat },
+    ...(item.kind === "moved" ? {} : { unchanged: item.unchanged.length }),
   };
 };
 
@@ -457,21 +459,39 @@ const recordMoved = async (
 
 const isMoved = (verdict: UpdatableVerdict): verdict is MovedVerdict => verdict.kind === "moved";
 
-const readChange = async (verdict: OutdatedVerdict, scope: Scope): Promise<UpdatedFiles> => {
+type PendingUpdate = UpdatedFiles & { installed: InstalledCopy };
+
+const NO_BASELINE: InstalledCopy = { files: undefined, acceptedRules: [] };
+
+// Only the content the lockfile records passed the gate, so an edited or missing copy is no baseline.
+const installedCopy = async (skill: InstalledSkill, path: string): Promise<InstalledCopy> => {
+  let files;
+  try {
+    files = await readDirFiles(path);
+  } catch {
+    return NO_BASELINE;
+  }
+  if (integrityOf(files) !== skill.integrity) return NO_BASELINE;
+  return { files, acceptedRules: skill.review?.acceptedRules ?? [] };
+};
+
+const readChange = async (verdict: OutdatedVerdict, scope: Scope): Promise<PendingUpdate> => {
   const { skill } = verdict;
   const to = verdict.upstream.commit;
+  const path = await installedPath(skill, scope);
   return {
     verdict,
-    diff: await verdict.source.changes(skill, to, await installedPath(skill, scope)),
+    diff: await verdict.source.changes(skill, to, path),
     files: await verdict.source.fetchFiles(to, skill.path),
+    installed: await installedCopy(skill, path),
   };
 };
 
-const readChanges = (changed: OutdatedVerdict[], scope: Scope): Promise<UpdatedFiles[]> =>
+const readChanges = (changed: OutdatedVerdict[], scope: Scope): Promise<PendingUpdate[]> =>
   withSpinner(
     `Reading ${plural(changed.length, "skill")}`,
     async () => {
-      const read: UpdatedFiles[] = [];
+      const read: PendingUpdate[] = [];
       for (const verdict of changed) read.push(await readChange(verdict, scope));
       return read;
     },
@@ -498,35 +518,46 @@ const previewAndReview = async (
   if (changed.length === 0) return movedActions;
   const pending = await readChanges(changed, scope);
   const review = await reviewSkills(
-    pending.map(({ verdict, files, diff }) => ({
+    pending.map(({ verdict, files, diff, installed }) => ({
       name: verdict.skill.name,
       files,
       diff,
       change: { range: changeLabel(verdict), stat: diff.stat },
       verdict,
+      installed,
     })),
     options,
     reviewDecisions("Update"),
   );
-  const findingsOf = (name: string): Finding[] => review.findings.get(name) ?? [];
-  recordReview(review, findingsOf, report);
+  const found: Found = {
+    findings: (name) => review.findings.get(name) ?? [],
+    unchanged: (name) => review.unchanged.get(name) ?? [],
+  };
+  recordReview(review, found, report);
   return [
     ...movedActions,
     ...review.approved.map(({ verdict, files, diff }): UpdateAction => ({
       kind: "update",
       updated: { verdict, files, diff },
-      findings: findingsOf(verdict.skill.name),
+      findings: found.findings(verdict.skill.name),
+      unchanged: found.unchanged(verdict.skill.name),
     })),
   ];
 };
 
+interface Found {
+  findings: (name: string) => Finding[];
+  unchanged: (name: string) => Finding[];
+}
+
 const recordReview = (
   review: { declined: { name: string }[]; blocked: UpdatedFiles[] },
-  findingsOf: (name: string) => Finding[],
+  found: Found,
   report: RunReport,
 ): void => {
   for (const { name } of review.declined) {
-    report.skills.push({ kind: "declined", name, findings: findingsOf(name) });
+    const unchanged = found.unchanged(name).length;
+    report.skills.push({ kind: "declined", name, findings: found.findings(name), unchanged });
   }
   const flag = report.scope === "global" ? "-g" : "-p";
   for (const { verdict, files, diff } of review.blocked) {
@@ -534,7 +565,8 @@ const recordReview = (
     report.skills.push({
       kind: "blocked",
       name,
-      findings: findingsOf(name),
+      findings: found.findings(name),
+      unchanged: found.unchanged(name).length,
       retry: `nik update ${name} ${flag}`,
       change: {
         from: verdict.skill,
@@ -545,8 +577,12 @@ const recordReview = (
   }
 };
 
+// An accepted rule carries over while all its matches are unchanged. A new match was asked about again.
+const acceptedAfter = (findings: Finding[], unchanged: Finding[]): string[] =>
+  criticalRules([...findings, ...unchanged.filter(({ accepted }) => accepted)]);
+
 const applyUpdate = async (
-  { updated: { verdict, files }, findings }: Extract<UpdateAction, { kind: "update" }>,
+  { updated: { verdict, files }, findings, unchanged }: Extract<UpdateAction, { kind: "update" }>,
   destinationOf: DestinationOf,
 ): Promise<Applied> => {
   const { skill } = verdict;
@@ -558,7 +594,7 @@ const applyUpdate = async (
       root: skill.root,
       revision: verdict.upstream,
       files: () => Promise.resolve(files),
-      acceptedRules: criticalRules(findings),
+      acceptedRules: acceptedAfter(findings, unchanged),
     },
     await destinationOf(skill),
   );

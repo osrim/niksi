@@ -1,5 +1,5 @@
 import { judgeStatement, type ProseJudge } from "./context.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Severity } from "./index.ts";
 import { matchDetail } from "./redact.ts";
 import { strongest } from "./severity.ts";
 import { mapHome, type Command, type Statement } from "./shell.ts";
@@ -162,10 +162,7 @@ export const persistenceMatches = (
     );
   });
 
-export const persistence = (
-  statements: Statement[],
-  judge: ProseJudge,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+export const persistence = (statements: Statement[], judge: ProseJudge): Detected | undefined => {
   const found = persistenceMatches(statements, judge);
   const best = strongest(found);
   if (!best) return undefined;
@@ -173,5 +170,12 @@ export const persistence = (
     severity: best.severity,
     line: best.line,
     detail: matchDetail(best.statement.text, best.quiet, found.length, best.at),
+    matches: found.map(({ severity, line, statement, at, quiet }) => ({
+      severity,
+      line,
+      text: statement.text,
+      quiet,
+      at,
+    })),
   };
 };

@@ -9,7 +9,14 @@ import { writeLock, type LoadedLockfile } from "../core/install/lockfile.ts";
 import { IntegrityError } from "../core/install/store.ts";
 import type { Scope } from "../core/paths.ts";
 import { scopeFlag } from "../core/install/scope.ts";
-import { failNoTTY, isInteractive, markFailed, unwrap, withSpinner } from "./prompt.ts";
+import {
+  failNoTTY,
+  isInteractive,
+  markFailed,
+  outro as closeFrame,
+  unwrap,
+  withSpinner,
+} from "./prompt.ts";
 import { logError, logSkillError } from "./report.ts";
 import { removeHint, sourceGone, warnLeftover, warnRestored } from "./status.ts";
 import { dim, skillName } from "./style.ts";
@@ -172,6 +179,6 @@ export const land = async <T>({
   if (failed > 0) markFailed();
   if (lock) await writeLock(lock);
   await hideLinksFromGit(scope);
-  if (outro) p.outro(outro(applied));
+  if (outro) closeFrame(outro(applied));
   return applied;
 };

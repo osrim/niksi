@@ -15,9 +15,16 @@ import { shortId } from "../core/source/revision.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { land, reportRestoreError, restoreErrorText, restoreSkill } from "../ui/flow.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { fail, isInteractive, markFailed, unwrap } from "../ui/prompt.ts";
+import {
+  fail,
+  intro,
+  isInteractive,
+  markFailed,
+  outro,
+  unwrap,
+  warnInFrame,
+} from "../ui/prompt.ts";
 import { printRecap } from "../ui/recap.ts";
-import { logWarn } from "../ui/report.ts";
 import { refuseViolations, reportDisabled, reportModified } from "../ui/status.ts";
 import { skillName, tildify } from "../ui/style.ts";
 import { checkAgentFlag, restoreAgents, warnLinkCollisions } from "../ui/destination.ts";
@@ -40,18 +47,18 @@ interface InstallOptions extends ScopeOptions {
 
 export const run = async (options: InstallOptions): Promise<void> => {
   checkAgentFlag(options.agent);
-  p.intro("nik install");
-  const scope = resolveScope(options, logWarn) ?? "project";
+  const scope = resolveScope(options, warnInFrame) ?? "project";
   const { policy } = await readProjectConfig(scope);
   const loaded = await readInstallLock(scope, options.frozenLockfile);
   const { enabled, disabled } = splitDisabled(loaded.lock);
+  intro("nik install");
   const skills = installedSkills(enabled);
   refuseViolations(policyViolations(policy, skills), "Nothing installed.");
   const disabledNames = Object.keys(disabled.skills).toSorted();
   reportDisabled(disabledNames, scope);
   if (skills.length === 0) {
     if (disabledNames.length === 0) p.log.info(emptyLockMessage(loaded, scope));
-    p.outro("Nothing to install.");
+    outro("Nothing to install.");
     return;
   }
   const agents = await restoreAgents(skills, options, scope);

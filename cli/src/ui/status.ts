@@ -16,6 +16,7 @@ import {
 import { fail, markFailed } from "./prompt.ts";
 import { logError, logWarn } from "./report.ts";
 import { bold, dim, skillName, tildify } from "./style.ts";
+import { plural } from "../core/plural.ts";
 
 export const emptyScopeMessage = async (scope: Scope): Promise<string> => {
   const other = otherScope(scope);
@@ -37,7 +38,7 @@ export const removeHint = (name: string, scope: Scope): string => {
 export const reportModified = (names: string[], remedy: string): void => {
   logWarn(
     [
-      `${names.length} skill(s) modified since install: ${names.map(skillName).join(", ")}`,
+      `${plural(names.length, "skill")} modified since install: ${names.map(skillName).join(", ")}`,
       remedy,
     ].join("\n"),
   );
@@ -123,7 +124,7 @@ export const reportVerdicts = (
 };
 
 const describeAhead = (verdict: OutdatedVerdict): string =>
-  verdict.ahead > 0 ? `${verdict.ahead} new commit(s)` : "content changed";
+  verdict.ahead > 0 ? `${plural(verdict.ahead, "new commit")}` : "content changed";
 
 const describeChange = (verdict: UpdatableVerdict): string => {
   if (verdict.kind === "moved") return "no file changes";

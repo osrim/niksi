@@ -48,6 +48,7 @@ import {
   warnScopeCollisions,
   type Mode,
 } from "../ui/destination.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description:
@@ -195,7 +196,8 @@ export const run = async (
     apply: (item) => ("files" in item ? addSkill(item, context) : extendSkill(item, context)),
     scope,
     lock: loaded,
-    outro: (added) => `Added ${added} skill(s). ${scope}: ${copyPath ?? agents.join(", ")}.`,
+    outro: (added) =>
+      `Added ${plural(added, "skill")}. ${scope}: ${copyPath ?? agents.join(", ")}.`,
   });
 };
 
@@ -298,7 +300,7 @@ const resolveSource = async (source: Source, coordinate: Coordinate): Promise<Fe
     const label = shownLabel(found.ref, found.rev);
     const at = label ? ` @ ${label}` : "";
     const listed = found.skills.filter((skill) => skill.shadowed !== true).length;
-    spinner.stop(`${source.display}${where}${at}: ${listed} skill(s)`);
+    spinner.stop(`${source.display}${where}${at}: ${plural(listed, "skill")}`);
   } catch (e) {
     spinner.error(coordinate.kind === "local" ? "Cannot read that directory" : "Fetch failed");
     return fail((e as Error).message);

@@ -36,6 +36,7 @@ import { fail, requireTTY, unwrap, withSpinner } from "../ui/prompt.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { friendlySource } from "../ui/status.ts";
 import { bold, dim, escapeControl, pad, skillName } from "../ui/style.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description:
@@ -135,7 +136,7 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     },
     scope,
     lock: loaded,
-    outro: (adopted) => `Adopted ${adopted} skill(s) (${scope}).`,
+    outro: (adopted) => `Adopted ${plural(adopted, "skill")} (${scope}).`,
   });
 };
 
@@ -292,7 +293,7 @@ const resolveAll = async (skills: UnmanagedSkill[], resolving: Resolving): Promi
   const hints = from ? new Map<string, UpstreamHint>() : await readSkillsLockHints(scope);
   const failed: Array<[string, unknown]> = [];
   const resolved = await withSpinner(
-    `Matching ${skills.length} skill(s) with their sources`,
+    `Matching ${plural(skills.length, "skill")} with their sources`,
     async () => {
       const found: Resolved[] = [];
       for (const skill of skills) {

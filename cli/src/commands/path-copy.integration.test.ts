@@ -163,6 +163,7 @@ test("list identifies a path copy and JSON keeps source and destination paths di
   const human = await runCli(project, "list");
   expect(human.exitCode).toBe(0);
   expect(human.stdout).toContain("custom-directory/demo");
+  expect(human.stdout).toContain("1 skill installed (project).");
   expect(human.stdout).not.toContain("1 missing");
 
   const json = await runCli(project, "list", "--json");
@@ -228,7 +229,7 @@ test("install restores a missing path copy without selecting agents", async () =
   expect(installed.exitCode).toBe(0);
   expect(installed.stdout).not.toContain("Linking to");
   expect(installed.stderr).not.toContain("No agent detected");
-  expect(installed.stdout).toContain("Installed 1/1 skill(s) (project: published)");
+  expect(installed.stdout).toContain("Installed 1/1 skill (project: published)");
   expect(await readFile(join(target, "SKILL.md"), "utf8")).toContain("name: demo");
 });
 
@@ -444,7 +445,7 @@ test("the dangerous flag writes a path copy while retaining critical findings", 
   expect(result.exitCode).toBe(0);
   expect(result.stdout).toContain("critical");
   expect(result.stdout).toContain("hooks.json");
-  expect(result.stdout).toContain("2 file(s)");
+  expect(result.stdout).toContain("2 files");
   expect(await readFile(join(project, "published", "dangerous", "hooks.json"), "utf8")).toBe(
     "{}\n",
   );

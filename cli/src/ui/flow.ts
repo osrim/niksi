@@ -14,6 +14,7 @@ import { logError, logSkillError } from "./report.ts";
 import { removeHint, sourceGone, warnLeftover, warnRestored } from "./status.ts";
 import { dim, skillName } from "./style.ts";
 import { hideLinksFromGit } from "./destination.ts";
+import { plural } from "../core/plural.ts";
 
 export interface SkillFiles {
   skill: DiscoveredSkill;
@@ -26,7 +27,7 @@ export const fetchSkillFiles = (
   skills: DiscoveredSkill[],
 ): Promise<SkillFiles[]> =>
   withSpinner(
-    `Fetching ${skills.length} skill(s) from ${source.display}`,
+    `Fetching ${plural(skills.length, "skill")} from ${source.display}`,
     async () => {
       const fetched: SkillFiles[] = [];
       for (const skill of skills) {
@@ -34,7 +35,7 @@ export const fetchSkillFiles = (
       }
       return fetched;
     },
-    (fetched) => `Fetched ${fetched.length} skill(s) from ${source.display}`,
+    (fetched) => `Fetched ${plural(fetched.length, "skill")} from ${source.display}`,
   );
 
 type LocalSourceState = "changed" | "gone";

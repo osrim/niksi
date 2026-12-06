@@ -14,6 +14,7 @@ import type { PagedSkill } from "./pager.ts";
 import { isInteractive, requireTTY } from "./prompt.ts";
 import { logError, logFindings, logWarn, renderFiles, reviewWarn } from "./report.ts";
 import { escapeControl, skillName } from "./style.ts";
+import { plural } from "../core/plural.ts";
 
 type GateOutcome = "pass" | "declined" | "blocked";
 
@@ -65,7 +66,7 @@ export const reviewSkills = async <T extends Reviewable>(
   const result: GateResult<T> = { approved: [], declined: [], blocked: [], findings: new Map() };
   for (const entry of selection) {
     const { name, files } = entry;
-    p.note(renderNote(files), `${skillName(name)}: ${files.length} file(s)`);
+    p.note(renderNote(files), `${skillName(name)}: ${plural(files.length, "file")}`);
     for (const warning of entry.warnings ?? []) logWarn(escapeControl(warning));
     const findings = runScanners({ name, files });
     result.findings.set(name, findings);

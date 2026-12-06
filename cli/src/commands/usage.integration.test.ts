@@ -72,10 +72,10 @@ test.each([
   { args: ["list", "-g", "-p"], message: "Pass either -g or -p, not both." },
   {
     args: ["add", "./skills/demo", "-p", "--agent", "nope", "-y"],
-    message: "Unknown agent(s): nope",
+    message: "Unknown agent: nope",
   },
-  { args: ["install", "--agent", "nope", "-y"], message: "Unknown agent(s): nope" },
-  { args: ["enable", "demo", "--agent", "nope", "-y"], message: "Unknown agent(s): nope" },
+  { args: ["install", "--agent", "nope", "-y"], message: "Unknown agent: nope" },
+  { args: ["enable", "demo", "--agent", "nope", "-y"], message: "Unknown agent: nope" },
   {
     args: ["add", "./skills/demo", "-p", "--agent", ",", "-y"],
     message: "--agent needs at least one agent.",

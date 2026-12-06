@@ -17,7 +17,7 @@ let runCli: RunCli;
 let runTerminal: RunTerminal;
 const restoreEnv = captureEnv("HOME", "NIKSI_HOME");
 
-const WARN_PROMPT = "Continue with warned and 1 warn finding(s)?";
+const WARN_PROMPT = "Continue with warned and 1 warn finding?";
 const DOWN = "\u001b[B";
 const UP = "\u001b[A";
 
@@ -110,7 +110,7 @@ test("approving a critical finding in a terminal records its rule as accepted", 
   const result = await runTerminal(
     root,
     [
-      { on: "Approve dangerous with 1 critical finding(s)?", send: `${UP}\r` },
+      { on: "Approve dangerous with 1 critical finding?", send: `${UP}\r` },
       { on: "Add clean, dangerous?", send: "\r" },
     ],
     ...ADD,

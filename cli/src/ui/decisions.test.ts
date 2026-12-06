@@ -34,8 +34,8 @@ describe("clackDecisions", () => {
 
     expect(select.mock.calls.map(([options]) => options.initialValue)).toEqual(["no", "yes"]);
     expect(select.mock.calls.map(([options]) => options.message)).toEqual([
-      "Approve demo with 1 critical finding(s)?",
-      "Continue with demo and 2 warn finding(s)?",
+      "Approve demo with 1 critical finding?",
+      "Continue with demo and 2 warn findings?",
     ]);
   });
 
@@ -46,8 +46,8 @@ describe("clackDecisions", () => {
     await clackDecisions.approve(skill, "critical", [finding("critical"), finding("warn")]);
 
     expect(select.mock.calls.map(([options]) => options.message)).toEqual([
-      "Approve demo with 1 warn finding(s)?",
-      "Approve demo with 1 critical and 1 warn finding(s)?",
+      "Approve demo with 1 warn finding?",
+      "Approve demo with 1 critical and 1 warn findings?",
     ]);
   });
 

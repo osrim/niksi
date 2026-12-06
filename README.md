@@ -71,7 +71,7 @@ $ nik list -g
 │    codebase-design  v1.2.3  universal, claude, kiro
 │    tdd              v1.2.3  universal, claude, kiro
 │
-└  2 skill(s) installed (global).
+└  2 skills installed (global).
 ```
 
 Later, check the source for changes. `nik` fetches, compares, and shows you the diff. Approve it or leave things as they are:

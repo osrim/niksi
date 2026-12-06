@@ -237,11 +237,11 @@ test("update --check without --json lists the skills with updates, points to nik
   const result = await runCli(project, ...CHECK);
 
   expect(result.exitCode).toBe(1);
-  expect(result.stdout).toContain("changed: 1 new commit(s) (v1.0.0 → v1.1.0)");
+  expect(result.stdout).toContain("changed: 1 new commit (v1.0.0 → v1.1.0)");
   expect(result.stdout).toContain("moved: no file changes");
   expect(result.stdout).toContain("pinned: pinned at v1.0.0. Latest: v1.1.0.");
   expect(result.stdout).toContain(
-    "4 skill(s) checked (project): 1 outdated, 1 up to date, 1 moved, 1 pinned.",
+    "4 skills checked (project): 1 outdated, 1 up to date, 1 moved, 1 pinned.",
   );
   expect(result.stdout).toContain("Run nik update to choose which updates to install.");
   expect(await installedState(project)).toEqual(before);

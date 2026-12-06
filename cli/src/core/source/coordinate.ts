@@ -135,11 +135,21 @@ const parseWebUrl = (raw: string): WebUrl | null => {
   return rest.length > 0 ? { repo, tree: rest } : { repo };
 };
 
+const CREDENTIALS_ERROR =
+  "Remove the credentials from the URL.\nUse SSH or a git credential helper.";
+const AUTHORITY = /^https?:\/\/([^/?#\\]*)/iu;
+
+// `https://user:pw@host@ref` is no URL, but splitting off the ref leaves one that holds the secret.
+const assertNoUserinfo = (raw: string): void => {
+  if (AUTHORITY.exec(raw)?.[1]?.includes("@")) throw new Error(CREDENTIALS_ERROR);
+};
+
 const assertSafeUrl = (raw: string): void => {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
+    assertNoUserinfo(raw);
     return;
   }
   if (url.protocol === "http:") {
@@ -150,9 +160,7 @@ const assertSafeUrl = (raw: string): void => {
     if (url.password) throw new Error("Remove the password from the URL.\nUse an SSH key.");
     return;
   }
-  if (url.username || url.password) {
-    throw new Error("Remove the credentials from the URL.\nUse SSH or a git credential helper.");
-  }
+  if (url.username || url.password) throw new Error(CREDENTIALS_ERROR);
 };
 
 const localPath = (raw: string): string => {

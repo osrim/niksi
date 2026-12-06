@@ -198,6 +198,8 @@ test("a URL carrying credentials is refused without echoing them", () => {
     "https://alice:ghp_secret@github.com/acme/private/tree/main/skills",
     "https://alice:ghp_secret@github.com",
     "https://alice@github.com",
+    "https://alice:ghp_secret@github.com@v1%zz",
+    "http://github.com:ghp_secret@v1%zz",
   ]) {
     expect(() => parseCoordinate(url)).toThrow(
       "Remove the credentials from the URL.\nUse SSH or a git credential helper.",

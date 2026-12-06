@@ -301,6 +301,35 @@ describe("reviewSkills", () => {
     }
   });
 
+  test("a changed skill shows its range and diff stat in place of its files, and every file only with verbose", async () => {
+    const restoreTty = setInteractive(false);
+    const skill = {
+      ...scriptedSkill("delta"),
+      change: { range: "v1.0.0 → v1.1.0", stat: " run.sh | 1 +\n 1 file changed, 1 insertion(+)" },
+    };
+    try {
+      const compact = captureOutput();
+      await reviewSkills([skill], { yes: true }, ADD);
+      compact.restore();
+      const verbose = captureOutput();
+      await reviewSkills([skill], { yes: true, verbose: true }, ADD);
+      verbose.restore();
+
+      const lines = compact.text().split("\n");
+      const head = lines.findIndex((line) => line.endsWith("delta: v1.0.0 → v1.1.0"));
+      expect(head).toBeGreaterThan(-1);
+      expect(lines[head + 1]).toBe("│   run.sh | 1 +");
+      expect(lines.findIndex((line) => line.includes("warn finding"))).toBeGreaterThan(head + 2);
+      expect(compact.text()).not.toContain("run.sh (8 B)");
+      expect(compact.text()).not.toContain("SKILL.md (");
+      expect(verbose.text()).toContain("delta: 2 files");
+      expect(verbose.text()).toContain("run.sh (8 B)");
+      expect(verbose.text()).toContain("delta: v1.0.0 → v1.1.0");
+    } finally {
+      restoreTty();
+    }
+  });
+
   test("escapes control characters in the file names of the review note", async () => {
     const output = captureOutput();
     const restoreTty = setInteractive(false);

@@ -64,9 +64,10 @@ test("a non-interactive add and update print the review and never start a pager"
   expect(updated.stdout).toContain("1 file changed, 1 insertion(+)");
   expect(updated.stdout).not.toContain("diff --git");
   expect(updated.stdout).not.toContain("+version two");
-  expect(updated.stdout).toContain("description: test");
+  expect(updated.stdout).not.toContain("description: test");
+  expect(updated.stdout).not.toContain("run.sh (");
   expect(updated.stdout).toContain("executable");
-  expect(updated.stdout).toContain("external-url");
+  expect(updated.stdout).toContain("1 link to 1 host: docs.niksi.dev");
   expect(existsSync(pagerRan)).toBe(false);
 });
 

@@ -77,7 +77,10 @@ const pickDependencies = async (offers: DependencyOffer[]): Promise<string[]> =>
     }),
   );
 
-export type ReviewVerb = "Install" | "Record";
+export type ReviewVerb = "Install" | "Record" | "Update";
+
+const skipLabel = (verb: ReviewVerb, name: string): string =>
+  verb === "Update" ? "Keep the installed version" : `Skip ${name}`;
 
 const approveCritical = async (
   verb: ReviewVerb,
@@ -88,7 +91,7 @@ const approveCritical = async (
   const answer = await select(
     `${name} has ${counted(findings)}. ${verb} it?`,
     [
-      { value: "skip", label: `Skip ${name}` },
+      { value: "skip", label: skipLabel(verb, name) },
       { value: "anyway", label: `${verb} anyway` },
     ],
     "skip",
@@ -97,7 +100,7 @@ const approveCritical = async (
   return answer === "anyway";
 };
 
-// The review questions of `add` (Install) and `adopt` (Record).
+// The review questions of `add` (Install), `adopt` (Record), and `update` (Update).
 export const reviewDecisions = (verb: ReviewVerb): Decisions => ({
   approve: (skill, stop, findings) =>
     stop === "critical"
@@ -105,12 +108,3 @@ export const reviewDecisions = (verb: ReviewVerb): Decisions => ({
       : ask(`${verb} ${skillName(skill.name)} with ${counted(findings)}?`, true, [skill]),
   pickDependencies,
 });
-
-// `update` keeps these questions until it gets its own block layout.
-export const updateDecisions: Decisions = {
-  approve: (skill, stop, findings) =>
-    stop === "critical"
-      ? ask(`Approve ${skillName(skill.name)} with ${counted(findings)}?`, false, [skill])
-      : ask(`Continue with ${skillName(skill.name)} and ${counted(findings)}?`, true, [skill]),
-  pickDependencies,
-};

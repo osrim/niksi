@@ -11,7 +11,8 @@ import {
   startsWithShebang,
   type SkillFile,
 } from "../core/skill/files.ts";
-import { fileLabel, renderFindings } from "./report.ts";
+import { colorStat } from "./pager.ts";
+import { fileLabel, renderFindings, renderFindingSections } from "./report.ts";
 import { escapeControl, escapeLine, skillName } from "./style.ts";
 
 const FRONTMATTER_KEYS = ["description", "allowed-tools"];
@@ -121,6 +122,49 @@ const renderFlagged = (
       ? []
       : [`and ${plural(left, "more file", "more files")} (list them with --verbose)`]),
   ].join("\n");
+};
+
+// What an update changes: the revision range and the git diff stat.
+export interface SkillChange {
+  range: string;
+  stat: string;
+}
+
+const renderStat = (stat: string): string[] =>
+  stat === "" ? [] : [colorStat(escapeControl(stat))];
+
+// An update shows the change in place of the inventory: range and diff stat, no file list.
+const renderChange = (
+  name: string,
+  change: SkillChange,
+  stops: Finding[],
+  summary: string | undefined,
+  width: number,
+): string => {
+  const head = `${skillName(name)}: ${escapeLine(change.range)}`;
+  if (stops.length === 0) {
+    return [
+      wrapAnsi(`${head}, ${summary ?? "no findings"}`, width),
+      ...renderStat(change.stat),
+    ].join("\n");
+  }
+  return [
+    [head, ...renderStat(change.stat)].join("\n"),
+    ...renderFindingSections(stops),
+    ...(summary === undefined ? [] : [wrapAnsi(summary, width)]),
+  ].join("\n\n");
+};
+
+export const renderSkillChange = (
+  name: string,
+  change: SkillChange,
+  findings: Finding[],
+  { verbose = false, width = (process.stdout.columns || 80) - 3 } = {},
+): string => {
+  if (verbose) return renderChange(name, change, findings, undefined, width);
+  const summary = infoSummary(findings.filter((finding) => finding.severity === "info"));
+  const stops = findings.filter((finding) => finding.severity !== "info");
+  return renderChange(name, change, stops, summary, width);
 };
 
 export const renderSkillReview = (

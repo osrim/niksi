@@ -93,6 +93,7 @@ const buildCli = (): CAC => {
     )
     .option("-y, --yes", "Skip ordinary confirmations")
     .option("--dangerous-skip-critical-approval", "Skip approval for critical findings. Dangerous.")
+    .option("--verbose", "List every file and every info finding of each changed skill")
     .option("--report <file>", "Write a Markdown review report of the run")
     .option(
       "--min-release-age <days>",

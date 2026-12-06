@@ -29,7 +29,7 @@ When `nik add` prints another `nik add` command for a skill the new one mentions
 
 ## Update
 
-1. Preview run: `nik update <skill>... -p` with the skills the user named, or `nik update --all -p` when they want everything. It shows each update's diff stat and scan, then exits `2`. Exit `0` with no scan means nothing is due.
+1. Preview run: `nik update <skill>... -p` with the skills the user named, or `nik update --all -p` when they want everything. Each changed skill prints one block, worst last: `<name>: <old> → <new>`, its diff stat, then its findings. A clean one is `<name>: <old> → <new>, no findings` and its diff stat. `No file changes: <names>` lists the skills that only moved. The plan, `N skills to update (project)`, comes before the stop at exit `2`. Exit `0` with no block means nothing is due. Add `--verbose` to list every file of each changed skill.
 2. Triage the findings.
 3. Rerun with `--yes`, naming only the approved skills. Done when it exits `0`.
 4. Report each updated skill from the recap: the `Updated <old> → <new>:` lines name the revisions, and `Updated with findings` lists every finding to report.

@@ -1,7 +1,12 @@
 import * as p from "@clack/prompts";
 import { relative } from "node:path";
 import { adoptSkill, type AdoptPlan } from "../core/install/adopt.ts";
-import { loadLock, type Lockfile } from "../core/install/lockfile.ts";
+import {
+  loadLock,
+  serializeLock,
+  type LoadedLockfile,
+  type Lockfile,
+} from "../core/install/lockfile.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import {
   findUnmanaged,
@@ -15,7 +20,8 @@ import {
   readProjectConfig,
   type ProjectPolicy,
 } from "../core/project-config.ts";
-import { criticalRules } from "../core/scan/index.ts";
+import type { RunReport } from "../core/run-report.ts";
+import { criticalRules, type Finding } from "../core/scan/index.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import { parseSource } from "../core/source/coordinate.ts";
 import { GitSource } from "../core/source/git-source.ts";
@@ -33,9 +39,10 @@ import { land } from "../ui/flow.ts";
 import { confirmWrite, reviewSkills, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { fail, requireTTY, unwrap, withSpinner } from "../ui/prompt.ts";
+import { printRecap } from "../ui/recap.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { friendlySource } from "../ui/status.ts";
-import { bold, dim, escapeControl, pad, skillName } from "../ui/style.ts";
+import { bold, dim, escapeControl, pad, shellWord, skillName } from "../ui/style.ts";
 
 export const help: CommandHelp = {
   description:
@@ -98,9 +105,10 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     return;
   }
 
-  const resolved = await resolveAll(selected, { scope, from, policy });
+  const report: RunReport = { verb: "Adopted", scope, skills: [], lockfileChanged: false };
+  const resolved = await resolveAll(selected, { scope, from, policy }, report);
   if (resolved.length === 0) {
-    p.outro("Nothing adopted.");
+    printRecap(report);
     return;
   }
   preview(resolved, loaded.file);
@@ -108,39 +116,89 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     resolved.map((item) => ({ name: item.skill.name, files: item.files, item })),
     { ...options, denyWarn: policy?.denyWarn },
   );
+  recordStopped(review, report, retryCommand(scope, options.source));
   if (review.approved.length === 0) {
-    p.outro("Nothing selected.");
+    printRecap(report);
     return;
   }
+  const findingsOf = (name: string): Finding[] => review.findings.get(name) ?? [];
   const approved = review.approved.map(({ item, name }) =>
-    Object.assign({ acceptedRules: criticalRules(review.findings.get(name) ?? []) }, item),
+    Object.assign({ findings: findingsOf(name) }, item),
   );
   const proceed = await confirmWrite(
     `Adopt ${approved.map((item) => skillName(item.skill.name)).join(", ")}?`,
-    approved.map((item) => ({
-      name: item.skill.name,
-      files: item.files,
-      findings: review.findings.get(item.skill.name) ?? [],
-    })),
+    approved.map((item) => ({ name: item.skill.name, files: item.files, findings: item.findings })),
     { yes: options.yes, command: "adopt" },
   );
   if (!proceed) {
     p.outro("Nothing selected.");
     return;
   }
+  await landAdopted(approved, loaded, report);
+  printRecap(report);
+};
+
+type Approved = Resolved & { findings: Finding[] };
+
+const landAdopted = async (
+  approved: Approved[],
+  loaded: LoadedLockfile,
+  report: RunReport,
+): Promise<void> => {
+  const before = serializeLock(loaded.lock);
   await land({
     items: approved,
     name: (item) => item.skill.name,
     apply: async (item) => {
       await adoptSkill(planOf(item), loaded.lock);
-      return {
-        success: `adopted @ ${displayLabel({ ...item.revision, integrity: item.integrity })}`,
-      };
+      report.skills.push({
+        kind: "landed",
+        name: item.skill.name,
+        label: item.matched ? displayLabel(item.revision) : "",
+        findings: item.findings,
+      });
+      return {};
     },
-    scope,
+    onError: (item, error) => {
+      logSkillError(item.skill.name, error);
+      report.skills.push({ kind: "failed", name: item.skill.name, error: errorText(error) });
+    },
+    scope: report.scope,
     lock: loaded,
-    outro: (adopted) => `Adopted ${adopted} skill(s) (${scope}).`,
   });
+  report.lockfileChanged = serializeLock(loaded.lock) !== before;
+};
+
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+// The command a person pastes into a terminal to review one blocked skill with this run's flags.
+const retryCommand =
+  (scope: Scope, source: string | string[] | undefined) =>
+  (name: string): string =>
+    [
+      "nik adopt",
+      shellWord(name),
+      scope === "global" ? "-g" : "-p",
+      ...(typeof source === "string" ? ["--source", shellWord(source)] : []),
+    ].join(" ");
+
+const recordStopped = (
+  review: {
+    declined: { name: string }[];
+    blocked: { name: string }[];
+    findings: Map<string, Finding[]>;
+  },
+  report: RunReport,
+  retry: (name: string) => string,
+): void => {
+  const findingsOf = (name: string): Finding[] => review.findings.get(name) ?? [];
+  for (const { name } of review.declined) {
+    report.skills.push({ kind: "declined", name, findings: findingsOf(name) });
+  }
+  for (const { name } of review.blocked) {
+    report.skills.push({ kind: "blocked", name, findings: findingsOf(name), retry: retry(name) });
+  }
 };
 
 const refuseSource = (from: Source | undefined, policy: ProjectPolicy | undefined): void => {
@@ -155,7 +213,7 @@ const upstreamSkillMd = (item: Resolved): { skillMd?: Buffer } => {
   return item.matched && skillMd ? { skillMd: skillMd.content } : {};
 };
 
-const planOf = (item: Resolved & { acceptedRules: string[] }): AdoptPlan => ({
+const planOf = (item: Approved): AdoptPlan => ({
   name: item.skill.name,
   source: item.source,
   path: item.path,
@@ -166,7 +224,7 @@ const planOf = (item: Resolved & { acceptedRules: string[] }): AdoptPlan => ({
   dirs: item.skill.dirs,
   scannedIntegrity: item.skill.integrity,
   ...upstreamSkillMd(item),
-  acceptedRules: item.acceptedRules,
+  acceptedRules: criticalRules(item.findings),
 });
 
 const shown = (path: string): string => {
@@ -291,7 +349,11 @@ const resolveOne = async (
   return asMatched(skill, source.forScope(scope), match, hint);
 };
 
-const resolveAll = async (skills: UnmanagedSkill[], resolving: Resolving): Promise<Resolved[]> => {
+const resolveAll = async (
+  skills: UnmanagedSkill[],
+  resolving: Resolving,
+  report: RunReport,
+): Promise<Resolved[]> => {
   const { scope, from } = resolving;
   const hints = from ? new Map<string, UpstreamHint>() : await readSkillsLockHints(scope);
   const failed: Array<[string, unknown]> = [];
@@ -313,7 +375,10 @@ const resolveAll = async (skills: UnmanagedSkill[], resolving: Resolving): Promi
       return `${matched} matched a source, ${found.length - matched} local`;
     },
   );
-  for (const [name, error] of failed) logSkillError(name, error);
+  for (const [name, error] of failed) {
+    logSkillError(name, error);
+    report.skills.push({ kind: "failed", name, error: errorText(error) });
+  }
   if (failed.length > 0) process.exitCode = 1;
   return resolved;
 };

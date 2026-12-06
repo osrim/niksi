@@ -59,7 +59,7 @@ A failed skill does not stop the batch. The command continues, writes state that
 
 ## Recap
 
-`add` prints no result line per skill. It ends with a recap, rendered from the run report, that names every skill that is not a plain success:
+`add`, `adopt`, and `update` print no result line per skill. Each ends with a recap, rendered from the run report, that names every skill that is not a plain success:
 
 ```text
 Blocked (1)
@@ -72,14 +72,16 @@ Added @ v1.3.2: alpha, bravo, charlie, delta, echo, foxtrot, golf, hotel
 └  Added 8 of 9 skills (project). 1 blocked. Commit niksi-lock.json.
 ```
 
-- Headings, in this order when present: `Declined`, `Waiting`, `Failed`, `Blocked`, then `Added with findings`. A heading with no skill does not print.
+- Headings, in this order when present: `Declined`, `Waiting`, `Failed`, `Blocked`, then `Added with findings`, `Adopted with findings`, or `Updated with findings`. A heading with no skill does not print.
 - A listed skill shows its worst finding: the count at its worst severity, the rule, and the file and line. A failed skill shows the first line of its error, which also goes to stderr.
-- A blocked skill shows `Run in a terminal:` and a command with the coordinate, the skill, and the run's scope, `--agent`, `--copy`, and `--path` flags.
-- Plain successes fold into one line of names per revision, wrapped to the terminal width. A local source has no revision label, so its line is `Added: <names>`.
+- A blocked skill shows `Run in a terminal:` and a command with the run's scope flag. For `add`, the command has the coordinate, the skill, and the run's `--agent`, `--copy`, and `--path` flags. For `adopt`, it has the skill and the run's `--source`. For `update`, it has the skill.
+- In `update`, a skill whose source the project policy refuses shows under `Blocked` with its reason and the remedy: `Remove it with nik remove <skill> -p, or allow its source in niksi.json.` A requested skill that no longer is in its source, has no reachable upstream, or has a rewritten pinned ref shows under `Failed`.
+- A waiting skill shows its upstream label and age, as in `tdd: v2.0.0 available, 1 day old, waits for cooldown`.
+- Plain successes fold into one line of names per revision, wrapped to the terminal width. A local source has no revision label, so its line is `Added: <names>`. `update` names the revision range, as in `Updated v1.0.0 → v1.1.0: <names>`, and puts skills that moved without file changes on their own line: `Updated v1.0.0 → v1.1.0, no file changes: <names>`.
 
-The last line is `Added N of M skills (<scope>). <other outcomes, worst last>. Commit niksi-lock.json.` `of M` appears only when a skill was left out. The other outcomes are counts such as `1 declined, 1 failed, 1 blocked`. The commit hint appears only when the project lockfile changed.
+The last line is `<Verb> N of M skills (<scope>). <other outcomes, worst last>. Commit niksi-lock.json.`, where the verb is `Added`, `Adopted`, or `Updated`. `of M` appears only when a skill was left out. The other outcomes are counts such as `1 declined, 1 failed, 1 blocked`. The commit hint appears only when the project lockfile changed. Skills that `update` did not try to write (up to date, pinned, disabled, or not selected) are not counted.
 
-No-op messages are `Nothing selected.`, `Nothing to add|adopt|copy|install|update.`, `Nothing added.` after a declined warning, or `Nothing adopted.` when no selected skill could be checked. When the project policy refuses an entry, `install` and `enable` end with `Nothing installed.` or `Nothing enabled.` and a remedy line. `install --frozen-lockfile` without a lockfile names the path it looked for, then `Nothing installed.` and a remedy line. When it refuses the source, `add` ends with `Nothing added.`, and `adopt` with `Nothing adopted.` for a `--source`, each with a remedy line. `update`, and `adopt` for a source found on disk, print the refusal and its remedy as the skill's result line and continue.
+No-op messages are `Nothing selected.`, `Nothing to add|adopt|copy|install|update.`, or `Nothing added.` after a declined warning. A run that tried to write a skill ends with the recap, even when nothing landed. When the project policy refuses an entry, `install` and `enable` end with `Nothing installed.` or `Nothing enabled.` and a remedy line. `install --frozen-lockfile` without a lockfile names the path it looked for, then `Nothing installed.` and a remedy line. When it refuses the source, `add` ends with `Nothing added.`, and `adopt` with `Nothing adopted.` for a `--source`, each with a remedy line. `update` lists a skill whose source the policy refuses under `Blocked`, and `adopt` lists one whose source it found on disk under `Failed`. Both continue with the other skills.
 
 ## Color
 

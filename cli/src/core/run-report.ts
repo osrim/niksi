@@ -2,12 +2,44 @@ import type { Scope } from "./paths.ts";
 import type { Finding } from "./scan/index.ts";
 import type { Labelled } from "./source/revision.ts";
 
+// What an update wrote: no stat means the revision moved without file changes.
+export interface Change {
+  from: Labelled;
+  to: Labelled;
+  stat?: string;
+}
+
+export type Blocked =
+  | { kind: "blocked"; name: string; findings: Finding[]; retry: string; change?: Change }
+  | { kind: "blocked"; name: string; reason: string; remedy: string; source: string };
+
+// A check that stops a skill before selection. A requested one fails the run.
+export type StoppedCheck =
+  | { kind: "unreachable"; name: string; error: string; requested: boolean }
+  | { kind: "gone"; name: string; requested: boolean }
+  | {
+      kind: "rewritten";
+      name: string;
+      pinnedAs: string;
+      expected: Labelled;
+      actual: Labelled;
+      requested: boolean;
+    };
+
+// A skill the run left alone. The recap does not count it, the update report lists it.
+export type LeftAlone =
+  | { kind: "not-confirmed" | "not-selected" | "disabled"; name: string }
+  | { kind: "up-to-date"; name: string }
+  | { kind: "pinned"; name: string; from: Labelled; to: Labelled };
+
 export type SkillOutcome =
-  | { kind: "landed"; name: string; label: string; findings: Finding[] }
+  | { kind: "landed"; name: string; label: string; findings: Finding[]; change?: Change }
   | { kind: "declined"; name: string; findings: Finding[] }
   | { kind: "waiting"; name: string; to: Labelled; age: number }
   | { kind: "failed"; name: string; error: string }
-  | { kind: "blocked"; name: string; findings: Finding[]; retry: string };
+  | Blocked
+  | StoppedCheck
+  | LeftAlone;
 
 export type OutcomeKind = SkillOutcome["kind"];
 
@@ -18,16 +50,42 @@ export interface RunReport {
   lockfileChanged: boolean;
 }
 
+export type RecapGroup = "landed" | "declined" | "waiting" | "failed" | "blocked";
+
 // Worst last, the order the recap and its last line use.
-export const LEFT_OUT: Exclude<OutcomeKind, "landed">[] = [
+export const LEFT_OUT: Exclude<RecapGroup, "landed">[] = [
   "declined",
   "waiting",
   "failed",
   "blocked",
 ];
 
+export const groupOf = (skill: SkillOutcome): RecapGroup | null => {
+  switch (skill.kind) {
+    case "landed":
+    case "declined":
+    case "waiting":
+    case "failed":
+    case "blocked":
+      return skill.kind;
+    case "unreachable":
+    case "gone":
+    case "rewritten":
+      return skill.requested ? "failed" : null;
+    default:
+      return null;
+  }
+};
+
+export const inGroup = (report: RunReport, group: RecapGroup): SkillOutcome[] =>
+  report.skills.filter((skill) => groupOf(skill) === group);
+
 export const outcomesOf = <K extends OutcomeKind>(
   report: RunReport,
   kind: K,
 ): Extract<SkillOutcome, { kind: K }>[] =>
   report.skills.filter((skill): skill is Extract<SkillOutcome, { kind: K }> => skill.kind === kind);
+
+// The recap counts only the skills the run tried to land.
+export const hasRecap = (report: RunReport): boolean =>
+  report.skills.some((skill) => groupOf(skill) !== null);

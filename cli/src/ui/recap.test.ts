@@ -149,6 +149,141 @@ test("the commit hint appears only when the project lockfile changed", () => {
   expect(output.text()).not.toContain("Commit");
 });
 
+const updated = (name: string, label: string, stat?: string): SkillOutcome => ({
+  kind: "landed",
+  name,
+  label,
+  findings: [],
+  change: {
+    from: { tag: "v1.0.0" },
+    to: { tag: "v1.1.0" },
+    ...(stat === undefined ? {} : { stat }),
+  },
+});
+
+test("update successes group by revision range, and moved skills get their own line", () => {
+  printRecap(
+    report(
+      [
+        updated("alpha", "v1.0.0 → v1.1.0", " SKILL.md | 2 +-\n"),
+        updated("bravo", "v1.0.0 → v1.1.0", " SKILL.md | 2 +-\n"),
+        updated("charlie", "v1.0.0 → v1.1.0"),
+        updated("own", "", " SKILL.md | 1 +\n"),
+      ],
+      { verb: "Updated" },
+    ),
+  );
+
+  const text = output.text();
+  expect(text).toContain("Updated v1.0.0 → v1.1.0: alpha, bravo\n");
+  expect(text).toContain("Updated v1.0.0 → v1.1.0, no file changes: charlie\n");
+  expect(text).toContain("Updated: own\n");
+  expect(text).not.toContain("@");
+  expect(lines().at(-1)).toContain("Updated 4 skills (project). Commit niksi-lock.json.");
+});
+
+test.each(["Updated", "Adopted"])("every heading prints in order under %s", (verb) => {
+  printRecap(
+    report(
+      [
+        { kind: "failed", name: "echo", error: "disk full" },
+        landed("alpha"),
+        landed("delta", [finding({ severity: "warn", rule: "destructive" as Finding["rule"] })]),
+        { kind: "waiting", name: "foxtrot", to: { tag: "v2.0.0" }, age: 86_400 },
+        {
+          kind: "blocked",
+          name: "india",
+          findings: [finding({ severity: "critical", rule: "hooks" as Finding["rule"] })],
+          retry: `nik ${verb === "Updated" ? "update" : "adopt"} india -p`,
+        },
+        { kind: "declined", name: "golf", findings: [] },
+      ],
+      { verb },
+    ),
+  );
+
+  const text = output.text();
+  const order = [
+    "Declined (1)",
+    "Waiting (1)",
+    "Failed (1)",
+    "Blocked (1)",
+    `${verb} with findings (1)`,
+    `${verb} @ v1.3.2: alpha, delta`,
+  ];
+  for (const heading of order) expect(text).toContain(heading);
+  expect(order.map((heading) => text.indexOf(heading))).toEqual(
+    order.map((heading) => text.indexOf(heading)).toSorted((a, b) => a - b),
+  );
+  expect(lines().at(-1)).toContain(
+    `${verb} 2 of 6 skills (project). 1 declined, 1 waiting, 1 failed, 1 blocked. Commit niksi-lock.json.`,
+  );
+});
+
+test("a skill the project policy blocks shows its reason and remedy under Blocked", () => {
+  printRecap(
+    report(
+      [
+        updated("alpha", "v1.0.0 → v1.1.0", " SKILL.md | 2 +-\n"),
+        {
+          kind: "blocked",
+          name: "denied",
+          reason: "source o/r is not allowed by policy.sources in niksi.json",
+          remedy: "Remove it with nik remove denied -p, or allow its source in niksi.json.",
+          source: "https://github.com/o/r",
+        },
+      ],
+      { verb: "Updated" },
+    ),
+  );
+
+  const text = output.text();
+  expect(text).toContain(
+    [
+      "Blocked (1)",
+      "│    denied: source o/r is not allowed by policy.sources in niksi.json",
+      "│      Remove it with nik remove denied -p, or allow its source in niksi.json.",
+    ].join("\n"),
+  );
+  expect(lines().at(-1)).toContain("Updated 1 of 2 skills (project). 1 blocked.");
+});
+
+test("a requested check that stopped a skill counts as failed, and skills left alone do not count", () => {
+  printRecap(
+    report(
+      [
+        updated("alpha", "v1.0.0 → v1.1.0", " SKILL.md | 2 +-\n"),
+        { kind: "unreachable", name: "lost", error: "cannot reach x\nmore", requested: true },
+        { kind: "gone", name: "dropped", requested: true },
+        {
+          kind: "rewritten",
+          name: "retagged",
+          pinnedAs: "v2",
+          expected: { commit: "a".repeat(40) },
+          actual: { commit: "b".repeat(40) },
+          requested: true,
+        },
+        { kind: "unreachable", name: "elsewhere", error: "offline", requested: false },
+        { kind: "not-selected", name: "later" },
+        { kind: "pinned", name: "held", from: { tag: "v1" }, to: { tag: "v2" } },
+        { kind: "up-to-date", name: "fresh" },
+        { kind: "disabled", name: "off" },
+      ],
+      { verb: "Updated" },
+    ),
+  );
+
+  const text = output.text();
+  expect(text).toContain("Failed (3)");
+  expect(text).toContain("lost: no upstream: cannot reach x\n");
+  expect(text).toContain("dropped: no longer in the source");
+  expect(text).toContain("retagged: pinned ref v2 was rewritten");
+  for (const name of ["elsewhere", "later", "held", "fresh", "off"]) {
+    expect(text).not.toContain(name);
+  }
+  expect(lines().at(-1)).toContain("Updated 1 of 4 skills (project). 3 failed.");
+});
+
 test("successes fold into wrapped lines of names, one group per revision", () => {
   const names = Array.from({ length: 38 }, (_, index) => `skill-${String(index).padStart(2, "0")}`);
   printRecap(report([...names.map((name) => landed(name)), landed("local-one", [], "")]));

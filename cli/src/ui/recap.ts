@@ -1,5 +1,14 @@
 import * as p from "@clack/prompts";
-import { LEFT_OUT, outcomesOf, type RunReport, type SkillOutcome } from "../core/run-report.ts";
+import {
+  hasRecap,
+  inGroup,
+  LEFT_OUT,
+  outcomesOf,
+  type Blocked,
+  type RunReport,
+  type SkillOutcome,
+  type StoppedCheck,
+} from "../core/run-report.ts";
 import type { Finding } from "../core/scan/index.ts";
 import { describeWaiting } from "../core/source/release-age.ts";
 import { displayLabel } from "../core/source/revision.ts";
@@ -30,6 +39,28 @@ const describeFindings = (findings: Finding[]): string => {
 
 const firstLine = (text: string): string => escapeLine(text.split("\n")[0] ?? "");
 
+const describeBlocked = (skill: Blocked): string[] => {
+  const name = skillName(skill.name);
+  if ("retry" in skill) {
+    return [
+      `${name}: ${describeFindings(skill.findings)}`,
+      `${INDENT}Run in a terminal: ${dim(skill.retry)}`,
+    ];
+  }
+  return [`${name}: ${firstLine(skill.reason)}`, `${INDENT}${skill.remedy}`];
+};
+
+const describeCheck = (skill: StoppedCheck): string => {
+  switch (skill.kind) {
+    case "unreachable":
+      return `no upstream: ${firstLine(skill.error)}`;
+    case "gone":
+      return "no longer in the source";
+    case "rewritten":
+      return `pinned ref ${escapeLine(skill.pinnedAs)} was rewritten`;
+  }
+};
+
 const describe = (skill: SkillOutcome): string[] => {
   const name = skillName(skill.name);
   switch (skill.kind) {
@@ -37,14 +68,17 @@ const describe = (skill: SkillOutcome): string[] => {
     case "declined":
       return [`${name}: ${describeFindings(skill.findings)}`];
     case "blocked":
-      return [
-        `${name}: ${describeFindings(skill.findings)}`,
-        `${INDENT}Run in a terminal: ${dim(skill.retry)}`,
-      ];
+      return describeBlocked(skill);
     case "failed":
       return [`${name}: ${firstLine(skill.error)}`];
     case "waiting":
       return [`${name}: ${describeWaiting(displayLabel(skill.to), skill.age)}`];
+    case "unreachable":
+    case "gone":
+    case "rewritten":
+      return [`${name}: ${describeCheck(skill)}`];
+    default:
+      return [];
   }
 };
 
@@ -93,10 +127,18 @@ const wrapNames = (head: string, names: string[], columns: number): string => {
   return rows.map((row) => row.text).join("\n");
 };
 
+type Landed = Extract<SkillOutcome, { kind: "landed" }>;
+
+// An add names one revision, an update names its range, and a local source has no label.
+const headOf = (verb: string, { label, change }: Landed): string => {
+  const moved = change !== undefined && change.stat === undefined ? ", no file changes" : "";
+  if (label === "") return `${verb}${moved}:`;
+  return `${verb} ${change ? "" : "@ "}${escapeLine(label)}${moved}:`;
+};
+
 const printLanded = (report: RunReport): void => {
   const landed = outcomesOf(report, "landed");
-  for (const [label, group] of Map.groupBy(landed, (skill) => skill.label)) {
-    const head = label === "" ? `${report.verb}:` : `${report.verb} @ ${escapeLine(label)}:`;
+  for (const [head, group] of Map.groupBy(landed, (skill) => headOf(report.verb, skill))) {
     p.log.success(
       wrapNames(
         head,
@@ -108,11 +150,11 @@ const printLanded = (report: RunReport): void => {
 };
 
 const lastLine = (report: RunReport): string => {
-  const total = report.skills.length;
-  const added = outcomesOf(report, "landed").length;
-  const others = LEFT_OUT.map((kind) => [kind, outcomesOf(report, kind).length] as const).filter(
+  const added = inGroup(report, "landed").length;
+  const others = LEFT_OUT.map((kind) => [kind, inGroup(report, kind).length] as const).filter(
     ([, count]) => count > 0,
   );
+  const total = added + others.reduce((sum, [, count]) => sum + count, 0);
   const counted =
     others.length > 0 ? `${added} of ${plural(total, "skill")}` : plural(added, "skill");
   const parts = [
@@ -128,7 +170,7 @@ const lastLine = (report: RunReport): string => {
 export const printRecap = (report: RunReport): void => {
   for (const kind of LEFT_OUT) {
     const { title, log } = HEADINGS[kind];
-    printGroup(title, outcomesOf(report, kind), log);
+    printGroup(title, inGroup(report, kind), log);
   }
   printGroup(
     `${report.verb} with findings`,
@@ -137,4 +179,10 @@ export const printRecap = (report: RunReport): void => {
   );
   printLanded(report);
   p.outro(lastLine(report));
+};
+
+// A run that tried to land no skill ends with its no-op message instead.
+export const finishRun = (report: RunReport, noop: string): void => {
+  if (hasRecap(report)) printRecap(report);
+  else p.outro(noop);
 };

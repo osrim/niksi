@@ -201,7 +201,7 @@ test("update skips a disabled skill and refuses to check it by name", async () =
   const all = await runCli(project, "update", "--all", "-y");
   expect(all.exitCode).toBe(0);
   expect(all.stdout).toContain("1 disabled: alpha");
-  expect(all.stdout).toContain("beta: updated");
+  expect(all.stdout).toContain("Updated: beta\n");
   expect(existsSync(join(project, ".niksi", "skills", "alpha"))).toBe(false);
   const after = await readLockJson(project);
   expect(after["alpha"]).toEqual(JSON.parse(before).skills.alpha);

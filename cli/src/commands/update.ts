@@ -5,6 +5,7 @@ import { applySkill, type Applied, type Destination } from "../core/install/appl
 import {
   filterLock,
   loadLock,
+  serializeLock,
   splitDisabled,
   type LoadedLockfile,
   type Lockfile,
@@ -21,8 +22,13 @@ import { CRITICAL_EXIT, criticalRules, type Finding } from "../core/scan/index.t
 import { integrityOf } from "../core/skill/integrity.ts";
 import { minReleaseAge, unixNow, type Cooldown } from "../core/source/release-age.ts";
 import { policyViolations, type PolicyViolation } from "../core/policy.ts";
-import { readProjectConfig, type ProjectPolicy } from "../core/project-config.ts";
-import { displayLabel, shortId } from "../core/source/revision.ts";
+import {
+  PROJECT_CONFIG_NAME,
+  readProjectConfig,
+  type ProjectPolicy,
+} from "../core/project-config.ts";
+import type { Change, RunReport, SkillOutcome } from "../core/run-report.ts";
+import { shortId } from "../core/source/revision.ts";
 import {
   describeSelector,
   parseSourceSelector,
@@ -39,12 +45,7 @@ import {
   type UpdatableVerdict,
   type UpdateVerdict,
 } from "../core/source/upstream.ts";
-import {
-  recordVerdicts,
-  renderUpdateReport,
-  type ReportedChange,
-  type UpdateReport,
-} from "../core/update-report.ts";
+import { recordVerdicts, renderUpdateReport } from "../core/update-report.ts";
 import { usageError } from "../core/usage.ts";
 import { checkExitCode, checkedSkill } from "../core/verdicts.ts";
 import { readOtherScopeLock, reportUpdateDeps, type UpdatedFiles } from "../ui/deps.ts";
@@ -54,6 +55,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { colorStat } from "../ui/pager.ts";
 import { pickUpdates } from "../ui/pick.ts";
 import { fail, withSpinner } from "../ui/prompt.ts";
+import { finishRun, printRecap } from "../ui/recap.ts";
 import { logError, logSkillError, logSourceCaution, logWarn } from "../ui/report.ts";
 import {
   checkSummary,
@@ -109,14 +111,7 @@ export const run = async (names: string[], options: UpdateOptions): Promise<void
   const scope = resolveScope(options, logWarn) ?? "project";
   const { minimumReleaseAge, policy } = await readProjectConfig(scope);
   const days = minReleaseAge(options.minReleaseAge, minimumReleaseAge);
-  const report: UpdateReport = {
-    scope,
-    updated: [],
-    blocked: [],
-    skipped: [],
-    upToDate: [],
-    sourceBlocked: [],
-  };
+  const report: RunReport = { verb: "Updated", scope, skills: [], lockfileChanged: false };
   const selection = {
     names,
     source,
@@ -124,12 +119,13 @@ export const run = async (names: string[], options: UpdateOptions): Promise<void
     cooldown: { days, now: unixNow() },
     policy,
   };
-  const outro = await updateScope(selection, { ...options, denyWarn: policy?.denyWarn }, report);
+  const noop = await updateScope(selection, { ...options, denyWarn: policy?.denyWarn }, report);
   if (reportPath) await writeReport(reportPath, report);
-  p.outro(outro);
+  if (noop === null) printRecap(report);
+  else finishRun(report, noop);
 };
 
-const writeReport = async (path: string, report: UpdateReport): Promise<void> => {
+const writeReport = async (path: string, report: RunReport): Promise<void> => {
   try {
     await writeFile(path, renderUpdateReport(report));
     p.log.info(`Wrote ${tildify(path)}`);
@@ -181,8 +177,8 @@ const reportTarget = async (value: unknown): Promise<string | undefined> => {
 const updateScope = async (
   selection: Selection,
   options: UpdateOptions,
-  report: UpdateReport,
-): Promise<string> => {
+  report: RunReport,
+): Promise<string | null> => {
   const { names, all, cooldown } = selection;
   const { scope } = report;
   const loaded = await loadLock(scope);
@@ -204,8 +200,8 @@ const updateScope = async (
     () => computeVerdicts(skills, names, cooldown),
     () => "Checked upstream sources",
   );
-  recordVerdicts(report, verdicts);
   const requested = requestedNames(skills, names, all) ?? [];
+  recordVerdicts(report, requested, verdicts);
   const { moved, outdated, upToDate } = reportVerdicts(verdicts, requested, scope);
   const candidates: UpdatableVerdict[] = [...moved, ...outdated];
   if (candidates.length === 0) return "Nothing to update.";
@@ -221,7 +217,7 @@ const updateScope = async (
 const checkedSkills = (
   scoped: Lockfile,
   { names, policy }: Selection,
-  report: UpdateReport,
+  report: RunReport,
 ): InstalledSkill[] => {
   const { scope } = report;
   const { enabled, disabled } = splitDisabled(scoped);
@@ -229,7 +225,7 @@ const checkedSkills = (
   const disabledNames = Object.keys(disabled.skills).toSorted();
   refuseDisabled(names, disabledNames, scope);
   reportDisabled(disabledNames, scope);
-  report.skipped.push(...disabledNames.map((name) => ({ kind: "disabled" as const, name })));
+  report.skills.push(...disabledNames.map((name) => ({ kind: "disabled" as const, name })));
   if (skills.length === 0) return [];
   refuseUnknown(names, skills);
   return blockSources(skills, policy, report);
@@ -238,16 +234,23 @@ const checkedSkills = (
 const blockSources = (
   skills: InstalledSkill[],
   policy: ProjectPolicy | undefined,
-  report: UpdateReport,
+  report: RunReport,
 ): InstalledSkill[] => {
   const violations = policyViolations(policy, skills);
   if (violations.length === 0) return skills;
   for (const violation of violations) logSourceBlocked(violation);
   process.exitCode = CRITICAL_EXIT;
-  const blocked = new Set(violations.map(({ name }) => name));
-  for (const { name, source } of skills) {
-    if (blocked.has(name)) report.sourceBlocked.push({ name, source });
+  const flag = report.scope === "global" ? "-g" : "-p";
+  for (const { name, reason } of violations) {
+    report.skills.push({
+      kind: "blocked",
+      name,
+      reason,
+      remedy: `Remove it with nik remove ${name} ${flag}, or allow its source in ${PROJECT_CONFIG_NAME}.`,
+      source: skills.find((skill) => skill.name === name)?.source ?? "",
+    });
   }
+  const blocked = new Set(violations.map(({ name }) => name));
   return skills.filter(({ name }) => !blocked.has(name));
 };
 
@@ -272,7 +275,7 @@ const chooseUpdates = async (
   names: string[],
   all: boolean,
   upToDate: string[],
-  report: UpdateReport,
+  report: RunReport,
 ): Promise<UpdatableVerdict[]> => {
   const selection = selectUpdates(candidates, names, all);
   for (const name of selection.skipped.filter((skipped) => upToDate.includes(skipped))) {
@@ -290,15 +293,15 @@ const chooseUpdates = async (
     if (holdsBack(verdict, names)) recordWaiting(verdict, report);
     else {
       p.log.info(`${skillName(verdict.skill.name)}: update available, not selected`);
-      report.skipped.push({ kind: "not-selected", name: verdict.skill.name });
+      report.skills.push({ kind: "not-selected", name: verdict.skill.name });
     }
   }
   return selected;
 };
 
-const recordWaiting = (verdict: UpdatableVerdict, report: UpdateReport): void => {
+const recordWaiting = (verdict: UpdatableVerdict, report: RunReport): void => {
   reportWaiting(verdict, report.scope);
-  report.skipped.push({
+  report.skills.push({
     kind: "waiting",
     name: verdict.skill.name,
     to: verdict.upstream,
@@ -310,8 +313,8 @@ const writeUpdates = async (
   prepared: UpdateAction[],
   loaded: LoadedLockfile,
   options: UpdateOptions,
-  report: UpdateReport,
-): Promise<string> => {
+  report: RunReport,
+): Promise<string | null> => {
   const { scope } = loaded;
   const approved = prepared.flatMap((item) => (item.kind === "update" ? [item] : []));
   await reportUpdateDeps(
@@ -332,7 +335,7 @@ const writeUpdates = async (
     { yes: options.yes, command: "update" },
   );
   if (!proceed) {
-    report.skipped.push(
+    report.skills.push(
       ...prepared.map((item) => ({ kind: "not-confirmed" as const, name: updateName(item) })),
     );
     return "Nothing selected.";
@@ -340,8 +343,10 @@ const writeUpdates = async (
 
   const destinationOf = (skill: InstalledSkill): Promise<Destination> =>
     destinationFor(skill, scope, loaded.lock);
-  const updated = await landUpdates(prepared, destinationOf, loaded, report);
-  return `Updated ${updated} skill(s). Scope: ${scope}.`;
+  const before = serializeLock(loaded.lock);
+  await landUpdates(prepared, destinationOf, loaded, report);
+  report.lockfileChanged = serializeLock(loaded.lock) !== before;
+  return null;
 };
 
 type DestinationOf = (skill: InstalledSkill) => Promise<Destination>;
@@ -365,31 +370,23 @@ type UpdateAction =
 const updateName = (item: UpdateAction): string =>
   item.kind === "moved" ? item.verdict.skill.name : item.updated.verdict.skill.name;
 
-const reportedChange = (item: UpdateAction, integrity: string): ReportedChange => {
-  if (item.kind === "moved") {
-    const { skill, upstream } = item.verdict;
-    return { name: skill.name, from: skill, to: { ...upstream, integrity }, findings: [] };
-  }
-  return changeOf(item.updated, item.findings, integrity);
+const landedOutcome = (item: UpdateAction, integrity: string): SkillOutcome => {
+  const verdict = item.kind === "moved" ? item.verdict : item.updated.verdict;
+  const change: Change = { from: verdict.skill, to: { ...verdict.upstream, integrity } };
+  return {
+    kind: "landed",
+    name: verdict.skill.name,
+    label: revisionRange(verdict),
+    findings: item.kind === "moved" ? [] : item.findings,
+    change: item.kind === "moved" ? change : { ...change, stat: item.updated.diff.stat },
+  };
 };
-
-const changeOf = (
-  { verdict, diff }: UpdatedFiles,
-  findings: Finding[],
-  integrity: string,
-): ReportedChange => ({
-  name: verdict.skill.name,
-  from: verdict.skill,
-  to: { ...verdict.upstream, integrity },
-  stat: diff.stat,
-  findings,
-});
 
 const landUpdates = (
   items: UpdateAction[],
   destinationOf: DestinationOf,
   loaded: LoadedLockfile,
-  report: UpdateReport,
+  report: RunReport,
 ): Promise<number> =>
   land({
     items,
@@ -399,21 +396,19 @@ const landUpdates = (
         item.kind === "moved"
           ? await recordMoved(item.verdict, destinationOf)
           : await applyUpdate(item, destinationOf);
-      report.updated.push(reportedChange(item, applied.integrity));
+      report.skills.push(landedOutcome(item, applied.integrity));
       return applied;
     },
     onError: (item, error) => {
       logSkillError(updateName(item), error);
-      report.skipped.push({
+      report.skills.push({
         kind: "failed",
         name: updateName(item),
         error: error instanceof Error ? error.message : String(error),
       });
     },
     spinner: (item) =>
-      item.kind === "moved"
-        ? `Recording ${skillName(item.verdict.skill.name)} at ${displayLabel(item.verdict.upstream)}`
-        : null,
+      item.kind === "moved" ? `Recording ${skillName(item.verdict.skill.name)}` : null,
     scope: loaded.scope,
     lock: loaded,
   });
@@ -421,10 +416,10 @@ const landUpdates = (
 const recordMoved = async (
   verdict: MovedVerdict,
   destinationOf: DestinationOf,
-): Promise<Applied & { success: string }> => {
+): Promise<Applied> => {
   const { skill } = verdict;
   const destination = await destinationOf(skill);
-  const result = await applySkill(
+  return applySkill(
     {
       name: skill.name,
       source: skill.source,
@@ -435,17 +430,13 @@ const recordMoved = async (
     },
     destination,
   );
-  return {
-    ...result,
-    success: `${displayLabel(skill)} → ${displayLabel(verdict.upstream)}. No file changes.`,
-  };
 };
 
 const previewAndReview = async (
   selected: UpdatableVerdict[],
   scope: Scope,
   options: ReviewOptions,
-  report: UpdateReport,
+  report: RunReport,
 ): Promise<UpdateAction[]> => {
   const pending: UpdatedFiles[] = [];
   for (const verdict of selected) {
@@ -494,21 +485,34 @@ const previewAndReview = async (
 const recordReview = (
   review: { declined: { name: string }[]; blocked: UpdatedFiles[] },
   findingsOf: (name: string) => Finding[],
-  report: UpdateReport,
+  report: RunReport,
 ): void => {
-  for (const { name } of review.declined) report.skipped.push({ kind: "declined", name });
-  for (const blocked of review.blocked) {
-    const { verdict, files } = blocked;
-    report.blocked.push(changeOf(blocked, findingsOf(verdict.skill.name), integrityOf(files)));
+  for (const { name } of review.declined) {
+    report.skills.push({ kind: "declined", name, findings: findingsOf(name) });
+  }
+  const flag = report.scope === "global" ? "-g" : "-p";
+  for (const { verdict, files, diff } of review.blocked) {
+    const { name } = verdict.skill;
+    report.skills.push({
+      kind: "blocked",
+      name,
+      findings: findingsOf(name),
+      retry: `nik update ${name} ${flag}`,
+      change: {
+        from: verdict.skill,
+        to: { ...verdict.upstream, integrity: integrityOf(files) },
+        stat: diff.stat,
+      },
+    });
   }
 };
 
 const applyUpdate = async (
   { updated: { verdict, files }, findings }: Extract<UpdateAction, { kind: "update" }>,
   destinationOf: DestinationOf,
-): Promise<Applied & { success: string }> => {
+): Promise<Applied> => {
   const { skill } = verdict;
-  const applied = await applySkill(
+  return applySkill(
     {
       name: skill.name,
       source: skill.source,
@@ -520,10 +524,6 @@ const applyUpdate = async (
     },
     await destinationOf(skill),
   );
-  const range =
-    revisionRange(verdict) ||
-    `${displayLabel(skill)} → ${displayLabel({ ...verdict.upstream, integrity: applied.integrity })}`;
-  return { ...applied, success: `updated ${range}` };
 };
 
 const CHECK_CONFLICTS = [

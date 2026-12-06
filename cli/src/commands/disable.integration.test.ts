@@ -518,42 +518,46 @@ test("enable refuses whatever took a disabled skill's old canonical or agent pat
   }
 });
 
-test("an enable that fails partway removes what it wrote, so a retry can restore the skill", async () => {
-  const { project, source } = await setup("partial-enable");
-  await makeSkill(source, "gamma");
-  const added = await runCli(
-    project,
-    "add",
-    source,
-    "gamma",
-    "-p",
-    "--copy",
-    "--agent",
-    "universal",
-    "-y",
-  );
-  expect(added.exitCode).toBe(0);
-  expect((await runCli(project, "disable", "gamma", "-y")).exitCode).toBe(0);
-  const lockfile = join(project, "niksi-lock.json");
-  const written = JSON.parse(await readFile(lockfile, "utf8"));
-  written.skills.gamma.agents = ["universal", "claude"];
-  await writeFile(lockfile, JSON.stringify(written));
-  const blocked = join(project, ".claude", "skills");
-  await mkdir(blocked, { recursive: true });
-  await chmod(blocked, 0o555);
+// Root writes into a read-only directory, so the write this test needs to fail succeeds.
+test.skipIf(process.getuid?.() === 0)(
+  "an enable that fails partway removes what it wrote, so a retry can restore the skill",
+  async () => {
+    const { project, source } = await setup("partial-enable");
+    await makeSkill(source, "gamma");
+    const added = await runCli(
+      project,
+      "add",
+      source,
+      "gamma",
+      "-p",
+      "--copy",
+      "--agent",
+      "universal",
+      "-y",
+    );
+    expect(added.exitCode).toBe(0);
+    expect((await runCli(project, "disable", "gamma", "-y")).exitCode).toBe(0);
+    const lockfile = join(project, "niksi-lock.json");
+    const written = JSON.parse(await readFile(lockfile, "utf8"));
+    written.skills.gamma.agents = ["universal", "claude"];
+    await writeFile(lockfile, JSON.stringify(written));
+    const blocked = join(project, ".claude", "skills");
+    await mkdir(blocked, { recursive: true });
+    await chmod(blocked, 0o555);
 
-  const failed = await runCli(project, "enable", "gamma", "-y");
-  await chmod(blocked, 0o755);
+    const failed = await runCli(project, "enable", "gamma", "-y");
+    await chmod(blocked, 0o755);
 
-  expect(failed.exitCode).toBe(1);
-  expect(existsSync(join(project, ".agents", "skills", "gamma"))).toBe(false);
-  expect((await readLockJson(project))["gamma"]!["disabled"]).toBe(true);
-  const retried = await runCli(project, "enable", "gamma", "-y");
-  expect(retried.exitCode).toBe(0);
-  for (const dir of [".agents", ".claude"]) {
-    expect(existsSync(join(project, dir, "skills", "gamma", "SKILL.md"))).toBe(true);
-  }
-});
+    expect(failed.exitCode).toBe(1);
+    expect(existsSync(join(project, ".agents", "skills", "gamma"))).toBe(false);
+    expect((await readLockJson(project))["gamma"]!["disabled"]).toBe(true);
+    const retried = await runCli(project, "enable", "gamma", "-y");
+    expect(retried.exitCode).toBe(0);
+    for (const dir of [".agents", ".claude"]) {
+      expect(existsSync(join(project, dir, "skills", "gamma", "SKILL.md"))).toBe(true);
+    }
+  },
+);
 
 test("disabling an adopted copy whose real directory is gone deletes its dangling link", async () => {
   const { project, source } = await setup("dangling-copy");

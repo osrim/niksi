@@ -127,6 +127,15 @@ interface Draft {
   background: boolean;
 }
 
+type FdPrefix = "digits" | "ampersand" | "arrows" | "none";
+
+const nextFd = (fd: FdPrefix, ch: string): FdPrefix => {
+  if (ch === ">") return fd === "none" ? "none" : "arrows";
+  if (fd !== "digits") return "none";
+  if (ch === "&") return "ampersand";
+  return ch >= "0" && ch <= "9" ? "digits" : "none";
+};
+
 interface Splitter {
   text: string;
   shell: boolean;
@@ -140,6 +149,8 @@ interface Splitter {
   starts: number[];
   substitutions: Substitution[];
   word: string | undefined;
+  // How far the word reads as a file descriptor and redirect, such as `2>` or `&>>`.
+  fd: FdPrefix;
   statementStart: number;
   commandStart: number;
 }
@@ -152,21 +163,23 @@ const ESCAPABLE = /[\s"'`$\\|&;<>()#*?[\]{}!~]/u;
 const touch = (s: Splitter, i: number): void => {
   if (s.statementStart < 0) s.statementStart = i;
   if (s.commandStart < 0) s.commandStart = i;
-  if (s.word === undefined) s.starts.push(i);
-  s.word ??= "";
+  if (s.word === undefined) {
+    s.starts.push(i);
+    s.word = "";
+    s.fd = "digits";
+  }
 };
 
 const append = (s: Splitter, chars: string, i: number): void => {
   touch(s, i);
   s.word += chars;
+  for (const ch of chars) s.fd = nextFd(s.fd, ch);
 };
-
-const FD_PREFIX = /^\d*&?>*$/u;
 
 // An unquoted `>` starts a redirect, so `url>file` is the word `url` and `>file`. A file
 // descriptor such as the `2` in `2>err` stays with it.
 const appendUnquoted = (s: Splitter, ch: string, i: number): void => {
-  if (ch === ">" && s.word !== undefined && !FD_PREFIX.test(s.word)) endWord(s);
+  if (ch === ">" && s.word !== undefined && s.fd === "none") endWord(s);
   append(s, ch, i);
 };
 
@@ -303,6 +316,7 @@ const splitter = (text: string, shell: boolean): Splitter => ({
   starts: [],
   substitutions: [],
   word: undefined,
+  fd: "digits",
   statementStart: -1,
   commandStart: -1,
 });

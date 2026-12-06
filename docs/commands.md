@@ -444,7 +444,7 @@ nik remove [...skills] [-g|-p] [-a] [-y]
 
 Without names or `--all`, it opens a picker. `--all` selects every installed skill. `--yes` skips the confirmation.
 
-`remove` also deletes disabled entries. The picker labels them `[disabled]`.
+`remove` also deletes disabled entries. The picker labels them `[disabled]`. For a disabled entry, `remove` deletes only the lockfile entry and leaves its old location alone, since `disable` already deleted the links or copies.
 
 Before it confirms, `remove` warns when a selected skill is modified, because removing it discards the edits. The warning prints with `--yes` too.
 
@@ -506,7 +506,9 @@ Each skill carries its lockfile fields (see [lockfile.md](lockfile.md#entry-fiel
 | `missing` | No link or copy is at its recorded location. `nik install` restores it. |
 | `disabled` | `nik disable` removed it on purpose. `nik enable` restores it. |
 
-A link or agent copy counts as at its recorded location when at least one agent has it, as in the `nik list` table. A link counts only when it leads to its canonical copy. To find an entry that is missing for some of its agents, compare `agents` with the lockfile entry's `agents`. `modified` stays `true` for a missing link entry whose canonical copy has edits, but its `state` is `missing`. A disabled entry carries `disabled: true` with empty `agents` and `links`. Its lockfile `agents` or `copyPath` stays recorded so `enable` can restore the placement.
+A link or agent copy counts as at its recorded location when at least one agent has it, as in the `nik list` table. A link counts only when it leads to its canonical copy. To find an entry that is missing for some of its agents, compare `agents` with the lockfile entry's `agents`. `modified` stays `true` for a missing link entry whose canonical copy has edits, but its `state` is `missing`. A disabled entry carries `disabled: true` and `modified: false`, with empty `agents` and `links`. Its lockfile `agents` or `copyPath` stays recorded so `enable` can restore the placement.
+
+For global scope, `lockfile` reports the effective path: the config path, or the legacy data path while `niksi` still uses one. See [Moving an existing global lockfile](configuration.md#moving-an-existing-global-lockfile).
 
 ## `audit`
 
@@ -592,11 +594,10 @@ nik enable [...skills|source] [-g|-p] [-a] [-y] [--agent <id>]
 
 - Select skills and sources as in `disable`. `--all` selects every disabled skill. A skill that is already enabled prints `name: already enabled`.
 - Link entries restore to their recorded agents. A link entry without recorded agents needs agents: `enable` uses `--agent`, else the remembered choice, else the detected defaults, else a prompt, and records them in the entry. Agent copies and path copies restore to their recorded agents or destination root. When `enable` restores at least one entry and none is a link entry without recorded agents, it selects no agents, and `enable --agent` says that it ignores the flag. An unknown agent in `--agent`, or a value with no agent such as `,`, exits `2` before `enable` reads the lockfile.
+- Disabling a skill gives up its old location. When a directory or link not created by niksi is at that location, `enable` leaves it in place, keeps the entry disabled, and exits `1`.
 - If the content of an entry does not match its integrity, `enable` reports it as `install` does. The entry stays disabled. The command exits `1`.
 - In project scope, `enable` checks the selected entries against the policy in `niksi.json` first, as `install` does. When an entry comes from a source that the policy doesn't allow, `enable` names each such entry, enables nothing, and exits `1`.
 - The last line counts the enabled skills as `remove` does, as in `Enabled 1 skill (project). Commit niksi-lock.json.`
-
-For global scope, `lockfile` reports the effective path: the config path, or the legacy data path while `niksi` still uses one. See [Moving an existing global lockfile](configuration.md#moving-an-existing-global-lockfile).
 
 ## `prune`
 
@@ -664,6 +665,7 @@ An unknown shell exits `2`.
 | `--verbose` | `add`, `adopt`, `update`, `audit` | List every file and every `info` finding of each skill in the review. In `update`, list them for each changed skill. In `audit`, print every skill and every `info` finding. It has no short form: `-v` is `--version`. |
 | `--copy` | `add` | Write directories instead of links. |
 | `--path <directory>` | `add` | With `--copy`, write named skill directories below a project destination root. |
+| `--frozen-lockfile` | `install` | Fail with exit `1` when there is no `niksi-lock.json`. |
 | `--check` | `update` | Only show which skills have updates. Install and record nothing, and never ask. |
 | `--json` | `list`, `audit`, `update --check` | Write JSON only. |
 | `--report <file>` | `update` | Write a Markdown review report. |

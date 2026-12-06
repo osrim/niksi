@@ -58,7 +58,7 @@ The action is `action.yml` at the repository root. Its steps run the Bash script
 
 ## Write path
 
-Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFiles`, `confirm`, `restoreSkill`, and `land`.
+Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFiles`, `confirm`, `restoreSkill`, `reportRestoreError`, and `land`.
 
 | command | uses |
 | --- | --- |
@@ -66,12 +66,12 @@ Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFi
 | `adopt` | `land` |
 | `update` | `land` |
 | `remove` | `confirm`, `land` |
-| `install` | `restoreSkill`, `land` |
+| `install` | `restoreSkill`, `reportRestoreError`, `land` |
 | `disable` | `confirm`, `land` |
-| `enable` | `restoreSkill`, `land` |
+| `enable` | `restoreSkill`, `reportRestoreError`, `land` |
 | `prune` | `confirm`, `land` |
 
-`restoreSkill` restores one lockfile entry. It reads the destination from the recorded placement, takes the files from the store or the source, checks the integrity, and writes. For a local source it first compares the source directory with the recorded integrity, so a stored copy cannot hide a source that changed or no longer has the skill. `land` applies each item, reports failures, writes the supplied lockfile after the batch, and hides managed links from Git. A failed item does not stop the batch. The command exits `1`. When a command supplies a lockfile, the written lockfile matches what is on disk. `add`, `remove`, `disable`, and `enable` always supply a lockfile. `update` supplies one only when a selected revision moved or a selected file update was approved. `install` supplies none because it restores the recorded state without changing it, so a failed restore leaves the recorded entry with no files on disk. `prune` supplies none because it deletes only unrecorded store entries and never changes a lockfile. `prune` also passes `quiet`, so `land` prints only failures and the last line.
+`restoreSkill` restores one lockfile entry. It reads the destination from the recorded placement, takes the files from the store or the source, checks the integrity, and writes. For a local source it first compares the source directory with the recorded integrity, so a stored copy cannot hide a source that changed or no longer has the skill. `reportRestoreError` reports a failed restore with its remedy. `land` applies each item, reports failures, writes the supplied lockfile after the batch, and hides managed links from Git. A failed item does not stop the batch. The command exits `1`. When a command supplies a lockfile, the written lockfile matches what is on disk. `add`, `remove`, `disable`, and `enable` always supply a lockfile. `update` supplies one only when a selected revision moved or a selected file update was approved. `install` supplies none because it restores the recorded state without changing it, so a failed restore leaves the recorded entry with no files on disk. `prune` supplies none because it deletes only unrecorded store entries and never changes a lockfile. `prune` also passes `quiet`, so `land` prints only failures and the last line.
 
 `core/install/lockfile.ts` splits a lockfile into enabled and disabled entries. Commands that select a batch read that split. `list` shows every entry and reads the `disabled` flag per row.
 

@@ -48,12 +48,14 @@ Act on each skill's worst finding. Read the findings, not only the exit code: `-
 
 ## Installed state
 
-`nik list -p --json` (or `-g`) prints `{ "scope", "lockfile", "skills": [...] }`. Read it, not the table. Each skill carries its lockfile fields (`source`, `path`, `commit`, `tag`, `track`, and more; see [entry fields](https://raw.githubusercontent.com/osrim/niksi/main/docs/lockfile.md)), plus `agents` and `links` for what is on disk now, and `modified`. Each skill is in one state:
+`nik list -p --json` (or `-g`) prints `{ "scope", "lockfile", "skills": [...] }`. Read it, not the table. Each skill carries its lockfile fields (`source`, `path`, `commit`, `tag`, `track`, and more; see [entry fields](https://raw.githubusercontent.com/osrim/niksi/main/docs/lockfile.md)), plus `agents` and `links` for what is on disk now, `modified`, and `state`. Read `state` for each skill:
 
-- Installed: `agents` is not empty. For a `copyPath` entry, `agents` and `links` are always empty, so check that `<copyPath>/<name>` exists.
-- Missing: `agents` is empty, with no `disabled` or `copyPath`. `nik install -p` restores it.
-- Disabled (`disabled: true`): `nik enable <name> -p` restores it.
-- Modified (`modified: true`): the files differ from what was reviewed. `nik install -p --yes` restores every modified skill in the scope and drops all their edits, so list them all and ask first.
+- `installed`: the skill is on disk and its files match what was reviewed.
+- `missing`: no link or copy is at its recorded location. `nik install -p` restores it.
+- `disabled` (`disabled: true`): `nik enable <name> -p` restores it.
+- `modified`: the files differ from what was reviewed. `nik install -p --yes` restores every modified skill in the scope and drops all their edits, so list them all and ask first.
+
+For a `copyPath` entry, `agents` and `links` are always empty, even when it is installed.
 
 ## Exit codes
 

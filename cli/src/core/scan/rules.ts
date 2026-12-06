@@ -55,7 +55,13 @@ import { suppressionComments } from "./suppression.ts";
 import { gated, lower, lowerConfidence, stronger, strongest } from "./severity.ts";
 import { anyOf, lazyChain, perSegment, token, type Token } from "./token-chain.ts";
 import { urlCredentials } from "./url-credentials.ts";
-import { mapHome, shellStatements, type Command, type Statement } from "./shell.ts";
+import {
+  mapHome,
+  shellStatements,
+  type Command,
+  type Statement,
+  type Substitution,
+} from "./shell.ts";
 import { whitespacePadding } from "./whitespace-padding.ts";
 
 export const RULES = {
@@ -725,36 +731,45 @@ const quote = ({ statement, at }: Quoted, max: number): string => {
 
 const isDownload = (words: string[]): boolean => DOWNLOADER.test(commandName(words[0] ?? ""));
 
-const runsSubstitution = (words: string[], command: Command): boolean => {
+// The substitution whose download the command runs, if it runs one. One in the command's own words
+// comes before one in a leading assignment.
+const runSubstitution = (statement: Statement, command: Command): Substitution | undefined => {
+  const wordsAt = commandAt(statement, command).at + statement.index;
   const downloads = command.substitutions.filter((sub) => DOWNLOADS.test(sub.body));
-  if (downloads.length === 0) return false;
-  const [first = "", ...args] = words;
-  if (/^["'`]?(?:\$\(|`)/u.test(first)) return true;
+  const ordered = [
+    ...downloads.filter((sub) => sub.index >= wordsAt),
+    ...downloads.filter((sub) => sub.index < wordsAt),
+  ];
+  const [first = "", ...args] = commandWords(statement, command);
   const name = commandName(first);
-  if (RUNS_ARGUMENT.test(name)) return true;
-  if (!INTERPRETER.test(name)) return false;
-  return downloads.some((sub) => sub.kind === "<(" || args.some((arg) => isCodeFlag(name, arg)));
+  if (/^["'`]?(?:\$\(|`)/u.test(first) || RUNS_ARGUMENT.test(name)) return ordered[0];
+  if (!INTERPRETER.test(name)) return undefined;
+  const process = ordered.find((sub) => sub.kind === "<(");
+  return process ?? (args.some((arg) => isCodeFlag(name, arg)) ? ordered[0] : undefined);
 };
 
-const substitutionAt = (statement: Statement, command: Command): Quoted => {
-  const sub = command.substitutions.find(({ body }) => DOWNLOADS.test(body))!;
-  return { statement, at: sub.index - statement.index + sub.body.search(DOWNLOADS) };
+// The download nearest before a command that runs its input, as in `curl … | sh`.
+const pipedDownload = (statement: Statement): Command | undefined => {
+  const { commands } = statement;
+  const prose = statement.kind === "prose";
+  const downloads = commands.map((command) => isDownload(commandWords(statement, command)));
+  const first = downloads.indexOf(true);
+  if (first === -1) return undefined;
+  const run = commands.findIndex((command, i) => i > first && runsStdin(command.words, prose));
+  return run === -1 ? undefined : commands[downloads.lastIndexOf(true, run - 1)];
 };
 
 // Where the statement feeds downloaded code to an interpreter, if it does.
 const feedsInterpreter = (statement: Statement): Quoted | undefined => {
   const evaluated = EVAL_OF_DOWNLOAD(statement.text)[0];
   if (evaluated) return { statement, at: evaluated.index };
-  const { commands } = statement;
-  const prose = statement.kind === "prose";
-  const download = commands.findIndex((command) => isDownload(commandWords(statement, command)));
-  if (download !== -1 && commands.slice(download + 1).some((c) => runsStdin(c.words, prose))) {
-    return commandAt(statement, commands[download]!);
+  const piped = pipedDownload(statement);
+  if (piped) return commandAt(statement, piped);
+  for (const command of statement.commands) {
+    const sub = runSubstitution(statement, command);
+    if (sub) return { statement, at: sub.index - statement.index + sub.body.search(DOWNLOADS) };
   }
-  const fed = commands.find((command) =>
-    runsSubstitution(commandWords(statement, command), command),
-  );
-  return fed && substitutionAt(statement, fed);
+  return undefined;
 };
 
 const URL_WORD = /^[a-z][\w+.-]*:\/\//iu;

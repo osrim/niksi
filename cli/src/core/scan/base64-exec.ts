@@ -8,13 +8,7 @@ import {
   RUNS_ARGUMENT,
   runsStdin,
 } from "./interpreter.ts";
-import {
-  oncePerLine,
-  patternMatch,
-  statementMatch,
-  strongestLine,
-  type LineMatch,
-} from "./line-match.ts";
+import { patternMatch, statementMatch, strongestLine, type LineMatch } from "./line-match.ts";
 import { shellStatements, type Command, type Statement } from "./shell.ts";
 import {
   anyOf,
@@ -156,8 +150,10 @@ export const base64ExecMatches = (
   text: string,
   statements: Statement[],
   judge: ProseJudge,
-): LineMatch[] =>
-  oncePerLine([...statementMatches(statements, judge), ...patternMatches(text, statements, judge)]);
+): LineMatch[] => [
+  ...statementMatches(statements, judge),
+  ...patternMatches(text, statements, judge),
+];
 
 export const base64Exec = (
   text: string,

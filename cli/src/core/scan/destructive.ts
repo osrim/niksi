@@ -1,13 +1,7 @@
 import type { ProseJudge } from "./context.ts";
 import type { Detected, Severity } from "./index.ts";
 import { bare, commandName } from "./interpreter.ts";
-import {
-  oncePerLine,
-  patternMatch,
-  statementMatch,
-  strongestLine,
-  type LineMatch,
-} from "./line-match.ts";
+import { patternMatch, statementMatch, strongestLine, type LineMatch } from "./line-match.ts";
 import { strongest } from "./severity.ts";
 import { skipWrappers, type Command, type Statement } from "./shell.ts";
 
@@ -138,8 +132,10 @@ export const destructiveMatches = (
   text: string,
   statements: Statement[],
   judge: ProseJudge,
-): LineMatch[] =>
-  oncePerLine([...patternMatches(text, statements, judge), ...statementMatches(statements, judge)]);
+): LineMatch[] => [
+  ...patternMatches(text, statements, judge),
+  ...statementMatches(statements, judge),
+];
 
 export const destructive = (
   text: string,

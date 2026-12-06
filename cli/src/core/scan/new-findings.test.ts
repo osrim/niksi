@@ -34,6 +34,22 @@ test("a line added to a file that already matched the rule is new, and the old m
   ]);
 });
 
+test("a match added on a line that already matched the rule is new", () => {
+  const before = skill({ "run.sh": "git reset --hard origin/main\n" });
+  const after = skill({ "run.sh": "git reset --hard origin/main; git clean -fdx\n" });
+
+  const { findings, unchanged } = compare(before, after);
+
+  expect(shown(findings)).toEqual(["warn destructive run.sh:1 git clean -fdx"]);
+  expect(shown(unchanged)).toEqual(["warn destructive run.sh:1 git reset --hard origin/main"]);
+});
+
+test("a recursive delete is one match, whether the pattern or the command reads it", () => {
+  const { findings } = compare(undefined, skill({ "run.sh": "rm -rf ~/projects\n" }));
+
+  expect(findings.filter(({ rule }) => rule === "destructive")).toHaveLength(1);
+});
+
 test("a matching line that only moved is not new", () => {
   const before = skill({ "run.sh": "echo start\ngit reset --hard origin/main\n" });
   const after = skill({

@@ -1,14 +1,12 @@
 import MarkdownIt from "markdown-it";
 import type { Finding, Severity } from "./index.ts";
-import { newLinkify } from "./linkify.ts";
+import { findLinks } from "./linkify.ts";
 import { matchDetail } from "./redact.ts";
 import { strongest } from "./severity.ts";
 
 const markdown = new MarkdownIt();
 
 type Token = ReturnType<typeof markdown.parse>[number];
-
-const linkify = newLinkify();
 
 // Without a scheme or a path, these name a file that shares its extension with a country domain.
 const FILE_NAME = /^[^/]+\.(?:md|sh|py|pl|pm|rs|ps|mk|ml|tf|so|cc|in)$/iu;
@@ -63,7 +61,7 @@ const hostOf = (url: URL | undefined): string | undefined =>
 // The label is a host only when the whole of it is one URL or bare host.
 const labelHost = (label: string): string | undefined => {
   const text = label.trim();
-  const found = linkify.match(text) ?? [];
+  const found = findLinks(text);
   const [match] = found;
   if (found.length !== 1 || match!.index !== 0 || match!.lastIndex !== text.length)
     return undefined;

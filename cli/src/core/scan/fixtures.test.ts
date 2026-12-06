@@ -129,6 +129,26 @@ test("the benign corpus of published skills produces no critical finding", async
   expect(criticals).toEqual([]);
 });
 
+test("the benign corpus lists hosts, not file names or properties, as links without a scheme", async () => {
+  const schemeless = new Set<string>();
+  for (const skill of corpusSkills) {
+    for (const f of runScanners({ name: skill, files: await readDirFiles(join(corpus, skill)) })) {
+      if (f.rule === "external-url" && !f.detail.includes("://")) schemeless.add(f.detail);
+    }
+  }
+  expect([...schemeless].toSorted()).toEqual([
+    "Claude.AI",
+    "Claude.ai",
+    "academy.claude.com",
+    "academy.claude.com/assets/data/catalog.json",
+    "academy.claude.com/resources",
+    "agentskills.io/specification",
+    "claude.ai",
+    "payments.api.com",
+    "www.reportlab.com",
+  ]);
+});
+
 test("the keyword pre-filter skips only files the pattern rule would not match", async () => {
   const files: SkillFile[] = [
     ...fixtures.flatMap(({ cases }) =>

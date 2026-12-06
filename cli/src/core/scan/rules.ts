@@ -30,7 +30,7 @@ import { invisibleCharacters } from "./invisible.ts";
 import type { Confidence, Finding, ScannedSkill, Scanner, Severity } from "./index.ts";
 import { installHook } from "./install-hook.ts";
 import { linkMismatch } from "./link-mismatch.ts";
-import { newLinkify } from "./linkify.ts";
+import { findHosts } from "./linkify.ts";
 import { isMap } from "./manifest.ts";
 import { moneyMovement, moneyPhrases } from "./money-movement.ts";
 import { persistence, persistenceMatches } from "./persistence.ts";
@@ -1375,8 +1375,6 @@ const textScan: Scanner = (skill) => {
   return [...textFindings(skill, insideHidden), ...hidden];
 };
 
-const linkify = newLinkify();
-
 const LOCK_FILES = new Set([
   "package-lock.json",
   "pnpm-lock.yaml",
@@ -1394,7 +1392,7 @@ const isLocalOrReserved = (hostname: string): boolean =>
   /^(127|10)\.\d+\.\d+\.\d+$/u.test(hostname) ||
   /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/u.test(hostname) ||
   /^192\.168\.\d+\.\d+$/u.test(hostname) ||
-  /(^|\.)example\.[^.]+$/u.test(hostname) ||
+  /(^|\.)example\.(com|net|org|edu)$/u.test(hostname) ||
   /\.(invalid|test)$/u.test(hostname);
 
 interface Link {
@@ -1406,7 +1404,7 @@ interface Link {
 
 const fileLinks = (file: SkillFile, text: string, bundled: Set<string>): Link[] => {
   const isLocal = bundledReference(file, text, bundled);
-  return (linkify.match(text) ?? []).flatMap((link) => {
+  return findHosts(text).flatMap((link) => {
     let url: URL;
     try {
       url = new URL(link.url);

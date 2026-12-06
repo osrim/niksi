@@ -275,6 +275,22 @@ describe("reportOutdated", () => {
     expect(output.text().split("\n")).toContain("│    mine  content changed");
     expect(output.text()).not.toContain("→");
   });
+
+  test("a newline in a source path or a revision label stays on its row", () => {
+    const { skill } = base("mine", { tag: "v1\nv2" });
+
+    reportOutdated([
+      {
+        kind: "outdated",
+        ...base("mine", { tag: "v1\nv2" }, { tag: "v3\tv4" }),
+        skill: { ...skill, source: "local:./a\nb" },
+      },
+    ]);
+
+    const lines = output.text().split("\n");
+    expect(lines).toContain("│  local:./a^Jb");
+    expect(lines).toContain("│    mine  v1^Jv2 → v3^Iv4");
+  });
 });
 
 describe("reportVerdicts", () => {

@@ -42,3 +42,14 @@ test("prune names sources and short ids as other commands do, and prints the pla
   expect(result.stdout.split("beta@01234567 ")).toHaveLength(2);
   expect(result.stdout).toMatch(/└ {2}Pruned 2 store entries, freed .+\.\n/u);
 });
+
+test("prune keeps a store directory name with a newline on one row", async () => {
+  const project = join(tmp, "newline-project");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await storeEntry("odd\nkey", "gamma@0123456789ab");
+
+  const result = await runCli(project, "prune", "-y");
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("odd^Jkey\n");
+});

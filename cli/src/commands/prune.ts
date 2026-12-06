@@ -15,7 +15,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { intro, outro } from "../ui/prompt.ts";
 import { logError } from "../ui/report.ts";
 import { friendlySource } from "../ui/status.ts";
-import { bold, dim, pad, tildify } from "../ui/style.ts";
+import { bold, dim, escapeLine, pad, tildify } from "../ui/style.ts";
 import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
@@ -58,9 +58,9 @@ const entries = (n: number): string => plural(n, "store entry", "store entries")
 
 const sourceLabel = (dir: string, sources: Map<string, string>): string => {
   const key = relative(storeDir(), dir);
-  if (key === "") return tildify(dir);
+  if (key === "") return escapeLine(tildify(dir));
   const github = GITHUB_KEY.exec(key);
-  return sources.get(key) ?? (github ? `${github[1]}/${github[2]}` : key);
+  return sources.get(key) ?? escapeLine(github ? `${github[1]}/${github[2]}` : key);
 };
 
 const entryLabel = (path: string): string =>

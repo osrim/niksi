@@ -14,7 +14,7 @@ import {
 } from "../core/source/upstream.ts";
 import { fail, markFailed } from "./prompt.ts";
 import { logError, logWarn } from "./report.ts";
-import { bold, dim, pad, skillName, tildify } from "./style.ts";
+import { bold, dim, escapeLine, pad, skillName, tildify } from "./style.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "./log.ts";
 
@@ -217,14 +217,16 @@ export const reportWaiting = (verdict: UpdatableVerdict, scope: Scope): void => 
 
 export const revisionRange = (verdict: UpdatableVerdict): string => {
   const to = displayLabel(verdict.upstream);
-  return to ? `${displayLabel(verdict.skill)} → ${to}` : "";
+  return to ? escapeLine(`${displayLabel(verdict.skill)} → ${to}`) : "";
 };
 
 export const friendlySource = (source: string): string =>
-  source
-    .replace(/^(https?:\/\/|ssh:\/\/|git@|file:\/\/)/u, "")
-    .replace(/^github\.com[:/]/u, "")
-    .replace(/\.git$/u, "");
+  escapeLine(
+    source
+      .replace(/^(https?:\/\/|ssh:\/\/|git@|file:\/\/)/u, "")
+      .replace(/^github\.com[:/]/u, "")
+      .replace(/\.git$/u, ""),
+  );
 
 export const groupLabel = (source: string, items: UpdatableVerdict[]): string => {
   const name = bold(friendlySource(source));
@@ -233,5 +235,7 @@ export const groupLabel = (source: string, items: UpdatableVerdict[]): string =>
   if (oldTags.size !== 1 || newTags.size !== 1) return name;
   const [oldTag] = oldTags;
   const [newTag] = newTags;
-  return newTag === "" || oldTag === newTag ? name : `${name} (${oldTag} → ${newTag})`;
+  return newTag === "" || oldTag === newTag
+    ? name
+    : `${name} (${escapeLine(`${oldTag} → ${newTag}`)})`;
 };

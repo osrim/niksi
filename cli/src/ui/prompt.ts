@@ -1,4 +1,7 @@
-import { block, isAccessible } from "@clack/core";
+import { constants } from "node:os";
+import { emitKeypressEvents, type Key } from "node:readline";
+import { ReadStream } from "node:tty";
+import { isAccessible } from "@clack/core";
 import * as p from "@clack/prompts";
 import { CRITICAL_EXIT } from "../core/scan/index.ts";
 import { logError, logInfo } from "./report.ts";
@@ -83,36 +86,61 @@ const clackSpinner = (): Spinner => {
 
 const frames = p.unicode ? ["◒", "◐", "◓", "◑"] : ["•", "o", "O", "0"];
 const ERASE_DOWN = "\u001B[J";
+const SAVE_CURSOR = "\u001B7";
+const RESTORE_CURSOR = "\u001B8";
+const HIDE_CURSOR = "\u001B[?25l";
+const SHOW_CURSOR = "\u001B[?25h";
+
+const listenForCancel = (cancel: () => void): (() => void) => {
+  const { stdin } = process;
+  if (!(stdin instanceof ReadStream) || !stdin.isTTY) return noop;
+  const { isRaw, readableFlowing } = stdin;
+  const onKey = (_text: string | undefined, key: Key): void => {
+    if (key.name === "escape" || key.sequence === "\u0003") cancel();
+  };
+  emitKeypressEvents(stdin);
+  stdin.setRawMode(true);
+  stdin.on("keypress", onKey);
+  stdin.resume();
+  return () => {
+    stdin.off("keypress", onKey);
+    stdin.setRawMode(isRaw);
+    if (!readableFlowing) stdin.pause();
+  };
+};
 
 const terminalSpinner = (): Spinner => {
   const { stdout } = process;
-  let unblock: (() => void) | undefined;
+  let restoreInput: (() => void) | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let returnToSpinner: string | undefined;
 
   const clear = (): void => {
-    if (!unblock) return;
+    if (!restoreInput) return;
     clearInterval(timer);
     process.off("exit", clear);
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
     if (returnToSpinner !== undefined) stdout.write(returnToSpinner + ERASE_DOWN);
-    unblock();
-    unblock = undefined;
+    stdout.write(SHOW_CURSOR);
+    restoreInput();
+    restoreInput = undefined;
     returnToSpinner = undefined;
   };
 
-  const cancel = (): void => {
+  const cancel = (signal: "SIGINT" | "SIGTERM"): never => {
     clear();
     stdout.write(`${red(p.S_STEP_CANCEL)}  ${p.settings.messages.cancel}\n`);
+    process.exit(128 + constants.signals[signal]);
   };
 
   return {
     start: (message = "") => {
-      unblock = block();
+      restoreInput = listenForCancel(() => cancel("SIGINT"));
       process.once("exit", clear);
       process.once("SIGINT", cancel);
       process.once("SIGTERM", cancel);
+      stdout.write(HIDE_CURSOR);
       if (p.settings.withGuide) stdout.write(`${dim(p.S_BAR)}\n`);
       const label = withGutter(message);
       const rowsBelow = label.split("\n").length - 1;
@@ -121,9 +149,10 @@ const terminalSpinner = (): Spinner => {
       timer = setInterval(
         () => {
           const glyph = magenta(frames[frame]!);
-          // Save and restore the cursor so readline still sees it at the end of the label.
           stdout.write(
-            returnToSpinner ? `\u001B7${returnToSpinner}${glyph}\u001B8` : `${glyph}  ${label}`,
+            returnToSpinner === undefined
+              ? `${glyph}  ${label}`
+              : `${SAVE_CURSOR}${returnToSpinner}${glyph}${RESTORE_CURSOR}`,
           );
           returnToSpinner = moveToSpinner;
           frame = (frame + 1) % frames.length;
@@ -132,7 +161,7 @@ const terminalSpinner = (): Spinner => {
       );
     },
     stop: (message = "") => {
-      if (!unblock) return;
+      if (!restoreInput) return;
       clear();
       stdout.write(`${green(p.S_STEP_SUBMIT)}  ${withGutter(message)}\n`);
     },

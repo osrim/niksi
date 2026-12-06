@@ -185,7 +185,7 @@ nik install [-g|-p] [-y] [--agent <id>] [--frozen-lockfile]
 
 `install` restores every enabled lockfile entry. It takes no positional arguments; passing one exits `2`.
 
-Without a lockfile, `install` prints `Nothing to install.` and exits `0`. With `--frozen-lockfile`, it names the lockfile path it looked for, installs nothing, and exits `1`. Use it in CI, so a job without `niksi-lock.json` fails instead of passing with no skills. A lockfile with no skills passes.
+Without a lockfile, `install` names the lockfile path it looked for, prints `Nothing to install.`, and exits `0`. With `--frozen-lockfile`, it names the same path, installs nothing, and exits `1`. Use it in CI, so a job without `niksi-lock.json` fails instead of passing with no skills. A lockfile with no skills passes.
 
 `install` does not scan. `add` or `update` reviewed every entry, and `install` verifies each file against the recorded integrity before writing it. An entry whose content does not match is skipped and the command exits `1`.
 
@@ -193,7 +193,17 @@ In project scope, `install` first checks every enabled entry against the policy 
 
 For a local source, `install` reads the source directory even when the store holds the recorded content. If the source changed since `niksi-lock.json`, `install` skips the entry, names `nik update <skill>`, and exits `1`. If the source no longer has the skill, `install` skips the entry, names `nik remove <skill>`, and exits `1`.
 
-Restoring a modified skill discards your edits, so `install` asks first. Without a terminal it keeps the edits and installs the other entries. `--yes` restores without asking.
+Restoring a modified skill discards your edits, so `install` asks first. Without a terminal it keeps the edits and installs the other entries. `--yes` restores without asking. A skill whose edits `install` kept is listed under `Kept your edits`, and the command exits `1`, because that skill does not match its recorded integrity.
+
+`install` prints a line for a skill only when it needs attention: a warning, or an error on stderr. The rest is counts, such as `13 skills in place: 2 written, 11 already present`. Already present means the skill was on disk with its recorded content before the run. Then the recap lists the skills under `Kept your edits` and `Failed`, and the last line counts them:
+
+```text
+Kept your edits (2)
+  alpha: modified since install
+  bravo: modified since install
+11 skills in place: 2 written, 9 already present
+└  Installed 11 of 13 skills (project). 2 kept your edits.
+```
 
 Agent copies install to the agents recorded in the entry. Path copies install to their recorded destination roots.
 
@@ -692,7 +702,7 @@ The report is written outside the repository, so `git add -A` does not commit it
 | code | meaning |
 | --- | --- |
 | `0` | Success or nothing to do. |
-| `1` | A skill failed. The rest of the batch still ran. In `install` and `enable`, this includes a local source that changed since `niksi-lock.json` or no longer has the skill. In `install --frozen-lockfile`, also no lockfile. In `install` and `enable`, also an entry from a source that the policy in `niksi.json` doesn't allow, and in `add`, a source that the policy doesn't allow. Then the command writes nothing. In `adopt`, also a skill whose source the policy doesn't allow. In `add`, `install`, `enable`, `remove`, and `disable`, also a skills directory that niksi refuses to write to (see [Agents](configuration.md#agents)). Then the command changes no skill. In `audit`, also a warn finding. In `update --check`, also a skill that isn't up to date. |
+| `1` | A skill failed. The rest of the batch still ran. In `install` and `enable`, this includes a local source that changed since `niksi-lock.json` or no longer has the skill. In `install`, also a modified skill whose edits it kept. In `install --frozen-lockfile`, also no lockfile. In `install` and `enable`, also an entry from a source that the policy in `niksi.json` doesn't allow, and in `add`, a source that the policy doesn't allow. Then the command writes nothing. In `adopt`, also a skill whose source the policy doesn't allow. In `add`, `install`, `enable`, `remove`, and `disable`, also a skills directory that niksi refuses to write to (see [Agents](configuration.md#agents)). Then the command changes no skill. In `audit`, also a warn finding. In `update --check`, also a skill that isn't up to date. |
 | `2` | Invalid usage, an invalid `niksi.json`, or a prompt had no terminal and no flag. A run that also blocked a skill exits `3`. |
 | `3` | Critical findings, or warn findings under `policy.denyWarn`, blocked at least one skill in `add`, `adopt`, or `update` without `--dangerous-skip-critical-approval`. In `update` and `update --check`, also a skill whose source the policy in `niksi.json` doesn't allow. In `audit`, a critical finding in an installed skill whose rule the lockfile entry does not accept, or a warn finding under `policy.denyWarn`. Accepted critical findings do not change the `audit` exit code. When a run has reasons for both `1` and `3`, it exits `3`. |
 | `130` | Cancelled. |

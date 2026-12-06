@@ -229,7 +229,8 @@ test("install restores a missing path copy without selecting agents", async () =
   expect(installed.exitCode).toBe(0);
   expect(installed.stdout).not.toContain("Linking to");
   expect(installed.stderr).not.toContain("No agent detected");
-  expect(installed.stdout).toContain("Installed 1/1 skill (project: published)");
+  expect(installed.stdout).toContain("1 skill in place: 1 written, 0 already present");
+  expect(installed.stdout).toContain("Installed 1 skill (project).");
   expect(await readFile(join(target, "SKILL.md"), "utf8")).toContain("name: demo");
 });
 
@@ -280,7 +281,8 @@ test("install keeps a modified path copy without --yes and replaces it with --ye
   const kept = await runCli(project, "install");
   expect(kept.exitCode).toBe(1);
   expect(await readFile(file, "utf8")).toBe("keep me\n");
-  expect(kept.stderr).toContain("modified, skipped");
+  expect(kept.stdout).toContain("Kept your edits (1)");
+  expect(kept.stderr).not.toContain("demo:");
 
   const restored = await runCli(project, "install", "--yes");
   expect(restored.exitCode).toBe(0);

@@ -49,6 +49,8 @@ const describe = (skill: SkillOutcome): string[] => {
         `${name}: ${describeFindings(skill.findings)}`,
         `${INDENT}Run in a terminal: ${dim(skill.retry)}`,
       ];
+    case "kept":
+      return [`${name}: modified since install`];
     case "failed":
       return [`${name}: ${firstLine(skill.error)}`];
     case "waiting":
@@ -58,11 +60,12 @@ const describe = (skill: SkillOutcome): string[] => {
 
 type Log = (message: string) => void;
 
-const HEADINGS: Record<(typeof LEFT_OUT)[number], { title: string; log: Log }> = {
-  declined: { title: "Declined", log: log.info },
-  waiting: { title: "Waiting", log: log.info },
-  failed: { title: "Failed", log: log.error },
-  blocked: { title: "Blocked", log: log.warn },
+const HEADINGS: Record<(typeof LEFT_OUT)[number], { title: string; count: string; log: Log }> = {
+  declined: { title: "Declined", count: "declined", log: log.info },
+  waiting: { title: "Waiting", count: "waiting", log: log.info },
+  kept: { title: "Kept your edits", count: "kept your edits", log: log.info },
+  failed: { title: "Failed", count: "failed", log: log.error },
+  blocked: { title: "Blocked", count: "blocked", log: log.warn },
 };
 
 const printGroup = (title: string, skills: SkillOutcome[], write: Log): void => {
@@ -115,6 +118,15 @@ const printLanded = (report: RunReport): void => {
   }
 };
 
+const printCounts = (report: RunReport): void => {
+  const landed = outcomesOf(report, "landed");
+  if (landed.length === 0) return;
+  const present = landed.filter((skill) => skill.alreadyPresent).length;
+  log.success(
+    `${plural(landed.length, "skill")} in place: ${landed.length - present} written, ${present} already present`,
+  );
+};
+
 interface Count {
   verb: string;
   scope: Scope;
@@ -130,7 +142,9 @@ export const countLine = ({ verb, scope, done, others = {} }: Count): string => 
   const counted = left.length > 0 ? `${done} of ${plural(total, "skill")}` : plural(done, "skill");
   return [
     `${verb} ${counted} (${scope}).`,
-    ...(left.length > 0 ? [`${left.map(([kind, count]) => `${count} ${kind}`).join(", ")}.`] : []),
+    ...(left.length > 0
+      ? [`${left.map(([kind, count]) => `${count} ${HEADINGS[kind].count}`).join(", ")}.`]
+      : []),
   ].join(" ");
 };
 
@@ -159,6 +173,7 @@ export const printRecap = (report: RunReport): void => {
     outcomesOf(report, "landed").filter((skill) => hasFindings(skill.findings)),
     log.warn,
   );
-  printLanded(report);
+  if (report.fold === "counts") printCounts(report);
+  else printLanded(report);
   outro(lastLine(report));
 };

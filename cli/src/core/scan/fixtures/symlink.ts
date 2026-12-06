@@ -24,6 +24,13 @@ export default [
     fire: [{ severity: "warn" }],
   },
   {
+    name: "a link to a POSIX file whose name starts with two dots and a backslash",
+    path: "link",
+    content: "..\\x",
+    mode: MODE_SYMLINK,
+    fire: [{ severity: "warn" }],
+  },
+  {
     name: "a link to the parent directory itself",
     path: "nested/link",
     content: "../..",

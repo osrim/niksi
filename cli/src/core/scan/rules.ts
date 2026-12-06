@@ -1,4 +1,4 @@
-import { isAbsolute, normalize, join, dirname, extname } from "node:path";
+import { isAbsolute, normalize, join, dirname, extname, sep } from "node:path";
 import {
   decodeText,
   isSymlink,
@@ -157,15 +157,15 @@ const binaryFinding = (file: SkillFile): Finding =>
       })
     : finding("binary", { severity: "warn", file: file.path, detail: "binary file" });
 
-const PARENT = /^\.\.(?:[\\/]|$)/u;
+// `normalize` joins with the native separator, so only that one starts a parent segment.
+const climbsOut = (path: string): boolean => path === ".." || path.startsWith(`..${sep}`);
 
 const fileFlags: Scanner = ({ files }) => {
   const findings: Finding[] = [];
   for (const file of files) {
     if (isSymlink(file.mode)) {
       const target = file.content.toString("utf8").trim();
-      const escapes =
-        isAbsolute(target) || PARENT.test(normalize(join(dirname(file.path), target)));
+      const escapes = isAbsolute(target) || climbsOut(normalize(join(dirname(file.path), target)));
       findings.push(
         finding("symlink", {
           severity: escapes ? "critical" : "warn",

@@ -1,13 +1,17 @@
 import { existsSync } from "node:fs";
+import { lstat, rm } from "node:fs/promises";
 import { AGENT_IDS, type AgentId } from "./agents.ts";
 import type { SkillFile } from "../skill/files.ts";
 import { placementOf, type LockEntry, type Lockfile, type Review } from "./lockfile.ts";
 import {
   refuseUnmanaged,
+  refusePresent,
   assertSkillsDirSafe,
+  canonicalPath,
   copySkill,
   linkedAgents,
   linkSkill,
+  skillPath,
   writeCanonical,
 } from "./link.ts";
 import type { Scope } from "../paths.ts";
@@ -15,7 +19,12 @@ import type { Revision } from "../source/revision.ts";
 import { readDirFiles } from "../skill/files.ts";
 import { integrityOf } from "../skill/integrity.ts";
 import { materialize, storeEntryPath, type Materialized } from "./store.ts";
-import { pathCopyState, refuseUnmanagedPathCopy, writePathCopy } from "./path-copy.ts";
+import {
+  pathCopyState,
+  pathCopyTarget,
+  refuseUnmanagedPathCopy,
+  writePathCopy,
+} from "./path-copy.ts";
 
 interface ApplyPlan {
   name: string;
@@ -29,7 +38,9 @@ interface ApplyPlan {
   acceptedRules?: string[];
 }
 
-export type Destination = { scope: Scope; lock?: Lockfile } & (
+// `createOnly` marks a location the skill gave up: each write must create its target, and a
+// failure removes only the targets this attempt created.
+export type Destination = { scope: Scope; lock?: Lockfile; createOnly?: boolean } & (
   | { kind: "link"; agents: AgentId[] }
   | { kind: "agent-copy"; agents: AgentId[]; managed: AgentId[] }
   | { kind: "path-copy"; root: string; managed: boolean }
@@ -108,6 +119,70 @@ export interface Applied {
   leftovers: string[];
 }
 
+interface Created {
+  path: string;
+  dev: number;
+  ino: number;
+}
+
+// What one attempt wrote: work directories it could not remove, and the targets it created.
+class Placement {
+  readonly leftovers: string[] = [];
+  private readonly created: Created[] = [];
+
+  constructor(private readonly createOnly: boolean) {}
+
+  async write(path: string, write: () => Promise<string | undefined | void>): Promise<void> {
+    if (this.createOnly) refusePresent(path);
+    const leftover = await write();
+    if (leftover) this.leftovers.push(leftover);
+    if (this.createOnly) {
+      const { dev, ino } = await lstat(path);
+      this.created.push({ path, dev, ino });
+    }
+  }
+
+  // A target that something else replaced after this attempt created it stays.
+  async removeCreated(): Promise<void> {
+    for (const { path, dev, ino } of this.created.toReversed()) {
+      const now = await lstat(path).catch(() => undefined);
+      if (now?.dev === dev && now.ino === ino) await rm(path, { recursive: true, force: true });
+    }
+  }
+}
+
+const place = async (
+  name: string,
+  files: SkillFile[],
+  destination: Destination,
+  entry: LockEntry,
+  placed: Placement,
+): Promise<void> => {
+  const { scope } = destination;
+  if (destination.kind === "link") {
+    await placed.write(canonicalPath(name, scope), () => writeCanonical(name, files, scope));
+    for (const agent of destination.agents) {
+      await placed.write(skillPath(name, scope, agent), () => linkSkill(name, scope, agent));
+    }
+    const agents = await linkAgentsToRecord(name, scope, destination.lock?.skills[name]);
+    if (agents.length > 0) entry.agents = agents;
+  } else if (destination.kind === "agent-copy") {
+    const { agents, managed } = destination;
+    for (const agent of agents) {
+      await placed.write(skillPath(name, scope, agent), () =>
+        copySkill(name, files, scope, agent, managed.includes(agent)),
+      );
+    }
+    Object.assign(entry, { copy: true, agents: [...new Set([...managed, ...agents])] });
+  } else {
+    const { root, managed } = destination;
+    await placed.write(await pathCopyTarget(name, root), () =>
+      writePathCopy(name, files, root, managed),
+    );
+    Object.assign(entry, { copy: true, copyPath: root });
+  }
+};
+
 export const applySkill = async (plan: ApplyPlan, destination: Destination): Promise<Applied> => {
   if (destination.kind === "path-copy") {
     if (destination.scope !== "project") throw new Error("Path copies require project scope.");
@@ -140,33 +215,15 @@ export const applySkill = async (plan: ApplyPlan, destination: Destination): Pro
     integrity,
   };
 
-  const leftovers: string[] = [];
-  const collect = (leftover: string | undefined): void => {
-    if (leftover !== undefined) leftovers.push(leftover);
-  };
+  const placed = new Placement(destination.createOnly === true);
   try {
-    if (destination.kind === "link") {
-      collect(await writeCanonical(plan.name, files, destination.scope));
-      for (const agent of destination.agents) await linkSkill(plan.name, destination.scope, agent);
-      const agents = await linkAgentsToRecord(plan.name, destination.scope, previous);
-      if (agents.length > 0) entry.agents = agents;
-    } else if (destination.kind === "agent-copy") {
-      const { agents, managed, scope } = destination;
-      for (const agent of agents) {
-        collect(await copySkill(plan.name, files, scope, agent, managed.includes(agent)));
-      }
-      Object.assign(entry, {
-        copy: true,
-        agents: [...new Set([...managed, ...agents])],
-      });
-    } else {
-      collect(await writePathCopy(plan.name, files, destination.root, destination.managed));
-      Object.assign(entry, { copy: true, copyPath: destination.root });
-    }
+    await place(plan.name, files, destination, entry, placed);
   } catch (e) {
-    if (leftovers.length > 0) throw new PlacementError(e, leftovers);
+    await placed.removeCreated();
+    if (placed.leftovers.length > 0) throw new PlacementError(e, placed.leftovers);
     throw e;
   }
+  const leftovers = placed.leftovers;
   const review = reviewOf(plan, previous, integrity);
   if (review) entry.review = review;
   if (destination.lock) destination.lock.skills[plan.name] = entry;

@@ -20,7 +20,6 @@ import { pathCopyDisplay, pathCopyState, pathCopyTarget, removePathCopy } from "
 import { realpathOrNearest } from "./target.ts";
 import { coordinateFor, LOCAL_PREFIX } from "../source/index.ts";
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 export type InstalledSkill = LockEntry & { name: string };
@@ -244,13 +243,15 @@ const targetPaths = async (name: string, destination: Destination): Promise<stri
 
 const releasedTarget = (skill: InstalledSkill, scope: Scope, chosen: AgentId[]): Destination => {
   const placement = placementOf(skill);
+  const createOnly = true;
   if (placement.kind === "path-copy") {
-    return { kind: "path-copy", scope, root: placement.copyPath, managed: false };
+    return { kind: "path-copy", scope, createOnly, root: placement.copyPath, managed: false };
   }
   if (placement.kind === "agent-copy") {
-    return { kind: "agent-copy", scope, agents: placement.agents, managed: [] };
+    return { kind: "agent-copy", scope, createOnly, agents: placement.agents, managed: [] };
   }
-  return { kind: "link", scope, agents: placement.agents.length > 0 ? placement.agents : chosen };
+  const agents = placement.agents.length > 0 ? placement.agents : chosen;
+  return { kind: "link", scope, createOnly, agents };
 };
 
 // A released location may now hold anything, so every path the restore would write must be free.
@@ -262,13 +263,6 @@ const releasedDestination = async (
   const destination = releasedTarget(skill, scope, chosen);
   for (const path of await targetPaths(skill.name, destination)) refusePresent(path);
   return destination;
-};
-
-// The restore of a released skill found every target free, so whatever is there now it wrote.
-export const clearFailedRestore = async (name: string, destination: Destination): Promise<void> => {
-  for (const path of await targetPaths(name, destination)) {
-    await rm(path, { recursive: true, force: true });
-  }
 };
 
 export const installDestination = async (

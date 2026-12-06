@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { chmod, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -368,6 +368,28 @@ describe("restoring a recorded skill", () => {
       );
     },
   );
+
+  test("a failed restore of a disabled skill leaves what took its path meanwhile", async () => {
+    const entry: InstalledSkill = {
+      ...recorded("released", "https://example.com/o/r.git"),
+      commit: "a".repeat(40),
+      disabled: true,
+    };
+    const canonical = join(root, ".niksi", "skills", entry.name);
+    const fetching = spyOn(GitSource.prototype, "fetchFiles").mockImplementation(async () => {
+      await mkdir(canonical, { recursive: true });
+      await writeFile(join(canonical, "SKILL.md"), "someone else's skill\n");
+      throw new Error("network down");
+    });
+    try {
+      const error = await restoreSkill(entry, "project", ["claude"]).catch((e: unknown) => e);
+      expect((error as Error).message).toBe("network down");
+    } finally {
+      fetching.mockRestore();
+    }
+
+    expect(await readFile(join(canonical, "SKILL.md"), "utf8")).toBe("someone else's skill\n");
+  });
 
   test("an integrity mismatch in a local skill suggests nik update in its scope", () => {
     const entry = recorded("local", "local:/skills");

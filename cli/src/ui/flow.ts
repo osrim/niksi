@@ -2,11 +2,7 @@ import * as p from "@clack/prompts";
 import { nikCommand } from "../core/shell-word.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import { applySkill, PlacementError, type Applied } from "../core/install/apply.ts";
-import {
-  clearFailedRestore,
-  installDestination,
-  type InstalledSkill,
-} from "../core/install/destination.ts";
+import { installDestination, type InstalledSkill } from "../core/install/destination.ts";
 import type { DiscoveredSkill } from "../core/source/discover.ts";
 import { sourceFor, type Source } from "../core/source/index.ts";
 import type { SkillFile } from "../core/skill/files.ts";
@@ -97,12 +93,7 @@ export const restoreSkill = async (
     integrity: entry.integrity,
     files: () => source.fetchFiles(entry.commit, entry.path),
   };
-  try {
-    return await applySkill(plan, destination);
-  } catch (error) {
-    if (entry.disabled === true) await clearFailedRestore(entry.name, destination);
-    throw error;
-  }
+  return applySkill(plan, destination);
 };
 
 export const restoreErrorText = (entry: InstalledSkill, scope: Scope, error: unknown): string => {

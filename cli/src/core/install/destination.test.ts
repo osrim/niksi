@@ -154,6 +154,7 @@ test("a disabled entry owns nothing at its old path and reports no edits", async
   expect(await installDestination(copy, "global", [])).toEqual({
     kind: "agent-copy",
     scope: "global",
+    createOnly: true,
     agents: ["claude"],
     managed: [],
   });
@@ -168,6 +169,7 @@ test("a disabled entry owns nothing at its old path and reports no edits", async
     {
       kind: "path-copy",
       scope: "project",
+      createOnly: true,
       root: "vendor",
       managed: false,
     },

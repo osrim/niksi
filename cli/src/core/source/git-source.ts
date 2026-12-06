@@ -6,6 +6,7 @@ import {
   ensureClone,
   findRef,
   git,
+  isBlob,
   isBranch,
   isTag,
   lsTreeEntries,
@@ -81,7 +82,7 @@ export class GitSource implements Source {
     const baseOid = await subtreeOid(clone, commit, skill.path);
     const headOid = await subtreeOid(clone, upstream.commit, skill.path);
     const manifest = skill.path ? `${skill.path}/SKILL.md` : "SKILL.md";
-    const gone = headOid === null || (await subtreeOid(clone, upstream.commit, manifest)) === null;
+    const gone = headOid === null || !(await isBlob(clone, upstream.commit, manifest));
     const outdated = !gone && (baseOid === null || baseOid !== headOid);
     const moved = !gone && !outdated && upstream.commit !== commit;
     let ahead = 0;

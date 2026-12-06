@@ -244,6 +244,12 @@ export const subtreeOid = async (
   return result.code === 0 ? result.out : null;
 };
 
+// A file or symlink, as discovery reads it: a tree or a submodule at `path` is no manifest.
+export const isBlob = async (clone: string, rev: string, path: string): Promise<boolean> => {
+  const result = await git(["cat-file", "-t", `${rev}:${path}`], clone);
+  return result.code === 0 && result.out === "blob";
+};
+
 export interface PathContent {
   commit: string;
   tree: string;

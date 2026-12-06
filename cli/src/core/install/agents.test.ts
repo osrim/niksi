@@ -295,7 +295,7 @@ test("--agent parses repeats, commas and case, and resolves agent names to ids",
 test("--agent rejects unknown values and lists ids then agent names", () => {
   expect(() => parseAgentFlag("emacs")).toThrow(
     [
-      "Unknown agent(s): emacs",
+      "Unknown agent: emacs",
       "Ids: universal, claude, opencode, kiro, cline, qwen",
       "Agents: codex, cursor, gemini, copilot, windsurf, amp, antigravity, droid, roo, zed, junie, kilo, warp, augment, trae",
     ].join("\n"),

@@ -21,9 +21,11 @@ import { rank } from "../core/scan/severity.ts";
 import { readDirFiles, type SkillFile } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
 import type { CommandHelp } from "../ui/help.ts";
+import { intro, outro, noteInFrame } from "../ui/prompt.ts";
 import { logFindings, logInfo, logSkillError, logWarn } from "../ui/report.ts";
 import { emptyScopeMessage, reportDisabled } from "../ui/status.ts";
 import { skillName, tildify } from "../ui/style.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description:
@@ -122,12 +124,12 @@ const setExitCode = ({ scanned, failed }: Audit): void => {
 export const run = async (options: AuditOptions): Promise<void> => {
   if (options.json) return runJson(options);
 
-  p.intro("nik audit");
-  const scope = resolveScope(options, logInfo) ?? "project";
+  const scope = resolveScope(options, noteInFrame) ?? "project";
   const loaded = await loadLock(scope);
   const { policy } = await readProjectConfig(scope);
+  intro("nik audit");
   if (Object.keys(loaded.lock.skills).length === 0) {
-    p.outro(await emptyScopeMessage(scope));
+    outro(await emptyScopeMessage(scope));
     return;
   }
 
@@ -137,7 +139,7 @@ export const run = async (options: AuditOptions): Promise<void> => {
   reportSkipped(audit, scope);
   reportRemedy(audit, scope);
   setExitCode(audit);
-  p.outro(summaryLine(audit, scope));
+  outro(summaryLine(audit, scope));
 };
 
 const reportScanned = ({ skill, findings, modified }: Scanned, scope: Scope): void => {
@@ -174,10 +176,10 @@ const summaryLine = ({ scanned }: Audit, scope: Scope): string => {
       const count = flagged(scanned, flag);
       return count > 0 ? [`${count} with ${flag} findings`] : [];
     }),
-    ...(accepted > 0 ? [`${accepted} accepted finding(s)`] : []),
+    ...(accepted > 0 ? [`${plural(accepted, "accepted finding")}`] : []),
   ];
   const result = notes.length > 0 ? notes.join(", ") : "no warn or critical findings";
-  return `${scanned.length} skill(s) scanned (${scope}): ${result}.`;
+  return `${plural(scanned.length, "skill")} scanned (${scope}): ${result}.`;
 };
 
 const runJson = async (options: AuditOptions): Promise<void> => {

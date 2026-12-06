@@ -32,10 +32,11 @@ import { usageError, USAGE_ERROR } from "../core/usage.ts";
 import { land } from "../ui/flow.ts";
 import { confirmWrite, reviewSkills, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { fail, requireTTY, unwrap, withSpinner } from "../ui/prompt.ts";
-import { logError, logInfo, logSkillError, logWarn } from "../ui/report.ts";
+import { fail, intro, outro, requireTTY, unwrap, noteInFrame, withSpinner } from "../ui/prompt.ts";
+import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { friendlySource } from "../ui/status.ts";
 import { bold, dim, escapeControl, pad, skillName } from "../ui/style.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description:
@@ -80,12 +81,12 @@ const sourceOption = (raw: string | string[] | undefined): Source | undefined =>
 };
 
 export const run = async (names: string[], options: AdoptOptions): Promise<void> => {
-  p.intro("nik adopt");
-  const scope = resolveScope(options, logInfo) ?? "project";
+  const scope = resolveScope(options, noteInFrame) ?? "project";
   const from = sourceOption(options.source);
   const { policy } = await readProjectConfig(scope);
-  refuseSource(from, policy);
   const loaded = await loadLock(scope);
+  intro("nik adopt");
+  refuseSource(from, policy);
   const { skills, skipped } = await findUnmanaged(scope, loaded.lock);
   reportSkipped(skipped, names);
   const { selected, asked } = await selectSkills(
@@ -94,13 +95,13 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     options,
   );
   if (selected.length === 0) {
-    p.outro(asked ? "Nothing selected." : "Nothing to adopt.");
+    outro(asked ? "Nothing selected." : "Nothing to adopt.");
     return;
   }
 
   const resolved = await resolveAll(selected, { scope, from, policy });
   if (resolved.length === 0) {
-    p.outro("Nothing adopted.");
+    outro("Nothing adopted.");
     return;
   }
   preview(resolved, loaded.file);
@@ -109,7 +110,7 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     { ...options, denyWarn: policy?.denyWarn },
   );
   if (review.approved.length === 0) {
-    p.outro("Nothing selected.");
+    outro("Nothing selected.");
     return;
   }
   const approved = review.approved.map(({ item, name }) =>
@@ -125,7 +126,7 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     { yes: options.yes, command: "adopt" },
   );
   if (!proceed) {
-    p.outro("Nothing selected.");
+    outro("Nothing selected.");
     return;
   }
   await land({
@@ -139,7 +140,7 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     },
     scope,
     lock: loaded,
-    outro: (adopted) => `Adopted ${adopted} skill(s) (${scope}).`,
+    outro: (adopted) => `Adopted ${plural(adopted, "skill")} (${scope}).`,
   });
 };
 
@@ -296,7 +297,7 @@ const resolveAll = async (skills: UnmanagedSkill[], resolving: Resolving): Promi
   const hints = from ? new Map<string, UpstreamHint>() : await readSkillsLockHints(scope);
   const failed: Array<[string, unknown]> = [];
   const resolved = await withSpinner(
-    `Matching ${skills.length} skill(s) with their sources`,
+    `Matching ${plural(skills.length, "skill")} with their sources`,
     async () => {
       const found: Resolved[] = [];
       for (const skill of skills) {

@@ -9,11 +9,19 @@ import { writeLock, type LoadedLockfile } from "../core/install/lockfile.ts";
 import { IntegrityError } from "../core/install/store.ts";
 import type { Scope } from "../core/paths.ts";
 import { scopeFlag } from "../core/install/scope.ts";
-import { failNoTTY, isInteractive, markFailed, unwrap, withSpinner } from "./prompt.ts";
+import {
+  failNoTTY,
+  isInteractive,
+  markFailed,
+  outro as closeFrame,
+  unwrap,
+  withSpinner,
+} from "./prompt.ts";
 import { logError, logSkillError } from "./report.ts";
 import { removeHint, sourceGone, warnLeftover, warnRestored } from "./status.ts";
 import { dim, skillName } from "./style.ts";
 import { hideLinksFromGit } from "./destination.ts";
+import { plural } from "../core/plural.ts";
 
 export interface SkillFiles {
   skill: DiscoveredSkill;
@@ -26,7 +34,7 @@ export const fetchSkillFiles = (
   skills: DiscoveredSkill[],
 ): Promise<SkillFiles[]> =>
   withSpinner(
-    `Fetching ${skills.length} skill(s) from ${source.display}`,
+    `Fetching ${plural(skills.length, "skill")} from ${source.display}`,
     async () => {
       const fetched: SkillFiles[] = [];
       for (const skill of skills) {
@@ -34,7 +42,7 @@ export const fetchSkillFiles = (
       }
       return fetched;
     },
-    (fetched) => `Fetched ${fetched.length} skill(s) from ${source.display}`,
+    (fetched) => `Fetched ${plural(fetched.length, "skill")} from ${source.display}`,
   );
 
 type LocalSourceState = "changed" | "gone";
@@ -127,6 +135,7 @@ interface Landing<T> {
   scope: Scope;
   lock: LoadedLockfile | null;
   outro?: (applied: number) => string;
+  quiet?: boolean;
 }
 
 interface LandingResult {
@@ -145,6 +154,7 @@ export const land = async <T>({
   scope,
   lock,
   outro,
+  quiet = false,
 }: Landing<T>): Promise<number> => {
   let applied = 0;
   let failed = 0;
@@ -161,7 +171,7 @@ export const land = async <T>({
         : await apply(item);
       if (result.restored) warnRestored(name(item));
       for (const leftover of result.leftovers ?? []) warnLeftover(name(item), leftover);
-      if (!message && result.success !== undefined) {
+      if (!message && !quiet && result.success !== undefined) {
         p.log.success(`${skillName(name(item))}: ${result.success}`);
       }
       applied++;
@@ -177,6 +187,6 @@ export const land = async <T>({
   if (failed > 0) markFailed();
   if (lock) await writeLock(lock);
   await hideLinksFromGit(scope);
-  if (outro) p.outro(outro(applied));
+  if (outro) closeFrame(outro(applied));
   return applied;
 };

@@ -63,6 +63,7 @@ import {
   type Substitution,
 } from "./shell.ts";
 import { whitespacePadding } from "./whitespace-padding.ts";
+import { plural } from "../plural.ts";
 
 export const RULES = {
   "curl-pipe-shell": { help: "runs downloaded code", confidence: "high" },
@@ -198,7 +199,7 @@ const fileFlags: Scanner = ({ files }) => {
           finding("binary", {
             severity: "critical",
             file: file.path,
-            detail: `text file with ${decoded.nuls} NUL byte(s)`,
+            detail: `text file with ${plural(decoded.nuls, "NUL byte")}`,
           }),
         );
       }

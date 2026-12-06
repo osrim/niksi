@@ -2,6 +2,7 @@ import * as p from "@clack/prompts";
 import prettyBytes from "pretty-bytes";
 import { isSymlink, type SkillFile } from "../core/skill/files.ts";
 import type { Finding, Severity } from "../core/scan/index.ts";
+import { plural } from "../core/plural.ts";
 import {
   blue,
   bold,
@@ -50,8 +51,6 @@ const SEVERITY_COLOR: Record<Severity, (text: string) => string> = {
   warn: orange,
   info: blue,
 };
-
-export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const sectionTitle = (severity: Severity, bucket: Finding[]): string =>
   severity === "critical"

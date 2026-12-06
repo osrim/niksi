@@ -10,11 +10,15 @@ export interface ScopeOptions {
   project?: boolean;
 }
 
+export const checkScopeFlags = (options: ScopeOptions): void => {
+  if (options.global && options.project) throw usageError("Pass either -g or -p, not both.");
+};
+
 export const resolveScope = (
   options: ScopeOptions,
   notify: (message: string) => void,
 ): Scope | null => {
-  if (options.global && options.project) throw usageError("Pass either -g or -p, not both.");
+  checkScopeFlags(options);
   if (options.global) return "global";
   if (options.project) return "project";
   if (isHomeCwd()) {

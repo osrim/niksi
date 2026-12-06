@@ -1,14 +1,32 @@
 import * as p from "@clack/prompts";
 import { CRITICAL_EXIT } from "../core/scan/index.ts";
-import { logError } from "./report.ts";
+import { logError, logInfo } from "./report.ts";
 
 export const isInteractive = (): boolean => Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
-export const intro = p.intro;
-export const outro = p.outro;
+let frameOpen = false;
+const heldNotes: string[] = [];
+
+export const intro = (title: string): void => {
+  p.intro(title);
+  frameOpen = true;
+  for (const message of heldNotes.splice(0)) logInfo(message);
+};
+
+export const outro = (message: string): void => {
+  frameOpen = false;
+  p.outro(message);
+};
+
+// Checks run before the frame opens, so their notes wait for `intro`.
+export const noteInFrame = (message: string): void => {
+  if (frameOpen) logInfo(message);
+  else heldNotes.push(message);
+};
 
 export const unwrap = <T>(value: T | typeof p.CANCEL_SYMBOL): T => {
   if (p.isCancel(value)) {
+    frameOpen = false;
     p.cancel("Cancelled.");
     process.exit(130);
   }
@@ -19,15 +37,24 @@ export const markFailed = (): void => {
   process.exitCode = process.exitCode === CRITICAL_EXIT ? CRITICAL_EXIT : 1;
 };
 
-export const fail = (message: string): never => {
-  logError(message);
-  process.exit(1);
+export const exitWithError = (message: string, exitCode: number): never => {
+  if (frameOpen) {
+    logError(message);
+    frameOpen = false;
+    p.cancel("Stopped.");
+  } else {
+    process.stderr.write(`${[...heldNotes.splice(0), message].join("\n")}\n`);
+  }
+  process.exit(exitCode);
 };
 
-export const failNoTTY = (question: string, remedy: string): never => {
-  logError(`${question}, and there is no terminal to ask.\n${remedy}`);
-  process.exit(process.exitCode === CRITICAL_EXIT ? CRITICAL_EXIT : 2);
-};
+export const fail = (message: string): never => exitWithError(message, 1);
+
+export const failNoTTY = (question: string, remedy: string): never =>
+  exitWithError(
+    `${question}, and there is no terminal to ask.\n${remedy}`,
+    process.exitCode === CRITICAL_EXIT ? CRITICAL_EXIT : 2,
+  );
 
 export const requireTTY = (question: string, remedy: string): void => {
   if (!isInteractive()) failNoTTY(question, remedy);

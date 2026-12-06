@@ -160,7 +160,7 @@ test("only a link entry without recorded agents needs agents chosen", () => {
 test("an unknown --agent is a usage error, and a known one parses to its ids", () => {
   expect(checkAgentFlag(undefined)).toBeNull();
   expect(checkAgentFlag(["claude", "Claude"])).toEqual(["claude"]);
-  expect(() => checkAgentFlag("nope")).toThrow("Unknown agent(s): nope");
+  expect(() => checkAgentFlag("nope")).toThrow("Unknown agent: nope");
   try {
     checkAgentFlag("nope");
   } catch (e) {

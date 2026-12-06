@@ -172,7 +172,7 @@ describe("reviewSkills", () => {
       expect(compact.text()).toContain("clean: no findings (2 files)");
       expect(compact.text()).not.toContain("notes.md");
       expect(verbose.text()).toContain("notes.md (6 B)");
-      expect(verbose.text()).toContain("clean: 2 file(s)");
+      expect(verbose.text()).toContain("clean: 2 files");
     } finally {
       restoreTty();
     }

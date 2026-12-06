@@ -36,6 +36,7 @@ import {
   summarize,
   unstruck,
 } from "./style.ts";
+import { plural } from "../core/plural.ts";
 
 const COORDINATE_REMEDY = "Pass skill names, owner/repo/skill, or --all.";
 const SELECTION_REMEDY = "Pass skill names or --all.";
@@ -208,7 +209,7 @@ const pickFrom = async (
   const picked = new Set(
     unwrap(
       await p.multiselect<string>({
-        message: `${message} from ${friendlySource(source)}. ${offered.length} skill(s).`,
+        message: `${message} from ${friendlySource(source)}. ${plural(offered.length, "skill")}.`,
         options: offered.map(skillOption),
         required: false,
       }),
@@ -264,7 +265,7 @@ const approvedMissingAgentsByPath = async (
   });
   if (candidates.length === 0) return new Map();
   const pairs = await withSpinner(
-    `Checking ${candidates.length} installed skill(s) against ${source.display}`,
+    `Checking ${plural(candidates.length, "installed skill")} against ${source.display}`,
     () =>
       Promise.all(
         candidates.map(async (skill): Promise<[DiscoveredSkill, string]> => [
@@ -272,7 +273,7 @@ const approvedMissingAgentsByPath = async (
           integrityOf(await source.fetchFiles(rev.commit, skill.path)),
         ]),
       ),
-    (checked) => `Checked ${checked.length} installed skill(s)`,
+    (checked) => `Checked ${plural(checked.length, "installed skill")}`,
   );
   const lacking = new Map<string, AgentId[]>();
   for (const [skill, integrity] of pairs) {
@@ -431,7 +432,7 @@ export const pickRecorded = async ({
   const groups = groupOptionsBySource(
     names,
     (name) => friendlySource(lock.skills[name]!.source),
-    (source, rows) => `${source} (${rows.length} skill(s))`,
+    (source, rows) => `${source} (${plural(rows.length, "skill")})`,
     (name) => {
       const entry = lock.skills[name]!;
       return {

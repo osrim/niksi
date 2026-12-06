@@ -14,11 +14,11 @@ import { shortId } from "../core/source/revision.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { land, reportRestoreError, restoreSkill } from "../ui/flow.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { fail, isInteractive, unwrap } from "../ui/prompt.ts";
-import { logInfo } from "../ui/report.ts";
+import { fail, intro, isInteractive, outro, unwrap, noteInFrame } from "../ui/prompt.ts";
 import { refuseViolations, reportDisabled, reportModified } from "../ui/status.ts";
 import { skillName, tildify } from "../ui/style.ts";
 import { checkAgentFlag, restoreAgents, warnLinkCollisions } from "../ui/destination.ts";
+import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
   description: "Restore every skill in niksi-lock.json. Modified files need confirmation.",
@@ -38,17 +38,17 @@ interface InstallOptions extends ScopeOptions {
 
 export const run = async (options: InstallOptions): Promise<void> => {
   checkAgentFlag(options.agent);
-  p.intro("nik install");
-  const scope = resolveScope(options, logInfo) ?? "project";
+  const scope = resolveScope(options, noteInFrame) ?? "project";
   const { policy } = await readProjectConfig(scope);
   const { enabled, disabled } = splitDisabled(await readInstallLock(scope, options.frozenLockfile));
+  intro("nik install");
   const skills = installedSkills(enabled);
   refuseViolations(policyViolations(policy, skills), "Nothing installed.");
   const disabledNames = Object.keys(disabled.skills).toSorted();
   reportDisabled(disabledNames, scope);
   if (skills.length === 0) {
     if (disabledNames.length === 0) p.log.info(`${scope} lockfile is empty. Run \`nik add\`.`);
-    p.outro("Nothing to install.");
+    outro("Nothing to install.");
     return;
   }
   const agents = await restoreAgents(skills, options, scope);
@@ -59,7 +59,7 @@ export const run = async (options: InstallOptions): Promise<void> => {
   if (modified.size > 0) {
     reportModified([...modified], "Restoring discards those edits and cannot be undone.");
     restore = await confirmOptional(
-      `Restore ${modified.size} modified skill(s) from the source?`,
+      `Restore ${plural(modified.size, "modified skill")} from the source?`,
       options.yes,
     );
   }
@@ -86,8 +86,8 @@ export const run = async (options: InstallOptions): Promise<void> => {
     scope,
     lock: null,
   });
-  p.outro(
-    `Installed ${installed}/${skills.length} skill(s) (${scope}: ${installLocations(skills, agents).join(", ")}).`,
+  outro(
+    `Installed ${installed}/${plural(skills.length, "skill")} (${scope}: ${installLocations(skills, agents).join(", ")}).`,
   );
 };
 

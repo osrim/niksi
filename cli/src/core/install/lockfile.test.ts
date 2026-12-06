@@ -8,6 +8,7 @@ import {
   filterLock,
   isApproved,
   loadLock,
+  LockfileError,
   parseLock,
   placementOf,
   recordLinkAgents,
@@ -336,7 +337,7 @@ test("skills named after Object properties survive parse, split, and serializati
 test("an invalid entry named after an Object property names the file and the skill", () => {
   const text = `{"lockfileVersion":2,"skills":{"__proto__":${JSON.stringify({ ...entry, track: "x" })}}}`;
   expect(() => parseLock(text, "niksi-lock.json")).toThrow(
-    'niksi-lock.json: __proto__: unknown track "x"',
+    'niksi-lock.json: __proto__: unknown track "x", expected auto or pin',
   );
 });
 
@@ -393,10 +394,13 @@ test("parse errors: bad version, unparseable JSON, bad track, missing or non-SRI
   expect(() => parseLock('{"lockfileVersion":"2","skills":{}}', "f")).toThrow(
     'f: unsupported lockfile version "2"',
   );
-  expect(() => parseLock('{"skills":{}}', "f")).toThrow("unsupported lockfile version undefined");
+  expect(() => parseLock('{"skills":{}}', "f")).toThrow(/^f: missing lockfileVersion$/u);
   expect(() => parseLock("not json", "f")).toThrow("f:");
   expect(() => parseLock('{"lockfileVersion":1,"skills":{"a":{"track":"nope"}}}', "f")).toThrow(
-    'unknown track "nope"',
+    'f: a: unknown track "nope", expected auto or pin',
+  );
+  expect(() => parseLock('{"lockfileVersion":2,"skills":{"a":{}}}', "f")).toThrow(
+    /^f: a: missing track, expected auto or pin$/u,
   );
   expect(() =>
     parseLock(
@@ -883,4 +887,21 @@ test("the complete example in docs/lockfile.md uses every field its tables defin
   const used = new Set(Object.keys(lock));
   for (const skill of Object.values(lock.skills)) keysOf(skill, used);
   expect(specFields(spec)).toEqual(used);
+});
+
+test("a lockfile error keeps the file and the entry apart from the problem", () => {
+  const error = (() => {
+    try {
+      parseLock('{"lockfileVersion":2,"skills":{"a":{"track":"nope"}}}', "/abs/niksi-lock.json");
+    } catch (e) {
+      return e;
+    }
+  })();
+
+  expect(error).toBeInstanceOf(LockfileError);
+  expect(error).toMatchObject({
+    file: "/abs/niksi-lock.json",
+    entry: "a",
+    problem: 'unknown track "nope", expected auto or pin',
+  });
 });

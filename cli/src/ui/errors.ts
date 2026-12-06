@@ -1,0 +1,57 @@
+import { LockfileError } from "../core/install/lockfile.ts";
+import { tildify } from "../core/paths.ts";
+import { nearest } from "../core/suggest.ts";
+import { USAGE_ERROR, type UsageError } from "../core/usage.ts";
+
+export interface ErrorContext {
+  command: string | undefined;
+  options: string[];
+}
+
+export interface ErrorReport {
+  message: string;
+  exitCode: number;
+}
+
+const ENTRY_REMEDY = "Fix the entry by hand, or delete it and add the skill again.";
+const FILE_REMEDY = "Fix the file by hand, or restore it from version control.";
+
+const helpHint = (command: string | undefined): string =>
+  `See \`nik${command ? ` ${command}` : ""} --help\`.`;
+
+const lockfileMessage = ({ file, entry, problem }: LockfileError): string =>
+  [
+    `${tildify(file)}: ${entry === undefined ? "" : `${entry}: `}${problem}`,
+    entry === undefined ? FILE_REMEDY : ENTRY_REMEDY,
+  ].join("\n");
+
+const UNKNOWN_OPTION = /^Unknown option `(--[^`]+)`$/u;
+
+const suggestOption = (message: string, options: string[]): string | undefined => {
+  const typo = UNKNOWN_OPTION.exec(message)?.[1];
+  if (typo === undefined) return undefined;
+  const long = options.filter((option) => option.startsWith("--"));
+  const guess = nearest(
+    typo.slice(2),
+    long.map((option) => option.slice(2)),
+  );
+  return guess === undefined ? undefined : `--${guess}`;
+};
+
+const cacMessage = (message: string, { command, options }: ErrorContext): string => {
+  const guess = suggestOption(message, options);
+  const hint = helpHint(command);
+  return `${message}\n${guess ? `Did you mean \`${guess}\`? ${hint}` : hint}`;
+};
+
+export const describeError = (error: unknown, context: ErrorContext): ErrorReport => {
+  if (error instanceof LockfileError) return { message: lockfileMessage(error), exitCode: 1 };
+  if (!(error instanceof Error)) return { message: `Error: ${String(error)}`, exitCode: 1 };
+  if (error.name === "CACError")
+    return { message: cacMessage(error.message, context), exitCode: 2 };
+  if (error.name === USAGE_ERROR) {
+    const remedy = (error as UsageError).remedy ?? helpHint(context.command);
+    return { message: `${error.message}\n${remedy}`, exitCode: 2 };
+  }
+  return { message: `Error: ${error.message}`, exitCode: 1 };
+};

@@ -9,7 +9,14 @@ import { serializeLock, writeLock, type LoadedLockfile } from "../core/install/l
 import { IntegrityError } from "../core/install/store.ts";
 import type { Scope } from "../core/paths.ts";
 import { scopeFlag } from "../core/install/scope.ts";
-import { failNoTTY, isInteractive, markFailed, unwrap, withSpinner } from "./prompt.ts";
+import {
+  failNoTTY,
+  isInteractive,
+  markFailed,
+  outro as closeFrame,
+  unwrap,
+  withSpinner,
+} from "./prompt.ts";
 import { logError, logSkillError } from "./report.ts";
 import { removeHint, sourceGone, warnLeftover, warnRestored } from "./status.ts";
 import { dim, skillName } from "./style.ts";
@@ -190,6 +197,6 @@ export const land = async <T>(landing: Landing<T>): Promise<Landed> => {
   const lockfileChanged = lock !== null && serializeLock(lock.lock) !== before;
   if (lock) await writeLock(lock);
   await hideLinksFromGit(scope);
-  if (outro) p.outro(withCommitHint(outro({ applied, failed }), scope, lockfileChanged));
+  if (outro) closeFrame(withCommitHint(outro({ applied, failed }), scope, lockfileChanged));
   return { applied, lockfileChanged };
 };

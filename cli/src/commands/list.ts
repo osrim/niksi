@@ -14,6 +14,7 @@ import type { Scope } from "../core/paths.ts";
 import { displayLabel } from "../core/source/revision.ts";
 import { resolveScope, scopeFlag, type ScopeOptions } from "../core/install/scope.ts";
 import type { CommandHelp } from "../ui/help.ts";
+import { intro, outro, warnInFrame } from "../ui/prompt.ts";
 import { logWarn } from "../ui/report.ts";
 import { emptyScopeMessage, friendlySource, reportModified } from "../ui/status.ts";
 import { bold, dim, pad, skillName, softOrange, tildify } from "../ui/style.ts";
@@ -50,11 +51,11 @@ const isMissing = (row: ListRow): boolean => stateOf(row) === "missing";
 export const run = async (options: ListOptions): Promise<void> => {
   if (options.json) return runJson(options);
 
-  p.intro("nik list");
-  const scope = resolveScope(options, logWarn) ?? "project";
+  const scope = resolveScope(options, warnInFrame) ?? "project";
   const { file, lock } = await loadLock(scope);
+  intro("nik list");
   if (Object.keys(lock.skills).length === 0) {
-    p.outro(await emptyScopeMessage(scope));
+    outro(await emptyScopeMessage(scope));
     return;
   }
 
@@ -64,7 +65,7 @@ export const run = async (options: ListOptions): Promise<void> => {
   printRows(rows);
   reportMissing(rows);
   reportModifiedRows(rows, scope);
-  p.outro(summaryLine(rows, scope));
+  outro(summaryLine(rows, scope));
 };
 
 const buildRows = async (lock: Lockfile, scope: Scope): Promise<ListRow[]> => {

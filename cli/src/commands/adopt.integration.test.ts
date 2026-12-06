@@ -73,6 +73,8 @@ const writeSkillMd = async (dir: string, text: string): Promise<void> => {
 const readLockJson = async (dir: string): Promise<Record<string, Record<string, unknown>>> =>
   JSON.parse(await readFile(join(dir, "niksi-lock.json"), "utf8")).skills;
 
+const lastLine = (stdout: string): string => stdout.trimEnd().split("\n").at(-1) ?? "";
+
 const listJson = async (dir: string): Promise<Array<Record<string, unknown>>> => {
   const listed = await runCli(dir, "list", "--json");
   expect(listed.exitCode).toBe(0);
@@ -86,6 +88,9 @@ test("a skill with no known source is recorded as a local copy and its files sta
 
   const adopted = await runCli(dir, "adopt", "--all", "-y");
   expect(adopted.exitCode).toBe(0);
+  expect(adopted.stdout).toContain("Adopted: notes\n");
+  expect(adopted.stdout).not.toContain("notes: adopted");
+  expect(lastLine(adopted.stdout)).toBe("└  Adopted 1 skill (project). Commit niksi-lock.json.");
 
   expect((await readLockJson(dir))["notes"]).toMatchObject({
     source: "local:.",
@@ -356,7 +361,11 @@ test("a critical finding without a terminal blocks the skill with exit 3", async
   );
   const adopted = await runCli(dir, "adopt", "--all", "-y");
   expect(adopted.exitCode).toBe(3);
-  expect(adopted.stdout.trimEnd().split("\n").at(-1)).toEndWith("Nothing adopted.");
+  expect(adopted.stdout).toContain("Blocked (1)");
+  expect(adopted.stdout).toContain("risky: 1 critical finding, curl-pipe-shell at SKILL.md:6");
+  expect(adopted.stdout).toContain("Run in a terminal: nik adopt risky -p");
+  expect(adopted.stdout).not.toContain("Nothing selected.");
+  expect(lastLine(adopted.stdout)).toBe("└  Nothing adopted. 1 blocked.");
   expect(existsSync(join(dir, "niksi-lock.json"))).toBe(false);
   expect(existsSync(join(dir, ".claude", "skills", "risky", "SKILL.md"))).toBe(true);
   expect(await listJson(dir)).toEqual([]);

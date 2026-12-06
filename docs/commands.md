@@ -193,6 +193,14 @@ critical finding needs a terminal, or
 skill's files change between the scan and the write, `adopt` skips it and
 exits `1`.
 
+`adopt` ends with a recap, as `add` does. It lists each skill that was
+declined, failed, or blocked, and each skill adopted with warn or critical
+findings. A blocked skill comes with the command to run in a terminal, such as
+`nik adopt risky -p`. The adopted skills follow on one line of names per
+revision, as in `Adopted @ v1.2.0: pdf`, or `Adopted: notes` for a skill
+recorded as a local copy. The last line counts the outcomes, as in
+`Adopted 1 of 2 skills (project). 1 blocked. Commit niksi-lock.json.`
+
 ## `install`
 
 ```text
@@ -273,6 +281,7 @@ nik update --check [-g|-p] [--json]
 - When `niksi.json` sets `policy.denyWarn`, a warn finding in changed files needs approval like a critical one, and `--yes` doesn't accept it. See [security-scan.md](security-scan.md#severities).
 - `--report <file>` writes a Markdown review of the run. See [Update report](#update-report).
 - `--check` only shows which skills have updates, and installs and records nothing. See [Check for updates](#check-for-updates).
+- `update` ends with a recap, as `add` does. It lists each skill that was declined, waiting for the cooldown, failed, or blocked, and each skill updated with warn or critical findings. A skill blocked by its findings comes with the command to run in a terminal, and a skill the project policy blocks comes with its remedy. The updated skills follow on one line of names per revision range, as in `Updated v1.0.0 → v1.1.0: alpha, bravo`, and skills that moved without file changes get their own line, as in `Updated v1.0.0 → v1.1.0, no file changes: charlie`. The last line counts the outcomes, as in `Updated 9 of 10 skills (project). 1 blocked. Commit niksi-lock.json.`
 
 ### Cooldown
 

@@ -32,6 +32,7 @@ When `nik add` prints another `nik add` command for a skill the new one mentions
 1. Preview run: `nik update <skill>... -p` with the skills the user named, or `nik update --all -p` when they want everything. It shows each update's diff stat and scan, then exits `2`. Exit `0` with no scan means nothing is due.
 2. Triage the findings.
 3. Rerun with `--yes`, naming only the approved skills. Done when it exits `0`.
+4. Report each updated skill from the recap: the `Updated <old> → <new>:` lines name the revisions, and `Updated with findings` lists every finding to report.
 
 - `--all` holds back a revision younger than the cooldown (3 days, or `minimumReleaseAge` in `niksi.json`) and prints `waits for cooldown`. Naming the skill takes it, so name it only at the user's request.
 - A skill with `track: pin` updates only when named.
@@ -39,11 +40,11 @@ When `nik add` prints another `nik add` command for a skill the new one mentions
 
 ## Triage
 
-Act on each skill's worst finding. Read the findings, not only the exit code: `--yes` accepts warn findings and still exits `0`. `nik add` ends with a recap that lists every skill under `Declined`, `Failed`, `Blocked`, or `Added with findings`, then one line of counts.
+Act on each skill's worst finding. Read the findings, not only the exit code: `--yes` accepts warn findings and still exits `0`. `nik add`, `nik update`, and `nik adopt` end with a recap that lists every skill under `Declined`, `Waiting`, `Failed`, `Blocked`, or `Added with findings` (`Updated with findings`, `Adopted with findings`), then one line of counts.
 
 - None, or `info`: go on.
 - `warn`: show the user each finding (rule, file and line, detail). Go on only on a yes; `--yes` accepts it.
-- `critical`, or `warn` when `niksi.json` sets `policy.denyWarn`: `nik` skips the skill with `review ... findings in a terminal.`, and exits `3`. The `nik add` recap lists the skill under `Blocked` with `Run in a terminal: <command>`. Show the user the findings and give them that command to run in their own terminal, where they decide. That decision is theirs alone: leave `--dangerous-skip-critical-approval` out of every command you run.
+- `critical`, or `warn` when `niksi.json` sets `policy.denyWarn`: `nik` skips the skill with `review ... findings in a terminal.`, and exits `3`. The recap lists the skill under `Blocked` with `Run in a terminal: <command>`. Show the user the findings and give them that command to run in their own terminal, where they decide. That decision is theirs alone: leave `--dangerous-skip-critical-approval` out of every command you run.
 
 ## Installed state
 

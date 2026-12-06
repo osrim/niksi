@@ -1,39 +1,15 @@
 import { scopeFlag } from "./install/scope.ts";
 import { PROJECT_CONFIG_NAME } from "./project-config.ts";
-import type { Scope } from "./paths.ts";
+import type { Blocked, Change, RunReport, SkillOutcome } from "./run-report.ts";
 import type { Finding, Severity } from "./scan/index.ts";
 import { describeWaiting } from "./source/release-age.ts";
 import { shortId, type Labelled } from "./source/revision.ts";
 import type { UpdateVerdict } from "./source/upstream.ts";
 
-export interface ReportedChange {
-  name: string;
-  from: Labelled;
-  to: Labelled;
-  stat?: string;
-  findings: Finding[];
-}
-
-export type ReportedSkip =
-  | { kind: "declined" | "not-confirmed" | "not-selected" | "gone" | "disabled"; name: string }
-  | { kind: "failed" | "unreachable"; name: string; error: string }
-  | { kind: "pinned"; name: string; from: Labelled; to: Labelled }
-  | { kind: "waiting"; name: string; to: Labelled; age: number }
-  | { kind: "rewritten"; name: string; pinnedAs: string; expected: Labelled; actual: Labelled };
-
-export interface SourceBlock {
-  name: string;
-  source: string;
-}
-
-export interface UpdateReport {
-  scope: Scope;
-  updated: ReportedChange[];
-  blocked: ReportedChange[];
-  skipped: ReportedSkip[];
-  upToDate: string[];
-  sourceBlocked: SourceBlock[];
-}
+type Reviewed = Extract<Blocked, { retry: string }>;
+type Refused = Exclude<Blocked, Reviewed>;
+// `install` alone keeps edits, so an update report never lists that outcome.
+type NotUpdated = Exclude<SkillOutcome, { kind: "landed" | "blocked" | "up-to-date" | "kept" }>;
 
 const SEVERITIES: [Severity, string][] = [
   ["critical", "Critical"],
@@ -88,8 +64,8 @@ const renderFindings = (findings: Finding[]): string[] => {
   return lines;
 };
 
-const renderChange = (change: ReportedChange): string[] => [
-  `#### ${code(change.name)}`,
+const renderChange = (name: string, change: Change, findings: Finding[]): string[] => [
+  `#### ${code(name)}`,
   "",
   `${revision(change.from)} → ${revision(change.to)}`,
   "",
@@ -98,11 +74,11 @@ const renderChange = (change: ReportedChange): string[] => [
     : [
         ...fence(change.stat),
         "",
-        ...(change.findings.length === 0 ? ["No findings.", ""] : renderFindings(change.findings)),
+        ...(findings.length === 0 ? ["No findings.", ""] : renderFindings(findings)),
       ]),
 ];
 
-const reason = (skip: ReportedSkip): string => {
+const reason = (skip: NotUpdated): string => {
   switch (skip.kind) {
     case "declined":
       return "declined at review";
@@ -130,10 +106,10 @@ const reason = (skip: ReportedSkip): string => {
 const section = (title: string, lines: string[]): string[] =>
   lines.length === 0 ? [] : [`### ${title}`, "", ...lines];
 
-const hasCritical = ({ findings }: ReportedChange): boolean =>
+const hasCritical = ({ findings }: Reviewed): boolean =>
   findings.some((finding) => finding.severity === "critical");
 
-const blockedIntro = ({ blocked, scope }: UpdateReport): string[] => {
+const blockedIntro = (blocked: Reviewed[], scope: RunReport["scope"]): string[] => {
   const names = blocked.map((change) => change.name).join(" ");
   const command = code(`nik update ${names}${scopeFlag(scope)}`);
   return [
@@ -144,36 +120,67 @@ const blockedIntro = ({ blocked, scope }: UpdateReport): string[] => {
   ];
 };
 
-const renderBlocked = (report: UpdateReport): string[] =>
-  report.blocked.length === 0
+const renderBlocked = (blocked: Reviewed[], scope: RunReport["scope"]): string[] =>
+  blocked.length === 0
     ? []
-    : [...blockedIntro(report), ...report.blocked.flatMap(renderChange)];
+    : [
+        ...blockedIntro(blocked, scope),
+        ...blocked.flatMap((skill) =>
+          skill.change ? renderChange(skill.name, skill.change, skill.findings) : [],
+        ),
+      ];
 
-const renderSourceBlocked = ({ sourceBlocked }: UpdateReport): string[] =>
-  sourceBlocked.length === 0
+const renderSourceBlocked = (refused: Refused[]): string[] =>
+  refused.length === 0
     ? []
     : [
         `The project policy blocks these skills. Remove them with ${code("nik remove")}, or allow their sources in ${code(PROJECT_CONFIG_NAME)}.`,
         "",
-        ...sourceBlocked.map(
+        ...refused.map(
           ({ name, source }) =>
             `- ${code(name)}: source ${code(source)} is not allowed by ${code("policy.sources")} in ${code(PROJECT_CONFIG_NAME)}`,
         ),
         "",
       ];
 
-export const renderUpdateReport = (report: UpdateReport): string => {
+const isNotUpdated = (skill: SkillOutcome): skill is NotUpdated =>
+  skill.kind !== "landed" &&
+  skill.kind !== "blocked" &&
+  skill.kind !== "up-to-date" &&
+  skill.kind !== "kept";
+
+const renderUpdated = ({ skills }: RunReport): string[] =>
+  skills.flatMap((skill) =>
+    skill.kind === "landed" && skill.change
+      ? renderChange(skill.name, skill.change, skill.findings)
+      : [],
+  );
+
+const renderNeedsPerson = ({ skills, scope }: RunReport): string[] => {
+  const blocked = skills.filter((skill): skill is Blocked => skill.kind === "blocked");
+  const reviewed = blocked.filter((skill): skill is Reviewed => "retry" in skill);
+  const refused = blocked.filter((skill): skill is Refused => !("retry" in skill));
+  return [...renderBlocked(reviewed, scope), ...renderSourceBlocked(refused)];
+};
+
+const renderNotUpdated = ({ skills }: RunReport): string[] => {
+  const skipped = skills.filter(isNotUpdated);
+  return skipped.length === 0
+    ? []
+    : [...skipped.map((skip) => `- ${code(skip.name)}: ${reason(skip)}`), ""];
+};
+
+const renderUpToDate = ({ skills }: RunReport): string[] => {
+  const names = skills.flatMap((skill) => (skill.kind === "up-to-date" ? [skill.name] : []));
+  return names.length === 0 ? [] : [names.toSorted().map(code).join(", "), ""];
+};
+
+export const renderUpdateReport = (report: RunReport): string => {
   const body = [
-    ...section("Updated", report.updated.flatMap(renderChange)),
-    ...section("Needs a person", [...renderBlocked(report), ...renderSourceBlocked(report)]),
-    ...section("Not updated", [
-      ...report.skipped.map((skip) => `- ${code(skip.name)}: ${reason(skip)}`),
-      ...(report.skipped.length === 0 ? [] : [""]),
-    ]),
-    ...section(
-      "Up to date",
-      report.upToDate.length === 0 ? [] : [report.upToDate.toSorted().map(code).join(", "), ""],
-    ),
+    ...section("Updated", renderUpdated(report)),
+    ...section("Needs a person", renderNeedsPerson(report)),
+    ...section("Not updated", renderNotUpdated(report)),
+    ...section("Up to date", renderUpToDate(report)),
   ];
   return [
     `## nik update (${report.scope})`,
@@ -182,13 +189,13 @@ export const renderUpdateReport = (report: UpdateReport): string => {
   ].join("\n");
 };
 
-const skipOf = (verdict: UpdateVerdict): ReportedSkip | null => {
+const outcomeOf = (verdict: UpdateVerdict, requested: boolean): SkillOutcome | null => {
   const { name } = verdict.skill;
   switch (verdict.kind) {
     case "unreachable":
-      return { kind: "unreachable", name, error: verdict.error };
+      return { kind: "unreachable", name, error: verdict.error, requested };
     case "gone":
-      return { kind: "gone", name };
+      return { kind: "gone", name, requested };
     case "rewritten":
       return {
         kind: "rewritten",
@@ -196,20 +203,25 @@ const skipOf = (verdict: UpdateVerdict): ReportedSkip | null => {
         pinnedAs: verdict.pinnedAs,
         expected: { commit: verdict.expected },
         actual: { commit: verdict.actual },
+        requested,
       };
     case "pinned":
       return { kind: "pinned", name, from: verdict.skill, to: verdict.upstream };
+    case "up-to-date":
+      return { kind: "up-to-date", name };
     case "moved":
     case "outdated":
-    case "up-to-date":
       return null;
   }
 };
 
-export const recordVerdicts = (report: UpdateReport, verdicts: UpdateVerdict[]): void => {
+export const recordVerdicts = (
+  report: RunReport,
+  requested: string[],
+  verdicts: UpdateVerdict[],
+): void => {
   for (const verdict of verdicts) {
-    const skip = skipOf(verdict);
-    if (skip) report.skipped.push(skip);
-    else if (verdict.kind === "up-to-date") report.upToDate.push(verdict.skill.name);
+    const outcome = outcomeOf(verdict, requested.includes(verdict.skill.name));
+    if (outcome) report.skills.push(outcome);
   }
 };

@@ -180,6 +180,8 @@ describe("reviewSkills", () => {
       expect(result.blocked).toEqual([hooked]);
       expect(result.findings.get("clean")).toEqual([]);
       expect(result.findings.get("hooked")?.map(({ severity }) => severity)).toContain("critical");
+      expect(output.text()).toContain("hooked: blocked");
+      expect(output.text()).not.toContain("skipped");
     } finally {
       restoreTty();
       output.restore();

@@ -2,12 +2,18 @@ import * as p from "@clack/prompts";
 import { applySkill, type Applied } from "../core/install/apply.ts";
 import { addDestination } from "../core/install/destination.ts";
 import { normalizeCopyPath } from "../core/install/path-copy.ts";
-import type { DiscoveredSkill } from "../core/source/discover.ts";
-import { loadLock, type Lockfile } from "../core/install/lockfile.ts";
+import { pathInRoot, type DiscoveredSkill } from "../core/source/discover.ts";
+import {
+  loadLock,
+  serializeLock,
+  type LoadedLockfile,
+  type Lockfile,
+} from "../core/install/lockfile.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
 import { sourceViolation } from "../core/policy.ts";
 import { PROJECT_CONFIG_NAME, readProjectConfig } from "../core/project-config.ts";
+import type { RunReport, SkillOutcome } from "../core/run-report.ts";
 import {
   COMMIT_HASH,
   displayLabel,
@@ -37,9 +43,10 @@ import { confirmWrite, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { listSkills, pickSkillsToAdd, type Extension } from "../ui/pick.ts";
 import { createSpinner, fail } from "../ui/prompt.ts";
-import { logError, logWarn, reviewWarn } from "../ui/report.ts";
-import { reviewNewSkills, type ReviewedSkill } from "../ui/review.ts";
-import { skillName, tildify } from "../ui/style.ts";
+import { printRecap } from "../ui/recap.ts";
+import { logError, logSkillError, logWarn, reviewWarn } from "../ui/report.ts";
+import { reviewNewSkills, type ReviewedSkill, type ReviewResult } from "../ui/review.ts";
+import { shellWord, skillName, tildify } from "../ui/style.ts";
 import {
   chooseAgents,
   chooseScope,
@@ -85,8 +92,6 @@ const MODES = {
     verb: "link",
     confirm: "Add",
     nothingToDo: "Nothing to add.",
-    landed: "installed",
-    extended: "linked",
   },
   copy: {
     intro: "nik add --copy",
@@ -94,8 +99,6 @@ const MODES = {
     verb: "copy",
     confirm: "Copy",
     nothingToDo: "Nothing to copy.",
-    landed: "copied",
-    extended: "copied",
   },
 } as const;
 
@@ -141,7 +144,7 @@ export const run = async (
     return;
   }
 
-  const { approved } =
+  const reviewed: ReviewResult =
     picked.skills.length > 0
       ? await reviewNewSkills({
           source: listing.source,
@@ -155,9 +158,13 @@ export const run = async (
           agents,
           options: { ...options, denyWarn: policy?.denyWarn },
         })
-      : { approved: [] };
+      : { approved: [], declined: [], blocked: [] };
+  const { approved } = reviewed;
+  const retry = retryCommand({ coordinate, parsed, root: listing.root, scope, agents, options });
+  const stopped = stoppedOutcomes(reviewed, retry);
   if (approved.length === 0 && picked.extend.length === 0) {
-    p.outro("Nothing selected.");
+    if (stopped.length === 0) p.outro("Nothing selected.");
+    else printRecap(addReport(scope, stopped, false));
     return;
   }
 
@@ -185,17 +192,88 @@ export const run = async (
     copyPath,
     lock: loaded.lock,
     copy,
-    mode,
   };
-  await land({
-    items: [...approved, ...picked.extend],
-    name: (item) => item.skill.name,
-    apply: (item) => ("files" in item ? addSkill(item, context) : extendSkill(item, context)),
-    scope,
-    lock: loaded,
-    outro: (added) => `Added ${added} skill(s). ${scope}: ${copyPath ?? agents.join(", ")}.`,
-  });
+  const before = serializeLock(loaded.lock);
+  const outcomes = await landSkills([...approved, ...picked.extend], context, loaded);
+  printRecap(addReport(scope, [...outcomes, ...stopped], serializeLock(loaded.lock) !== before));
 };
+
+const addReport = (scope: Scope, skills: SkillOutcome[], lockfileChanged: boolean): RunReport => ({
+  verb: "Added",
+  scope,
+  skills,
+  lockfileChanged,
+});
+
+const landSkills = async (
+  items: (ReviewedSkill | Extension)[],
+  context: AddContext,
+  loaded: LoadedLockfile,
+): Promise<SkillOutcome[]> => {
+  const outcomes: SkillOutcome[] = [];
+  await land({
+    items,
+    name: (item) => item.skill.name,
+    apply: async (item) => {
+      const { label, ...applied } =
+        "files" in item ? await addSkill(item, context) : await extendSkill(item, context);
+      const findings = "findings" in item ? item.findings : [];
+      outcomes.push({ kind: "landed", name: item.skill.name, label, findings });
+      return applied;
+    },
+    onError: (item, error) => {
+      logSkillError(item.skill.name, error);
+      outcomes.push({ kind: "failed", name: item.skill.name, error: (error as Error).message });
+    },
+    scope: context.scope,
+    lock: loaded,
+  });
+  return outcomes;
+};
+
+interface RetryContext {
+  coordinate: string;
+  parsed: Coordinate;
+  root: string;
+  scope: Scope;
+  agents: AgentId[];
+  options: AddOptions;
+}
+
+// The command a person pastes into a terminal to review one blocked skill with this run's flags.
+const retryCommand =
+  ({ coordinate, parsed, root, scope, agents, options }: RetryContext) =>
+  (skill: DiscoveredSkill): string => {
+    const selected = pathInRoot(root, skill.path);
+    const named =
+      parsed.skill !== undefined && [skill.name, skill.path, selected].includes(parsed.skill);
+    return [
+      "nik add",
+      shellWord(coordinate),
+      ...(named ? [] : [shellWord(skill.ambiguous ? selected : skill.name)]),
+      scope === "global" ? "-g" : "-p",
+      ...(options.agent === undefined ? [] : ["--agent", agents.join(",")]),
+      ...(options.copy ? ["--copy"] : []),
+      ...(options.path === undefined ? [] : ["--path", shellWord(options.path)]),
+    ].join(" ");
+  };
+
+const stoppedOutcomes = (
+  { declined, blocked }: ReviewResult,
+  retry: (skill: DiscoveredSkill) => string,
+): SkillOutcome[] => [
+  ...declined.map(({ skill, findings }) => ({
+    kind: "declined" as const,
+    name: skill.name,
+    findings,
+  })),
+  ...blocked.map(({ skill, findings }) => ({
+    kind: "blocked" as const,
+    name: skill.name,
+    findings,
+    retry: retry(skill),
+  })),
+];
 
 const parseCoordinateOrFail = (raw: string): Coordinate => {
   try {
@@ -319,13 +397,12 @@ interface AddContext {
   copyPath: string | undefined;
   lock: Lockfile;
   copy: boolean;
-  mode: (typeof MODES)[keyof typeof MODES];
 }
 
 const addSkill = async (
   { skill, files, acceptedRules }: ReviewedSkill,
   context: AddContext,
-): Promise<Applied & { success: string }> => {
+): Promise<Applied & { label: string }> => {
   const applied = await applySkill(
     {
       name: skill.name,
@@ -338,14 +415,13 @@ const addSkill = async (
     },
     addDestination(context.lock.skills[skill.name], context),
   );
-  const label = shownLabel(context.ref, { ...context.rev, integrity: applied.integrity });
-  return { ...applied, success: `${context.mode.landed} @ ${label}` };
+  return { ...applied, label: shownLabel(context.ref, context.rev) };
 };
 
 const extendSkill = async (
   { skill, agents }: Extension,
   context: AddContext,
-): Promise<Applied & { success: string }> => {
+): Promise<Applied & { label: string }> => {
   const entry = context.lock.skills[skill.name]!;
   const applied = await applySkill(
     {
@@ -359,10 +435,7 @@ const extendSkill = async (
     },
     addDestination(entry, { ...context, agents }),
   );
-  const label = displayLabel(entry);
-  return {
-    ...applied,
-    integrity: entry.integrity,
-    success: `${context.mode.extended} into ${agents.join(", ")} @ ${label}`,
-  };
+  // The recap groups skills by revision, so a local entry's integrity is no label here.
+  const label = entry.pinnedAs ?? entry.tag ?? (entry.commit ?? "").slice(0, 8);
+  return { ...applied, integrity: entry.integrity, label };
 };

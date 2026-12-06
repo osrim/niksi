@@ -76,7 +76,7 @@ export const reviewSkills = async <T extends Reviewable>(
       result.approved.push(entry);
     } else {
       result[outcome].push(entry);
-      reviewWarn(`${skillName(name)}: skipped`);
+      reviewWarn(`${skillName(name)}: ${outcome}`);
     }
   }
   return result;

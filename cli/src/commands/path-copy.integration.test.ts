@@ -329,8 +329,12 @@ test.each([false, true])(
       ...(critical ? ["--dangerous-skip-critical-approval"] : []),
     );
     expect(result.exitCode).toBe(1);
-    if (critical) expect(result.stdout).toContain("critical");
+    if (critical) expect(result.stdout).toContain("beta: 1 critical finding, agent-config");
     expect(result.stderr).toContain("exists but is unmanaged");
+    expect(result.stdout).toMatch(/Failed \(1\)\n.*alpha: .*exists but is unmanaged/u);
+    expect(result.stdout.trimEnd().split("\n").at(-1)).toBe(
+      "└  Added 1 of 2 skills (project). 1 failed. Commit niksi-lock.json.",
+    );
     expect(await readFile(join(project, "published", "alpha", "mine.txt"), "utf8")).toBe("mine\n");
     expect(await readFile(join(project, "published", "beta", "SKILL.md"), "utf8")).toContain(
       "name: beta",

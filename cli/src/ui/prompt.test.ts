@@ -97,6 +97,17 @@ describe("requireTTY", () => {
     expect(() => failNoTTY("nik remove needs to know which skills", "Pass names.")).toThrow("exit");
     expect(exits).toEqual([2]);
   });
+
+  test("failNoTTY keeps a pending exit 3", () => {
+    const saved = process.exitCode;
+    process.exitCode = 3;
+    try {
+      expect(() => failNoTTY("nik add needs confirmation", "Pass -y to proceed.")).toThrow("exit");
+    } finally {
+      process.exitCode = saved;
+    }
+    expect(exits).toEqual([3]);
+  });
 });
 
 describe("withSpinner", () => {

@@ -873,12 +873,64 @@ test("the picker shows each candidate's age and the cooldown, and an unpicked sk
   );
 
   expect(result.exitCode).toBe(0);
-  expect(result.stdout).toContain(
-    "fresh: 1 new commit(s) (v1.0.0 → v2.0.0), 1 day old, waits for cooldown",
-  );
+  expect(result.stdout).toContain("-source (v1.0.0 → v2.0.0)\r\n");
+  expect(result.stdout).toContain("fresh: 1 new commit(s), 1 day old, waits for cooldown");
   expect(result.stdout).toContain("fresh: v2.0.0 available, 1 day old, waits for cooldown");
   expect(await readSkills(fixture.lockPath)).toEqual(fixture.before);
   await expectInstalled(fixture, "fresh", "version one");
+});
+
+test("at 80x24, the picker shows three source groups with one-line rows and echoes a count", async () => {
+  const fixture = await setupUpdate(
+    "picker-groups",
+    ["alpha", "bravo", "charlie", "delta"],
+    ["alpha", "bravo", "charlie", "delta"],
+  );
+  const other = join(tmp, "picker-groups-other");
+  for (const skill of ["echo", "foxtrot", "golf"]) await makeSkill(other, skill, "version one\n");
+  await initRepo(other);
+  await commitAll(other, "version one");
+  const otherSource = pathToFileURL(other).href;
+  expect(
+    (await runCli(fixture.project, "add", otherSource, "--all", ...PATH_COPY, "--yes")).exitCode,
+  ).toBe(0);
+  for (const skill of ["echo", "foxtrot", "golf"]) await makeSkill(other, skill, "version two\n");
+  await commitAll(other, "version two");
+  const local = join(fixture.project, "skills");
+  for (const skill of ["hotel", "india"]) await makeSkill(local, skill, "version one\n");
+  expect(
+    (await runCli(fixture.project, "add", "./skills", "--all", ...PATH_COPY, "--yes")).exitCode,
+  ).toBe(0);
+  for (const skill of ["hotel", "india"]) await makeSkill(local, skill, "version two\n");
+  const before = await readSkills(fixture.lockPath);
+
+  const result = await runTerminal(
+    fixture.project,
+    [{ on: "Select skills to update", send: "\r" }],
+    "update",
+  );
+
+  expect(result.exitCode).toBe(0);
+  const screen = Bun.stripANSI(result.stdout).split("\r\n");
+  const picker = screen.slice(
+    screen.indexOf("◆  Select skills to update") + 1,
+    screen.indexOf("◇  Select skills to update"),
+  );
+  for (const line of picker) {
+    expect(line).toMatch(/^[│└]/u);
+    expect(Bun.stringWidth(line)).toBeLessThanOrEqual(80);
+  }
+  expect(picker.filter((line) => line.startsWith("│  ◻ "))).toEqual([
+    expect.stringMatching(/groups-source \(v1\.0\.0 → v1\.1\.0\)$/u),
+    expect.stringMatching(/groups-other \([0-9a-f]{8} → [0-9a-f]{8}\)$/u),
+    "│  ◻ local:.",
+  ]);
+  expect(picker).toContainEqual(
+    expect.stringMatching(/^│  │ ◻ alpha: 1 new commit\(s\), \d+ days old$/u),
+  );
+  expect(picker.join("\n")).not.toContain("→ )");
+  expect(screen).toContain("│  0 of 9 selected");
+  expect(await readSkills(fixture.lockPath)).toEqual(before);
 });
 
 test("update skips a skill whose source niksi.json does not allow, updates the rest, and exits 3 when another skill fails", async () => {

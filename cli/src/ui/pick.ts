@@ -26,7 +26,8 @@ import { displayLabel, type Revision } from "../core/source/revision.ts";
 import type { UpdatableVerdict } from "../core/source/upstream.ts";
 import { USAGE_ERROR } from "../core/usage.ts";
 import { fail, requireTTY, unwrap, withSpinner } from "./prompt.ts";
-import { describeUpdate, friendlySource, groupLabel } from "./status.ts";
+import { groupPicker, type PickerOption } from "./group-picker.ts";
+import { describeCandidate, friendlySource, groupLabel } from "./status.ts";
 import {
   escapeControl,
   escapeLine,
@@ -41,18 +42,13 @@ import { log } from "./log.ts";
 const COORDINATE_REMEDY = "Pass skill names, owner/repo/skill, or --all.";
 const SELECTION_REMEDY = "Pass skill names or --all.";
 
-interface SelectOption {
-  value: string;
-  label: string;
-}
-
 const groupOptionsBySource = <T>(
   items: T[],
   sourceOf: (item: T) => string,
   labelOf: (source: string, items: T[]) => string,
-  optionOf: (item: T) => SelectOption,
-): Record<string, SelectOption[]> => {
-  const groups: Record<string, SelectOption[]> = {};
+  optionOf: (item: T) => PickerOption,
+): Record<string, PickerOption[]> => {
+  const groups: Record<string, PickerOption[]> = {};
   for (const [source, rows] of Map.groupBy(items, sourceOf)) {
     groups[labelOf(source, rows)] = rows.map(optionOf);
   }
@@ -397,14 +393,16 @@ export const pickUpdates = async (updatable: UpdatableVerdict[]): Promise<string
     groupLabel,
     (verdict) => ({
       value: verdict.skill.name,
-      label: `${skillName(verdict.skill.name)}: ${describeUpdate(verdict)}`,
+      label: skillName(verdict.skill.name),
+      detail: `: ${describeCandidate(verdict)}`,
     }),
   );
   return unwrap(
-    await p.groupMultiselect({
+    await groupPicker({
       message: "Select skills to update",
-      options: groups,
-      required: false,
+      groups,
+      noun: "skill",
+      echo: (picked, offered) => `${picked.length} of ${offered} selected`,
     }),
   );
 };
@@ -437,15 +435,17 @@ export const pickRecorded = async ({
       const entry = lock.skills[name]!;
       return {
         value: name,
-        label: `${skillName(name)}: ${displayLabel(entry)} ${stateLabel(name, entry, locations.get(name)!)}`,
+        label: skillName(name),
+        detail: `: ${displayLabel(entry)} ${stateLabel(name, entry, locations.get(name)!)}`,
       };
     },
   );
   return unwrap(
-    await p.groupMultiselect<string>({
+    await groupPicker({
       message: `Select skills to ${command}`,
-      options: groups,
-      required: false,
+      groups,
+      noun: "skill",
+      echo: (picked) => (picked.length === 0 ? "none" : picked.map(skillName).join(", ")),
     }),
   );
 };

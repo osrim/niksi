@@ -131,12 +131,19 @@ const describeChange = (verdict: UpdatableVerdict): string => {
   return range ? `${describeAhead(verdict)} (${range})` : describeAhead(verdict);
 };
 
-export const describeUpdate = (verdict: UpdatableVerdict): string =>
+const describeWithAge = (change: string, verdict: UpdatableVerdict): string =>
   [
-    describeChange(verdict),
+    change,
     ...(verdict.age === undefined ? [] : [describeAge(verdict.age)]),
     ...(verdict.kind === "outdated" && verdict.waiting ? ["waits for cooldown"] : []),
   ].join(", ");
+
+export const describeUpdate = (verdict: UpdatableVerdict): string =>
+  describeWithAge(describeChange(verdict), verdict);
+
+// A picker row leaves the revision range to its group line.
+export const describeCandidate = (verdict: UpdatableVerdict): string =>
+  describeWithAge(verdict.kind === "moved" ? "no file changes" : describeAhead(verdict), verdict);
 
 export const reportWaiting = (verdict: UpdatableVerdict, scope: Scope): void => {
   const { skill, upstream, age = 0 } = verdict;
@@ -163,5 +170,5 @@ export const groupLabel = (source: string, items: UpdatableVerdict[]): string =>
   if (oldTags.size !== 1 || newTags.size !== 1) return name;
   const [oldTag] = oldTags;
   const [newTag] = newTags;
-  return oldTag === newTag ? name : `${name} (${oldTag} → ${newTag})`;
+  return newTag === "" || oldTag === newTag ? name : `${name} (${oldTag} → ${newTag})`;
 };

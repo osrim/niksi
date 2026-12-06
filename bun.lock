@@ -7,11 +7,12 @@
     },
     "cli": {
       "name": "niksi",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "bin": {
         "nik": "./src/index.ts",
       },
       "dependencies": {
+        "@clack/core": "1.6.0",
         "@clack/prompts": "1.9.0",
         "ansis": "4.5.0",
         "cac": "7.1.1",

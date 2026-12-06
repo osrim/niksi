@@ -27,6 +27,7 @@ import { usageError } from "../core/usage.ts";
 import { fail, isInteractive, unwrap } from "./prompt.ts";
 import { logWarn } from "./report.ts";
 import { dim, escapeControl, pad, skillName, tildify } from "./style.ts";
+import { groupPicker } from "./group-picker.ts";
 import { log } from "./log.ts";
 
 interface AgentSelection {
@@ -181,9 +182,11 @@ export const chooseAgents = async (
           initialValues: preferred,
           required: true,
         })
-      : await p.groupMultiselect<AgentId>({
+      : await groupPicker<AgentId>({
           message,
-          options: picker.groups,
+          groups: picker.groups,
+          noun: "agent",
+          echo: (agents) => agents.map(agentDisplay).join(", "),
           initialValues: preferred,
           required: true,
           selectableGroups: false,

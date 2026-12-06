@@ -4,6 +4,7 @@ import type { Revision } from "../core/source/revision.ts";
 import type { UpdatableVerdict, UpdateVerdict } from "../core/source/upstream.ts";
 import { captureOutput, type CapturedOutput } from "../test-output.ts";
 import {
+  describeCandidate,
   describeUpdate,
   friendlySource,
   groupLabel,
@@ -122,6 +123,12 @@ describe("friendlySource", () => {
   });
 });
 
+const local = (name: string): UpdatableVerdict => {
+  const { skill, source } = base(name);
+  const { branch: _branch, ...installed } = skill;
+  return { kind: "outdated", skill: installed, source, upstream: { track: "auto" }, ahead: 0 };
+};
+
 describe("groupLabel", () => {
   test("one shared tag move is named beside the source", () => {
     const items: UpdatableVerdict[] = [
@@ -131,12 +138,31 @@ describe("groupLabel", () => {
     expect(Bun.stripANSI(groupLabel("https://github.com/o/r", items))).toBe("o/r (v1 → v2)");
   });
 
+  test("a local source prints no empty range", () => {
+    const label = Bun.stripANSI(groupLabel("/tmp/src", [local("a"), local("b")]));
+    expect(label).toBe("/tmp/src");
+  });
+
   test("different revisions leave only the source", () => {
     const items: UpdatableVerdict[] = [
       { kind: "outdated", ...base("a", { tag: "v1" }, { tag: "v2" }) },
       { kind: "outdated", ...base("b", { tag: "v0" }, { tag: "v2" }) },
     ];
     expect(Bun.stripANSI(groupLabel("https://github.com/o/r", items))).toBe("o/r");
+  });
+});
+
+describe("describeCandidate", () => {
+  test("keeps the change, the age, and the cooldown mark, and leaves the range to the group", () => {
+    expect(
+      describeCandidate({
+        kind: "outdated",
+        ...base("eta", {}, {}),
+        ahead: 1,
+        age: 600,
+        waiting: true,
+      }),
+    ).toBe("1 new commit(s), less than an hour old, waits for cooldown");
   });
 });
 

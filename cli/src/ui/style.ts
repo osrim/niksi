@@ -23,6 +23,7 @@ export const softOrange: Paint = ansi.fg(215);
 export const red: Paint = ansi.red;
 export const green: Paint = ansi.green;
 export const blue: Paint = ansi.blue;
+export const cyan: Paint = ansi.cyan;
 export const bold: Paint = ansi.bold;
 export const dim: Paint = ansi.dim;
 

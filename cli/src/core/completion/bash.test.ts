@@ -38,6 +38,7 @@ test("completes a command's flags, including help", async () => {
     "--agent",
     "--path",
     "--report",
+    "--min-release-age",
     "--help",
   ]);
   expect(await complete("rm", "-")).toEqual(["-g", "--global", "-h", "--help"]);
@@ -50,6 +51,7 @@ test("completes agent ids after --agent and paths after a file flag", async () =
     "skills-dir",
     "skills-file",
   ]);
+  expect(await complete("add", "x", "--min-release-age", "skills-")).toEqual([]);
 });
 
 test("asks nik for skill names with the canonical command and the words typed after it", async () => {

@@ -9,7 +9,7 @@ import type { DiscoveredSkill } from "../core/source/discover.ts";
 import { GitSource } from "../core/source/git-source.ts";
 import type { Source } from "../core/source/index.ts";
 import { LocalSource } from "../core/source/local-source.ts";
-import { listSkills, pickSkillsToAdd, skillOption } from "./pick.ts";
+import { groupOptionsBySource, listSkills, pickSkillsToAdd, skillOption } from "./pick.ts";
 import { captureEnv } from "../test-env.ts";
 import { captureOutput } from "../test-output.ts";
 
@@ -17,6 +17,27 @@ const skill = (over: Partial<DiscoveredSkill> = {}): DiscoveredSkill => ({
   name: "tdd",
   path: "skills/tdd",
   ...over,
+});
+
+test("two sources with one label share a group instead of replacing it", () => {
+  const rows = [
+    { source: "https://github.com/acme/kit", name: "alpha" },
+    { source: "git@github.com:acme/kit.git", name: "beta" },
+  ];
+
+  const groups = groupOptionsBySource(
+    rows,
+    (row) => row.source,
+    () => "acme/kit",
+    (row) => ({ value: row.name, label: row.name }),
+  );
+
+  expect(groups).toEqual({
+    "acme/kit": [
+      { value: "alpha", label: "alpha" },
+      { value: "beta", label: "beta" },
+    ],
+  });
 });
 
 describe("skillOption", () => {

@@ -19,9 +19,17 @@ import { bold, dim, escapeLine, pad, skillName, tildify } from "./style.ts";
 import { plural } from "../core/plural.ts";
 import { frameWidth, log } from "./log.ts";
 
+const recordedCount = async (scope: Scope): Promise<number> => {
+  try {
+    return Object.keys((await readLock(scope)).skills).length;
+  } catch {
+    return 0;
+  }
+};
+
 export const emptyScopeMessage = async (scope: Scope): Promise<string> => {
   const other = otherScope(scope);
-  const count = Object.keys((await readLock(other)).skills).length;
+  const count = await recordedCount(other);
   const base = `Nothing installed (${scope}).`;
   if (count === 0) return base;
   const hint = other === "global" ? "pass -g to see them" : "run from the project to see them";

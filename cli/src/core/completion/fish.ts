@@ -13,6 +13,7 @@ const VALUES: Record<CompletionFlag["value"], (agents: string[]) => string> = {
   agent: (agents) => ` -x -a ${quote(agents.join(" "))}`,
   directory: () => " -r -F",
   file: () => " -r -F",
+  text: () => " -x",
 };
 
 const flagLine = (condition: string, flag: CompletionFlag, agents: string[]): string => {

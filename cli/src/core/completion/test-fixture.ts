@@ -26,6 +26,7 @@ export const fixtureSpec: CompletionSpec = {
         { long: "agent", value: "agent", description: "Agents to install to: universal, claude" },
         { long: "path", value: "directory", description: "Write below a root" },
         { long: "report", value: "file", description: "Write a report" },
+        { long: "min-release-age", value: "text", description: "Wait this many days" },
         help,
       ],
       positional: "files",

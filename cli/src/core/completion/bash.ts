@@ -22,6 +22,7 @@ const valueArms = (command: CompletionCommand, agents: string[]): string[] =>
       ];
     if (flag.value === "directory") return [`        ${names}) _nik_files -d; return ;;`];
     if (flag.value === "file") return [`        ${names}) _nik_files -f; return ;;`];
+    if (flag.value === "text") return [`        ${names}) return ;;`];
     return [];
   });
 

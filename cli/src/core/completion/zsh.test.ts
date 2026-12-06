@@ -78,3 +78,7 @@ test.skipIf(!Bun.which("zsh"))(
     ]);
   },
 );
+
+test("zsh offers no files for a flag whose value is free text", () => {
+  expect(zshScript(fixtureSpec)).toContain("'--min-release-age[Wait this many days]:value: '");
+});

@@ -54,6 +54,7 @@ test.skipIf(!hasFish)("completes a command's flags and their values", async () =
   expect(await complete("nik add x --agent qw")).toEqual(["qwen"]);
   expect(await complete("nik add x --path skills-")).toEqual(["skills-dir/", "skills-file"]);
   expect(await complete("nik add x --report skills-")).toEqual(["skills-dir/", "skills-file"]);
+  expect(await complete("nik add x --min-release-age skills-")).toEqual([]);
 });
 
 test.skipIf(!hasFish)(

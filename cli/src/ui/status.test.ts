@@ -1,12 +1,17 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { sourceFor } from "../core/source/index.ts";
 import type { Revision } from "../core/source/revision.ts";
 import type { UpdatableVerdict, UpdateVerdict } from "../core/source/upstream.ts";
+import { captureEnv } from "../test-env.ts";
 import { captureOutput, type CapturedOutput } from "../test-output.ts";
 import { intro } from "./prompt.ts";
 import {
   checkSummary,
   describeCandidate,
+  emptyScopeMessage,
   friendlySource,
   groupLabel,
   logSourceBlocked,
@@ -488,4 +493,18 @@ describe("logSourceBlocked", () => {
       "evil: source https://github.com/evil/skills is not allowed by policy.sources in niksi.json\n│  Remove it with `nik remove evil`, or allow its source in niksi.json.",
     );
   });
+});
+
+test("an unreadable lockfile in the other scope leaves the plain empty-scope message", async () => {
+  const restore = captureEnv("NIKSI_HOME");
+  const home = await mkdtemp(join(tmpdir(), "niksi-status-test-"));
+  process.env.NIKSI_HOME = home;
+  try {
+    await writeFile(join(home, "niksi-lock.json"), "{not json");
+
+    expect(await emptyScopeMessage("project")).toBe("Nothing installed (project).");
+  } finally {
+    restore();
+    await rm(home, { recursive: true, force: true });
+  }
 });

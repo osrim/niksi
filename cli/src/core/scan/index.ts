@@ -19,6 +19,10 @@ export interface Match {
   at?: number;
   // What the finding shows for this match when the rule does not quote `text`.
   detail?: string;
+  // A second text the match rests on, such as the command that runs a download. It is compared like
+  // `text`, and quoted after it when `evidenceLine` is set.
+  evidence?: string | undefined;
+  evidenceLine?: number | undefined;
 }
 
 export interface Finding {

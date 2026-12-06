@@ -1,6 +1,6 @@
 import type { SkillFile } from "../skill/files.ts";
 import { scanMatches, shownDetail, type Finding, type Match, type ScannedSkill } from "./index.ts";
-import { matchDetail } from "./redact.ts";
+import { DETAIL_LENGTH, excerpt, matchDetail } from "./redact.ts";
 import { rank, strongest } from "./severity.ts";
 
 export interface ComparedScan {
@@ -12,21 +12,30 @@ export interface ComparedScan {
 
 type Scanned = ReturnType<typeof scanMatches>[number];
 
-// How many times each matched text occurs, by rule, file, and severity rank. Lines are left out, so
-// a match that only moved is not new. Matched texts are map keys, never joined, so a long text is not copied.
-type Baseline = Map<string, Map<string, number[]>>;
+// How many times each matched text and its evidence occur, by rule, file, and severity rank. Lines
+// are left out, so a match that only moved is not new. Texts are map keys, never joined, so a long
+// text is not copied.
+type Baseline = Map<string, Map<string, Map<string, number[]>>>;
 
 const placeOf = ({ rule, file = "" }: Finding): string => `${rule}\0${file}`;
+
+const countsOf = (baseline: Baseline, found: Finding, match: Match): number[] | undefined =>
+  baseline
+    .get(placeOf(found))
+    ?.get(match.text)
+    ?.get(match.evidence ?? "");
 
 const baselineOf = (scanned: Scanned[]): Baseline => {
   const baseline: Baseline = new Map();
   for (const found of scanned) {
-    const texts = baseline.get(placeOf(found)) ?? new Map<string, number[]>();
+    const texts = baseline.get(placeOf(found)) ?? new Map<string, Map<string, number[]>>();
     baseline.set(placeOf(found), texts);
-    for (const { text, severity } of found.matches) {
-      const counts = texts.get(text) ?? [0, 0, 0];
-      counts[rank(severity)]!++;
-      texts.set(text, counts);
+    for (const match of found.matches) {
+      const evidence = texts.get(match.text) ?? new Map<string, number[]>();
+      texts.set(match.text, evidence);
+      const counts = evidence.get(match.evidence ?? "") ?? [0, 0, 0];
+      counts[rank(match.severity)]!++;
+      evidence.set(match.evidence ?? "", counts);
     }
   }
   return baseline;
@@ -35,7 +44,7 @@ const baselineOf = (scanned: Scanned[]): Baseline => {
 // Takes the weakest installed occurrence at least as strong as the match. A match that got
 // stronger than its installed copy, or that occurs more often, is new.
 const takeInstalled = (baseline: Baseline, found: Finding, match: Match): boolean => {
-  const counts = baseline.get(placeOf(found))?.get(match.text);
+  const counts = countsOf(baseline, found, match);
   if (!counts) return false;
   for (let at = rank(match.severity); at < counts.length; at++) {
     if (counts[at]! > 0) {
@@ -57,9 +66,20 @@ const unchangedOf = (baseline: Baseline, found: Finding, stops: Match[]): Set<Ma
 // Past the excerpt and its masking margin, so many matches in one long text each cost the same.
 const QUOTE_REACH = 4096;
 
-const quoted = ({ text, quiet = false, at = 0 }: Match, count: number): string => {
+const quoted = (match: Match, count: number): string => {
+  const { text, quiet = false, at = 0, evidence, evidenceLine } = match;
   const from = Math.max(0, at - QUOTE_REACH);
-  return matchDetail(text.slice(from, at + QUOTE_REACH), quiet, count, at - from);
+  const near = text.slice(from, at + QUOTE_REACH);
+  if (evidence === undefined || evidenceLine === undefined) {
+    return matchDetail(near, quiet, count, at - from);
+  }
+  const half = DETAIL_LENGTH / 2;
+  return [
+    `${excerpt(near, half, at - from)} → ${excerpt(evidence.slice(0, QUOTE_REACH), half)}`,
+    `(line ${evidenceLine})`,
+    ...(quiet ? ["(in a warning)"] : []),
+    ...(count > 1 ? [`(${count} matches)`] : []),
+  ].join(" ");
 };
 
 // Every match picked is the finding as the rule reported it, so a rule with no match list keeps its detail.

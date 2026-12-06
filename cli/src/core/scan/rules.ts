@@ -1078,6 +1078,8 @@ const downloadedCode: Scanner = ({ files }) =>
           line: quotes[0].statement.line,
           text: quotes[0].statement.text,
           quiet: severity === "info",
+          evidence: quotes[1]?.statement.text,
+          evidenceLine: quotes[1]?.statement.line,
         })),
       }),
     ];

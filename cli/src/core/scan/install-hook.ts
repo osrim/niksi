@@ -41,6 +41,8 @@ interface Hook {
   severity: Severity;
   line?: number | undefined;
   text: string;
+  // The code the hook runs, when `text` only names it.
+  evidence?: string;
 }
 
 const runsCode = (text: string): boolean => RUNS_INLINE.test(text) || DOWNLOADS(text).length > 0;
@@ -102,6 +104,7 @@ const setupHooks = (text: string): Hook[] => {
       severity: runsCode(body) || PYTHON_DOWNLOAD.test(body) ? "critical" : "warn",
       line: lineAt(text, start),
       text: `cmdclass install: ${command}`,
+      evidence: body,
     },
   ];
 };
@@ -204,6 +207,11 @@ export const installHook = (name: string, text: string): Detected | undefined =>
     severity: best.severity,
     ...(best.line === undefined ? {} : { line: best.line }),
     detail: matchDetail(best.text, false, hooks.length),
-    matches: hooks.map((hook) => ({ severity: hook.severity, line: hook.line, text: hook.text })),
+    matches: hooks.map((hook) => ({
+      severity: hook.severity,
+      line: hook.line,
+      text: hook.text,
+      evidence: hook.evidence,
+    })),
   };
 };

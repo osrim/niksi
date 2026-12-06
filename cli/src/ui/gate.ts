@@ -21,7 +21,12 @@ import {
   renderFiles,
   reviewWarn,
 } from "./report.ts";
-import { renderFrontmatter, renderSkillReview } from "./skill-review.ts";
+import {
+  renderFrontmatter,
+  renderSkillChange,
+  renderSkillReview,
+  type SkillChange,
+} from "./skill-review.ts";
 import { escapeControl, skillName } from "./style.ts";
 import { plural } from "../core/plural.ts";
 
@@ -38,6 +43,7 @@ type Unscanned = Omit<PagedSkill, "findings">;
 
 interface Reviewable extends Unscanned {
   warnings?: string[];
+  change?: SkillChange;
 }
 
 interface GateResult<T> {
@@ -53,14 +59,13 @@ const renderNote = (files: SkillFile[]): string => {
 };
 
 const showSkill = (entry: Reviewable, findings: Finding[], verbose: boolean | undefined): void => {
-  const { name, files } = entry;
+  const { name, files, change } = entry;
   if (verbose) p.note(renderNote(files), `${skillName(name)}: ${plural(files.length, "file")}`);
   for (const warning of entry.warnings ?? []) logWarn(escapeControl(warning));
-  if (verbose) logFindings(name, findings);
+  if (change) logBySeverity(renderSkillChange(name, change, findings, { verbose }), findings);
+  else if (verbose) logFindings(name, findings);
   else logBySeverity(renderSkillReview(entry, findings), findings);
 };
-
-export type ReviewOrder = "worst-last" | "source";
 
 const RANK: Record<Severity, number> = { info: 0, warn: 1, critical: 2 };
 
@@ -71,7 +76,6 @@ export const reviewSkills = async <T extends Reviewable>(
   selection: T[],
   options: ReviewOptions,
   decisions: Decisions,
-  order: ReviewOrder = "worst-last",
 ): Promise<GateResult<T>> => {
   const result: GateResult<T> = { approved: [], declined: [], blocked: [], findings: new Map() };
   const scanned = selection.map((entry) => ({
@@ -79,12 +83,9 @@ export const reviewSkills = async <T extends Reviewable>(
     findings: runScanners({ name: entry.name, files: entry.files }),
   }));
   // Array.prototype.toSorted is stable, so skills of one rank keep their source order.
-  const reviewed =
-    order === "source"
-      ? scanned
-      : scanned.toSorted(
-          (a, b) => worst(a.findings, options.denyWarn) - worst(b.findings, options.denyWarn),
-        );
+  const reviewed = scanned.toSorted(
+    (a, b) => worst(a.findings, options.denyWarn) - worst(b.findings, options.denyWarn),
+  );
   for (const { entry, findings } of reviewed) {
     result.findings.set(entry.name, findings);
     showSkill(entry, findings, options.verbose);

@@ -3,7 +3,7 @@ import * as p from "@clack/prompts";
 import type { Finding } from "../core/scan/index.ts";
 import { MODE_FILE } from "../core/skill/files.ts";
 import { captureOutput } from "../test-output.ts";
-import { reviewDecisions, updateDecisions } from "./decisions.ts";
+import { reviewDecisions } from "./decisions.ts";
 import * as pager from "./pager.ts";
 
 const skill = {
@@ -108,16 +108,30 @@ describe("reviewDecisions", () => {
     ]);
   });
 
-  test("update keeps its questions", async () => {
-    const select = spyOn(p, "select").mockResolvedValue("no");
+  test("Update: a critical question offers to keep the installed version, and Enter keeps it", async () => {
+    const select = spyOn(p, "select").mockResolvedValue("skip");
 
-    await updateDecisions.approve(skill, "critical", [finding("critical"), finding("warn")]);
-    await updateDecisions.approve(skill, "warn", [finding("warn")]);
+    expect(await reviewDecisions("Update").approve(skill, "critical", [finding("critical")])).toBe(
+      false,
+    );
 
-    expect(select.mock.calls.map(([call]) => [call.message, call.initialValue])).toEqual([
-      ["Approve demo with 1 critical and 1 warn findings?", "no"],
-      ["Continue with demo and 1 warn finding?", "yes"],
-    ]);
+    const [call] = select.mock.calls;
+    expect(call![0].message).toBe("demo has 1 critical finding. Update it?");
+    expect(labels(call!)).toEqual(["Keep the installed version", "Update anyway", "Read files…"]);
+    expect(call![0].initialValue).toBe("skip");
+  });
+
+  test("Update: a warn question is a plain yes or no, and Enter says yes", async () => {
+    const select = spyOn(p, "select").mockResolvedValue("yes");
+
+    expect(
+      await reviewDecisions("Update").approve(skill, "warn", [finding("warn"), finding("warn")]),
+    ).toBe(true);
+
+    const [call] = select.mock.calls;
+    expect(call![0].message).toBe("Update demo with 2 warn findings?");
+    expect(labels(call!)).toEqual(["Yes", "No", "Read files…"]);
+    expect(call![0].initialValue).toBe("yes");
   });
 
   test("the Read files… hint says the scan only matches patterns", async () => {

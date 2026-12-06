@@ -49,7 +49,7 @@ The questions of `add` and `adopt` say what each option does:
 | critical | `india has 1 critical finding. Install it?` | `Skip india` (default), `Install anyway`, `Read files…` |
 | warn | `Install delta with 2 warn findings?` | `Yes` (default), `No`, `Read files…` |
 
-`adopt` says `Record it?`, `Record anyway`, and `Record delta with…`. A critical question that also covers warn findings counts both: `india has 1 critical and 2 warn findings. Install it?` Under `denyWarn`, a warn finding gets the critical question. `update` asks `Approve india with 1 critical finding?` (default `No`) and `Continue with delta and 2 warn findings?` (default `Yes`), with `Yes`, `No`, and `Read files…`.
+`adopt` says `Record it?`, `Record anyway`, and `Record delta with…`. A critical question that also covers warn findings counts both: `india has 1 critical and 2 warn findings. Install it?` Under `denyWarn`, a warn finding gets the critical question. `update` asks `india has 1 critical finding. Update it?` with `Keep the installed version` (default), `Update anyway`, and `Read files…`, and `Update delta with 2 warn findings?` with `Yes` (default), `No`, and `Read files…`. Its plan says `7 skills to update (project)` and `not updated`, and its confirmation `Update 7 skills?`.
 
 The write confirmation is a select with `Yes` (default), `No`, and `Read files…`. `Read files…` opens the pager and then asks the same question again, so reading adds no question. Its hint is `the scan only matches known patterns. Press q to return`. The pager opens on the alternate screen, so after `q` the question sits under its findings and the paged text leaves nothing in the scrollback. A question with nothing to read stays a yes/no confirm. The session contents are in [security-scan.md](../security-scan.md#reading-files).
 
@@ -57,7 +57,7 @@ Cancel exits `130` with `Cancelled.` Completed writes remain completed.
 
 ## Review layout
 
-The review of `add` and `adopt` is short by default, and `--verbose` restores every line. A skill with no warn or critical finding is one `name: result` line. A flagged skill is one block: findings first, then the `info` line, the frontmatter values, the notable files, and the count of files left out. A list that leaves items out says how many and how to list them, as in `and 58 more files (list them with --verbose)`. Summarize repeated `info` findings as counts, such as `9 links to 2 hosts: github.com, docs.acme.dev`, and name every host. A line that names hosts wraps inside the gutter. The forms are in [security-scan.md](../security-scan.md#review).
+The review of `add`, `adopt`, and `update` is short by default, and `--verbose` restores every line. A skill with no warn or critical finding is one `name: result` line. A flagged skill is one block: findings first, then the `info` line, the frontmatter values, the notable files, and the count of files left out. A list that leaves items out says how many and how to list them, as in `and 58 more files (list them with --verbose)`. Summarize repeated `info` findings as counts, such as `9 links to 2 hosts: github.com, docs.acme.dev`, and name every host. A line that names hosts wraps inside the gutter. In `update`, a changed skill shows its revision range and diff stat in place of the frontmatter values and the files, and skills that moved without file changes fold into one line. The forms are in [security-scan.md](../security-scan.md#review).
 
 ## Defaults
 

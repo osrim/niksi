@@ -140,7 +140,7 @@ const ageNotes = (verdict: OutdatedVerdict): string[] => [
 ];
 
 // A local source has no revision labels, so its row says what changed instead.
-const changeLabel = (verdict: OutdatedVerdict): string =>
+export const changeLabel = (verdict: OutdatedVerdict): string =>
   revisionRange(verdict) || "content changed";
 
 // An 80-column terminal minus the 3-column gutter of a Clack log line.

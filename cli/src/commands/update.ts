@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import { stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { applySkill, type Applied, type Destination } from "../core/install/apply.ts";
@@ -27,7 +26,6 @@ import {
   type ProjectPolicy,
 } from "../core/project-config.ts";
 import type { Change, RunReport, SkillOutcome } from "../core/run-report.ts";
-import { shortId } from "../core/source/revision.ts";
 import {
   describeSelector,
   parseSourceSelector,
@@ -41,6 +39,7 @@ import {
   requestedNames,
   selectUpdates,
   type MovedVerdict,
+  type OutdatedVerdict,
   type UpdatableVerdict,
   type UpdateVerdict,
 } from "../core/source/upstream.ts";
@@ -49,15 +48,16 @@ import { usageError } from "../core/usage.ts";
 import { checkExitCode, checkedSkill } from "../core/verdicts.ts";
 import { readOtherScopeLock, reportUpdateDeps, type UpdatedFiles } from "../ui/deps.ts";
 import { land, type Landed } from "../ui/flow.ts";
-import { updateDecisions } from "../ui/decisions.ts";
+import { reviewDecisions } from "../ui/decisions.ts";
 import { confirmWrite, reviewSkills, type ReviewOptions } from "../ui/gate.ts";
+import { findingsOf as bySeverity } from "../ui/plan.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { colorStat } from "../ui/pager.ts";
 import { pickUpdates } from "../ui/pick.ts";
 import { fail, intro, outro, noteInFrame, withSpinner } from "../ui/prompt.ts";
 import { finishRun, printRecap } from "../ui/recap.ts";
 import { logError, logInfo, logSkillError } from "../ui/report.ts";
 import {
+  changeLabel,
   checkSummary,
   emptyScopeMessage,
   logSourceBlocked,
@@ -68,7 +68,7 @@ import {
   reportWaiting,
   revisionRange,
 } from "../ui/status.ts";
-import { dim, escapeControl, skillName } from "../ui/style.ts";
+import { dim, skillName, wrapItems } from "../ui/style.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "../ui/log.ts";
 
@@ -337,16 +337,27 @@ const writeUpdates = async (
     scope,
   );
 
-  const proceed = await confirmWrite(
-    `Update ${prepared.map((item) => skillName(updateName(item))).join(", ")} (${scope})?`,
-    approved.map(({ updated: { verdict, files, diff }, findings }) => ({
-      name: verdict.skill.name,
-      files,
-      diff,
-      findings,
-    })),
-    { yes: options.yes, command: "update" },
-  );
+  const reviewed = approved.map(({ updated: { verdict, files, diff }, findings }) => ({
+    name: verdict.skill.name,
+    files,
+    diff,
+    findings,
+  }));
+  const proceed = await confirmWrite(`Update ${plural(prepared.length, "skill")}?`, reviewed, {
+    yes: options.yes,
+    command: "update",
+    plan: {
+      count: prepared.length,
+      where: `to update (${scope})`,
+      ...bySeverity(reviewed),
+      leftOut: report.skills.flatMap((skill) =>
+        skill.kind === "declined" || skill.kind === "blocked"
+          ? [{ name: skill.name, reason: skill.kind }]
+          : [],
+      ),
+      notDone: "not updated",
+    },
+  });
   if (!proceed) {
     report.skills.push(
       ...prepared.map((item) => ({ kind: "not-confirmed" as const, name: updateName(item) })),
@@ -444,56 +455,69 @@ const recordMoved = async (
   );
 };
 
+const isMoved = (verdict: UpdatableVerdict): verdict is MovedVerdict => verdict.kind === "moved";
+
+const readChange = async (verdict: OutdatedVerdict, scope: Scope): Promise<UpdatedFiles> => {
+  const { skill } = verdict;
+  const to = verdict.upstream.commit;
+  return {
+    verdict,
+    diff: await verdict.source.changes(skill, to, await installedPath(skill, scope)),
+    files: await verdict.source.fetchFiles(to, skill.path),
+  };
+};
+
+const readChanges = (changed: OutdatedVerdict[], scope: Scope): Promise<UpdatedFiles[]> =>
+  withSpinner(
+    `Reading ${plural(changed.length, "skill")}`,
+    async () => {
+      const read: UpdatedFiles[] = [];
+      for (const verdict of changed) read.push(await readChange(verdict, scope));
+      return read;
+    },
+    () => `Read ${plural(changed.length, "skill")}`,
+  );
+
 const previewAndReview = async (
   selected: UpdatableVerdict[],
   scope: Scope,
   options: ReviewOptions,
   report: RunReport,
 ): Promise<UpdateAction[]> => {
-  const pending: UpdatedFiles[] = [];
-  for (const verdict of selected) {
-    const { skill } = verdict;
-    const to = verdict.upstream.commit;
-    const ids = to ? `: ${shortId(skill)} → ${shortId(verdict.upstream)}` : "";
-    if (verdict.kind === "moved") {
-      p.note("no file changes", `${skillName(skill.name)}${ids}`);
-      continue;
-    }
-    const { diff, files } = await withSpinner(
-      `Reading ${skillName(skill.name)}`,
-      async () => ({
-        diff: await verdict.source.changes(skill, to, await installedPath(skill, scope)),
-        files: await verdict.source.fetchFiles(to, skill.path),
-      }),
-      (read) => `${skillName(skill.name)}: read ${plural(read.files.length, "file")}`,
-    );
-    p.note(colorStat(escapeControl(diff.stat)), `${skillName(skill.name)}${ids}`);
-    pending.push({ verdict, files, diff });
-  }
-  if (pending.length === 0) {
-    return selected.flatMap((verdict) =>
-      verdict.kind === "moved" ? [{ kind: "moved", verdict }] : [],
+  const moved = selected.filter(isMoved);
+  const changed = selected.filter((verdict) => !isMoved(verdict));
+  if (moved.length > 0) {
+    log.info(
+      wrapItems(
+        "No file changes:",
+        moved.map(({ skill }) => skillName(skill.name)),
+      ),
     );
   }
+  const movedActions = moved.map((verdict): UpdateAction => ({ kind: "moved", verdict }));
+  if (changed.length === 0) return movedActions;
+  const pending = await readChanges(changed, scope);
   const review = await reviewSkills(
-    pending.map(({ verdict, files, diff }) => ({ name: verdict.skill.name, files, diff, verdict })),
-    { ...options, verbose: true },
-    updateDecisions,
-    "source",
+    pending.map(({ verdict, files, diff }) => ({
+      name: verdict.skill.name,
+      files,
+      diff,
+      change: { range: changeLabel(verdict), stat: diff.stat },
+      verdict,
+    })),
+    options,
+    reviewDecisions("Update"),
   );
   const findingsOf = (name: string): Finding[] => review.findings.get(name) ?? [];
   recordReview(review, findingsOf, report);
-  const approved = new Map(
-    review.approved.map(({ verdict, files, diff }) => [
-      verdict.skill.name,
-      { verdict, files, diff },
-    ]),
-  );
-  return selected.flatMap((verdict): UpdateAction[] => {
-    if (verdict.kind === "moved") return [{ kind: "moved", verdict }];
-    const updated = approved.get(verdict.skill.name);
-    return updated ? [{ kind: "update", updated, findings: findingsOf(verdict.skill.name) }] : [];
-  });
+  return [
+    ...movedActions,
+    ...review.approved.map(({ verdict, files, diff }): UpdateAction => ({
+      kind: "update",
+      updated: { verdict, files, diff },
+      findings: findingsOf(verdict.skill.name),
+    })),
+  ];
 };
 
 const recordReview = (

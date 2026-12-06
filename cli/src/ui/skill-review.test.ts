@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { runScanners } from "../core/scan/index.ts";
 import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
-import { renderFrontmatter, renderSkillReview } from "./skill-review.ts";
+import { renderFrontmatter, renderSkillChange, renderSkillReview } from "./skill-review.ts";
 
 const file = (path: string, text = "plain words\n", mode = MODE_FILE): SkillFile => ({
   path,
@@ -98,6 +98,52 @@ test("a flagged skill shows its findings, its info line, its notable files, then
     "and 57 more files (list them with --verbose)",
   ]);
   expect(lines.join("\n")).not.toContain("note-1.md");
+});
+
+const STAT = [
+  " SKILL.md            | 2 +-",
+  " references/setup.md | 5 +++++",
+  " 2 files changed, 6 insertions(+), 1 deletion(-)",
+].join("\n");
+
+const changed = (name: string, files: SkillFile[], width = 80): string =>
+  Bun.stripANSI(
+    renderSkillChange(
+      name,
+      { range: "v1.0.0 → v1.1.0", stat: STAT },
+      runScanners({ name, files }),
+      { width },
+    ),
+  );
+
+test("a changed skill with no warn or critical finding shows its range, then its diff stat", () => {
+  const files = [file("SKILL.md", "---\nname: alpha\n---\n"), ...notes(62)];
+
+  expect(changed("alpha", files).split("\n")).toEqual([
+    "alpha: v1.0.0 → v1.1.0, no findings",
+    ...STAT.split("\n"),
+  ]);
+});
+
+test("a changed skill with only links names its hosts after the range", () => {
+  const urls = ["https://github.com/acme/a", "https://acme.dev/b"];
+
+  expect(changed("bravo", linkSkill("bravo", urls)).split("\n")[0]).toBe(
+    "bravo: v1.0.0 → v1.1.0, 2 links to 2 hosts: acme.dev, github.com",
+  );
+});
+
+test("a flagged changed skill shows its range, its diff stat, then its findings, and no file list", () => {
+  const lines = changed("foxtrot", flagged()).split("\n");
+
+  const at = (text: string): number => lines.findIndex((line) => line.includes(text));
+  expect(lines.slice(0, 4)).toEqual(["foxtrot: v1.0.0 → v1.1.0", ...STAT.split("\n")]);
+  expect(at("1 warn finding")).toBeGreaterThan(3);
+  expect(at("references/setup.md:4")).toBeGreaterThan(at("1 warn finding"));
+  expect(lines.at(-1)).toBe("1 link to 1 host: github.com");
+  for (const left of ["scripts/a.sh", "note-1.md", "more files", "description:"]) {
+    expect(lines.join("\n")).not.toContain(left);
+  }
 });
 
 const skillMd = (text: string): SkillFile => file("SKILL.md", text);

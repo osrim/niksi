@@ -29,7 +29,7 @@ When `nik add` prints another `nik add` command for a skill the new one mentions
 
 ## Update
 
-1. Preview run: `nik update <skill>... -p` with the skills the user named, or `nik update --all -p` when they want everything. Each changed skill prints one block, worst last: `<name>: <old> → <new>`, its diff stat, then its new findings and `N findings unchanged since install`. A skill with no new finding is `<name>: <old> → <new>, no findings` (or `no new findings, N findings unchanged since install`) and its diff stat. Only new findings are asked about; `nik audit` reports the unchanged ones. `No file changes: <names>` lists the skills that only moved. The plan, `N skills to update (project)`, comes before the stop at exit `2`. Exit `0` with no block means nothing is due. Add `--verbose` to list every file of each changed skill.
+1. Preview run: `nik update <skill>... -p` with the skills the user named, or `nik update --all -p` when they want everything. Each changed skill prints one block, worst last: `<name>: <old> → <new>`, its diff stat, then its new findings and `N findings unchanged since install`. A skill with no new finding is `<name>: <old> → <new>, no findings` (or `no new findings, N findings unchanged since install`) and its diff stat. `nik update` asks only about new findings. `nik audit` reports the unchanged ones. `No file changes: <names>` lists the skills that only moved. When a preview reaches confirmation, it prints the plan, `N skills to update (project)`, and exits `3` if it already blocked a skill or `2` otherwise. Exit `0` with no block means nothing is due. Add `--verbose` to list every file of each changed skill.
 2. Triage the findings.
 3. Rerun with `--yes`, naming only the approved skills. Done when it exits `0`.
 4. Report each updated skill from the recap: the `Updated <old> → <new>:` lines name the revisions, and `Updated with findings` lists every finding to report.
@@ -40,11 +40,11 @@ When `nik add` prints another `nik add` command for a skill the new one mentions
 
 ## Triage
 
-Act on each skill's worst finding. Read the findings, not only the exit code: `--yes` accepts warn findings and still exits `0`. `nik add`, `nik update`, and `nik adopt` end with a recap that lists every skill under `Declined`, `Waiting`, `Failed`, `Blocked`, or `Added with findings` (`Updated with findings`, `Adopted with findings`), then one line of counts.
+Read each skill's findings and act on the worst one. A run with `--yes` can exit `0` with warn findings. When `nik add`, `nik update`, or `nik adopt` prints a recap, look for `Declined`, `Waiting`, `Failed`, `Blocked`, and `Added with findings` (`Updated with findings`, `Adopted with findings`), followed by one line of counts. If a preview stops at confirmation, read the blocked skill names from the plan above it.
 
 - None, or `info`: go on.
 - `warn`: show the user each finding (rule, file and line, detail). Go on only on a yes; `--yes` accepts it.
-- `critical`, or `warn` when `niksi.json` sets `policy.denyWarn`: `nik` skips the skill with `review ... findings in a terminal.`, and exits `3`. The recap lists the skill under `Blocked` with `Run in a terminal: <command>`. Show the user the findings and give them that command to run in their own terminal, where they decide. That decision is theirs alone: leave `--dangerous-skip-critical-approval` out of every command you run.
+- `critical`, or `warn` when `niksi.json` sets `policy.denyWarn`: `nik` skips the skill with `review ... findings in a terminal.` and exits `3`. Show the user the findings and ask them to review the skill in their own terminal. If the `Blocked` recap includes `Run in a terminal: <command>`, give them that command. Leave `--dangerous-skip-critical-approval` out of every command you run.
 
 ## Installed state
 
@@ -63,7 +63,7 @@ For a `copyPath` entry, `agents` and `links` are always empty, even when it is i
 
 - `0`: done.
 - `1`: a skill failed and the rest ran. Read the message.
-- `2`: a preview run reached the confirmation, or `nik` needs a flag or a fix that the message names.
+- `2`: a preview without blocked skills reached confirmation, or `nik` needs a flag or a fix that the message names.
 - `3`: the user must decide (see Triage), or in `update`, `niksi.json` doesn't allow a skill's source.
 
 Every command and flag: [commands.md](https://raw.githubusercontent.com/osrim/niksi/main/docs/commands.md).

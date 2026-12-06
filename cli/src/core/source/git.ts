@@ -394,13 +394,21 @@ export const defaultBranch = async (clone: string): Promise<string> => {
 
 // The stat shows in a note, which wraps its content 6 columns short of the 80-column default.
 const STAT_ARG = "--stat=74";
+// `-O/dev/null` overrides a `diff.orderFile` setting, which stops the diff when its file is gone.
 export const PLAIN_DIFF_ARGS = [
   "--no-ext-diff",
   "--no-textconv",
   "--no-color",
+  "-O/dev/null",
   STAT_ARG,
   "--patch",
 ];
+
+// The diff, or a note in its place that says why Git could not produce it.
+export const diffText = (result: GitResult, ok: (code: number) => boolean): string => {
+  if (ok(result.code)) return result.buf.toString("utf8");
+  return `(git diff failed: ${firstReason(result.err) || `exit code ${result.code}`}; showing no diff)`;
+};
 
 export const diffSubtree = async (
   clone: string,
@@ -413,7 +421,7 @@ export const diffSubtree = async (
     ["diff", ...PLAIN_DIFF_ARGS, "--end-of-options", revspec(oldRev), revspec(newRev)],
     clone,
   );
-  return result.code === 0 ? result.buf.toString("utf8") : "";
+  return diffText(result, (code) => code === 0);
 };
 
 export const splitDiff = (text: string): { stat: string; patch: string } => {

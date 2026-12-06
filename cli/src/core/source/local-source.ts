@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { readDirFiles, type SkillFile } from "../skill/files.ts";
 import { discoverIn, type DiscoveredSkill } from "./discover.ts";
-import { git, PLAIN_DIFF_ARGS, splitDiff } from "./git.ts";
+import { diffText, git, PLAIN_DIFF_ARGS, splitDiff } from "./git.ts";
 import { integrityOf } from "../skill/integrity.ts";
 import type { Revision } from "./revision.ts";
 import type { InstalledSkill } from "../install/destination.ts";
@@ -118,6 +118,6 @@ export class LocalSource implements Source {
       ],
       tmpdir(),
     );
-    return splitDiff(diffed.code <= 1 ? diffed.buf.toString("utf8") : "");
+    return splitDiff(diffText(diffed, (code) => code <= 1));
   }
 }

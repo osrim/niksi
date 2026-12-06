@@ -317,7 +317,7 @@ test("diff operations report fixture changes at the repo and subtree levels", as
   expect(diff).toContain("notes.txt");
 });
 
-test("diffSubtree ignores a user's external diff tool, text converter, and color setting", async () => {
+test("diffSubtree ignores a user's external diff tool, text converter, order file, and color setting", async () => {
   const clone = await ensureClone(remote);
   const secondSha = await addSecondCommit();
   await cloneOrFetch(remote);
@@ -325,7 +325,7 @@ test("diffSubtree ignores a user's external diff tool, text converter, and color
   await writeFile(attributes, "*.md diff=conv\n");
   await writeFile(
     process.env.GIT_CONFIG_GLOBAL!,
-    `[diff]\n\texternal = echo EXTERNAL\n[diff "conv"]\n\ttextconv = echo CONVERTED\n[core]\n\tattributesFile = ${attributes}\n[color]\n\tdiff = always\n\tui = always\n`,
+    `[diff]\n\texternal = echo EXTERNAL\n\torderFile = ${join(tmp, "missing-order-file")}\n[diff "conv"]\n\ttextconv = echo CONVERTED\n[core]\n\tattributesFile = ${attributes}\n[color]\n\tdiff = always\n\tui = always\n`,
   );
   const diff = await diffSubtree(clone, firstSha, secondSha, "skills/demo");
   expect(diff).toContain("+second");
@@ -352,7 +352,7 @@ test("missing branches and invalid trees use the documented failure values", asy
   const clone = await ensureClone(remote);
   await expect(headCommit(clone, "missing")).rejects.toThrow("branch missing not found upstream");
   expect(await lsTreeEntries(clone, "missing", "")).toEqual([]);
-  expect(await diffSubtree(clone, "missing", firstSha, "")).toBe("");
+  expect(await diffSubtree(clone, "missing", firstSha, "")).toStartWith("(git diff failed: ");
 });
 
 test("pathHistory lists each content of a path and reports a start that does not exist", async () => {
@@ -442,8 +442,10 @@ test("lsTreeEntries reads a dash-prefixed revision as a revision", async () => {
 
 test("diffSubtree reads dash-prefixed revisions as revisions", async () => {
   const clone = await ensureClone(remote);
-  expect(await diffSubtree(clone, optionProbe(), firstSha, "skills/demo")).toBe("");
-  expect(await diffSubtree(clone, firstSha, optionProbe(), "")).toBe("");
+  expect(await diffSubtree(clone, optionProbe(), firstSha, "skills/demo")).toStartWith(
+    "(git diff failed: ",
+  );
+  expect(await diffSubtree(clone, firstSha, optionProbe(), "")).toStartWith("(git diff failed: ");
   expect(await probeFiles()).toEqual([]);
 });
 

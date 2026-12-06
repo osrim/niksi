@@ -89,14 +89,14 @@ test("changes shows no diff when the installed content is missing", async () => 
   });
 });
 
-test("changes ignores a user's external diff tool, text converter, and color setting", async () => {
+test("changes ignores a user's external diff tool, text converter, order file, and color setting", async () => {
   const restoreEnv = captureEnv("GIT_CONFIG_GLOBAL");
   const config = join(tmp, "hostile-gitconfig");
   const attributes = join(tmp, "hostile-attributes");
   await writeFile(attributes, "*.md diff=conv\n");
   await writeFile(
     config,
-    `[diff]\n\texternal = echo EXTERNAL\n[diff "conv"]\n\ttextconv = echo CONVERTED\n[core]\n\tattributesFile = ${attributes}\n[color]\n\tdiff = always\n`,
+    `[diff]\n\texternal = echo EXTERNAL\n\torderFile = ${join(tmp, "missing-order-file")}\n[diff "conv"]\n\ttextconv = echo CONVERTED\n[core]\n\tattributesFile = ${attributes}\n[color]\n\tdiff = always\n`,
   );
   const before = join(tmp, "-installed");
   await mkdir(before, { recursive: true });

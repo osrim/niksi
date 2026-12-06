@@ -34,7 +34,7 @@ const FLAVORS: Record<Channel, Flavor> = {
   },
 };
 
-export const formulaName = (channel: Channel): string => FLAVORS[channel].name;
+const formulaName = (channel: Channel): string => FLAVORS[channel].name;
 
 export const sha256For = (checksums: string, name: string): string => {
   const line = checksums.split("\n").find((entry) => entry.trim().endsWith(` ${name}`));

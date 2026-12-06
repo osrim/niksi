@@ -53,9 +53,7 @@ const SEVERITY_COLOR: Record<Severity, (text: string) => string> = {
 };
 
 const sectionTitle = (severity: Severity, bucket: Finding[]): string =>
-  severity === "critical"
-    ? `${plural(bucket.length, "critical finding")}`
-    : plural(bucket.length, `${severity} finding`);
+  plural(bucket.length, `${severity} finding`);
 
 const detailOf = (finding: Finding): string => {
   const marks = [

@@ -30,7 +30,7 @@ const blockPatterns = (text: string): string[] => {
   return lines.slice(start + 1, end === -1 ? undefined : end).filter(Boolean);
 };
 
-export const replaceBlock = (current: string, patterns: string[]): string => {
+const replaceBlock = (current: string, patterns: string[]): string => {
   const kept = stripBlock(current);
   if (patterns.length === 0) return kept;
   const block = [BLOCK_BEGIN, ...patterns, BLOCK_END].join("\n");

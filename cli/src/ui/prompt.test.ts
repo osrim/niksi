@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import * as p from "@clack/prompts";
+import { captureEnv } from "../test-env.ts";
 import { captureOutput, setInteractive, type CapturedOutput } from "../test-output.ts";
 import {
   fail,
@@ -17,6 +18,15 @@ import {
 let output: CapturedOutput;
 let restoreTty: () => void;
 let exits: number[];
+
+const controlSpinnerTicks = (): (() => void) => {
+  let tick: () => void;
+  spyOn(globalThis, "setInterval").mockImplementation(((callback: () => void) => {
+    tick = callback;
+    return setTimeout(() => {}, 30_000).unref();
+  }) as typeof setInterval);
+  return () => tick();
+};
 
 beforeEach(() => {
   output = captureOutput();
@@ -165,6 +175,37 @@ describe("requireTTY", () => {
 });
 
 describe("withSpinner", () => {
+  let restoreEnv: () => void;
+
+  beforeEach(() => {
+    restoreEnv = captureEnv("CI", "ACCESSIBLE");
+    delete process.env.CI;
+    delete process.env.ACCESSIBLE;
+  });
+
+  afterEach(() => restoreEnv());
+
+  test("animation keeps the loading text visible between frames", async () => {
+    setInteractive(true);
+    const tick = controlSpinnerTicks();
+
+    await withSpinner(
+      "Fetching skills",
+      () => {
+        tick();
+        expect(output.text()).toContain("Fetching skills");
+        const firstFrame = output.raw();
+        tick();
+        const update = output.raw().slice(firstFrame.length);
+        expect(update).not.toContain("\u001B[J");
+        expect(update).not.toContain("Fetching skills");
+        expect(update).toContain(p.unicode ? "◐" : "o");
+        return Promise.resolve();
+      },
+      () => "Fetched skills",
+    );
+  });
+
   test("returns the work's result and prints the done line", async () => {
     setInteractive(true);
     expect(
@@ -179,19 +220,20 @@ describe("withSpinner", () => {
 
   test("a null done line clears the spinner instead of stopping it", async () => {
     setInteractive(true);
-    const spinner = p.spinner();
-    const clear = spyOn(spinner, "clear");
-    const stop = spyOn(spinner, "stop");
-    spyOn(p, "spinner").mockReturnValue(spinner);
+    const tick = controlSpinnerTicks();
 
     await withSpinner(
       "Checking",
-      () => Promise.resolve(0),
+      () => {
+        tick();
+        return Promise.resolve(0);
+      },
       () => null,
     );
 
-    expect(clear).toHaveBeenCalledTimes(1);
-    expect(stop).not.toHaveBeenCalled();
+    expect(output.raw()).toContain("\r\u001B[J");
+    expect(output.raw()).toEndWith("\u001B[?25h");
+    expect(output.text()).not.toContain("◇");
   });
 
   test("a failure marks the spinner failed and rethrows", async () => {

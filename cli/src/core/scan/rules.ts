@@ -136,7 +136,7 @@ export const finding = (
   severity: gated(fields.severity, confidence),
 });
 
-const ARCHIVE_EXTS = new Set([".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"]);
+export const ARCHIVE_EXTS = new Set([".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"]);
 
 const AGENT_CONFIG_FILES = new Set([
   "plugin.json",

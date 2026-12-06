@@ -1,6 +1,5 @@
 import * as p from "@clack/prompts";
 import type { SkillFile } from "../core/skill/files.ts";
-import { asText, parseFrontmatter } from "../core/skill/frontmatter.ts";
 import { PROJECT_CONFIG_NAME } from "../core/project-config.ts";
 import {
   CRITICAL_EXIT,
@@ -12,7 +11,15 @@ import {
 import { ask, clackDecisions, type Decisions } from "./decisions.ts";
 import type { PagedSkill } from "./pager.ts";
 import { isInteractive, requireTTY } from "./prompt.ts";
-import { logError, logFindings, logWarn, renderFiles, reviewWarn } from "./report.ts";
+import {
+  logBySeverity,
+  logError,
+  logFindings,
+  logWarn,
+  renderFiles,
+  reviewWarn,
+} from "./report.ts";
+import { renderFrontmatter, renderSkillReview } from "./skill-review.ts";
 import { escapeControl, skillName } from "./style.ts";
 
 type GateOutcome = "pass" | "declined" | "blocked";
@@ -21,6 +28,7 @@ export interface ReviewOptions {
   yes?: boolean;
   dangerousSkipCriticalApproval?: boolean;
   denyWarn?: boolean | undefined;
+  verbose?: boolean | undefined;
 }
 
 type Unscanned = Omit<PagedSkill, "findings">;
@@ -36,27 +44,17 @@ interface GateResult<T> {
   findings: Map<string, Finding[]>;
 }
 
-const FRONTMATTER_KEYS = ["description", "allowed-tools"];
-
-export const renderFrontmatter = (files: SkillFile[]): string[] => {
-  const skill = files.find((file) => file.path === "SKILL.md");
-  if (!skill) return [];
-  let fields: Record<string, unknown>;
-  try {
-    fields = parseFrontmatter(skill.content.toString("utf8"));
-  } catch {
-    return [];
-  }
-  return FRONTMATTER_KEYS.flatMap((key) => {
-    const value = fields[key];
-    const text = Array.isArray(value) ? value.map(asText).join(", ") : asText(value);
-    return text === "" ? [] : [`${key}: ${escapeControl(text)}`];
-  });
-};
-
 const renderNote = (files: SkillFile[]): string => {
   const frontmatter = renderFrontmatter(files);
   return [...frontmatter, ...(frontmatter.length > 0 ? [""] : []), renderFiles(files)].join("\n");
+};
+
+const showSkill = (entry: Reviewable, findings: Finding[], verbose: boolean | undefined): void => {
+  const { name, files } = entry;
+  if (verbose) p.note(renderNote(files), `${skillName(name)}: ${files.length} file(s)`);
+  for (const warning of entry.warnings ?? []) logWarn(escapeControl(warning));
+  if (verbose) logFindings(name, findings);
+  else logBySeverity(renderSkillReview(entry, findings), findings);
 };
 
 export const reviewSkills = async <T extends Reviewable>(
@@ -67,10 +65,9 @@ export const reviewSkills = async <T extends Reviewable>(
   const result: GateResult<T> = { approved: [], declined: [], blocked: [], findings: new Map() };
   for (const entry of selection) {
     const { name, files } = entry;
-    p.note(renderNote(files), `${skillName(name)}: ${files.length} file(s)`);
-    for (const warning of entry.warnings ?? []) logWarn(escapeControl(warning));
     const findings = runScanners({ name, files });
     result.findings.set(name, findings);
+    showSkill(entry, findings, options.verbose);
     const outcome = await reviewSkill(entry, findings, options, decisions);
     if (outcome === "pass") {
       result.approved.push(entry);
@@ -105,7 +102,6 @@ const reviewSkill = async (
   options: ReviewOptions,
   decisions: Decisions,
 ): Promise<GateOutcome> => {
-  logFindings(entry.name, findings);
   const stop = stopsOn(findings, options);
   if (!stop) return "pass";
   const stopping = findings.filter((finding) => gatesAs(finding, options.denyWarn) === stop);

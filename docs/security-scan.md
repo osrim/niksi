@@ -8,7 +8,7 @@ Three commands scan:
 | `update` | skills whose files changed | before writing |
 | `audit` | every installed, enabled skill | on demand, with no writes |
 
-`add` and `update` show every file and every finding before writing. `audit` prints findings only and asks nothing. `install` and `enable` do not scan; see [commands.md](commands.md#install). Flags and exit codes are also in [commands.md](commands.md).
+In `add`, `adopt`, and `update`, before anything is written, `nik` scans every file, shows you what it found, and lets you read any file before you say yes. `audit` prints findings only and asks nothing. `install` and `enable` do not scan; see [commands.md](commands.md#install). Flags and exit codes are also in [commands.md](commands.md).
 
 ## Severities
 
@@ -32,7 +32,7 @@ Each finding also has a confidence: `high`, `medium`, or `low`. Severity says ho
 
 A `critical` finding with `low` confidence shows and gates as `warn`, so `--yes` accepts it. The gate, `nik audit`, and `nik update --report` mark it `(low confidence)`. `nik audit --json` gives every finding a `confidence` field.
 
-`add`, `adopt`, and `update` accept `--dangerous-skip-critical-approval` in interactive and non-interactive runs. It skips only critical approval for that invocation. The gate still lists every file, runs the scan, and prints every finding with its original severity. Warn finding review and the final write confirmation still use `--yes`, except under `policy.denyWarn` (see [Severities](#severities)). The flag is never remembered. The rule ids of the critical findings it skipped are recorded in the lockfile entry as accepted, for that content only, so review them in the lockfile diff.
+`add`, `adopt`, and `update` accept `--dangerous-skip-critical-approval` in interactive and non-interactive runs. It skips only critical approval for that invocation. The gate still runs the scan and prints every warn and critical finding with its original severity. Warn finding review and the final write confirmation still use `--yes`, except under `policy.denyWarn` (see [Severities](#severities)). The flag is never remembered. The rule ids of the critical findings it skipped are recorded in the lockfile entry as accepted, for that content only, so review them in the lockfile diff.
 
 An approval covers one source, path, integrity, and scope. Adding approved content to another agent does not reopen the review. `nik audit` reports a critical finding that an approval accepted, and the finding does not change its exit code.
 
@@ -46,9 +46,29 @@ The record holds only for the entry's current `integrity`. When `add` or `update
 
 `nik audit` marks a critical finding `(accepted)` when the entry accepts its rule. It still prints the finding with its severity and counts it as `N accepted finding(s)` in the summary. An accepted finding does not change the exit code, so an audit whose only findings are accepted exits `0`. A critical finding from any other rule still exits `3`, so a critical finding that nobody approved for this content still fails the audit. The record holds only while the installed files, including every agent copy, match the entry's `integrity`. When they differ, `audit` says that the skill is modified and accepts none of its findings, so content planted after the review cannot borrow an accepted rule. The record is not signed: whoever can edit `niksi-lock.json` can also edit `acceptedRules`, so treat a change to it like any other dependency change.
 
-## Reading files
+## Review
 
-The file list shows the `description` and `allowed-tools` values from the `SKILL.md` frontmatter above the paths. `update` also prints a diff stat for each changed skill: each changed file with its line counts.
+`add` and `adopt` show each skill in one of two forms. A run without a terminal prints the same forms.
+
+A skill with no warn or critical finding takes one line: its file count, its links with every host they point to, and a count of its other `info` findings.
+
+```text
+alpha: no findings (6 files, 1 script)
+bravo: 9 links to 2 hosts: github.com, docs.acme.dev (6 files)
+charlie: 4 links to 1 host: github.com, 3 other info findings (12 files)
+```
+
+A skill with a warn or critical finding is a block, in this order:
+
+1. Every warn and critical finding in full: rule, file and line, detail.
+2. Its `info` findings as one line, in the form above.
+3. The `description` and `allowed-tools` values from the `SKILL.md` frontmatter.
+4. Its notable files, each with its size. A notable file is any file that is not Markdown or plain text, such as a script, an executable, a binary, an archive, or a symlink, plus any file with a warn or critical finding.
+5. `and 58 more files (list them with --verbose)`, when files were left out.
+
+`--verbose` lists every file of every skill, with the frontmatter values above the paths, and every `info` finding. `update` always shows this full list, and prints a diff stat for each changed skill: each changed file with its line counts.
+
+## Reading files
 
 A warn or critical question and the final write confirmation offer `Read files…`. It opens one pager session, then asks the same question again. From a warn or critical question, the session holds that skill. From the write confirmation, it holds every reviewed skill in the batch, in batch order.
 

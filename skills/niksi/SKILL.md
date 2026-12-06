@@ -14,13 +14,13 @@ Your shell has no terminal, so `nik` asks nothing: every answer is a flag, and e
 
 A coordinate is `owner/repo`, `owner/repo/skill`, `owner/repo@v1.2.0`, a repository URL, or a local directory. Skill names follow it, or `--all` takes every skill.
 
-1. Preview run: `nik add <coordinate> <skill>... -p`. Without `--yes`, `nik` lists and scans the files, writes nothing, and stops with `needs confirmation, and there is no terminal to ask`. It exits `3` when a skill is blocked, else `2`. Act on these lines:
+1. Preview run: `nik add <coordinate> <skill>... -p`. Without `--yes`, `nik` scans the files, shows what it found, writes nothing, and stops with `needs confirmation, and there is no terminal to ask`. It exits `3` when a skill is blocked, else `2`. Act on these lines:
    - `needs to know which skills`: ask the user which, or pass `--all`.
    - `Linking to <ids>.`: the skills directories it will fill. Your id is `claude` for Claude Code, and `universal` for Codex, Gemini CLI, and most others ([agents table](https://raw.githubusercontent.com/osrim/niksi/main/docs/configuration.md)). If yours is missing, pass `--agent` with the listed ids plus yours, such as `--agent universal,claude`.
    - `is outside this project`: ask the user for `--copy` (files go into the project) or `-g`, then preview again.
 
    `nik` saves `-p`, `-g`, and `--agent` for later runs, even from a preview run. Tell the user when you change them.
-2. Triage the findings.
+2. Triage the findings. A skill with no warn or critical finding is one line, such as `alpha: no findings (6 files, 1 script)`. A flagged skill lists its findings, then its scripts, binaries, and flagged files, then `and N more files`. Add `--verbose` to list every file and every `info` finding when the user asks what a skill contains.
 3. Rerun with `--yes`, naming only the approved skills. Done when it exits `0`.
 4. Read `nik list -p --json`: the skill is installed (see Installed state) and its `agents` holds your id. Report the name, source, label (from the `Added @ <label>:` line), agents, and every finding.
 

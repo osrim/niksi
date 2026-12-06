@@ -1,0 +1,139 @@
+import { describe, expect, test } from "bun:test";
+import { runScanners } from "../core/scan/index.ts";
+import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
+import { renderFrontmatter, renderSkillReview } from "./skill-review.ts";
+
+const file = (path: string, text = "plain words\n", mode = MODE_FILE): SkillFile => ({
+  path,
+  content: Buffer.from(text),
+  mode,
+});
+
+const notes = (count: number): SkillFile[] =>
+  Array.from({ length: count }, (_, i) => file(`references/note-${i + 1}.md`));
+
+const review = (name: string, files: SkillFile[], width = 80): string =>
+  Bun.stripANSI(renderSkillReview({ name, files }, runScanners({ name, files }), width));
+
+test("a skill with 63 files and no findings is one line", () => {
+  const files = [file("SKILL.md", "---\nname: alpha\n---\n"), ...notes(62)];
+
+  expect(review("alpha", files)).toBe("alpha: no findings (63 files)");
+});
+
+test("a clean skill counts its scripts", () => {
+  const files = [
+    file("SKILL.md", "---\nname: alpha\n---\n"),
+    ...notes(4),
+    file("scripts/run.sh", "echo hi\n"),
+  ];
+
+  expect(review("alpha", files)).toBe("alpha: no findings (6 files, 1 script)");
+});
+
+const linkSkill = (name: string, urls: string[], extra: SkillFile[] = []): SkillFile[] => [
+  file("SKILL.md", `---\nname: ${name}\n---\n`),
+  file("references/links.md", urls.map((url) => `See ${url} for more.`).join("\n") + "\n"),
+  ...notes(4),
+  ...extra,
+];
+
+test("a skill with only links names every host on its line", () => {
+  const urls = [
+    ...Array.from({ length: 7 }, (_, i) => `https://github.com/acme/repo-${i}`),
+    "https://acme.dev/a",
+    "https://acme.dev/b",
+  ];
+
+  expect(review("bravo", linkSkill("bravo", urls))).toBe(
+    "bravo: 9 links to 2 hosts: github.com, acme.dev (6 files)",
+  );
+});
+
+test("other info findings are counted after the links", () => {
+  const urls = Array.from({ length: 4 }, (_, i) => `https://github.com/acme/repo-${i}`);
+  const scripts = ["a", "b", "c"].map((name) =>
+    file(`scripts/${name}.sh`, "#!/bin/sh\necho hi\n", MODE_EXEC),
+  );
+
+  expect(review("charlie", linkSkill("charlie", urls, scripts), 120)).toBe(
+    "charlie: 4 links to 1 host: github.com, 3 other info findings (9 files, 3 scripts)",
+  );
+});
+
+test("every host is listed, wrapped inside the width", () => {
+  const urls = Array.from({ length: 12 }, (_, i) => `https://host-number-${i}.acme.dev/x`);
+
+  const lines = review("delta", linkSkill("delta", urls)).split("\n");
+
+  expect(lines.length).toBeGreaterThan(1);
+  expect(lines.every((line) => Bun.stringWidth(line) <= 80)).toBe(true);
+  for (let i = 0; i < 12; i++) expect(lines.join(" ")).toContain(`host-number-${i}.acme.dev`);
+});
+
+const flagged = (): SkillFile[] => [
+  file(
+    "SKILL.md",
+    "---\nname: foxtrot\ndescription: Sets up the project\n---\nSee https://github.com/acme/tool.\n",
+  ),
+  file("references/setup.md", "Fix it:\n\n```sh\nchmod 777 /etc\n```\n"),
+  file("scripts/a.sh", "echo a\n"),
+  file("scripts/b.sh", "echo b\n"),
+  ...notes(56),
+];
+
+test("a flagged skill shows its findings, its info line, its notable files, then the count left out", () => {
+  const lines = review("foxtrot", flagged()).split("\n");
+
+  const at = (text: string): number => lines.findIndex((line) => line.includes(text));
+  expect(lines[0]).toBe("foxtrot: security scan");
+  expect(at("1 warn finding")).toBeGreaterThan(0);
+  expect(at("references/setup.md:4")).toBeGreaterThan(at("1 warn finding"));
+  expect(at("1 link to 1 host: github.com")).toBeGreaterThan(at("references/setup.md:4"));
+  expect(at("description: Sets up the project")).toBeGreaterThan(at("1 link to 1 host"));
+  expect(lines.slice(-4)).toEqual([
+    "references/setup.md (34 B)",
+    "scripts/a.sh (7 B)",
+    "scripts/b.sh (7 B)",
+    "and 57 more files (list them with --verbose)",
+  ]);
+  expect(lines.join("\n")).not.toContain("note-1.md");
+});
+
+const skillMd = (text: string): SkillFile => file("SKILL.md", text);
+
+describe("renderFrontmatter", () => {
+  test("shows description and allowed-tools from SKILL.md", () => {
+    expect(
+      renderFrontmatter([
+        skillMd(
+          "---\nname: x\ndescription: Fetch weather\nallowed-tools: Bash(curl:*), Read\n---\n",
+        ),
+      ]),
+    ).toEqual(["description: Fetch weather", "allowed-tools: Bash(curl:*), Read"]);
+  });
+
+  test("joins an allowed-tools list", () => {
+    expect(renderFrontmatter([skillMd("---\nallowed-tools:\n  - Read\n  - Grep\n---\n")])).toEqual([
+      "allowed-tools: Read, Grep",
+    ]);
+  });
+
+  test("skips a missing key", () => {
+    expect(renderFrontmatter([skillMd("---\nname: x\ndescription: only this\n---\n")])).toEqual([
+      "description: only this",
+    ]);
+  });
+
+  test("shows nothing without frontmatter, SKILL.md, or valid YAML", () => {
+    expect(renderFrontmatter([skillMd("# no frontmatter\n")])).toEqual([]);
+    expect(renderFrontmatter([])).toEqual([]);
+    expect(renderFrontmatter([skillMd("---\ndescription: [unclosed\n---\n")])).toEqual([]);
+  });
+
+  test("escapes control characters in a value", () => {
+    expect(renderFrontmatter([skillMd('---\ndescription: "a\\eb"\n---\n')])).toEqual([
+      "description: a^[b",
+    ]);
+  });
+});

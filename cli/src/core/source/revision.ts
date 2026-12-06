@@ -93,7 +93,8 @@ export const resolveRevision = async (
       commit,
       branch: branchPin ? userRef : await defaultBranch(clone),
       track: "pin",
-      ...(branchPin || COMMIT_HASH.test(userRef) ? {} : { pinnedAs: userRef }),
+      // A full commit ID resolves to itself and has no name that could move. A tag can look like one.
+      ...(branchPin || commit === userRef ? {} : { pinnedAs: userRef }),
     };
   }
   const branch = await defaultBranch(clone);

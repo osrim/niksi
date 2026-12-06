@@ -1,5 +1,5 @@
 import type { Lockfile } from "../core/install/lockfile.ts";
-import { criticalRules } from "../core/scan/index.ts";
+import { criticalRules, type Finding } from "../core/scan/index.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
 import { missingDeps, type MissingDep } from "../core/skill/deps.ts";
@@ -34,12 +34,18 @@ export interface ReviewRequest {
 
 export interface ReviewedSkill extends SkillFiles {
   acceptedRules: string[];
+  findings: Finding[];
+}
+
+export interface StoppedSkill {
+  skill: DiscoveredSkill;
+  findings: Finding[];
 }
 
 export interface ReviewResult {
   approved: ReviewedSkill[];
-  declined: string[];
-  blocked: string[];
+  declined: StoppedSkill[];
+  blocked: StoppedSkill[];
 }
 
 const reviewBatch = async (
@@ -59,15 +65,21 @@ const reviewBatch = async (
     request.options,
     decisions,
   );
+  const findingsOf = (name: string): Finding[] => review.findings.get(name) ?? [];
   result.approved.push(
     ...review.approved.map(({ name, skill, files }) => ({
       skill,
       files,
-      acceptedRules: criticalRules(review.findings.get(name) ?? []),
+      acceptedRules: criticalRules(findingsOf(name)),
+      findings: findingsOf(name),
     })),
   );
-  result.declined.push(...review.declined.map(({ name }) => name));
-  result.blocked.push(...review.blocked.map(({ name }) => name));
+  result.declined.push(
+    ...review.declined.map(({ name, skill }) => ({ skill, findings: findingsOf(name) })),
+  );
+  result.blocked.push(
+    ...review.blocked.map(({ name, skill }) => ({ skill, findings: findingsOf(name) })),
+  );
   return review.approved.length;
 };
 

@@ -17,7 +17,7 @@ import type { Revision } from "../core/source/revision.ts";
 import type { OutdatedVerdict } from "../core/source/upstream.ts";
 import { withSpinner } from "./prompt.ts";
 import { logWarn } from "./report.ts";
-import { dim, escapeLine, skillName } from "./style.ts";
+import { dim, escapeLine, shellWord, skillName } from "./style.ts";
 
 export const warnMentions = (missing: MissingDep[], note: string): void => {
   for (const dep of missing) {
@@ -49,9 +49,6 @@ export const warnReferrers = async (
     logWarn(`${skillName(target)} is referenced by ${referrers.map(skillName).join(", ")}`);
   }
 };
-
-const shellWord = (word: string): string =>
-  /^[\w./:@%+=-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 
 export const reportNotInstalled = (
   missing: MissingDep[],

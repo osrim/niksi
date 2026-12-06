@@ -4,7 +4,7 @@ For contributors. Rules for what `niksi` prints and asks. User-facing behavior o
 
 ## Streams
 
-Human output goes to stdout inside a Clack frame. Runtime warnings, errors, and the update notice go to stderr. The review stays on stdout: the security findings, the `Review files before installing.` caution, the `skipped` line of a declined or blocked skill, and the cooldown warning of `add`. So do the notes that `audit` prints after its findings: the `policy.denyWarn` note and the advice to read the flagged files. The `audit` warning that a modified skill gets no accepted critical finding is a runtime warning, so it goes to stderr. `list --json`, `audit --json`, and `update --check --json` write only JSON to stdout.
+Human output goes to stdout inside a Clack frame. Runtime warnings, errors, and the update notice go to stderr. The review stays on stdout: the security findings, the `Review files before installing.` caution, the `declined` or `blocked` line of a skill the gate stopped, the cooldown warning of `add`, and the recap. So do the notes that `audit` prints after its findings: the `policy.denyWarn` note and the advice to read the flagged files. The `audit` warning that a modified skill gets no accepted critical finding is a runtime warning, so it goes to stderr. `list --json`, `audit --json`, and `update --check --json` write only JSON to stdout.
 
 The internal `__scan-source` command writes JSON counts to stdout and discovery warnings and findings to stderr. The GitHub Action puts stderr in the job log.
 
@@ -16,7 +16,7 @@ Every prompt has a flag replacement, and the replacements do not overlap:
 - `--yes` accepts ordinary confirmations and defaults. It never approves a critical finding, or a warn finding when the project policy sets `denyWarn`.
 - `--dangerous-skip-critical-approval` skips critical approval for the current invocation. It keeps file lists and findings visible and does not accept warn findings or confirm a write. Under `denyWarn`, it skips the approval of warn findings too, since they gate as critical.
 - In `add`, `adopt`, and `update`, a critical finding needs a terminal unless `--dangerous-skip-critical-approval` is provided. Without either, the skill is skipped with exit `3`. Under `denyWarn`, a warn finding gets the same critical question and the same exit.
-- An ordinary prompt with no terminal and no replacement flag exits `2` with a message that names the flag, except in `install`.
+- An ordinary prompt with no terminal and no replacement flag exits `2` with a message that names the flag, except in `install`. When the run already blocked a skill, it exits `3` instead.
 
 Without a terminal, `install` keeps modified skills and installs the other entries, because restoring silently would destroy edits.
 
@@ -52,6 +52,28 @@ grilling: v2.0.0 available, 1 day old, waits for cooldown
 ```
 
 A failed skill does not stop the batch. The command continues, writes state that matches disk, and exits `1`.
+
+## Recap
+
+`add` prints no result line per skill. It ends with a recap, rendered from the run report, that names every skill that is not a plain success:
+
+```text
+Blocked (1)
+  india: 1 critical finding, curl-pipe-shell at scripts/setup.sh:3
+    Run in a terminal: nik add acme/multi india -p
+Added with findings (2)
+  delta: 2 warn findings, allowed-tools
+  golf: 1 warn finding, destructive
+Added @ v1.3.2: alpha, bravo, charlie, delta, echo, foxtrot, golf, hotel
+└  Added 8 of 9 skills (project). 1 blocked. Commit niksi-lock.json.
+```
+
+- Headings, in this order when present: `Declined`, `Waiting`, `Failed`, `Blocked`, then `Added with findings`. A heading with no skill does not print.
+- A listed skill shows its worst finding: the count at its worst severity, the rule, and the file and line. A failed skill shows the first line of its error, which also goes to stderr.
+- A blocked skill shows `Run in a terminal:` and a command with the coordinate, the skill, and the run's scope, `--agent`, `--copy`, and `--path` flags.
+- Plain successes fold into one line of names per revision, wrapped to the terminal width. A local source has no revision label, so its line is `Added: <names>`.
+
+The last line is `Added N of M skills (<scope>). <other outcomes, worst last>. Commit niksi-lock.json.` `of M` appears only when a skill was left out. The other outcomes are counts such as `1 declined, 1 failed, 1 blocked`. The commit hint appears only when the project lockfile changed.
 
 No-op messages are `Nothing selected.`, `Nothing to add|adopt|copy|install|update.`, `Nothing added.` after a declined warning, or `Nothing adopted.` when no selected skill could be checked. When the project policy refuses an entry, `install` and `enable` end with `Nothing installed.` or `Nothing enabled.` and a remedy line. `install --frozen-lockfile` without a lockfile names the path it looked for, then `Nothing installed.` and a remedy line. When it refuses the source, `add` ends with `Nothing added.`, and `adopt` with `Nothing adopted.` for a `--source`, each with a remedy line. `update`, and `adopt` for a source found on disk, print the refusal and its remedy as the skill's result line and continue.
 

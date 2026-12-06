@@ -53,7 +53,7 @@ const SEVERITY_COLOR: Record<Severity, (text: string) => string> = {
   info: blue,
 };
 
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const sectionTitle = (severity: Severity, bucket: Finding[]): string =>
   severity === "critical"

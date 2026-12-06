@@ -27,7 +27,7 @@ export const fail = (message: string): never => {
 
 export const failNoTTY = (question: string, remedy: string): never => {
   logError(`${question}, and there is no terminal to ask.\n${remedy}`);
-  process.exit(2);
+  process.exit(process.exitCode === CRITICAL_EXIT ? CRITICAL_EXIT : 2);
 };
 
 export const requireTTY = (question: string, remedy: string): void => {

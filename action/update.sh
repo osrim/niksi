@@ -34,7 +34,7 @@ write_body() {
     echo "\`nik update\` found skill updates. Read its review before you merge."
     echo
     if [ "${INPUT_DEFAULT_TOKEN:-}" = true ]; then
-      echo "GitHub starts no workflows for a pull request that \`GITHUB_TOKEN\` opens. To run checks, close and reopen this pull request."
+      echo "GitHub starts no workflows for a pull request that \`GITHUB_TOKEN\` opens. To start pending checks, someone with write access can select ‘Approve workflows to run’ on this pull request."
       echo
     fi
     if [ "$(wc -c < "$report")" -gt 60000 ]; then
@@ -83,6 +83,7 @@ open_pull_request() {
 }
 
 check_ref
+rm -f "$report" "$body"
 
 args=(update --project --yes --report "$report")
 if [ -n "${INPUT_SOURCE:-}" ]; then args+=(--source "$INPUT_SOURCE"); else args+=(--all); fi

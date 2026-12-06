@@ -16,7 +16,7 @@ Pick the section for what you want to do:
 Add a step that uses `osrim/niksi` and sets `mode`:
 
 ```yaml
-- uses: osrim/niksi@v0.4.0
+- uses: osrim/niksi@v0.5.1
   with:
     mode: install
 ```
@@ -24,7 +24,7 @@ Add a step that uses `osrim/niksi` and sets `mode`:
 The examples on this page use the tag so they're easy to read. In your workflow, pin the action to the full commit of the release tag, and keep the tag in a comment:
 
 ```yaml
-- uses: osrim/niksi@<commit of v0.4.0> # v0.4.0
+- uses: osrim/niksi@<commit of v0.5.1> # v0.5.1
 ```
 
 The action downloads the `nik` binary of its own release, checks it against the release's `checksums.txt`, and puts it on `PATH`. To run another release, set `version`, for example `version: 0.3.7`.
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: osrim/niksi@v0.4.0
+      - uses: osrim/niksi@v0.5.1
         with:
           mode: install
           agent: claude
@@ -97,7 +97,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: osrim/niksi@v0.4.0
+      - uses: osrim/niksi@v0.5.1
         with:
           mode: update
 ```
@@ -111,7 +111,7 @@ Before update mode can open a pull request, set up the repository:
 
 The action pushes and calls `gh` with `token`, which defaults to `GITHUB_TOKEN`. It replaces the credentials that `actions/checkout` stores, so `persist-credentials: false` works.
 
-GitHub starts no workflows for a pull request that `GITHUB_TOKEN` opens, so checks don't run on it. The pull request body says so and tells you to close and reopen the pull request to start them. To get checks without that step, set `token` to a GitHub App token or a fine-grained token with the same permissions.
+GitHub starts no workflows for a pull request that `GITHUB_TOKEN` opens, so checks don't run on it. The pull request body says so and tells someone with write access to select **Approve workflows to run** on the pull request to start them. To get checks without that step, set `token` to a GitHub App token or a fine-grained token with the same permissions.
 
 `nik update` reads skill files and never runs them, so the job runs no upstream skill code while it holds the token.
 
@@ -155,7 +155,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: osrim/niksi@v0.4.0
+      - uses: osrim/niksi@v0.5.1
         with:
           mode: update
           source: local
@@ -171,7 +171,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: osrim/niksi@v0.4.0
+      - uses: osrim/niksi@v0.5.1
         with:
           mode: update
           source: local
@@ -204,7 +204,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: osrim/niksi@v0.5.0
+      - uses: osrim/niksi@v0.5.1
         with:
           mode: scan
 ```

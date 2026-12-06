@@ -13,7 +13,7 @@
 
 - **Install only what you need:** `nik add owner/repo` lists the skills in a repository. Pick the ones you want and which agents can use them.
 - **Choose a scope:** install skills in a specific project or globally.
-- **See what you are installing:** before anything is written, `nik` lists every file, scans the contents, and tells you if something looks harmful.
+- **See what you are installing:** before anything is written, `nik` scans every file, shows you what it found, and lets you read any file before you say yes.
 - **Scan installed skills again:** `nik audit` runs the current rules over the skills on disk, offline. Run it after you upgrade niksi.
 - **Keep skills up to date:** `nik update` fetches each source and shows you the diff. Approve it, or keep what you have.
 - **Pin what should never change:** `nik add owner/repo@v1.2.0`. Everything else follows the latest stable tag, or the default branch.

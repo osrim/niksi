@@ -21,7 +21,7 @@ Commands, flags, aliases, and exit codes are compatibility contracts. Paths, env
 ## `add`
 
 ```text
-nik add <coordinate> [...skills] [-g|-p] [-a] [-y] [--agent <id>] [--copy [--path <directory>]] [--dangerous-skip-critical-approval] [--min-release-age <days>]
+nik add <coordinate> [...skills] [-g|-p] [-a] [-y] [--agent <id>] [--copy [--path <directory>]] [--dangerous-skip-critical-approval] [--verbose] [--min-release-age <days>]
 ```
 
 A coordinate names a source:
@@ -59,7 +59,7 @@ When a skill in `plugins/<plugin>/skills/` has the same name as one in `skills/`
 - `add` doesn't install a skill when the scope already has one by that name from another source or another path. When you name the skill, `add` says where the installed one came from and exits `1`. The picker shows the skill as unavailable, and `--all` leaves it out. Run `nik remove <skill>` first.
 - `@ref` pins the skill. A pinned skill updates only when you name it in `nik update`.
 - Without `@ref`, `add` installs the upstream revision, a tag or the head of a branch (see [Tag or branch](#tag-or-branch)), even when it is younger than the [cooldown](#cooldown), and prints one warning with its age: `v2.0.0 is 1 day old, inside the 3-day cooldown.` `--min-release-age 0` turns the warning off.
-- `add` shows and scans every file before writing. `Read files…` at the review questions opens the files in a pager. See [security-scan.md](security-scan.md).
+- `add` scans every file before writing and shows what it found. A skill with no warn or critical finding takes one line. A flagged skill shows its findings, then its notable files. `--verbose` lists every file and every `info` finding. `Read files…` at the review questions opens the files in a pager. See [security-scan.md](security-scan.md#review).
 - In project scope, `add` checks the source against the policy in `niksi.json` before it fetches anything, so it asks for the scope first. When the policy doesn't allow the source, `add` names it, adds nothing, and exits `1`. See [Project configuration](configuration.md#project-configuration).
 - When `niksi.json` sets `policy.denyWarn`, a warn finding needs approval like a critical one, and `--yes` doesn't accept it. See [security-scan.md](security-scan.md#severities).
 - `add` offers to review missing dependencies mentioned by approved skills. With
@@ -94,7 +94,7 @@ Some sources tag one release and keep committing without tagging again. When the
 ## `adopt`
 
 ```text
-nik adopt [...skills] [-g|-p] [-a] [-y] [--source <coordinate>] [--dangerous-skip-critical-approval]
+nik adopt [...skills] [-g|-p] [-a] [-y] [--source <coordinate>] [--dangerous-skip-critical-approval] [--verbose]
 ```
 
 `adopt` records skills that you installed by hand, with `gh skill`, or with
@@ -160,8 +160,8 @@ that ref only.
   [Project configuration](configuration.md#project-configuration).
 
 Every entry is an agent copy for the skills directories that hold the skill.
-Before it writes, `adopt` shows each skill with its source and revision, lists
-and scans its files as `add` does, and asks once to confirm. `--yes` accepts
+Before it writes, `adopt` shows each skill with its source and revision, scans
+its files and shows what it found as `add` does, and asks once to confirm. `--yes` accepts
 warn findings and the confirmation, unless `niksi.json` sets
 `policy.denyWarn`: then a warn finding needs approval like a critical one. A
 critical finding needs a terminal, or
@@ -570,7 +570,8 @@ An unknown shell exits `2`.
 | `--agent <id>` | `add`, `install`, `enable` | Install to `universal`, `claude`, `opencode`, `kiro`, `cline`, or `qwen`. An agent name such as `cursor` or `codex` resolves to the directory that agent reads. Repeat the flag or separate values with commas. An unknown agent, or a value with no agent such as `,`, exits `2`. |
 | `-a`, `--all` | `add`, `adopt`, `update`, `remove`, `disable`, `enable` | Select every skill. `disable` selects enabled skills and `enable` selects disabled skills. It does not confirm or approve anything. |
 | `-y`, `--yes` | `add`, `adopt`, `install`, `update`, `remove`, `disable`, `enable`, `prune` | Accept ordinary confirmations and defaults. It cannot approve critical findings, or warn findings under `policy.denyWarn`. |
-| `--dangerous-skip-critical-approval` | `add`, `adopt`, `update` | Skip approval for critical findings. Dangerous. Files and findings remain visible. |
+| `--dangerous-skip-critical-approval` | `add`, `adopt`, `update` | Skip approval for critical findings. Dangerous. Findings remain visible. |
+| `--verbose` | `add`, `adopt` | List every file and every `info` finding of each skill in the review. It has no short form: `-v` is `--version`. |
 | `--copy` | `add` | Write directories instead of links. |
 | `--path <directory>` | `add` | With `--copy`, write named skill directories below a project destination root. |
 | `--check` | `update` | Only show which skills have updates. Install and record nothing, and never ask. |

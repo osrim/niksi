@@ -98,7 +98,8 @@ Use these terms in code, docs, and output.
 | confidence | How sure a finding is: `high`, `medium`, or `low`. A `critical` finding with `low` confidence gates as `warn`. | certainty, likelihood |
 | critical finding | Result that needs human approval unless the invocation skips critical approval. | error, failure |
 | warn finding | Result that pauses for review unless `-y` is set. When the project policy sets `denyWarn`, it needs approval like a critical finding. | warning, minor finding |
-| review | One skill's pass through the gate: file list, scan, findings, and at most one question. The question can offer `Read files…`, which opens the files in a pager. Reading is not a question. | verify, validate |
+| review | One skill's pass through the gate: scan, findings, notable files, and at most one question. A skill with no warn or critical finding takes one line. The question can offer `Read files…`, which opens the files in a pager. Reading is not a question. | verify, validate |
+| notable file | File the review lists for a flagged skill: any file that is not Markdown or plain text (a script, an executable, a binary, an archive, or a symlink), plus any file with a warn or critical finding. `--verbose` lists every file. | important file, key file |
 | gate | UI that shows findings and asks for approval. | prompt, confirmation, checkpoint |
 | approval | Human approval for one source, path, integrity, and scope. | trust, waiver, allowlist entry |
 | accepted | Critical finding whose rule id the lockfile entry records in `review.acceptedRules`, because `add` or `update` approved it for that integrity. `audit` reports it, and it does not change the exit code. | ignored, waived, suppressed |

@@ -50,10 +50,10 @@ test("a non-interactive add and update print the review and never start a pager"
   expect(added.exitCode).toBe(0);
   expect(added.stdout).toContain("description: test");
   expect(added.stdout).not.toContain("allowed-tools:");
-  expect(added.stdout).toContain("SKILL.md (");
   expect(added.stdout).toContain("run.sh (");
   expect(added.stdout).toContain("executable");
-  expect(added.stdout).toContain("external-url");
+  expect(added.stdout).toContain("1 link to 1 host: docs.niksi.dev");
+  expect(added.stdout).toContain("and 1 more file (list them with --verbose)");
 
   await makeSkill(source, "demo", "See https://docs.niksi.dev\nversion two\n");
   const updated = await runCli(project, "update", "--all", "--yes");
@@ -198,7 +198,7 @@ test("a non-interactive review keeps exit codes 2 and 3 and never starts a pager
   );
   expect(unconfirmed.exitCode).toBe(2);
   expect(unconfirmed.stderr).toContain("Pass -y to proceed.");
-  expect(unconfirmed.stdout).toContain("description: test");
+  expect(unconfirmed.stdout).toContain("clean: no findings (1 file)");
 
   const blocked = await runCli(
     project,

@@ -444,7 +444,7 @@ test("the dangerous flag writes a path copy while retaining critical findings", 
   expect(result.exitCode).toBe(0);
   expect(result.stdout).toContain("critical");
   expect(result.stdout).toContain("hooks.json");
-  expect(result.stdout).toContain("2 file(s)");
+  expect(result.stdout).toContain("and 1 more file (list them with --verbose)");
   expect(await readFile(join(project, "published", "dangerous", "hooks.json"), "utf8")).toBe(
     "{}\n",
   );

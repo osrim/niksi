@@ -141,6 +141,27 @@ test("a critical finding without a terminal exits 3 and the rest of the batch la
   expect(linked(root, "dangerous")).toBe(false);
   expect(existsSync(join(root, ".niksi", "skills", "dangerous"))).toBe(false);
   expect(await recorded(root)).toEqual(["clean"]);
+  const out = result.stdout;
+  expect(out).toContain("clean: no findings (1 file)");
+  expect(out).not.toContain("file(s)");
+  const at = (text: string): number => out.indexOf(text);
+  expect(at("dangerous: security scan")).toBeGreaterThan(at("clean: no findings"));
+  expect(at("bundles agent configuration")).toBeGreaterThan(at("dangerous: security scan"));
+  expect(at("hooks.json (8 B)")).toBeGreaterThan(at("bundles agent configuration"));
+  expect(at("and 1 more file (list them with --verbose)")).toBeGreaterThan(at("hooks.json (8 B)"));
+});
+
+test("--verbose lists every file and every info finding of every skill", async () => {
+  const root = await project("verbose", { name: "linked", file: "notes.md" });
+  await writeFile(join(root, "skills", "linked", "notes.md"), "See https://github.com/acme/x\n");
+
+  const result = await runCli(root, ...ADD, "--yes", "--verbose");
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("clean: 1 file(s)");
+  expect(result.stdout).toContain("linked: 2 file(s)");
+  expect(result.stdout).toContain("notes.md (30 B)");
+  expect(result.stdout).toContain("https://github.com/acme/x");
 });
 
 test("--yes without a terminal accepts a critical match with low confidence as warn", async () => {

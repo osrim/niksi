@@ -14,7 +14,7 @@ Every prompt has a flag replacement, and the replacements do not overlap:
 
 - `--all` selects skills. It never confirms a write.
 - `--yes` accepts ordinary confirmations and defaults. It never approves a critical finding, or a warn finding when the project policy sets `denyWarn`.
-- `--dangerous-skip-critical-approval` skips critical approval for the current invocation. It keeps file lists and findings visible and does not accept warn findings or confirm a write. Under `denyWarn`, it skips the approval of warn findings too, since they gate as critical.
+- `--dangerous-skip-critical-approval` skips critical approval for the current invocation. It keeps findings visible and does not accept warn findings or confirm a write. Under `denyWarn`, it skips the approval of warn findings too, since they gate as critical.
 - In `add`, `adopt`, and `update`, a critical finding needs a terminal unless `--dangerous-skip-critical-approval` is provided. Without either, the skill is skipped with exit `3`. Under `denyWarn`, a warn finding gets the same critical question and the same exit.
 - An ordinary prompt with no terminal and no replacement flag exits `2` with a message that names the flag, except in `install`.
 
@@ -25,6 +25,10 @@ Each skill gets at most one review question.
 A review question and the write confirmation of `add` and `update` are a select with `Yes`, `No`, and `Read files…`. `Read files…` opens the pager and then asks the same question again, so reading adds no question. Its hint is `press q to return`. The defaults stay `Yes` for warn and write, and `No` for critical. A question with nothing to read stays a yes/no confirm. The session contents are in [security-scan.md](../security-scan.md#reading-files).
 
 Cancel exits `130` with `Cancelled.` Completed writes remain completed.
+
+## Review layout
+
+The review of `add` and `adopt` is short by default, and `--verbose` restores every line. A skill with no warn or critical finding is one `name: result` line. A flagged skill is one block: findings first, then the `info` line, the frontmatter values, the notable files, and the count of files left out. A list that leaves items out says how many and how to list them, as in `and 58 more files (list them with --verbose)`. Summarize repeated `info` findings as counts, such as `9 links to 2 hosts: github.com, docs.acme.dev`, and name every host. A line that names hosts wraps inside the gutter. The forms are in [security-scan.md](../security-scan.md#review).
 
 ## Defaults
 

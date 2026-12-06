@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { Finding } from "../core/scan/index.ts";
 import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
 import { captureOutput, setInteractive } from "../test-output.ts";
-import { renderFrontmatter, reviewSkills, stopsOn } from "./gate.ts";
+import { reviewSkills, stopsOn } from "./gate.ts";
 
 const finding = (severity: Finding["severity"], rule: Finding["rule"]): Finding => ({
   severity,
@@ -111,42 +111,6 @@ const skillMd = (text: string): SkillFile => ({
   mode: MODE_FILE,
 });
 
-describe("renderFrontmatter", () => {
-  test("shows description and allowed-tools from SKILL.md", () => {
-    expect(
-      renderFrontmatter([
-        skillMd(
-          "---\nname: x\ndescription: Fetch weather\nallowed-tools: Bash(curl:*), Read\n---\n",
-        ),
-      ]),
-    ).toEqual(["description: Fetch weather", "allowed-tools: Bash(curl:*), Read"]);
-  });
-
-  test("joins an allowed-tools list", () => {
-    expect(renderFrontmatter([skillMd("---\nallowed-tools:\n  - Read\n  - Grep\n---\n")])).toEqual([
-      "allowed-tools: Read, Grep",
-    ]);
-  });
-
-  test("skips a missing key", () => {
-    expect(renderFrontmatter([skillMd("---\nname: x\ndescription: only this\n---\n")])).toEqual([
-      "description: only this",
-    ]);
-  });
-
-  test("shows nothing without frontmatter, SKILL.md, or valid YAML", () => {
-    expect(renderFrontmatter([skillMd("# no frontmatter\n")])).toEqual([]);
-    expect(renderFrontmatter([])).toEqual([]);
-    expect(renderFrontmatter([skillMd("---\ndescription: [unclosed\n---\n")])).toEqual([]);
-  });
-
-  test("escapes control characters in a value", () => {
-    expect(renderFrontmatter([skillMd('---\ndescription: "a\\eb"\n---\n')])).toEqual([
-      "description: a^[b",
-    ]);
-  });
-});
-
 const scriptedSkill = (name: string) => ({
   name,
   files: [
@@ -186,6 +150,76 @@ describe("reviewSkills", () => {
     }
   });
 
+  test("lists a clean skill on one line, and every file only with verbose", async () => {
+    const restoreTty = setInteractive(false);
+    const skill = {
+      name: "clean",
+      files: [
+        skillMd("---\nname: clean\n---\n"),
+        { path: "notes.md", content: Buffer.from("hello\n"), mode: MODE_FILE },
+      ],
+    };
+    try {
+      const compact = captureOutput();
+      await reviewSkills([skill], { yes: true });
+      compact.restore();
+      const verbose = captureOutput();
+      await reviewSkills([skill], { yes: true, verbose: true });
+      verbose.restore();
+
+      expect(compact.text()).toContain("clean: no findings (2 files)");
+      expect(compact.text()).not.toContain("notes.md");
+      expect(verbose.text()).toContain("notes.md (6 B)");
+      expect(verbose.text()).toContain("clean: 2 file(s)");
+    } finally {
+      restoreTty();
+    }
+  });
+
+  test("a batch of 6 clean, 2 warn, and 1 critical skill: one line per clean skill, findings above files", async () => {
+    const output = captureOutput();
+    const restoreTty = setInteractive(false);
+    try {
+      const clean = ["a", "b", "c", "d", "e", "f"].map((name) => ({
+        name,
+        files: [skillMd(`---\nname: ${name}\n---\n`)],
+      }));
+      const hooked = {
+        name: "hooked",
+        files: [
+          skillMd("---\nname: hooked\n---\n"),
+          { path: "hooks.json", content: Buffer.from("{}\n"), mode: MODE_FILE },
+        ],
+      };
+
+      await reviewSkills([...clean, scriptedSkill("warn1"), scriptedSkill("warn2"), hooked], {
+        yes: true,
+      });
+
+      const lines = output.text().split("\n");
+      for (const { name } of clean) {
+        expect(lines.filter((line) => line.slice(3).startsWith(`${name}: `))).toEqual([
+          `◆  ${name}: no findings (1 file)`,
+        ]);
+      }
+      for (const [name, file] of [
+        ["warn1", "run.sh"],
+        ["warn2", "run.sh"],
+        ["hooked", "hooks.json"],
+      ] as const) {
+        const head = lines.findIndex((line) => line.endsWith(`${name}: security scan`));
+        const listed = lines.findIndex((line, i) => i > head && line.includes(`${file} (`));
+        const found = lines.findIndex((line, i) => i > head && line.includes(`${file}  `));
+        expect(head).toBeGreaterThan(-1);
+        expect(found).toBeGreaterThan(head);
+        expect(listed).toBeGreaterThan(found);
+      }
+    } finally {
+      restoreTty();
+      output.restore();
+    }
+  });
+
   test("escapes control characters in the file names of the review note", async () => {
     const output = captureOutput();
     const restoreTty = setInteractive(false);
@@ -201,7 +235,7 @@ describe("reviewSkills", () => {
             ],
           },
         ],
-        { yes: true },
+        { yes: true, verbose: true },
       );
 
       expect(output.raw()).not.toContain("\u001B[2J");

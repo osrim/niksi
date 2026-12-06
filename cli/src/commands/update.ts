@@ -463,7 +463,7 @@ const previewAndReview = async (
   }
   const review = await reviewSkills(
     pending.map(({ verdict, files, diff }) => ({ name: verdict.skill.name, files, diff, verdict })),
-    options,
+    { ...options, verbose: true },
   );
   const findingsOf = (name: string): Finding[] => review.findings.get(name) ?? [];
   recordReview(review, findingsOf, report);

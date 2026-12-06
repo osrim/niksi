@@ -42,6 +42,7 @@ const buildCli = (): CAC => {
     .option("-a, --all", "Select all skills")
     .option("-y, --yes", "Skip ordinary confirmations")
     .option("--dangerous-skip-critical-approval", "Skip approval for critical findings. Dangerous.")
+    .option("--verbose", "List every file and every info finding of each skill")
     .option(
       "--agent <id>",
       "Agents to install to: universal, claude, opencode, kiro, cline, qwen. Agent names such as cursor or codex are accepted. Repeatable",
@@ -65,6 +66,7 @@ const buildCli = (): CAC => {
     .option("-a, --all", "Select all unmanaged skills")
     .option("-y, --yes", "Skip ordinary confirmations")
     .option("--dangerous-skip-critical-approval", "Skip approval for critical findings. Dangerous.")
+    .option("--verbose", "List every file and every info finding of each skill")
     .option("--source <coordinate>", "Match the skills against one source")
     .action(async (skills, options) => (await LOADERS.adopt()).run(skills, options));
   cli

@@ -105,8 +105,7 @@ export const renderFindings = (name: string, findings: Finding[]): string => {
   return lines.join("\n");
 };
 
-export const logFindings = (name: string, findings: Finding[]): void => {
-  const message = renderFindings(name, findings);
+export const logBySeverity = (message: string, findings: Finding[]): void => {
   if (findings.length === 0) {
     p.log.success(message);
     return;
@@ -120,3 +119,6 @@ export const logFindings = (name: string, findings: Finding[]): void => {
       : "info";
   LOG_BY_SEVERITY[worst](message);
 };
+
+export const logFindings = (name: string, findings: Finding[]): void =>
+  logBySeverity(renderFindings(name, findings), findings);

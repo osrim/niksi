@@ -138,6 +138,10 @@ export const refuseUnmanaged = async (
   if (await isUnmanaged(path, scope)) throw unmanagedError(displayPath(path));
 };
 
+export const refusePresent = (path: string): void => {
+  if (present(path)) throw unmanagedError(displayPath(path));
+};
+
 export const linkedAgents = async (name: string, scope: Scope): Promise<AgentId[]> => {
   const hits = await Promise.all(
     SKILLS_DIRS.map(async (dir) =>

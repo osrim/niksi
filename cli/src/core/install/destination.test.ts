@@ -149,6 +149,8 @@ test("a disabled entry owns nothing at its old path and reports no edits", async
     occupied: [],
   });
   expect([...(await modifiedSkills([copy], "global"))]).toEqual([]);
+  await expect(installDestination(copy, "global", [])).rejects.toThrow("exists but is unmanaged");
+  await rm(skillPath("replaced", "global", "claude"), { recursive: true });
   expect(await installDestination(copy, "global", [])).toEqual({
     kind: "agent-copy",
     scope: "global",

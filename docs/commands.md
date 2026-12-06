@@ -594,7 +594,7 @@ nik enable [...skills|source] [-g|-p] [-a] [-y] [--agent <id>]
 
 - Select skills and sources as in `disable`. `--all` selects every disabled skill. A skill that is already enabled prints `name: already enabled`.
 - Link entries restore to their recorded agents. A link entry without recorded agents needs agents: `enable` uses `--agent`, else the remembered choice, else the detected defaults, else a prompt, and records them in the entry. Agent copies and path copies restore to their recorded agents or destination root. When `enable` restores at least one entry and none is a link entry without recorded agents, it selects no agents, and `enable --agent` says that it ignores the flag. An unknown agent in `--agent`, or a value with no agent such as `,`, exits `2` before `enable` reads the lockfile.
-- Disabling a skill gives up its old location. When a directory or link not created by niksi is at that location, `enable` leaves it in place, keeps the entry disabled, and exits `1`.
+- Disabling a skill gives up its old location. When any file, directory, or link is at that location, `enable` leaves it in place, keeps the entry disabled, and exits `1`. An `enable` that fails partway deletes what it wrote there, so the next `enable` can try again.
 - If the content of an entry does not match its integrity, `enable` reports it as `install` does. The entry stays disabled. The command exits `1`.
 - In project scope, `enable` checks the selected entries against the policy in `niksi.json` first, as `install` does. When an entry comes from a source that the policy doesn't allow, `enable` names each such entry, enables nothing, and exits `1`.
 - The last line counts the enabled skills as `remove` does, as in `Enabled 1 skill (project). Commit niksi-lock.json.`

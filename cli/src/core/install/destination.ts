@@ -7,6 +7,7 @@ import {
   linkedAgents,
   linkReachesCanonical,
   occupiedAgents,
+  refusePresent,
   removeCanonical,
   removeCopy,
   resolvedAgents,
@@ -19,6 +20,7 @@ import { pathCopyDisplay, pathCopyState, pathCopyTarget, removePathCopy } from "
 import { realpathOrNearest } from "./target.ts";
 import { coordinateFor, LOCAL_PREFIX } from "../source/index.ts";
 import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 export type InstalledSkill = LockEntry & { name: string };
@@ -234,18 +236,52 @@ export const updateDestination = async (
   };
 };
 
+const targetPaths = async (name: string, destination: Destination): Promise<string[]> => {
+  if (destination.kind === "path-copy") return [await pathCopyTarget(name, destination.root)];
+  const paths = destination.agents.map((agent) => skillPath(name, destination.scope, agent));
+  return destination.kind === "link" ? [canonicalPath(name, destination.scope), ...paths] : paths;
+};
+
+const releasedTarget = (skill: InstalledSkill, scope: Scope, chosen: AgentId[]): Destination => {
+  const placement = placementOf(skill);
+  if (placement.kind === "path-copy") {
+    return { kind: "path-copy", scope, root: placement.copyPath, managed: false };
+  }
+  if (placement.kind === "agent-copy") {
+    return { kind: "agent-copy", scope, agents: placement.agents, managed: [] };
+  }
+  return { kind: "link", scope, agents: placement.agents.length > 0 ? placement.agents : chosen };
+};
+
+// A released location may now hold anything, so every path the restore would write must be free.
+const releasedDestination = async (
+  skill: InstalledSkill,
+  scope: Scope,
+  chosen: AgentId[],
+): Promise<Destination> => {
+  const destination = releasedTarget(skill, scope, chosen);
+  for (const path of await targetPaths(skill.name, destination)) refusePresent(path);
+  return destination;
+};
+
+// The restore of a released skill found every target free, so whatever is there now it wrote.
+export const clearFailedRestore = async (name: string, destination: Destination): Promise<void> => {
+  for (const path of await targetPaths(name, destination)) {
+    await rm(path, { recursive: true, force: true });
+  }
+};
+
 export const installDestination = async (
   skill: InstalledSkill,
   scope: Scope,
   chosen: AgentId[],
 ): Promise<Destination> => {
+  if (skill.disabled === true) return releasedDestination(skill, scope, chosen);
   const placement = placementOf(skill);
   if (placement.kind === "link") {
     return { kind: "link", scope, agents: placement.agents.length > 0 ? placement.agents : chosen };
   }
-  const owned = skill.disabled !== true;
   if (placement.kind === "agent-copy") {
-    if (!owned) return { kind: "agent-copy", scope, agents: placement.agents, managed: [] };
     const state = await copyState(skill.name, skill.integrity, scope, placement.agents);
     return {
       kind: "agent-copy",
@@ -254,7 +290,7 @@ export const installDestination = async (
       managed: placement.agents,
     };
   }
-  return { kind: "path-copy", scope, root: placement.copyPath, managed: owned };
+  return { kind: "path-copy", scope, root: placement.copyPath, managed: true };
 };
 
 export const removeInstalledSkill = async (

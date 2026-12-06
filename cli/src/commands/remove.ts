@@ -87,11 +87,10 @@ export const run = async (args: string[], options: RemoveOptions): Promise<void>
     apply: async (name) => {
       const location = locations.get(name)!;
       // A disabled skill no longer owns its old path, which may now hold someone else's files.
-      if (loaded.lock.skills[name]!.disabled !== true) {
-        await removeInstalledSkill(name, scope, location);
-      }
+      const released = loaded.lock.skills[name]!.disabled === true;
+      if (!released) await removeInstalledSkill(name, scope, location);
       delete loaded.lock.skills[name];
-      const from = locationDisplayPath(name, location);
+      const from = released ? "niksi-lock.json" : locationDisplayPath(name, location);
       return { success: from ? `removed from ${from}` : "removed" };
     },
     scope,

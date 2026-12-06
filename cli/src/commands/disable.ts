@@ -3,7 +3,6 @@ import { nikCommand } from "../core/shell-word.ts";
 import {
   holdsOwnSource,
   installedSkills,
-  locationAgents,
   occupiedLocationAgents,
   locationsOf,
   modifiedSkills,
@@ -91,7 +90,7 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
         );
       }
       await removeInstalledSkill(name, scope, location);
-      recordLinkAgents(entry, locationAgents(location));
+      recordLinkAgents(entry, occupiedLocationAgents(location));
       entry.disabled = true;
       return { success: "disabled" };
     },

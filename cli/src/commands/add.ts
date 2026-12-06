@@ -169,7 +169,7 @@ export const run = async (
   const landing = [...approved, ...picked.extend].map((item) => item.skill.name);
   const proceed = await confirmWrite(
     `${mode.confirm} ${landing.map(skillName).join(", ")}?`,
-    approved.map(({ skill, files }) => ({ name: skill.name, files })),
+    approved.map(({ skill, files, findings }) => ({ name: skill.name, files, findings })),
     { yes: options.yes, command: "add" },
   );
   if (!proceed) {

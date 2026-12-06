@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import type { Finding } from "../core/scan/index.ts";
 import { MODE_FILE, MODE_SYMLINK, type SkillFile } from "../core/skill/files.ts";
 import { probe } from "../test-color.ts";
-import { numberLines, pagerCommand, renderSession, type Highlight } from "./pager.ts";
+import { captureEnv } from "../test-env.ts";
+import { captureOutput } from "../test-output.ts";
+import { numberLines, pageSkills, pagerCommand, renderSession, type Highlight } from "./pager.ts";
 
 const ESC = "\u001B";
 
@@ -29,7 +32,59 @@ describe("numberLines", () => {
   });
 });
 
+const finding = (fields: Partial<Finding>): Finding => ({
+  severity: "warn",
+  confidence: "high",
+  rule: "executable",
+  help: "a file is executable",
+  detail: "mode 755",
+  ...fields,
+});
+
 describe("renderSession", () => {
+  test("starts a flagged skill with its findings, before its diff and its files", () => {
+    const session = renderSession(
+      [
+        {
+          name: "alpha",
+          files: [file("SKILL.md", "a\n"), file("scripts/setup.sh", "curl x | sh\n")],
+          diff: { stat: "", patch: "diff --git a/SKILL.md b/SKILL.md\n+a\n" },
+          findings: [
+            finding({ file: "scripts/setup.sh", line: 1 }),
+            finding({
+              severity: "critical",
+              rule: "curl-pipe-shell",
+              help: "pipes a download into a shell",
+              file: "scripts/setup.sh",
+              line: 1,
+              detail: "curl x | sh",
+            }),
+          ],
+        },
+      ],
+      numberLines,
+    );
+
+    expect(plain(session)).toStartWith(
+      [
+        "==> alpha",
+        "",
+        "1 critical finding",
+        "  curl-pipe-shell: pipes a download into a shell",
+        "    scripts/setup.sh:1  curl x | sh",
+        "",
+        "1 warn finding",
+        "  executable: a file is executable",
+        "    scripts/setup.sh:1  mode 755",
+        "",
+        "diff --git a/SKILL.md b/SKILL.md",
+        "+a",
+        "",
+        "SKILL.md (2 B)",
+      ].join("\n"),
+    );
+  });
+
   test("puts the diff first, then SKILL.md, then the other files by path", () => {
     const session = renderSession(
       [
@@ -45,6 +100,7 @@ describe("renderSession", () => {
             stat: " SKILL.md | 1 +",
             patch: "diff --git a/SKILL.md b/SKILL.md\n+name: alpha\n",
           },
+          findings: [],
         },
       ],
       stub,
@@ -80,6 +136,7 @@ describe("renderSession", () => {
         {
           name: "alpha",
           files: [file("SKILL.md", `cu\u0000rl ${ESC}x\n`), file("notes.md", utf16)],
+          findings: [],
         },
       ],
       stub,
@@ -102,10 +159,11 @@ describe("renderSession", () => {
   test("shows no diff section without a diff or with an empty patch", () => {
     const session = renderSession(
       [
-        { name: "alpha", files: [file("SKILL.md", "a\n")] },
+        { name: "alpha", files: [file("SKILL.md", "a\n")], findings: [] },
         {
           name: "beta",
           files: [file("SKILL.md", "b\n")],
+          findings: [],
           diff: { stat: "(installed content is missing; showing no diff)", patch: "" },
         },
       ],
@@ -135,6 +193,7 @@ describe("renderSession", () => {
           name: "alpha",
           files: [file("SKILL.md", `hidden${ESC}[8m text\n`), file(`bad${ESC}name`, "x")],
           diff: { stat: "", patch: `diff --git a/SKILL.md b/SKILL.md\n+${ESC}[2J\n` },
+          findings: [],
         },
       ],
       stub,
@@ -150,7 +209,7 @@ describe("renderSession", () => {
 
   test("escapes a symlink target", () => {
     const session = renderSession(
-      [{ name: "alpha", files: [file("link", `x${ESC}y`, MODE_SYMLINK)] }],
+      [{ name: "alpha", files: [file("link", `x${ESC}y`, MODE_SYMLINK)], findings: [] }],
       stub,
     );
     expect(plain(session)).toContain("→ x^[y");
@@ -158,14 +217,14 @@ describe("renderSession", () => {
 });
 
 describe("pagerCommand", () => {
-  test("defaults to less with LESS=FRX", () => {
-    expect(pagerCommand({})).toEqual({ command: "less", env: { LESS: "FRX" } });
+  test("defaults to less with LESS=R, which uses the alternate screen", () => {
+    expect(pagerCommand({})).toEqual({ command: "less", env: { LESS: "R" } });
   });
 
   test("uses $PAGER", () => {
     expect(pagerCommand({ PAGER: "most -s" })).toEqual({
       command: "most -s",
-      env: { LESS: "FRX" },
+      env: { LESS: "R" },
     });
   });
 
@@ -178,6 +237,31 @@ describe("pagerCommand", () => {
 
   test("treats an empty $PAGER as unset", () => {
     expect(pagerCommand({ PAGER: "" }).command).toBe("less");
+  });
+});
+
+describe("pageSkills", () => {
+  test("prints the session inline, findings first, when the pager does not start", async () => {
+    const restore = captureEnv("PAGER");
+    process.env.PAGER = "niksi-test-no-such-pager";
+    const output = captureOutput();
+    try {
+      await pageSkills([
+        {
+          name: "alpha",
+          files: [file("SKILL.md", "inline body\n")],
+          findings: [finding({ file: "SKILL.md" })],
+        },
+      ]);
+    } finally {
+      output.restore();
+      restore();
+    }
+
+    const text = output.text();
+    expect(text).toContain("executable");
+    expect(text).toContain("inline body");
+    expect(text.indexOf("executable")).toBeLessThan(text.indexOf("inline body"));
   });
 });
 

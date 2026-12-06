@@ -4,6 +4,7 @@ import {
   occupiedLocationAgents,
   locationDisplayPath,
   locationsOf,
+  modifiedSkills,
   removeInstalledSkill,
 } from "../core/install/destination.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
@@ -13,7 +14,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { pickRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { fail, intro, outro, warnInFrame } from "../ui/prompt.ts";
-import { emptyScopeMessage } from "../ui/status.ts";
+import { emptyScopeMessage, reportModified } from "../ui/status.ts";
 import { skillName } from "../ui/style.ts";
 
 export const help: CommandHelp = {
@@ -59,6 +60,13 @@ export const run = async (names: string[], options: RemoveOptions): Promise<void
   }
   const agents = new Set(selection.flatMap((name) => occupiedLocationAgents(locations.get(name)!)));
   await refuseUnsafeSkillsDirs(scope, agents);
+  const modified = await modifiedSkills(
+    skills.filter((skill) => selection.includes(skill.name)),
+    scope,
+  );
+  if (modified.size > 0) {
+    reportModified([...modified], "Removing discards those edits and cannot be undone.");
+  }
   await warnReferrers(skills, selection);
 
   const proceed = await confirm(`Remove ${selection.map(skillName).join(", ")} (${scope})?`, {

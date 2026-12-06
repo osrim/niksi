@@ -1,5 +1,5 @@
 import MarkdownIt from "markdown-it";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Severity } from "./index.ts";
 import { findLinks } from "./linkify.ts";
 import { matchDetail } from "./redact.ts";
 import { strongest } from "./severity.ts";
@@ -72,6 +72,8 @@ const labelHost = (label: string): string | undefined => {
 const related = (a: string, b: string): boolean =>
   a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
 
+const linkText = ({ label, href }: Link): string => `${label.trim()} → ${href}`;
+
 interface Mismatch extends Link {
   severity: Severity;
 }
@@ -80,7 +82,7 @@ export const linkMismatch = (
   text: string,
   // Gets the target's host and path, such as `hooks.slack.com/services/T0`.
   isExfil: (hostAndPath: string) => boolean,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+): Detected | undefined => {
   const found = markdownLinks(markdown.parse(text, {})).flatMap((link): Mismatch[] => {
     const shown = labelHost(link.label);
     const url = parse(link.href);
@@ -94,6 +96,11 @@ export const linkMismatch = (
   return {
     severity: best.severity,
     line: best.line,
-    detail: matchDetail(`${best.label.trim()} → ${best.href}`, false, found.length),
+    detail: matchDetail(linkText(best), false, found.length),
+    matches: found.map((link) => ({
+      severity: link.severity,
+      line: link.line,
+      text: linkText(link),
+    })),
   };
 };

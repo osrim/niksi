@@ -4,7 +4,7 @@ import { escapedInvisibles } from "./escaped-invisible.ts";
 test("four escaped tag characters are critical and the detail decodes them", () => {
   expect(
     escapedInvisibles('ok\nconst marker = "\\u{E0069}\\u{E0067}\\u{E006E}\\u{E006F}";\n'),
-  ).toEqual({
+  ).toMatchObject({
     severity: "critical",
     line: 2,
     detail: '4 escaped invisible characters: U+E0069…U+E006F (tags decode to "igno")',
@@ -37,7 +37,7 @@ test("every escape form resolves its code point", () => {
     "&#8203;",
     "%E2%80%8B",
   ]) {
-    expect(escapedInvisibles(`word ${escape} here`)).toEqual({
+    expect(escapedInvisibles(`word ${escape} here`)).toMatchObject({
       severity: "warn",
       line: 1,
       detail: "1 escaped invisible character: U+200B",

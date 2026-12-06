@@ -1,6 +1,6 @@
 import type { MarkdownMap } from "../skill/markdown.ts";
 import { lineAt } from "../skill/text.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Severity } from "./index.ts";
 import { proseSentences, sentences, type Sentence } from "./prose.ts";
 import { excerpt } from "./redact.ts";
 import { lower, stronger } from "./severity.ts";
@@ -32,7 +32,7 @@ export const remoteInstructions = (
   text: string,
   map: MarkdownMap | undefined,
   demoted: (index: number) => boolean,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+): Detected | undefined => {
   const found = [
     ...matches(proseSentences(text, map), false).map((match) =>
       demoted(match.index) ? Object.assign(match, { severity: lower(match.severity) }) : match,
@@ -55,5 +55,11 @@ export const remoteInstructions = (
     severity: best.severity,
     line: lineAt(text, best.index),
     detail: `${excerpt(best.sentence, DETAIL_LENGTH)}${count}`,
+    matches: found.map(({ index, sentence, severity }) => ({
+      severity,
+      line: lineAt(text, index),
+      text: sentence,
+      detail: excerpt(sentence, DETAIL_LENGTH),
+    })),
   };
 };

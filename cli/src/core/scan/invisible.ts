@@ -1,5 +1,5 @@
 import { combine, type Located } from "./combine.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Match, Severity } from "./index.ts";
 import { rank } from "./severity.ts";
 import { plural } from "../plural.ts";
 
@@ -29,6 +29,8 @@ export interface InvisibleHit {
   severity: Severity;
   code: string;
   why?: string;
+  // The line of the prompt-injection match that made the character critical.
+  nearLine?: number;
   // A tag run's ASCII text, with control characters escaped, and its printable length.
   tags?: { text: string; printable: number };
 }
@@ -164,19 +166,32 @@ const escalate = (hits: Hit[], injections: Located[]): Hit[] => {
     if (partner) {
       return Object.assign(hit, {
         severity: "critical",
-        why: `near prompt-injection, line ${partner.line}`,
+        why: "near prompt-injection",
+        nearLine: partner.line,
       });
     }
     return counted >= ESCALATE_AT_COUNT ? Object.assign(hit, { severity: "critical" }) : hit;
   });
 };
 
-export const label = ({ code, why }: InvisibleHit): string => (why ? `${code} (${why})` : code);
+export const label = ({ code, why, nearLine }: InvisibleHit): string => {
+  const reason = nearLine === undefined ? why : `${why}, line ${nearLine}`;
+  return reason ? `${code} (${reason})` : code;
+};
 
-export const invisibleCharacters = (
-  text: string,
-  injections: Located[],
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+// One character or tag run, compared between scans without its line.
+export const hitMatch = (
+  hit: InvisibleHit & { line: number },
+  severity: Severity,
+  noun: string,
+): Match => ({
+  severity,
+  line: hit.line,
+  text: [hit.code, hit.why ?? "", hit.tags?.text ?? ""].join("\0"),
+  detail: `${plural(hit.count, noun)}: ${label(hit)}`,
+});
+
+export const invisibleCharacters = (text: string, injections: Located[]): Detected | undefined => {
   const hits = escalate(withLines(text, invisibleHits(text)), injections);
   if (hits.length === 0) return undefined;
   const ranked = hits.toSorted((a, b) => rank(b.severity) - rank(a.severity) || a.index - b.index);
@@ -187,5 +202,6 @@ export const invisibleCharacters = (
     severity: strongest.severity,
     line: strongest.line,
     detail: `${plural(total, "invisible character")}: ${sample}`,
+    matches: hits.map((hit) => hitMatch(hit, hit.severity, "invisible character")),
   };
 };

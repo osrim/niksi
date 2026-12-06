@@ -8,7 +8,9 @@ test("a character within two lines of a prompt-injection match is critical", () 
 });
 
 test("the strongest character leads the detail and sets the line", () => {
-  expect(invisibleCharacters("soft\u{AD}hyphen\nthen \u{200B}\nand a\u{202E}b\n", [])).toEqual({
+  expect(
+    invisibleCharacters("soft\u{AD}hyphen\nthen \u{200B}\nand a\u{202E}b\n", []),
+  ).toMatchObject({
     severity: "critical",
     line: 3,
     detail: "3 invisible characters: U+202E (bidi control), U+200B, U+00AD (soft hyphen)",

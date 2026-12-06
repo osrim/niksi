@@ -56,11 +56,12 @@ import { pickUpdates } from "../ui/pick.ts";
 import { fail, withSpinner } from "../ui/prompt.ts";
 import { logError, logSkillError, logSourceCaution, logWarn } from "../ui/report.ts";
 import {
-  describeUpdate,
+  checkSummary,
   emptyScopeMessage,
   logSourceBlocked,
   reportDisabled,
   reportModified,
+  reportOutdated,
   reportVerdicts,
   reportWaiting,
   revisionRange,
@@ -546,6 +547,7 @@ interface CheckTarget {
   skills: InstalledSkill[];
   disabled: string[];
   blocked: PolicyViolation[];
+  cooldown: Cooldown;
 }
 
 const byName = (a: { name: string }, b: { name: string }): number =>
@@ -556,7 +558,7 @@ const checkTarget = async (
   scopeWarning: (message: string) => void,
 ): Promise<CheckTarget> => {
   const scope = resolveScope(options, scopeWarning) ?? "project";
-  const { policy } = await readProjectConfig(scope);
+  const { minimumReleaseAge, policy } = await readProjectConfig(scope);
   const loaded = await loadLock(scope);
   const { enabled, disabled } = splitDisabled(loaded.lock);
   const installed = installedSkills(enabled);
@@ -568,12 +570,13 @@ const checkTarget = async (
     skills: installed.filter(({ name }) => !names.has(name)).toSorted(byName),
     disabled: Object.keys(disabled.skills).toSorted(),
     blocked,
+    cooldown: { days: minReleaseAge(undefined, minimumReleaseAge), now: unixNow() },
   };
 };
 
 // ssh fails instead of asking for a host key or a passphrase, so a check never waits on a prompt.
-const checkVerdicts = (skills: InstalledSkill[]): Promise<UpdateVerdict[]> =>
-  computeVerdicts(skills, [], { days: 0, now: unixNow() }, { sshBatch: true });
+const checkVerdicts = (skills: InstalledSkill[], cooldown: Cooldown): Promise<UpdateVerdict[]> =>
+  computeVerdicts(skills, [], cooldown, { sshBatch: true });
 
 const runCheck = async (names: string[], options: UpdateOptions): Promise<void> => {
   refuseCheckConflicts(names, options);
@@ -599,39 +602,26 @@ const runCheck = async (names: string[], options: UpdateOptions): Promise<void> 
       ? []
       : await withSpinner(
           `Checking upstream for ${skills.length} skill(s)`,
-          () => checkVerdicts(skills),
+          () => checkVerdicts(skills, target.cooldown),
           () => "Checked upstream sources",
         );
   process.exitCode = checkExitCode(verdicts, target.blocked.length);
-  p.outro(reportCheck(verdicts, scope));
+  reportCheck(verdicts, scope);
+  p.outro(checkSummary(verdicts, target.blocked.length, scope));
 };
 
-const reportCheck = (verdicts: UpdateVerdict[], scope: Scope): string => {
-  reportVerdicts(verdicts, [], scope);
-  const updatable = verdicts.filter(
-    (verdict): verdict is UpdatableVerdict =>
-      verdict.kind === "moved" || verdict.kind === "outdated",
-  );
-  for (const verdict of updatable) {
-    p.log.info(`${skillName(verdict.skill.name)}: ${describeUpdate(verdict)}`);
-  }
-  if (updatable.length > 0) {
+const reportCheck = (verdicts: UpdateVerdict[], scope: Scope): void => {
+  const { moved, outdated } = reportVerdicts(verdicts, [], scope);
+  reportOutdated([...outdated, ...moved]);
+  if (moved.length + outdated.length > 0) {
     p.log.info(`Run ${dim(`nik update${scopeFlag(scope)}`)} to choose which updates to install.`);
   }
-  return checkSummary(verdicts, scope);
-};
-
-const checkSummary = (verdicts: UpdateVerdict[], scope: Scope): string => {
-  const counts = Map.groupBy(verdicts, ({ kind }) => kind.replaceAll("-", " "));
-  const notes = [...counts].map(([verdict, group]) => `${group.length} ${verdict}`);
-  const checked = `${verdicts.length} skill(s) checked (${scope})`;
-  return notes.length > 0 ? `${checked}: ${notes.join(", ")}.` : `${checked}.`;
 };
 
 const runCheckJson = async (options: UpdateOptions): Promise<void> => {
   const { scope, skills, ...target } = await checkTarget(options, logWarn);
   for (const violation of target.blocked) logSourceBlocked(violation);
-  const verdicts = await checkVerdicts(skills);
+  const verdicts = await checkVerdicts(skills, target.cooldown);
   process.exitCode = checkExitCode(verdicts, target.blocked.length);
   console.log(
     JSON.stringify(

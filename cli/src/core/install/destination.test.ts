@@ -68,7 +68,7 @@ test("a link's agents come from disk, a copy's from the entry's directories that
   expect(await locationOf(entry("linked"), "global")).toEqual({
     kind: "link",
     agents: ["claude"],
-    present: true,
+    occupied: ["claude"],
   });
 
   await copySkill("copied", files, "global", "claude", false);
@@ -108,31 +108,68 @@ test("an agent copy reached through a dangling symlink is missing, install plans
   expect(await lstat(claudeCopy).catch(() => null)).toBeNull();
 });
 
-test("a link is present only when one agent link leads to its canonical copy", async () => {
+test("a link counts an agent only when its link leads to the canonical copy, and occupies every managed link", async () => {
   await linkInto("retargeted", "claude", "opencode");
   const claudeLink = skillPath("retargeted", "global", "claude");
   await rm(claudeLink);
   await symlink(relative(dirname(claudeLink), canonicalPath("missing", "global")), claudeLink);
   expect(await locationOf(entry("retargeted"), "global")).toEqual({
     kind: "link",
-    agents: ["claude", "opencode"],
-    present: true,
+    agents: ["opencode"],
+    occupied: ["claude", "opencode"],
   });
+  expect(await lackingAgents(entry("retargeted"), "global", ["claude", "opencode"])).toEqual([
+    "claude",
+  ]);
 
   await rm(skillPath("retargeted", "global", "opencode"));
-  expect(await locationOf(entry("retargeted"), "global")).toEqual({
-    kind: "link",
-    agents: ["claude"],
-    present: false,
-  });
+  const location = await locationOf(entry("retargeted"), "global");
+  expect(location).toEqual({ kind: "link", agents: [], occupied: ["claude"] });
+
+  await removeInstalledSkill("retargeted", "global", location);
+  expect(await lstat(claudeLink).catch(() => null)).toBeNull();
 
   await linkInto("orphaned", "claude");
   await rm(canonicalPath("orphaned", "global"), { recursive: true });
   expect(await locationOf(entry("orphaned"), "global")).toEqual({
     kind: "link",
-    agents: ["claude"],
-    present: false,
+    agents: [],
+    occupied: ["claude"],
   });
+  expect(await lackingAgents(entry("orphaned"), "global", ["claude"])).toEqual(["claude"]);
+});
+
+test("a disabled entry owns nothing at its old path and reports no edits", async () => {
+  await copySkill("replaced", files, "global", "claude", false);
+  await writeFile(join(skillPath("replaced", "global", "claude"), "SKILL.md"), "someone else\n");
+  const copy = { ...entry("replaced", ["claude"]), disabled: true as const };
+  expect(await locationOf(copy, "global")).toEqual({
+    kind: "agent-copy",
+    agents: [],
+    occupied: [],
+  });
+  expect([...(await modifiedSkills([copy], "global"))]).toEqual([]);
+  expect(await installDestination(copy, "global", [])).toEqual({
+    kind: "agent-copy",
+    scope: "global",
+    agents: ["claude"],
+    managed: [],
+  });
+
+  await linkInto("relinked", "claude");
+  const link = { ...entry("relinked"), disabled: true as const };
+  expect(await locationOf(link, "global")).toEqual({ kind: "link", agents: [], occupied: [] });
+
+  const pathCopy = { ...entry("pathed"), copy: true as const, copyPath: "vendor" };
+  expect(await installDestination(pathCopy, "project", [])).toMatchObject({ managed: true });
+  expect(await installDestination({ ...pathCopy, disabled: true as const }, "project", [])).toEqual(
+    {
+      kind: "path-copy",
+      scope: "project",
+      root: "vendor",
+      managed: false,
+    },
+  );
 });
 
 test("lackingAgents names the chosen agents without a link, unmanaged entries included", async () => {

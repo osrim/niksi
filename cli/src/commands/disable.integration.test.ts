@@ -401,6 +401,58 @@ test("agent copies and path copies go through a disable and enable cycle", async
   expect(lock["delta"]!["disabled"]).toBeUndefined();
 });
 
+test("a disabled skill's old path belongs to whatever replaced it: list, enable, and remove leave it alone", async () => {
+  const { project, source } = await setup("released");
+  await makeSkill(source, "gamma");
+  await makeSkill(source, "delta");
+  const added = [
+    await runCli(
+      project,
+      "add",
+      source,
+      "gamma",
+      "--project",
+      "--copy",
+      "--agent",
+      "universal",
+      "-y",
+    ),
+    await runCli(project, "add", source, "delta", "--copy", "--path", "published", "-y"),
+  ];
+  expect(added.map((result) => result.exitCode)).toEqual([0, 0]);
+  expect((await runCli(project, "disable", "--all", "-y")).exitCode).toBe(0);
+  const replacements = [
+    join(project, ".agents", "skills", "gamma"),
+    join(project, "published", "delta"),
+  ];
+  for (const dir of replacements) {
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "SKILL.md"), "someone else's skill\n");
+  }
+
+  const listed = await runCli(project, "list", "--json");
+  expect(listed.exitCode).toBe(0);
+  const rows = JSON.parse(listed.stdout).skills as Record<string, unknown>[];
+  expect(rows.map(({ name, state, modified }) => ({ name, state, modified }))).toEqual([
+    { name: "delta", state: "disabled", modified: false },
+    { name: "gamma", state: "disabled", modified: false },
+  ]);
+
+  const enabled = await runCli(project, "enable", "--all", "-y");
+  expect(enabled.exitCode).toBe(1);
+  const lock = await readLockJson(project);
+  expect(lock["gamma"]!["disabled"]).toBe(true);
+  expect(lock["delta"]!["disabled"]).toBe(true);
+
+  const removed = await runCli(project, "remove", "--all", "-y");
+  expect(removed.exitCode).toBe(0);
+  expect(removed.stdout).not.toContain("modified");
+  expect(await readLockJson(project)).toEqual({});
+  for (const dir of replacements) {
+    expect(await readFile(join(dir, "SKILL.md"), "utf8")).toBe("someone else's skill\n");
+  }
+});
+
 test("disabling an adopted copy whose real directory is gone deletes its dangling link", async () => {
   const { project, source } = await setup("dangling-copy");
   await makeSkill(source, "pdf");

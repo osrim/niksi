@@ -86,6 +86,16 @@ test("a leftover .tmp directory is planned and deleted", async () => {
   expect(existsSync(kept)).toBe(true);
 });
 
+test("a symlink in an entry counts its target's length, not the file it points to", async () => {
+  const kept = await store(SOURCE, "a", "a\n");
+  const leftover = join(storeDir(), "github.com_o_r", "b.tmp");
+  await mkdir(leftover, { recursive: true });
+  await writeFile(join(leftover, "big.md"), "x".repeat(100));
+  await symlink("big.md", join(leftover, "SKILL.md"));
+
+  expect(await prunePlan(new Set([kept]))).toEqual([{ path: leftover, bytes: 100 + 6 }]);
+});
+
 test("an emptied source directory is removed and one that keeps an entry remains", async () => {
   const kept = await store(SOURCE, "a", "a\n");
   await store(SOURCE, "a", "a-old\n");

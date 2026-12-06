@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -61,6 +61,7 @@ const binary = async (name: string): Promise<void> => {
   const bin = join(tmp, "bin");
   await mkdir(bin, { recursive: true });
   await writeFile(join(bin, name), "");
+  await chmod(join(bin, name), 0o755);
   process.env.PATH = `${bin}:${join(tmp, "empty-bin")}`;
 };
 
@@ -194,6 +195,15 @@ test("a binary on PATH detects its agent", async () => {
     await binary(name);
     expect(detectedNames()).toEqual([display]);
   }
+});
+
+test("a non-executable file or a directory on PATH detects nothing", async () => {
+  await project("path-not-executable");
+  const bin = join(tmp, "bin-plain");
+  await mkdir(join(bin, "codex"), { recursive: true });
+  await writeFile(join(bin, "gemini"), "");
+  process.env.PATH = `${bin}:${join(tmp, "empty-bin")}`;
+  expect(detectedNames()).toEqual([]);
 });
 
 test("Antigravity, Kilo Code, and Trae are detected for project scope only", async () => {

@@ -1,5 +1,5 @@
 import { existsSync, type Dirent } from "node:fs";
-import { lstat, readdir, realpath, rename, rm, rmdir } from "node:fs/promises";
+import { lstat, readdir, readlink, realpath, rename, rm, rmdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { readDirFiles, writeFiles, type SkillFile } from "../skill/files.ts";
 import { integrityHex, integrityOfDir } from "../skill/integrity.ts";
@@ -78,9 +78,11 @@ export interface PruneCandidate {
 
 const sizeOf = async (path: string): Promise<number> => {
   const stats = await lstat(path);
+  if (stats.isSymbolicLink()) return Buffer.byteLength(await readlink(path));
   if (!stats.isDirectory()) return stats.size;
-  const files = await readDirFiles(path);
-  return files.reduce((total, file) => total + file.content.length, 0);
+  let total = 0;
+  for (const child of await readdir(path)) total += await sizeOf(join(path, child));
+  return total;
 };
 
 const candidate = async (path: string): Promise<PruneCandidate> => ({

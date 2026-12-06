@@ -95,7 +95,7 @@ export const assertSkillsDirSafe = async (scope: Scope, agent: AgentId): Promise
   const realCanonical = await realpathOrNearest(canonical);
   if (paths.includes(realCanonical)) {
     throw new Error(
-      `${dest} and ${canonical} are the same directory.\nski keeps skill copies in ${canonical} and links agents to them. Remove the symlink and re-run.`,
+      `${dest} and ${canonical} are the same directory.\nniksi keeps skill copies in ${canonical} and links agents to them. Remove the symlink and re-run.`,
     );
   }
   const forbidden = await forbiddenRoots(scope);

@@ -13,7 +13,8 @@ import {
 import type { Scope } from "../paths.ts";
 import type { Revision } from "../source/revision.ts";
 import { readDirFiles } from "../skill/files.ts";
-import { entryMatches, materialize, storeEntryPath, type Materialized } from "./store.ts";
+import { integrityOf } from "../skill/integrity.ts";
+import { materialize, storeEntryPath, type Materialized } from "./store.ts";
 import { pathCopyState, refuseUnmanagedPathCopy, writePathCopy } from "./path-copy.ts";
 
 interface ApplyPlan {
@@ -39,9 +40,11 @@ const ensureStoreEntry = async (
 ): Promise<Materialized & { files: SkillFile[] }> => {
   if (plan.integrity !== undefined) {
     const entry = storeEntryPath(plan.source, plan.name, plan.integrity);
-    if (existsSync(entry) && (await entryMatches(entry, plan.integrity))) {
+    if (existsSync(entry)) {
       const files = await readDirFiles(entry);
-      return { entry, integrity: plan.integrity, restored: false, files };
+      if (integrityOf(files) === plan.integrity) {
+        return { entry, integrity: plan.integrity, restored: false, files };
+      }
     }
   }
   const files = await plan.files();

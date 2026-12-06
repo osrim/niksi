@@ -34,7 +34,7 @@ import { land } from "../ui/flow.ts";
 import { reviewDecisions } from "../ui/decisions.ts";
 import { confirmWrite, reviewSkills, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { fail, intro, outro, requireTTY, unwrap, warnInFrame, withSpinner } from "../ui/prompt.ts";
+import { fail, intro, outro, requireTTY, unwrap, noteInFrame, withSpinner } from "../ui/prompt.ts";
 import { findingsOf } from "../ui/plan.ts";
 import { printRecap } from "../ui/recap.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
@@ -86,7 +86,7 @@ const sourceOption = (raw: string | string[] | undefined): Source | undefined =>
 };
 
 export const run = async (names: string[], options: AdoptOptions): Promise<void> => {
-  const scope = resolveScope(options, warnInFrame) ?? "project";
+  const scope = resolveScope(options, noteInFrame) ?? "project";
   const from = sourceOption(options.source);
   const { policy } = await readProjectConfig(scope);
   const loaded = await loadLock(scope);

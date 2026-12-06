@@ -60,7 +60,7 @@ When a skill in `plugins/<plugin>/skills/` has the same name as one in `skills/`
 - Named skills must exist in the source and have distinct names.
 - `add` doesn't install a skill when the scope already has one by that name from another source or another path. When you name the skill, `add` says where the installed one came from and exits `1`. The picker shows the skill as unavailable, and `--all` leaves it out. Run `nik remove <skill>` first.
 - `@ref` pins the skill. A pinned skill updates only when you name it in `nik update`.
-- Without `@ref`, `add` installs the upstream revision, a tag or the head of a branch (see [Tag or branch](#tag-or-branch)), even when it is younger than the [cooldown](#cooldown), and prints one warning with its age: `v2.0.0 is 1 day old, inside the 3-day cooldown.` `--min-release-age 0` turns the warning off.
+- Without `@ref`, `add` installs the upstream revision, a tag or the head of a branch (see [Tag or branch](#tag-or-branch)), even when it is younger than the [cooldown](#cooldown), and prints one note with its age: `v2.0.0 is 1 day old, inside the 3-day cooldown.` `--min-release-age 0` turns the note off.
 - `add` scans every file before writing and shows what it found. A skill with no warn or critical finding takes one line. A flagged skill shows its findings, then its notable files. `--verbose` lists every file and every `info` finding. `Read files…` at the review questions opens the files in a pager. See [security-scan.md](security-scan.md#review).
 - `add` reviews clean skills first and the worst skill last: skills with warn findings, then skills with critical findings, each with its question directly under it. A critical question asks `india has 1 critical finding. Install it?`, and Enter picks `Skip india`. A warn question asks `Install delta with 2 warn findings?`, and Enter picks `Yes`. Dependencies picked from the offer follow the same order.
 - Before it writes, `add` prints a plan and asks once. The plan names the destination, the skills with findings, and the skills not added, with the reason:
@@ -79,7 +79,7 @@ When a skill in `plugins/<plugin>/skills/` has the same name as one in `skills/`
   `--yes` or without a terminal, it prints a `nik add` command instead. This
   command uses the same discovery root and carries the scope, `--agent`,
   `--copy`, and `--path` of the run, so it installs the dependency the same way. When the discovery root is in an SSH or
-  `file://` source, `add` prints a warning instead of the command.
+  `file://` source, `add` prints a note instead of the command.
 - `add` skips a mentioned skill that the current scope records. An enabled skill
   in the other scope counts only when a link or agent copy is present in every
   selected agent directory. When it counts, `add` names that scope. Path copies
@@ -261,7 +261,7 @@ nik update --check [-g|-p] [--json]
   For an `https://` source, the forge URL names a ref: the recorded branch for
   a dependency that a skill tracking `auto` mentions, and the reviewed ref for
   one that only pinned skills mention. For an SSH or `file://` source with a
-  `root`, or an entry that records no ref, `update` prints a warning instead of
+  `root`, or an entry that records no ref, `update` prints a note instead of
   the command.
 - When only pinned skills mention a missing dependency, its `nik add` command
   ends the coordinate with `@<ref>`, so the dependency lands at the revision you
@@ -422,13 +422,13 @@ Without names or `--all`, it opens a picker. `--all` selects every installed ski
 
 Before it confirms, `remove` warns when a selected skill is modified, because removing it discards the edits. The warning prints with `--yes` too.
 
-Before it confirms, `remove` warns when another installed skill in the same scope still mentions a selected skill. It prints one line per mentioned skill and names the skills that mention it:
+Before it confirms, `remove` notes when another installed skill in the same scope still mentions a selected skill. It prints one line per mentioned skill and names the skills that mention it:
 
 ```text
 grilling is referenced by implement, wayfinder
 ```
 
-The check reads the stored files of every other entry in the scope's lockfile, from any source, disabled ones included. It skips an entry whose files are missing from the store. `nik install` restores them. It also skips an entry whose stored files cannot be read, and names it in a warning. Mentions between selected skills do not count. It uses the same mention detection as `add`, so it can miss or over-match a mention. The warning never blocks. `--yes` proceeds.
+The check reads the stored files of every other entry in the scope's lockfile, from any source, disabled ones included. It skips an entry whose files are missing from the store. `nik install` restores them. It also skips an entry whose stored files cannot be read, and names it in a note. Mentions between selected skills do not count. It uses the same mention detection as `add`, so it can miss or over-match a mention. The note never blocks. `--yes` proceeds.
 
 The last line counts the removed skills, as in `Removed 1 skill (project). Commit niksi-lock.json.` When a skill fails, it reads `Removed 1 of 2 skills (project). 1 failed.` The exclude line and the commit hint follow the rules under [`add`](#add).
 
@@ -549,7 +549,7 @@ nik disable [...skills|source] [-g|-p] [-a] [-y]
 - `--all` selects every enabled skill. Without names or `--all`, a picker opens. It groups skills by source. A group header selects the whole source.
 - A skill that is already disabled prints `name: already disabled`. `disable` drops it from the batch.
 - `disable` warns when a selected skill is modified, because it discards the edits. One confirmation covers the batch. `--yes` skips it.
-- `disable` warns before it confirms when an enabled skill in the same scope still mentions a selected skill, as `remove` does. A disabled skill that mentions it does not count, because it does not run either.
+- `disable` notes before it confirms when an enabled skill in the same scope still mentions a selected skill, as `remove` does. A disabled skill that mentions it does not count, because it does not run either.
 - `disable` skips a skill whose copy is also its local source, as `nik adopt`
   records a skill with no known source, because removing the copy would delete
   the source. It names `nik remove` and exits `1`.

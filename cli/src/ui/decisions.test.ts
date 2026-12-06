@@ -120,6 +120,19 @@ describe("reviewDecisions", () => {
     ]);
   });
 
+  test("the Read files… hint says the scan only matches patterns", async () => {
+    const select = spyOn(p, "select").mockResolvedValue("yes");
+
+    await reviewDecisions("Install").approve(skill, "warn", [finding("warn")]);
+
+    const [{ options }] = select.mock.calls[0]!;
+    expect(options.find((option) => option.value === "read")).toEqual({
+      value: "read",
+      label: "Read files…",
+      hint: "the scan only matches known patterns. Press q to return",
+    });
+  });
+
   test("dependency offers return the picked names", async () => {
     const multiselect = spyOn(p, "multiselect").mockResolvedValue(["helper"]);
 

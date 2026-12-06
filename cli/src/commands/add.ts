@@ -42,8 +42,9 @@ import type { CommandHelp } from "../ui/help.ts";
 import { listSkills, pickSkillsToAdd, type Extension } from "../ui/pick.ts";
 import { createSpinner, fail, intro, outro } from "../ui/prompt.ts";
 import { printRecap } from "../ui/recap.ts";
+import { log } from "../ui/log.ts";
 import { findingsOf, joinAnd } from "../ui/plan.ts";
-import { logError, logSkillError, logWarn, reviewWarn } from "../ui/report.ts";
+import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { reviewNewSkills, type ReviewedSkill, type ReviewResult } from "../ui/review.ts";
 import { escapeLine, shellWord, tildify } from "../ui/style.ts";
 import {
@@ -403,7 +404,7 @@ const warnInsideCooldown = async (source: Source, rev: Revision, days: number): 
   if (committedAt === undefined) return;
   const age = unixNow() - committedAt;
   if (!waitsForCooldown(age, days)) return;
-  reviewWarn(`${displayLabel(rev)} is ${describeAge(age)}, inside the ${days}-day cooldown.`);
+  log.info(`${displayLabel(rev)} is ${describeAge(age)}, inside the ${days}-day cooldown.`);
 };
 
 interface Fetched {

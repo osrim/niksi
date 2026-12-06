@@ -9,13 +9,13 @@ import {
   removeInstalledSkill,
 } from "../core/install/destination.ts";
 import { resolveScope, scopeFlag, type ScopeOptions } from "../core/install/scope.ts";
-import { warnReferrers } from "../ui/deps.ts";
+import { noteReferrers } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
 import { countLine } from "../ui/recap.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { selectRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
-import { intro, outro, warnInFrame } from "../ui/prompt.ts";
+import { intro, outro, noteInFrame } from "../ui/prompt.ts";
 import { emptyScopeMessage, reportModified } from "../ui/status.ts";
 import { skillName } from "../ui/style.ts";
 
@@ -36,7 +36,7 @@ interface DisableOptions extends ScopeOptions {
 }
 
 export const run = async (args: string[], options: DisableOptions): Promise<void> => {
-  const scope = resolveScope(options, warnInFrame) ?? "project";
+  const scope = resolveScope(options, noteInFrame) ?? "project";
   const loaded = await loadLock(scope);
   intro("nik disable");
   if (Object.keys(loaded.lock.skills).length === 0) {
@@ -66,7 +66,7 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
   if (modified.size > 0) {
     reportModified([...modified], "Disabling discards those edits and cannot be undone.");
   }
-  await warnReferrers(skills, names);
+  await noteReferrers(skills, names);
 
   const proceed = await confirm(`Disable ${names.map(skillName).join(", ")} (${scope})?`, {
     yes: options.yes,

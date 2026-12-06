@@ -1,18 +1,17 @@
 import * as p from "@clack/prompts";
 import { CRITICAL_EXIT } from "../core/scan/index.ts";
-import { logError, logWarn } from "./report.ts";
-import { red } from "./style.ts";
+import { logError, logInfo } from "./report.ts";
 import { log, withGutter } from "./log.ts";
 
 export const isInteractive = (): boolean => Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
 let frameOpen = false;
-const heldWarnings: string[] = [];
+const heldNotes: string[] = [];
 
 export const intro = (title: string): void => {
   p.intro(title);
   frameOpen = true;
-  for (const message of heldWarnings.splice(0)) logWarn(message);
+  for (const message of heldNotes.splice(0)) logInfo(message);
 };
 
 export const outro = (message: string): void => {
@@ -20,10 +19,10 @@ export const outro = (message: string): void => {
   p.outro(message);
 };
 
-// Checks run before the frame opens, so their warnings wait for `intro`.
-export const warnInFrame = (message: string): void => {
-  if (frameOpen) logWarn(message);
-  else heldWarnings.push(message);
+// Checks run before the frame opens, so their notes wait for `intro`.
+export const noteInFrame = (message: string): void => {
+  if (frameOpen) logInfo(message);
+  else heldNotes.push(message);
 };
 
 export const unwrap = <T>(value: T | typeof p.CANCEL_SYMBOL): T => {
@@ -45,7 +44,7 @@ export const exitWithError = (message: string, exitCode: number): never => {
     frameOpen = false;
     p.cancel("Stopped.");
   } else {
-    process.stderr.write(`${[...heldWarnings.splice(0), message].join("\n")}\n`);
+    process.stderr.write(`${[...heldNotes.splice(0), message].join("\n")}\n`);
   }
   process.exit(exitCode);
 };
@@ -66,23 +65,27 @@ type Spinner = Pick<p.SpinnerResult, "start" | "stop" | "error" | "clear">;
 
 const noop = (): void => undefined;
 
-// Clack's spinner hides and shows the cursor even when stdout is piped.
-const lineSpinner = (): Spinner => ({
-  start: noop,
-  stop: (message = "") => log.step(message),
-  error: (message = "") => log.message(message, { symbol: red(p.S_STEP_ERROR) }),
-  clear: noop,
-});
-
+// Clack marks a failed spinner with its warning glyph, so a failure is logged as an error instead.
 const terminalSpinner = (): Spinner => {
   const spinner = p.spinner();
   return {
     start: spinner.start,
     stop: (message = "") => spinner.stop(withGutter(message)),
-    error: (message = "") => spinner.error(withGutter(message)),
+    error: (message = "") => {
+      spinner.clear();
+      log.error(message);
+    },
     clear: spinner.clear,
   };
 };
+
+// Clack's spinner hides and shows the cursor even when stdout is piped.
+const lineSpinner = (): Spinner => ({
+  start: noop,
+  stop: (message = "") => log.step(message),
+  error: (message = "") => log.error(message),
+  clear: noop,
+});
 
 export const createSpinner = (): Spinner =>
   process.stdout.isTTY ? terminalSpinner() : lineSpinner();

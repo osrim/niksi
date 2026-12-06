@@ -15,19 +15,19 @@ import { discoveryCoordinate, type Changes, type DiscoveryLocation } from "../co
 import type { Revision } from "../core/source/revision.ts";
 import type { OutdatedVerdict } from "../core/source/upstream.ts";
 import { withSpinner } from "./prompt.ts";
-import { logWarn } from "./report.ts";
+import { logInfo, logWarn } from "./report.ts";
 import { dim, escapeLine, shellWord, skillName } from "./style.ts";
 import { log } from "./log.ts";
 
-export const warnMentions = (missing: MissingDep[], note: string): void => {
+export const noteMentions = (missing: MissingDep[], note: string): void => {
   for (const dep of missing) {
-    logWarn(
+    logInfo(
       `${skillName(dep.from)} mentions ${skillName(dep.name)} at ${escapeLine(dep.file)}:${dep.line}. ${note}.`,
     );
   }
 };
 
-export const warnReferrers = async (
+export const noteReferrers = async (
   survivors: InstalledSkill[],
   targets: string[],
 ): Promise<void> => {
@@ -39,14 +39,14 @@ export const warnReferrers = async (
         source,
         path,
         files: await storedFiles(source, name, integrity).catch((e: Error) => {
-          logWarn(`${skillName(name)}: mention check skipped. ${e.message}`);
+          logInfo(`${skillName(name)}: mention check skipped. ${e.message}`);
           return [];
         }),
       })),
   );
   const known = targets.map((name) => survivors.find((skill) => skill.name === name) ?? { name });
   for (const [target, referrers] of referrersTo(batch, known)) {
-    logWarn(`${skillName(target)} is referenced by ${referrers.map(skillName).join(", ")}`);
+    logInfo(`${skillName(target)} is referenced by ${referrers.map(skillName).join(", ")}`);
   }
 };
 
@@ -73,16 +73,16 @@ export const reportNotInstalled = (
   destination: AddDestination,
   ref?: string,
 ): void => {
-  warnMentions(missing, "Not installed");
+  noteMentions(missing, "Not installed");
   const coordinate = discoveryCoordinate(discovered);
   if (coordinate === undefined) {
-    logWarn("Cannot suggest an add command for this source.");
+    logInfo("Cannot suggest an add command for this source.");
     return;
   }
   const pathOf = (dep: MissingDep): string =>
     dep.path === undefined ? dep.name : pathInRoot(discovered.root, dep.path);
   if (missing.some((dep) => escapeLine(pathOf(dep)) !== pathOf(dep))) {
-    logWarn("Cannot generate an add command: a dependency name or path holds control characters.");
+    logInfo("Cannot generate an add command: a dependency name or path holds control characters.");
     return;
   }
   const selectorOf = (dep: MissingDep): string => shellWord(pathOf(dep));
@@ -174,7 +174,7 @@ export const reportUpdateDeps = async (
         () => null,
       );
     } catch (e) {
-      logWarn(`${source.display}: dependency check skipped. ${(e as Error).message}`);
+      logInfo(`${source.display}: dependency check skipped. ${(e as Error).message}`);
       continue;
     }
     const inBatch = new Set(group.map((item) => item.verdict.skill.name));

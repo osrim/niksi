@@ -27,8 +27,8 @@ import {
   type AuditGroups,
 } from "../ui/audit-report.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { intro, outro, warnInFrame } from "../ui/prompt.ts";
-import { logBySeverity, logFindings, logSkillError, logWarn, reviewWarn } from "../ui/report.ts";
+import { intro, outro, noteInFrame } from "../ui/prompt.ts";
+import { logBySeverity, logFindings, logInfo, logSkillError, logWarn } from "../ui/report.ts";
 import { emptyScopeMessage, reportDisabled } from "../ui/status.ts";
 import { skillName, tildify } from "../ui/style.ts";
 import { log } from "../ui/log.ts";
@@ -118,7 +118,7 @@ const setExitCode = ({ scanned, failed }: Audit, { warn, critical }: AuditGroups
 export const run = async (options: AuditOptions): Promise<void> => {
   if (options.json) return runJson(options);
 
-  const scope = resolveScope(options, warnInFrame) ?? "project";
+  const scope = resolveScope(options, noteInFrame) ?? "project";
   const loaded = await loadLock(scope);
   const { policy } = await readProjectConfig(scope);
   intro("nik audit");
@@ -174,15 +174,15 @@ const reportSkipped = ({ missing, disabled }: Audit, scope: Scope): void => {
 const reportRemedy = ({ scanned }: Audit, { warn, critical }: AuditGroups, scope: Scope): void => {
   if (warn.length + critical.length === 0) return;
   if (deniesWarn(scanned)) {
-    reviewWarn(`${PROJECT_CONFIG_NAME} sets policy.denyWarn, so warn findings fail the audit.`);
+    log.info(`${PROJECT_CONFIG_NAME} sets policy.denyWarn, so warn findings fail the audit.`);
   }
-  reviewWarn(
+  log.info(
     `Read the flagged files. Run \`nik disable${scopeFlag(scope)}\` or \`nik remove${scopeFlag(scope)}\` to stop agents loading a skill.`,
   );
 };
 
 const runJson = async (options: AuditOptions): Promise<void> => {
-  const scope = resolveScope(options, logWarn) ?? "project";
+  const scope = resolveScope(options, logInfo) ?? "project";
   const loaded = await loadLock(scope);
   const { policy } = await readProjectConfig(scope);
   const audit = await auditLock(loaded, scope, policy?.denyWarn);

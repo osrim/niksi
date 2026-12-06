@@ -12,6 +12,7 @@ import { ask, type Decisions } from "./decisions.ts";
 import type { PagedSkill } from "./pager.ts";
 import { renderPlan, type Plan } from "./plan.ts";
 import { isInteractive, requireTTY } from "./prompt.ts";
+import { log } from "./log.ts";
 import {
   logBySeverity,
   logError,
@@ -92,7 +93,8 @@ export const reviewSkills = async <T extends Reviewable>(
       result.approved.push(entry);
     } else {
       result[outcome].push(entry);
-      reviewWarn(`${skillName(entry.name)}: ${outcome}`);
+      const write = outcome === "blocked" ? reviewWarn : log.info;
+      write(`${skillName(entry.name)}: ${outcome}`);
     }
   }
   return result;

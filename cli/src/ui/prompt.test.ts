@@ -7,9 +7,10 @@ import {
   intro,
   isInteractive,
   markFailed,
+  noteInFrame,
+  outro,
   requireTTY,
   unwrap,
-  warnInFrame,
   withSpinner,
 } from "./prompt.ts";
 
@@ -89,8 +90,16 @@ describe("fail", () => {
     expect(output.stdout().trimEnd()).toEndWith("└  Stopped.");
   });
 
-  test("a warning held for the frame prints above an error that comes first", () => {
-    warnInFrame("Home directory. Using global scope.");
+  test("a note held for the frame prints as information once the frame opens", () => {
+    noteInFrame("Home directory. Using global scope.");
+    intro("nik demo");
+    outro("done");
+    expect(output.stderr()).toContain("●  Home directory. Using global scope.");
+    expect(output.text()).not.toContain("▲");
+  });
+
+  test("a note held for the frame prints above an error that comes first", () => {
+    noteInFrame("Home directory. Using global scope.");
     expect(() => fail("broken")).toThrow("exit");
     expect(output.stderr()).toBe("Home directory. Using global scope.\nbroken\n");
   });
@@ -168,7 +177,8 @@ describe("withSpinner", () => {
         () => "done",
       ),
     ).rejects.toThrow("offline");
-    expect(output.text()).toContain("Fetching: failed");
+    expect(output.text()).toContain("■  Fetching: failed");
+    expect(output.text()).not.toContain("▲");
   });
 
   test("a done line longer than the terminal wraps inside the gutter", async () => {
@@ -226,7 +236,7 @@ describe("withSpinner", () => {
         ),
       ).rejects.toThrow("offline");
       expect(output.raw()).not.toContain(CURSOR_CODE);
-      expect(output.text()).toBe("│\n▲  Fetching: failed\n");
+      expect(output.text()).toBe("│\n■  Fetching: failed\n");
     });
   });
 });

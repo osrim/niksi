@@ -22,7 +22,7 @@ import {
   markFailed,
   outro,
   unwrap,
-  warnInFrame,
+  noteInFrame,
 } from "../ui/prompt.ts";
 import { printRecap } from "../ui/recap.ts";
 import { refuseViolations, reportDisabled, reportModified } from "../ui/status.ts";
@@ -49,7 +49,7 @@ interface InstallOptions extends ScopeOptions {
 
 export const run = async (options: InstallOptions): Promise<void> => {
   checkAgentFlag(options.agent);
-  const scope = resolveScope(options, warnInFrame) ?? "project";
+  const scope = resolveScope(options, noteInFrame) ?? "project";
   const { policy } = await readProjectConfig(scope);
   const loaded = await readInstallLock(scope, options.frozenLockfile);
   const { enabled, disabled } = splitDisabled(loaded.lock);

@@ -9,7 +9,7 @@ import { land, reportRestoreError, restoreSkill } from "../ui/flow.ts";
 import { countLine } from "../ui/recap.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { selectRecorded } from "../ui/pick.ts";
-import { intro, outro, warnInFrame } from "../ui/prompt.ts";
+import { intro, outro, noteInFrame } from "../ui/prompt.ts";
 import { emptyScopeMessage, refuseViolations } from "../ui/status.ts";
 import { skillName } from "../ui/style.ts";
 
@@ -32,7 +32,7 @@ interface EnableOptions extends ScopeOptions {
 
 export const run = async (args: string[], options: EnableOptions): Promise<void> => {
   checkAgentFlag(options.agent);
-  const scope = resolveScope(options, warnInFrame) ?? "project";
+  const scope = resolveScope(options, noteInFrame) ?? "project";
   const { policy } = await readProjectConfig(scope);
   const loaded = await loadLock(scope);
   intro("nik enable");

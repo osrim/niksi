@@ -4,9 +4,9 @@ For contributors. Rules for what `niksi` prints and asks. User-facing behavior o
 
 ## Streams
 
-Human output goes to stdout inside a Clack frame. Runtime warnings, errors, and the update notice go to stderr. The review stays on stdout: the security findings, the `Review files before installing.` caution, the `declined` or `blocked` line of a skill the gate stopped, the cooldown warning of `add`, and the recap. So do the notes that `audit` prints after its findings: the `policy.denyWarn` note and the advice to read the flagged files. The `audit` warning that a modified skill gets no accepted critical finding is a runtime warning, so it goes to stderr. `list --json`, `audit --json`, and `update --check --json` write only JSON to stdout.
+Human output goes to stdout inside a Clack frame. Runtime warnings, errors, and the update notice go to stderr. The review stays on stdout: the security findings, the `declined` or `blocked` line of a skill the gate stopped, the cooldown note of `add`, and the recap. So do the notes that `audit` prints after its findings: the `policy.denyWarn` note and the advice to read the flagged files. The `audit` warning that a modified skill gets no accepted critical finding is a runtime warning, so it goes to stderr. `list --json`, `audit --json`, and `update --check --json` write only JSON to stdout.
 
-A command checks its flags, `niksi-lock.json`, and `niksi.json` before it opens the frame. An error found then is one plain block on stderr and stdout stays empty: the first line says what happened and why, the next says what to do. A usage error ends with `` See `nik <command> --help`. ``, and an unknown option first suggests the nearest option of that command. A `niksi.json` error links to the configuration docs instead. A warning from those checks, such as `Home directory. Using global scope.`, prints once the frame opens. An error after the frame opens goes to stderr, and the frame closes on stdout with `Stopped.`, so stdout never holds an open frame.
+A command checks its flags, `niksi-lock.json`, and `niksi.json` before it opens the frame. An error found then is one plain block on stderr and stdout stays empty: the first line says what happened and why, the next says what to do. A usage error ends with `` See `nik <command> --help`. ``, and an unknown option first suggests the nearest option of that command. A `niksi.json` error links to the configuration docs instead. A note from those checks, such as `Home directory. Using global scope.`, prints once the frame opens. An error after the frame opens goes to stderr, and the frame closes on stdout with `Stopped.`, so stdout never holds an open frame.
 
 ```text
 Unknown option `--chek`
@@ -49,7 +49,7 @@ The questions of `add` and `adopt` say what each option does:
 
 `adopt` says `Record it?`, `Record anyway`, and `Record delta with…`. A critical question that also covers warn findings counts both: `india has 1 critical and 2 warn findings. Install it?` Under `denyWarn`, a warn finding gets the critical question. `update` asks `Approve india with 1 critical finding?` (default `No`) and `Continue with delta and 2 warn findings?` (default `Yes`), with `Yes`, `No`, and `Read files…`.
 
-The write confirmation is a select with `Yes` (default), `No`, and `Read files…`. `Read files…` opens the pager and then asks the same question again, so reading adds no question. Its hint is `press q to return`. The pager opens on the alternate screen, so after `q` the question sits under its findings and the paged text leaves nothing in the scrollback. A question with nothing to read stays a yes/no confirm. The session contents are in [security-scan.md](../security-scan.md#reading-files).
+The write confirmation is a select with `Yes` (default), `No`, and `Read files…`. `Read files…` opens the pager and then asks the same question again, so reading adds no question. Its hint is `the scan only matches known patterns. Press q to return`. The pager opens on the alternate screen, so after `q` the question sits under its findings and the paged text leaves nothing in the scrollback. A question with nothing to read stays a yes/no confirm. The session contents are in [security-scan.md](../security-scan.md#reading-files).
 
 Cancel exits `130` with `Cancelled.` Completed writes remain completed.
 
@@ -133,9 +133,20 @@ A run that does nothing ends with one message for its cause:
 | bold | heading |
 | dim | secondary text or missing state |
 | green | success |
-| orange | needs attention |
+| orange | a warn finding, or something the user must act on |
 | red | failure or critical finding |
 | blue | information |
+
+Each mark has one meaning:
+
+| mark | meaning |
+| --- | --- |
+| red `■` | a critical finding, or a failure |
+| orange `▲` | a warn finding, or something the user must act on |
+| blue `●` | information: a default, the cooldown, a mention, a hint |
+| green `◆` | success |
+
+Severity never depends on colour alone: the marks are different glyphs, and the text says `critical` or `warn`. Log information with `logInfo` on stderr or `log.info` on stdout. Use `logWarn` or `reviewWarn` only for a warn finding or a step the user must take. A failed spinner prints `■`. No line warns on every run.
 
 Paint through `ui/style.ts` only. It resolves `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, and non-TTY output, and strips escape codes that Clack emits when color is off. Pass text from a skill or a source, such as a path, a frontmatter value, or a finding detail, through `escapeControl` before you paint, measure, or print it. For a single value, such as a name or a path, use `escapeLine`, which also marks tabs and newlines so the value stays on one row. `skillName` and `summarize` escape for you.
 

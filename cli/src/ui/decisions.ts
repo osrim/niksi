@@ -18,7 +18,11 @@ export interface Decisions {
 
 type Answer = "yes" | "no" | "read";
 
-const READ_FILES = { value: "read", label: "Read files…", hint: "press q to return" } as const;
+const READ_FILES = {
+  value: "read",
+  label: "Read files…",
+  hint: "the scan only matches known patterns. Press q to return",
+} as const;
 
 // Pulumi's details option: `Read files…` opens the pager and asks the same question again.
 const select = async <T extends string>(

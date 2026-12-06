@@ -101,7 +101,7 @@ Use these terms in code, docs, and output.
 | review | One skill's pass through the gate: scan, findings, notable files, and at most one question. A skill with no warn or critical finding takes one line. The question can offer `Read files…`, which opens the files in a pager. Reading is not a question. | verify, validate |
 | notable file | File the review lists for a flagged skill: any file that is not Markdown or plain text (a script, an executable, a binary, an archive, or a symlink), plus any file with a warn or critical finding. `--verbose` lists every file. | important file, key file |
 | gate | UI that shows findings and asks for approval. It reviews the worst skill last. | prompt, confirmation, checkpoint |
-| plan | The lines directly above the write confirmation of `add` and `adopt`: how many skills go where, the skills with warn or critical findings, and the skills not written with the reason. Its height does not grow with the number of clean skills. | summary, preview |
+| plan | The lines directly above the write confirmation of `add` and `adopt`: how many skills go where, the skills with warn or critical findings, the skills not written with the reason, and in `add` the age of a revision inside the cooldown. Its height does not grow with the number of clean skills. | summary, preview |
 | approval | Human approval for one source, path, integrity, and scope. | trust, waiver, allowlist entry |
 | accepted | Critical finding whose rule id the lockfile entry records in `review.acceptedRules`, because `add` or `update` approved it for that integrity. `audit` reports it, and it does not change the exit code. | ignored, waived, suppressed |
 | declined | The user answered no at the gate. The skill is skipped. | rejected, refused |

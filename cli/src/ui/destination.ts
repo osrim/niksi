@@ -213,16 +213,13 @@ export const refuseUnsafeSkillsDirs = async (
   }
 };
 
-export const warnAncestorCollisions = (names: string[]): void => {
+export const ancestorCollisions = (names: string[]): string[] => {
   const dirs = ancestorSkillsDirs();
-  if (dirs.length === 0) return;
-  for (const name of names) {
-    for (const dir of dirs) {
-      if (existsSync(join(dir, name))) {
-        logWarn(`${skillName(name)} is also at ${tildify(dir)}. opencode loads both.`);
-      }
-    }
-  }
+  return names.flatMap((name) =>
+    dirs
+      .filter((dir) => existsSync(join(dir, name)))
+      .map((dir) => `${skillName(name)} is also at ${tildify(dir)}. opencode loads both.`),
+  );
 };
 
 export const shadowNote = (scope: Scope, agent: AgentId): string => {
@@ -233,17 +230,15 @@ export const shadowNote = (scope: Scope, agent: AgentId): string => {
     : `${agentDisplay(agent)} loads that one and ignores this install.`;
 };
 
-export const warnScopeCollisions = (names: string[], scope: Scope, agents: AgentId[]): void => {
+export const scopeCollisions = (names: string[], scope: Scope, agents: AgentId[]): string[] => {
   const other = otherScope(scope);
-  for (const agent of agents) {
+  return agents.flatMap((agent) => {
     const dir = skillsDir(other, agent);
-    if (dir === skillsDir(scope, agent)) continue;
-    for (const name of names) {
-      if (existsSync(join(dir, name))) {
-        logWarn(`${skillName(name)} is also at ${tildify(dir)}. ${shadowNote(scope, agent)}`);
-      }
-    }
-  }
+    if (dir === skillsDir(scope, agent)) return [];
+    return names
+      .filter((name) => existsSync(join(dir, name)))
+      .map((name) => `${skillName(name)} is also at ${tildify(dir)}. ${shadowNote(scope, agent)}`);
+  });
 };
 
 const recordedLinkAgents = (skill: InstalledSkill): AgentId[] | null => {
@@ -276,7 +271,8 @@ export const warnLinkCollisions = (
   for (const skill of skills) {
     const recorded = recordedLinkAgents(skill);
     if (recorded === null) continue;
-    warnScopeCollisions([skill.name], scope, recorded.length > 0 ? recorded : chosen);
+    const agents = recorded.length > 0 ? recorded : chosen;
+    for (const collision of scopeCollisions([skill.name], scope, agents)) logWarn(collision);
   }
 };
 

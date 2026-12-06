@@ -81,3 +81,23 @@ test("names are escaped", () => {
     "1 with warn findings: evil^[[2J",
   );
 });
+
+test("the cooldown line is the last line of the plan", () => {
+  expect(
+    lines(
+      renderPlan(
+        plan({
+          count: 2,
+          warn: ["delta"],
+          leftOut: [{ name: "india", reason: "declined" }],
+          cooldown: "v2.0.0 is 1 day old, inside the 3-day cooldown.",
+        }),
+      ),
+    ),
+  ).toEqual([
+    "2 skills to .claude/skills and .agents/skills",
+    "1 with warn findings: delta",
+    "1 not added: india (declined)",
+    "v2.0.0 is 1 day old, inside the 3-day cooldown.",
+  ]);
+});

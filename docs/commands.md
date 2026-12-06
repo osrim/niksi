@@ -60,19 +60,21 @@ When a skill in `plugins/<plugin>/skills/` has the same name as one in `skills/`
 - Named skills must exist in the source and have distinct names.
 - `add` doesn't install a skill when the scope already has one by that name from another source or another path. When you name the skill, `add` says where the installed one came from and exits `1`. The picker shows the skill as unavailable, and `--all` leaves it out. Run `nik remove <skill>` first.
 - `@ref` pins the skill. A pinned skill updates only when you name it in `nik update`.
-- Without `@ref`, `add` installs the upstream revision, a tag or the head of a branch (see [Tag or branch](#tag-or-branch)), even when it is younger than the [cooldown](#cooldown), and prints one warning with its age: `v2.0.0 is 1 day old, inside the 3-day cooldown.` `--min-release-age 0` turns the warning off.
+- Without `@ref`, `add` installs the upstream revision, a tag or the head of a branch (see [Tag or branch](#tag-or-branch)), even when it is younger than the [cooldown](#cooldown), and prints its age as the last line of the plan: `v2.0.0 is 1 day old, inside the 3-day cooldown.` `--min-release-age 0` turns the line off.
 - `add` scans every file before writing and shows what it found. A skill with no warn or critical finding takes one line. A flagged skill shows its findings, then its notable files. `--verbose` lists every file and every `info` finding. `Read files…` at the review questions opens the files in a pager. See [security-scan.md](security-scan.md#review).
 - `add` reviews clean skills first and the worst skill last: skills with warn findings, then skills with critical findings, each with its question directly under it. A critical question asks `india has 1 critical finding. Install it?`, and Enter picks `Skip india`. A warn question asks `Install delta with 2 warn findings?`, and Enter picks `Yes`. Dependencies picked from the offer follow the same order.
-- Before it writes, `add` prints a plan and asks once. The plan names the destination, the skills with findings, and the skills not added, with the reason:
+- Before it writes, `add` prints a plan and asks once. The plan names the destination, the skills with findings, and the skills not added, with the reason. A revision inside the cooldown adds its age as the last line. A skill whose name is also in the other scope's skills directory, or in an agent skills directory above the project, gets a warning directly above the plan:
 
   ```text
+  golf is also at ~/.claude/skills. Claude Code loads that one and ignores this install.
   8 skills to .claude/skills and .agents/skills
   2 with warn findings: delta, golf
   1 not added: india (declined)
+  v2.0.0 is 1 day old, inside the 3-day cooldown.
   Add 8 skills?
   ```
 
-  `--yes` skips the question and the plan.
+  `--yes` skips the question and the plan, and still prints the collision warnings and the cooldown line in their place.
 - In project scope, `add` checks the source against the policy in `niksi.json` before it fetches anything, so it asks for the scope first. When the policy doesn't allow the source, `add` names it, adds nothing, and exits `1`. See [Project configuration](configuration.md#project-configuration).
 - When `niksi.json` sets `policy.denyWarn`, a warn finding needs approval like a critical one, and `--yes` doesn't accept it. See [security-scan.md](security-scan.md#severities).
 - `add` offers to review missing dependencies mentioned by approved skills. With
@@ -86,7 +88,7 @@ When a skill in `plugins/<plugin>/skills/` has the same name as one in `skills/`
   do not count as other-scope dependencies, and exports with `--path` do not use
   other-scope dependencies.
 - `--copy` writes a real directory instead of a link. To switch a skill between link and copy, remove it and add it again.
-- In project scope, a local directory outside the project root, or a symlink to one, is recorded by a path that other machines cannot resolve. `add` warns and asks before it records it. `-y` answers yes. Use `--copy` to put the files in the project, or `-g` to install for this machine only.
+- In project scope, a local directory outside the project root, or a symlink to one, is recorded by a path that other machines cannot resolve. `add` warns and asks right after the scope, before it picks agents. `-y` answers yes. Use `--copy` to put the files in the project, or `-g` to install for this machine only.
 - `--path <directory>` writes each selected skill to `<directory>/<skill name>`. It requires `--copy` and selects project scope. It skips agent selection.
 - Do not combine `--path` with `--global` or `--agent`. Relative paths resolve from the project root. Absolute paths must resolve inside the project root.
 - A path cannot contain `..` or escape the project root through a symlinked ancestor.

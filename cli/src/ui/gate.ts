@@ -133,13 +133,20 @@ const reviewSkill = async (
   return (await decisions.approve({ ...entry, findings }, stop, stopping)) ? "pass" : "declined";
 };
 
+// Collisions and the cooldown inform the write, so they print even when --yes skips the plan.
+const printPlan = (plan: Plan, yes: boolean | undefined): void => {
+  for (const collision of plan.collisions ?? []) reviewWarn(collision);
+  if (!yes) p.log.message(renderPlan(plan));
+  else if (plan.cooldown !== undefined) reviewWarn(plan.cooldown);
+};
+
 export const confirmWrite = (
   message: string,
   reviewed: PagedSkill[],
   options: { yes?: boolean | undefined; command: string; plan?: Plan },
 ): Promise<boolean> => {
+  if (options.plan) printPlan(options.plan, options.yes);
   if (options.yes) return Promise.resolve(true);
-  if (options.plan) p.log.message(renderPlan(options.plan));
   requireTTY(`nik ${options.command} needs confirmation`, "Pass -y to proceed.");
   return ask(message, true, reviewed);
 };

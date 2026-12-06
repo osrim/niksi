@@ -89,10 +89,15 @@ test("changes shows no diff when the installed content is missing", async () => 
   });
 });
 
-test("changes ignores a user's external diff tool and color setting", async () => {
+test("changes ignores a user's external diff tool, text converter, and color setting", async () => {
   const restoreEnv = captureEnv("GIT_CONFIG_GLOBAL");
   const config = join(tmp, "hostile-gitconfig");
-  await writeFile(config, "[diff]\n\texternal = echo EXTERNAL\n[color]\n\tdiff = always\n");
+  const attributes = join(tmp, "hostile-attributes");
+  await writeFile(attributes, "*.md diff=conv\n");
+  await writeFile(
+    config,
+    `[diff]\n\texternal = echo EXTERNAL\n[diff "conv"]\n\ttextconv = echo CONVERTED\n[core]\n\tattributesFile = ${attributes}\n[color]\n\tdiff = always\n`,
+  );
   const before = join(tmp, "-installed");
   await mkdir(before, { recursive: true });
   await writeFile(join(before, "SKILL.md"), "---\nname: old\n---\n");
@@ -111,6 +116,7 @@ test("changes ignores a user's external diff tool and color setting", async () =
     );
     expect(changes.patch).toContain("+name: demo");
     expect(changes.patch).not.toContain("EXTERNAL");
+    expect(changes.patch).not.toContain("CONVERTED");
     expect(changes.patch).not.toContain("\u001b[");
   } finally {
     restoreEnv();

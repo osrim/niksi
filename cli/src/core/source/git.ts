@@ -394,7 +394,13 @@ export const defaultBranch = async (clone: string): Promise<string> => {
 
 // The stat shows in a note, which wraps its content 6 columns short of the 80-column default.
 const STAT_ARG = "--stat=74";
-export const PLAIN_DIFF_ARGS = ["--no-ext-diff", "--no-color", STAT_ARG, "--patch"];
+export const PLAIN_DIFF_ARGS = [
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-color",
+  STAT_ARG,
+  "--patch",
+];
 
 export const diffSubtree = async (
   clone: string,

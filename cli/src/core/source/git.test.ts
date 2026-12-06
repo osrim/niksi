@@ -317,17 +317,20 @@ test("diff operations report fixture changes at the repo and subtree levels", as
   expect(diff).toContain("notes.txt");
 });
 
-test("diffSubtree ignores a user's external diff tool and color setting", async () => {
+test("diffSubtree ignores a user's external diff tool, text converter, and color setting", async () => {
   const clone = await ensureClone(remote);
   const secondSha = await addSecondCommit();
   await cloneOrFetch(remote);
+  const attributes = join(tmp, "textconv-attributes");
+  await writeFile(attributes, "*.md diff=conv\n");
   await writeFile(
     process.env.GIT_CONFIG_GLOBAL!,
-    "[diff]\n\texternal = echo EXTERNAL\n[color]\n\tdiff = always\n\tui = always\n",
+    `[diff]\n\texternal = echo EXTERNAL\n[diff "conv"]\n\ttextconv = echo CONVERTED\n[core]\n\tattributesFile = ${attributes}\n[color]\n\tdiff = always\n\tui = always\n`,
   );
   const diff = await diffSubtree(clone, firstSha, secondSha, "skills/demo");
   expect(diff).toContain("+second");
   expect(diff).not.toContain("EXTERNAL");
+  expect(diff).not.toContain("CONVERTED");
   expect(diff).not.toContain("\u001b[");
 });
 

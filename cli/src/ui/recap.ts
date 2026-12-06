@@ -1,5 +1,12 @@
 import * as p from "@clack/prompts";
-import { LEFT_OUT, outcomesOf, type RunReport, type SkillOutcome } from "../core/run-report.ts";
+import type { Scope } from "../core/paths.ts";
+import {
+  LEFT_OUT,
+  outcomesOf,
+  type OutcomeKind,
+  type RunReport,
+  type SkillOutcome,
+} from "../core/run-report.ts";
 import type { Finding } from "../core/scan/index.ts";
 import { describeWaiting } from "../core/source/release-age.ts";
 import { displayLabel } from "../core/source/revision.ts";
@@ -107,23 +114,39 @@ const printLanded = (report: RunReport): void => {
   }
 };
 
-const lastLine = (report: RunReport): string => {
-  const total = report.skills.length;
-  const added = outcomesOf(report, "landed").length;
-  const others = LEFT_OUT.map((kind) => [kind, outcomesOf(report, kind).length] as const).filter(
+interface Count {
+  verb: string;
+  scope: Scope;
+  done: number;
+  others?: Partial<Record<Exclude<OutcomeKind, "landed">, number>>;
+}
+
+export const countLine = ({ verb, scope, done, others = {} }: Count): string => {
+  const left = LEFT_OUT.map((kind) => [kind, others[kind] ?? 0] as const).filter(
     ([, count]) => count > 0,
   );
-  const counted =
-    others.length > 0 ? `${added} of ${plural(total, "skill")}` : plural(added, "skill");
-  const parts = [
-    `${report.verb} ${counted} (${report.scope}).`,
-    ...(others.length > 0
-      ? [`${others.map(([kind, count]) => `${count} ${kind}`).join(", ")}.`]
-      : []),
-    ...(report.lockfileChanged && report.scope === "project" ? ["Commit niksi-lock.json."] : []),
-  ];
-  return parts.join(" ");
+  const total = done + left.reduce((sum, [, count]) => sum + count, 0);
+  const counted = left.length > 0 ? `${done} of ${plural(total, "skill")}` : plural(done, "skill");
+  return [
+    `${verb} ${counted} (${scope}).`,
+    ...(left.length > 0 ? [`${left.map(([kind, count]) => `${count} ${kind}`).join(", ")}.`] : []),
+  ].join(" ");
 };
+
+export const withCommitHint = (line: string, scope: Scope, lockfileChanged: boolean): string =>
+  lockfileChanged && scope === "project" ? `${line} Commit niksi-lock.json.` : line;
+
+const lastLine = (report: RunReport): string =>
+  withCommitHint(
+    countLine({
+      verb: report.verb,
+      scope: report.scope,
+      done: outcomesOf(report, "landed").length,
+      others: Object.fromEntries(LEFT_OUT.map((kind) => [kind, outcomesOf(report, kind).length])),
+    }),
+    report.scope,
+    report.lockfileChanged,
+  );
 
 export const printRecap = (report: RunReport): void => {
   for (const kind of LEFT_OUT) {

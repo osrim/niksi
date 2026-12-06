@@ -10,6 +10,7 @@ import {
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { warnReferrers } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
+import { countLine } from "../ui/recap.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { pickRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
@@ -93,6 +94,7 @@ export const run = async (names: string[], options: RemoveOptions): Promise<void
     },
     scope,
     lock: loaded,
-    outro: (removed) => `Removed ${removed} skill(s). Scope: ${scope}.`,
+    outro: ({ applied, failed }) =>
+      countLine({ verb: "Removed", scope, done: applied, others: { failed } }),
   });
 };

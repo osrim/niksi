@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { RunReport, SkillOutcome } from "../core/run-report.ts";
 import type { Finding } from "../core/scan/index.ts";
 import { captureOutput, type CapturedOutput } from "../test-output.ts";
-import { printRecap } from "./recap.ts";
+import { countLine, printRecap, withCommitHint } from "./recap.ts";
 
 let output: CapturedOutput;
 
@@ -162,4 +162,27 @@ test("successes fold into wrapped lines of names, one group per revision", () =>
   expect(text).toContain("skill-37\n");
   expect(text).toContain("Added: local-one");
   expect(lines().at(-1)).toContain("Added 39 skills (project).");
+});
+
+test("a count line pluralizes and says of M only when a skill failed", () => {
+  expect(countLine({ verb: "Removed", scope: "project", done: 1 })).toBe(
+    "Removed 1 skill (project).",
+  );
+  expect(countLine({ verb: "Enabled", scope: "global", done: 2 })).toBe(
+    "Enabled 2 skills (global).",
+  );
+  expect(countLine({ verb: "Disabled", scope: "project", done: 1, others: { failed: 1 } })).toBe(
+    "Disabled 1 of 2 skills (project). 1 failed.",
+  );
+});
+
+test("the commit hint joins a last line only when the project lockfile changed", () => {
+  const line = "Removed 1 skill (project).";
+  expect(withCommitHint(line, "project", true)).toBe(
+    "Removed 1 skill (project). Commit niksi-lock.json.",
+  );
+  expect(withCommitHint(line, "project", false)).toBe(line);
+  expect(withCommitHint("Removed 1 skill (global).", "global", true)).toBe(
+    "Removed 1 skill (global).",
+  );
 });

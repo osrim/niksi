@@ -3,12 +3,7 @@ import { applySkill, type Applied } from "../core/install/apply.ts";
 import { addDestination } from "../core/install/destination.ts";
 import { normalizeCopyPath } from "../core/install/path-copy.ts";
 import { pathInRoot, type DiscoveredSkill } from "../core/source/discover.ts";
-import {
-  loadLock,
-  serializeLock,
-  type LoadedLockfile,
-  type Lockfile,
-} from "../core/install/lockfile.ts";
+import { loadLock, type LoadedLockfile, type Lockfile } from "../core/install/lockfile.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
 import { sourceViolation } from "../core/policy.ts";
@@ -193,9 +188,12 @@ export const run = async (
     lock: loaded.lock,
     copy,
   };
-  const before = serializeLock(loaded.lock);
-  const outcomes = await landSkills([...approved, ...picked.extend], context, loaded);
-  printRecap(addReport(scope, [...outcomes, ...stopped], serializeLock(loaded.lock) !== before));
+  const { outcomes, lockfileChanged } = await landSkills(
+    [...approved, ...picked.extend],
+    context,
+    loaded,
+  );
+  printRecap(addReport(scope, [...outcomes, ...stopped], lockfileChanged));
 };
 
 const addReport = (scope: Scope, skills: SkillOutcome[], lockfileChanged: boolean): RunReport => ({
@@ -209,9 +207,9 @@ const landSkills = async (
   items: (ReviewedSkill | Extension)[],
   context: AddContext,
   loaded: LoadedLockfile,
-): Promise<SkillOutcome[]> => {
+): Promise<{ outcomes: SkillOutcome[]; lockfileChanged: boolean }> => {
   const outcomes: SkillOutcome[] = [];
-  await land({
+  const { lockfileChanged } = await land({
     items,
     name: (item) => item.skill.name,
     apply: async (item) => {
@@ -228,7 +226,7 @@ const landSkills = async (
     scope: context.scope,
     lock: loaded,
   });
-  return outcomes;
+  return { outcomes, lockfileChanged };
 };
 
 interface RetryContext {

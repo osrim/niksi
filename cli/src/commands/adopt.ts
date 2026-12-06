@@ -139,7 +139,7 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     },
     scope,
     lock: loaded,
-    outro: (adopted) => `Adopted ${adopted} skill(s) (${scope}).`,
+    outro: ({ applied }) => `Adopted ${applied} skill(s) (${scope}).`,
   });
 };
 

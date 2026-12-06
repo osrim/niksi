@@ -25,7 +25,7 @@ import { projectRoot, type Scope } from "../core/paths.ts";
 import { otherScope, resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { usageError } from "../core/usage.ts";
 import { fail, isInteractive, unwrap } from "./prompt.ts";
-import { logWarn } from "./report.ts";
+import { logWarn, plural } from "./report.ts";
 import { dim, escapeControl, pad, skillName, tildify } from "./style.ts";
 
 interface AgentSelection {
@@ -275,6 +275,18 @@ export const warnLinkCollisions = (
   }
 };
 
+export const excludeChange = (previous: string[], patterns: string[]): string | null => {
+  const hid = patterns.filter((pattern) => !previous.includes(pattern)).length;
+  const unhid = previous.filter((pattern) => !patterns.includes(pattern)).length;
+  const parts = [
+    ...(hid > 0 ? [`hid ${plural(hid, "new link")}`] : []),
+    ...(unhid > 0 ? [`stopped hiding ${plural(unhid, "removed link")}`] : []),
+  ];
+  if (parts.length === 0) return null;
+  const sentence = parts.join(" and ");
+  return `${sentence[0]!.toUpperCase()}${sentence.slice(1)} from Git (.git/info/exclude).`;
+};
+
 export const hideLinksFromGit = async (scope: Scope): Promise<void> => {
   if (scope !== "project") return;
   const sync = await syncExcludes().catch((e: Error) => {
@@ -282,9 +294,6 @@ export const hideLinksFromGit = async (scope: Scope): Promise<void> => {
     return null;
   });
   if (!sync?.changed) return;
-  p.log.info(
-    sync.patterns.length === 0
-      ? "Cleared niksi's entries from .git/info/exclude."
-      : `${sync.patterns.length} link(s) hidden with .git/info/exclude. Commit niksi-lock.json.`,
-  );
+  const change = excludeChange(sync.previous, sync.patterns);
+  if (change !== null) p.log.info(change);
 };

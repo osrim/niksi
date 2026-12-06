@@ -84,6 +84,6 @@ export const run = async (options: PruneOptions): Promise<void> => {
     },
     scope: "global",
     lock: null,
-    outro: (pruned) => `Pruned ${entries(pruned)}, freed ${prettyBytes(freed)}.`,
+    outro: ({ applied }) => `Pruned ${entries(applied)}, freed ${prettyBytes(freed)}.`,
   });
 };

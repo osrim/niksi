@@ -48,7 +48,8 @@ import {
 import { usageError } from "../core/usage.ts";
 import { checkExitCode, checkedSkill } from "../core/verdicts.ts";
 import { readOtherScopeLock, reportUpdateDeps, type UpdatedFiles } from "../ui/deps.ts";
-import { land } from "../ui/flow.ts";
+import { land, type Landed } from "../ui/flow.ts";
+import { withCommitHint } from "../ui/recap.ts";
 import { confirmWrite, reviewSkills, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { colorStat } from "../ui/pager.ts";
@@ -340,8 +341,8 @@ const writeUpdates = async (
 
   const destinationOf = (skill: InstalledSkill): Promise<Destination> =>
     destinationFor(skill, scope, loaded.lock);
-  const updated = await landUpdates(prepared, destinationOf, loaded, report);
-  return `Updated ${updated} skill(s). Scope: ${scope}.`;
+  const { applied, lockfileChanged } = await landUpdates(prepared, destinationOf, loaded, report);
+  return withCommitHint(`Updated ${applied} skill(s). Scope: ${scope}.`, scope, lockfileChanged);
 };
 
 type DestinationOf = (skill: InstalledSkill) => Promise<Destination>;
@@ -390,7 +391,7 @@ const landUpdates = (
   destinationOf: DestinationOf,
   loaded: LoadedLockfile,
   report: UpdateReport,
-): Promise<number> =>
+): Promise<Landed> =>
   land({
     items,
     name: updateName,

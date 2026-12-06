@@ -79,6 +79,7 @@ const siblingWorktreePatterns = async (
 };
 
 interface ExcludeSync {
+  previous: string[];
   patterns: string[];
   changed: boolean;
 }
@@ -86,21 +87,22 @@ interface ExcludeSync {
 export const syncExcludes = async (): Promise<ExcludeSync> => {
   const root = projectRoot();
   const file = await excludeFile(root);
-  if (!file) return { patterns: [], changed: false };
+  if (!file) return { previous: [], patterns: [], changed: false };
   const toplevel = await git(["rev-parse", "--show-toplevel"], root);
-  if (toplevel.code !== 0) return { patterns: [], changed: false };
+  if (toplevel.code !== 0) return { previous: [], patterns: [], changed: false };
 
   const current = await readFile(file, "utf8").catch(() => "");
+  const previous = blockPatterns(current);
   const own = await managedPatterns(toplevel.out);
   const sibling = await siblingWorktreePatterns(
     root,
     toplevel.out,
-    blockPatterns(current).filter((pattern) => !own.includes(pattern)),
+    previous.filter((pattern) => !own.includes(pattern)),
   );
   const patterns = [...own, ...sibling].toSorted();
   const next = replaceBlock(current, patterns);
-  if (next === current) return { patterns, changed: false };
+  if (next === current) return { previous, patterns, changed: false };
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, next);
-  return { patterns, changed: true };
+  return { previous, patterns, changed: true };
 };

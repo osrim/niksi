@@ -5,7 +5,12 @@ import { installDestination, type InstalledSkill } from "../core/install/destina
 import type { DiscoveredSkill } from "../core/source/discover.ts";
 import { sourceFor, type Source } from "../core/source/index.ts";
 import type { SkillFile } from "../core/skill/files.ts";
-import { serializeLock, writeLock, type LoadedLockfile } from "../core/install/lockfile.ts";
+import {
+  lockfileText,
+  serializeLock,
+  writeLock,
+  type LoadedLockfile,
+} from "../core/install/lockfile.ts";
 import { IntegrityError } from "../core/install/store.ts";
 import type { Scope } from "../core/paths.ts";
 import { scopeFlag } from "../core/install/scope.ts";
@@ -185,7 +190,7 @@ const landOne = async <T>(
 
 export const land = async <T>(landing: Landing<T>): Promise<Landed> => {
   const { items, scope, lock, outro } = landing;
-  const before = lock === null ? null : serializeLock(lock.lock);
+  const before = lock === null ? null : await lockfileText(lock);
   let applied = 0;
   for (const item of items) {
     if (await landOne(item, landing)) applied++;

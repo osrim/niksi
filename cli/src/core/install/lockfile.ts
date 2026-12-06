@@ -389,6 +389,10 @@ export const loadLock = async (scope: Scope): Promise<LoadedLockfile> => {
   return { scope, file, ...(await readLockFile(scope, file)) };
 };
 
+// What `writeLock` would replace: the file as read, or the in-memory lockfile when none exists yet.
+export const lockfileText = async (loaded: LoadedLockfile): Promise<string> =>
+  loaded.exists ? await readFile(loaded.file, "utf8") : serializeLock(loaded.lock);
+
 export const writeLock = async ({
   file,
   lock,

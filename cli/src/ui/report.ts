@@ -27,6 +27,8 @@ export const logError = (message: string): void =>
 export const logWarn = (message: string): void =>
   p.log.warn(headline(orange)(message), { output: process.stderr });
 
+export const logInfo = (message: string): void => p.log.info(message, { output: process.stderr });
+
 export const logSkillError = (name: string, cause: unknown): void =>
   logError(`${skillName(name)}: ${(cause as Error).message}`);
 
@@ -41,10 +43,6 @@ const LOG_BY_SEVERITY: Record<Severity, (message: string) => void> = {
   info: p.log.info,
   warn: p.log.warn,
   critical: p.log.error,
-};
-
-export const logSourceCaution = (): void => {
-  reviewWarn(bold("Review files before installing."));
 };
 
 const SEVERITY_COLOR: Record<Severity, (text: string) => string> = {

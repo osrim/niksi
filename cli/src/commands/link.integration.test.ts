@@ -822,7 +822,7 @@ const expectInstalledRelease = async (root: string, commit: string): Promise<voi
   });
 };
 
-test("add installs a release inside the cooldown and warns with its age", async () => {
+test("add installs a release inside the cooldown and notes its age, with no warning mark", async () => {
   const root = await project("cooldown-add");
   const { repo, commit } = await freshSource("cooldown-add-source");
 
@@ -837,7 +837,9 @@ test("add installs a release inside the cooldown and warns with its age", async 
   );
 
   expect(result.exitCode).toBe(0);
-  expect(result.stdout).toContain("v2.0.0 is 1 day old, inside the 3-day cooldown.");
+  expect(result.stdout).toContain("●  v2.0.0 is 1 day old, inside the 3-day cooldown.");
+  expect(result.stdout + result.stderr).not.toContain("▲");
+  expect(result.stdout).not.toContain("Review files");
   expect((await readSkills(root)).demo).toMatchObject({ commit, track: "auto", tag: "v2.0.0" });
   await expectInstalledRelease(root, commit);
 });

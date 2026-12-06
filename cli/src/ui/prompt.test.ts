@@ -149,7 +149,8 @@ describe("withSpinner", () => {
         () => "done",
       ),
     ).rejects.toThrow("offline");
-    expect(output.text()).toContain("Fetching: failed");
+    expect(output.text()).toContain("■  Fetching: failed");
+    expect(output.text()).not.toContain("▲");
   });
 
   describe("without a terminal", () => {
@@ -183,7 +184,7 @@ describe("withSpinner", () => {
         ),
       ).rejects.toThrow("offline");
       expect(output.raw()).not.toContain(CURSOR_CODE);
-      expect(output.text()).toBe("│\n▲  Fetching: failed\n");
+      expect(output.text()).toBe("│\n■  Fetching: failed\n");
     });
   });
 });

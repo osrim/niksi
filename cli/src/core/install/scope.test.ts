@@ -2,16 +2,16 @@ import { expect, test } from "bun:test";
 import { USAGE_ERROR } from "../usage.ts";
 import { otherScope, resolveScope, scopeFlag } from "./scope.ts";
 
-const noWarn = (): void => {};
+const quiet = (): void => {};
 
 test("each flag alone picks its scope", () => {
-  expect(resolveScope({ global: true }, noWarn)).toBe("global");
-  expect(resolveScope({ project: true }, noWarn)).toBe("project");
+  expect(resolveScope({ global: true }, quiet)).toBe("global");
+  expect(resolveScope({ project: true }, quiet)).toBe("project");
 });
 
 test("both flags together are a usage error", () => {
   try {
-    resolveScope({ global: true, project: true }, noWarn);
+    resolveScope({ global: true, project: true }, quiet);
     expect.unreachable();
   } catch (e) {
     expect((e as Error).message).toBe("Pass either -g or -p, not both.");
@@ -20,7 +20,7 @@ test("both flags together are a usage error", () => {
 });
 
 test("no flag leaves the scope unresolved", () => {
-  expect(resolveScope({}, noWarn)).toBeNull();
+  expect(resolveScope({}, quiet)).toBeNull();
 });
 
 test("the global flag adds -g to a suggested command", () => {

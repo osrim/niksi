@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { Finding } from "../core/scan/index.ts";
 import { MODE_FILE } from "../core/skill/files.ts";
+import { probe } from "../test-color.ts";
 import { fileLabel, renderFindings } from "./report.ts";
 
 const ESC = "\u001B";
@@ -171,4 +172,33 @@ test("a tab or newline in a file name keeps the label on one row", () => {
     "    a^Jb.sh  first",
     "    c^Id.sh  second",
   ]);
+});
+
+const SEVERITY_LINES = `
+  const { enforceColorPolicy } = await import(DIR + "/style.ts");
+  enforceColorPolicy();
+  const { logFindings } = await import(DIR + "/report.ts");
+  const finding = (severity) => ({ severity, confidence: "high", rule: "r", help: "h", detail: "d" });
+  logFindings("alpha", [finding("critical")]);
+  logFindings("bravo", [finding("warn")]);
+  logFindings("charlie", [finding("info")]);
+  logFindings("delta", []);
+`;
+
+describe("each severity reads from its mark and its words", () => {
+  test.each([
+    ["off", { NO_COLOR: "1" }, false],
+    ["on", { FORCE_COLOR: "3" }, true],
+  ] as const)("with colour %s", async (_label, env, colored) => {
+    const raw = (await probe(env, SEVERITY_LINES)).join("\n");
+    const text = Bun.stripANSI(raw);
+
+    expect(raw.includes(ESC)).toBe(colored);
+    expect(text).toContain("■  alpha: security scan");
+    expect(text).toContain("1 critical finding");
+    expect(text).toContain("▲  bravo: security scan");
+    expect(text).toContain("1 warn finding");
+    expect(text).toContain("●  charlie: security scan");
+    expect(text).toContain("◆  delta: no findings");
+  });
 });

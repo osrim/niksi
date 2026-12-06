@@ -25,7 +25,7 @@ import type { OutdatedVerdict } from "../core/source/upstream.ts";
 import { makeSkill, recordedLock } from "../test-cli.ts";
 import { captureEnv } from "../test-env.ts";
 import { captureOutput, setInteractive, type CapturedOutput } from "../test-output.ts";
-import { readOtherScopeLock, reportNotInstalled, reportUpdateDeps, warnReferrers } from "./deps.ts";
+import { readOtherScopeLock, reportNotInstalled, reportUpdateDeps, noteReferrers } from "./deps.ts";
 
 let tmp: string;
 let source: LocalSource;
@@ -110,8 +110,8 @@ const expectNoAddCommand = (location: DiscoveryLocation): void => {
     location,
     "project",
   );
-  expect(printed()).toContain("primary mentions helper at SKILL.md:5. not installed.");
-  expect(printed()).toContain("Cannot suggest an add command for this source.");
+  expect(printed()).toContain("●  primary mentions helper at SKILL.md:5. not installed.");
+  expect(printed()).toContain("●  Cannot suggest an add command for this source.");
   expect(printed()).not.toContain("Add them:");
 };
 
@@ -142,7 +142,7 @@ test("a dependency path with control characters gets no add command", () => {
   expect(printed()).not.toContain("\u001B[2J");
   expect(printed()).not.toContain("Add them:");
   expect(printed()).toContain(
-    "Cannot generate an add command: a dependency name or path holds control characters.",
+    "●  Cannot generate an add command: a dependency name or path holds control characters.",
   );
 });
 
@@ -535,7 +535,7 @@ describe("reportUpdateDeps", () => {
     );
 
     expect(printed()).toContain(
-      `${join(tmp, "missing")}: dependency check skipped. no such directory: ${join(tmp, "missing")}`,
+      `●  ${join(tmp, "missing")}: dependency check skipped. no such directory: ${join(tmp, "missing")}`,
     );
   });
 });
@@ -564,6 +564,7 @@ describe("readOtherScopeLock", () => {
 
     expect(await readOtherScopeLock("project")).toEqual({ scope: "global", enabled: emptyLock() });
     expect(printed()).toContain("Dependency check ignores global scope.");
+    expect(printed()).toContain("▲  ");
   });
 });
 
@@ -581,17 +582,17 @@ const unreadable = async (name: string): Promise<InstalledSkill> => {
   return skill;
 };
 
-describe("warnReferrers", () => {
+describe("noteReferrers", () => {
   test("one line per referenced target names its sorted referrers from the store", async () => {
     const survivors = [
       await stored("wayfinder", "hand off to /grilling and /tdd"),
       await stored("implement", "run the `grilling` skill"),
     ];
 
-    await warnReferrers(survivors, ["grilling", "tdd", "research"]);
+    await noteReferrers(survivors, ["grilling", "tdd", "research"]);
 
     const text = printed();
-    expect(text).toContain("grilling is referenced by implement, wayfinder");
+    expect(text).toContain("●  grilling is referenced by implement, wayfinder");
     expect(text).toContain("tdd is referenced by wayfinder");
     expect(text).not.toContain("research");
   });
@@ -602,7 +603,7 @@ describe("warnReferrers", () => {
       source: "https://github.com/o/other",
     };
 
-    await warnReferrers([gone], ["grilling"]);
+    await noteReferrers([gone], ["grilling"]);
 
     expect(printed()).toBe("");
   });
@@ -610,10 +611,10 @@ describe("warnReferrers", () => {
   test("a survivor whose store entry cannot be read is skipped with a warning", async () => {
     const survivors = [await unreadable("broken"), await stored("wayfinder", "then /grilling")];
 
-    await warnReferrers(survivors, ["grilling"]);
+    await noteReferrers(survivors, ["grilling"]);
 
     const text = printed();
-    expect(text).toContain("broken: mention check skipped. ENOTDIR");
+    expect(text).toContain("●  broken: mention check skipped. ENOTDIR");
     expect(text).toContain("grilling is referenced by wayfinder");
   });
 
@@ -623,13 +624,13 @@ describe("warnReferrers", () => {
       await stored("grilling", "red, green"),
     ];
 
-    await warnReferrers(survivors, ["grilling"]);
+    await noteReferrers(survivors, ["grilling"]);
 
     expect(printed()).toContain("grilling is referenced by wayfinder");
   });
 
   test("a selected skill is never read", async () => {
-    await warnReferrers([await unreadable("broken")], ["broken", "grilling"]);
+    await noteReferrers([await unreadable("broken")], ["broken", "grilling"]);
 
     expect(printed()).toBe("");
   });

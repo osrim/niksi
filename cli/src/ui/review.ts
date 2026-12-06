@@ -10,13 +10,12 @@ import { clackDecisions, type Decisions, type DependencyOffer } from "./decision
 import {
   reportNotInstalled,
   reportRecordedElsewhere,
-  warnMentions,
+  noteMentions,
   type OtherScopeLock,
 } from "./deps.ts";
 import { fetchSkillFiles, type SkillFiles } from "./flow.ts";
 import { reviewSkills, type ReviewOptions } from "./gate.ts";
 import { isInteractive } from "./prompt.ts";
-import { logSourceCaution } from "./report.ts";
 import { escapeLine, summarize } from "./style.ts";
 
 export interface ReviewRequest {
@@ -121,7 +120,7 @@ const expandDependencies = async (
       );
     }
     if (offerable.length === 0) return;
-    warnMentions(offerable, "not installed");
+    noteMentions(offerable, "not installed");
 
     const picked = new Set(
       await decisions.pickDependencies(offerable.map((dep) => offerFor(request, dep))),
@@ -138,7 +137,6 @@ export const reviewNewSkills = async (
   request: ReviewRequest,
   decisions: Decisions = clackDecisions,
 ): Promise<ReviewResult> => {
-  logSourceCaution();
   const result: ReviewResult = { approved: [], declined: [], blocked: [] };
   const approved = await reviewBatch(request, request.selected, decisions, result);
   if (approved > 0) await expandDependencies(request, decisions, result);

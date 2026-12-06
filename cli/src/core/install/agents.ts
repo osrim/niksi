@@ -298,7 +298,7 @@ export const defaultAgents = (
   detected: DetectedAgent[] = detectAgents(scope),
 ): AgentId[] => (detected.length === 0 ? ["claude"] : cover(detected).toSorted());
 
-export const overlapWarnings = (
+export const overlapNotes = (
   chosen: AgentId[],
   scope: Scope,
   detected: DetectedAgent[],

@@ -1,4 +1,8 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { DetectedAgent } from "../core/install/agents.ts";
 import { USAGE_ERROR } from "../core/usage.ts";
 import { captureEnv } from "../test-env.ts";
@@ -6,6 +10,7 @@ import { captureOutput } from "../test-output.ts";
 import {
   agentRows,
   checkAgentFlag,
+  chooseAgents,
   needsAgents,
   preferredAgents,
   restoreAgents,
@@ -163,7 +168,7 @@ test("an unknown --agent is a usage error, and a known one parses to its ids", (
   }
 });
 
-test("restoring entries that record their agents ignores --agent with a warning on stderr", async () => {
+test("restoring entries that record their agents ignores --agent with a note on stderr", async () => {
   const recorded = [{ ...skill, agents: ["claude" as const] }];
   const output = captureOutput();
   try {
@@ -175,6 +180,54 @@ test("restoring entries that record their agents ignores --agent with a warning 
   expect(output.text()).toBe(output.stderr());
   expect(output.stderr().match(/Ignoring --agent/gu)).toEqual(["Ignoring --agent"]);
   expect(output.stderr()).toContain(
-    "Ignoring --agent. Every skill to restore records its destination.",
+    "●  Ignoring --agent. Every skill to restore records its destination.",
   );
+});
+
+const printedBy = async (run: () => Promise<unknown>): Promise<string> => {
+  const output = captureOutput();
+  try {
+    await run();
+  } finally {
+    output.restore();
+  }
+  return output.text();
+};
+
+// Codex detection also reads /etc/codex, which no environment variable redirects.
+describe.skipIf(existsSync("/etc/codex"))("agent notes", () => {
+  const cwd = process.cwd();
+  const restore = captureEnv("HOME", "NIKSI_HOME", "PATH");
+  let tmp: string;
+
+  beforeAll(async () => {
+    tmp = await realpath(await mkdtemp(join(tmpdir(), "niksi-destination-test-")));
+    await mkdir(join(tmp, "project", ".git"), { recursive: true });
+    process.chdir(join(tmp, "project"));
+    process.env.HOME = join(tmp, "home");
+    process.env.NIKSI_HOME = join(tmp, "niksi");
+    process.env.PATH = join(tmp, "empty-bin");
+  });
+
+  afterAll(async () => {
+    process.chdir(cwd);
+    restore();
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  test("the default agent when none is detected is information, not a warning", async () => {
+    const text = await printedBy(() => chooseAgents({ yes: true }, "project"));
+
+    expect(text).toContain("●  No agent detected. Using claude. Pass --agent to choose.");
+    expect(text).not.toContain("▲");
+  });
+
+  test("an agent that reads two chosen directories is information, not a warning", async () => {
+    await mkdir(join(tmp, "home", ".cursor"), { recursive: true });
+
+    const text = await printedBy(() => chooseAgents({ agent: "universal,claude" }, "project"));
+
+    expect(text).toContain("●  Cursor also reads .agents/skills and .claude/skills.");
+    expect(text).not.toContain("▲");
+  });
 });

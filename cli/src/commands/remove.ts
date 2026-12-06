@@ -8,13 +8,13 @@ import {
   removeInstalledSkill,
 } from "../core/install/destination.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
-import { warnReferrers } from "../ui/deps.ts";
+import { noteReferrers } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { pickRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { fail, intro, outro } from "../ui/prompt.ts";
-import { logWarn } from "../ui/report.ts";
+import { logInfo } from "../ui/report.ts";
 import { emptyScopeMessage, reportModified } from "../ui/status.ts";
 import { skillName } from "../ui/style.ts";
 
@@ -30,7 +30,7 @@ interface RemoveOptions extends ScopeOptions {
 
 export const run = async (names: string[], options: RemoveOptions): Promise<void> => {
   intro("nik remove");
-  const scope = resolveScope(options, logWarn) ?? "project";
+  const scope = resolveScope(options, logInfo) ?? "project";
 
   const loaded = await loadLock(scope);
   const installed = Object.keys(loaded.lock.skills).toSorted();
@@ -69,7 +69,7 @@ export const run = async (names: string[], options: RemoveOptions): Promise<void
   if (modified.size > 0) {
     reportModified([...modified], "Removing discards those edits and cannot be undone.");
   }
-  await warnReferrers(skills, selection);
+  await noteReferrers(skills, selection);
 
   const proceed = await confirm(`Remove ${selection.map(skillName).join(", ")} (${scope})?`, {
     yes: options.yes,

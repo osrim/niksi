@@ -30,7 +30,11 @@ export const ask = async (
         options: [
           { value: "yes", label: "Yes" },
           { value: "no", label: "No" },
-          { value: "read", label: "Read files…", hint: "press q to return" },
+          {
+            value: "read",
+            label: "Read files…",
+            hint: "the scan only matches known patterns. Press q to return",
+          },
         ],
       }),
     );

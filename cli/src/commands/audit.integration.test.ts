@@ -412,8 +412,9 @@ test("with denyWarn in niksi.json, audit exits 3 on a warn finding and marks it 
 
   expect(result.exitCode).toBe(3);
   expect(result.stdout).toContain(
-    "niksi.json sets policy.denyWarn, so warn findings fail the audit.",
+    "●  niksi.json sets policy.denyWarn, so warn findings fail the audit.",
   );
+  expect(result.stdout).toContain("●  Read the flagged files.");
   expect(result.stdout).toContain("2 skill(s) scanned (project): 1 with warn findings.");
 
   const json = await runCli(project, "audit", "--json");

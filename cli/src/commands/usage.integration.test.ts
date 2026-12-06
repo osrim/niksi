@@ -107,12 +107,12 @@ test.each([
 });
 
 test.each([["install"], ["update"], ["list"], ["audit"], ["enable"], ["disable"], ["remove"]])(
-  "%s from the home directory warns about global scope on stderr",
+  "%s from the home directory notes global scope on stderr",
   async (command) => {
     const result = await runCli(tmp, command);
 
     expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain("Home directory. Using global scope.");
+    expect(result.stderr).toContain("●  Home directory. Using global scope.");
     expect(result.stdout).not.toContain("Home directory");
   },
 );

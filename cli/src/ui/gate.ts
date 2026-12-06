@@ -73,7 +73,8 @@ export const reviewSkills = async <T extends Reviewable>(
       result.approved.push(entry);
     } else {
       result[outcome].push(entry);
-      reviewWarn(`${skillName(name)}: ${outcome}`);
+      const log = outcome === "blocked" ? reviewWarn : p.log.info;
+      log(`${skillName(name)}: ${outcome}`);
     }
   }
   return result;

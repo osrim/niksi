@@ -8,7 +8,7 @@ import {
   defaultAgents,
   detectAgents,
   loadedScope,
-  overlapWarnings,
+  overlapNotes,
   parseAgentFlag,
   shortSkillsDir,
   skillsDir,
@@ -25,7 +25,7 @@ import { projectRoot, type Scope } from "../core/paths.ts";
 import { otherScope, resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { usageError } from "../core/usage.ts";
 import { fail, isInteractive, unwrap } from "./prompt.ts";
-import { logWarn } from "./report.ts";
+import { logInfo, logWarn } from "./report.ts";
 import { dim, escapeControl, pad, skillName, tildify } from "./style.ts";
 
 interface AgentSelection {
@@ -43,7 +43,7 @@ export const chooseScope = async (
   message = "Add where?",
 ): Promise<Scope> => {
   const preferred = (await readConfig()).scope ?? "project";
-  const resolved = resolveScope(options, logWarn);
+  const resolved = resolveScope(options, logInfo);
   if (resolved) {
     if (options.global || options.project) await remember({ scope: resolved });
     return resolved;
@@ -156,16 +156,16 @@ export const chooseAgents = async (
   if (explicit) {
     for (const warning of unreadWarnings(options.agent, scope)) logWarn(warning);
     await remember({ agents: explicit });
-    return warnOverlap(explicit, scope, detected);
+    return noteOverlap(explicit, scope, detected);
   }
 
   const remembered = (await readConfig()).agents;
 
   if (options.yes || !isInteractive()) {
     const preferred = preferredAgents(scope, remembered, detected);
-    if (!remembered && detected.length === 0) logWarn(NO_AGENT);
+    if (!remembered && detected.length === 0) logInfo(NO_AGENT);
     p.log.info(`${gerund} to ${preferred.join(", ")}.`);
-    return warnOverlap(preferred, scope, detected);
+    return noteOverlap(preferred, scope, detected);
   }
 
   const preferred = preferredAgents(scope, remembered, detected);
@@ -190,11 +190,11 @@ export const chooseAgents = async (
         }),
   );
   await remember({ agents: picked });
-  return warnOverlap(picked, scope, detected);
+  return noteOverlap(picked, scope, detected);
 };
 
-const warnOverlap = (agents: AgentId[], scope: Scope, detected: DetectedAgent[]): AgentId[] => {
-  for (const warning of overlapWarnings(agents, scope, detected)) logWarn(warning);
+const noteOverlap = (agents: AgentId[], scope: Scope, detected: DetectedAgent[]): AgentId[] => {
+  for (const note of overlapNotes(agents, scope, detected)) logInfo(note);
   return agents;
 };
 
@@ -255,7 +255,7 @@ export const restoreAgents = async (
   scope: Scope,
 ): Promise<AgentId[]> => {
   if (!needsAgents(skills)) {
-    if (options.agent !== undefined) logWarn(AGENT_IGNORED);
+    if (options.agent !== undefined) logInfo(AGENT_IGNORED);
     return [];
   }
   const agents = await chooseAgents(options, scope);

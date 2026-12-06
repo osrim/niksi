@@ -54,7 +54,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { colorStat } from "../ui/pager.ts";
 import { pickUpdates } from "../ui/pick.ts";
 import { fail, withSpinner } from "../ui/prompt.ts";
-import { logError, logSkillError, logSourceCaution, logWarn } from "../ui/report.ts";
+import { logError, logInfo, logSkillError } from "../ui/report.ts";
 import {
   checkSummary,
   emptyScopeMessage,
@@ -106,7 +106,7 @@ export const run = async (names: string[], options: UpdateOptions): Promise<void
   const source = sourceSelector(options.source, names);
   const reportPath = await reportTarget(options.report);
   p.intro("nik update");
-  const scope = resolveScope(options, logWarn) ?? "project";
+  const scope = resolveScope(options, logInfo) ?? "project";
   const { minimumReleaseAge, policy } = await readProjectConfig(scope);
   const days = minReleaseAge(options.minReleaseAge, minimumReleaseAge);
   const report: UpdateReport = {
@@ -212,7 +212,6 @@ const updateScope = async (
 
   const selected = await chooseUpdates(candidates, names, all, upToDate, report);
   if (selected.length === 0) return "Nothing selected.";
-  if (selected.some((verdict) => verdict.kind === "outdated")) logSourceCaution();
   const prepared = await previewAndReview(selected, scope, options, report);
   if (prepared.length === 0) return "Nothing selected.";
   return writeUpdates(prepared, loaded, options, report);
@@ -353,7 +352,7 @@ const destinationFor = async (
 ): Promise<Destination> => {
   const { destination, defaulted } = await updateDestination(skill, scope, lock);
   if (defaulted && destination.kind === "link") {
-    logWarn(`${skillName(skill.name)}: missing. Linking to ${destination.agents.join(", ")}.`);
+    logInfo(`${skillName(skill.name)}: missing. Linking to ${destination.agents.join(", ")}.`);
   }
   return destination;
 };
@@ -555,9 +554,9 @@ const byName = (a: { name: string }, b: { name: string }): number =>
 
 const checkTarget = async (
   options: UpdateOptions,
-  scopeWarning: (message: string) => void,
+  scopeNote: (message: string) => void,
 ): Promise<CheckTarget> => {
-  const scope = resolveScope(options, scopeWarning) ?? "project";
+  const scope = resolveScope(options, scopeNote) ?? "project";
   const { minimumReleaseAge, policy } = await readProjectConfig(scope);
   const loaded = await loadLock(scope);
   const { enabled, disabled } = splitDisabled(loaded.lock);
@@ -583,14 +582,14 @@ const runCheck = async (names: string[], options: UpdateOptions): Promise<void> 
   if (options.json) return runCheckJson(options);
 
   // Nothing reaches stdout until the lockfile loads, so a fatal error leaves stdout empty.
-  const warnings: string[] = [];
+  const notes: string[] = [];
   const { scope, skills, ...target } = await checkTarget(options, (message) => {
-    warnings.push(message);
+    notes.push(message);
   });
   const empty = Object.keys(target.loaded.lock.skills).length === 0;
   const emptyMessage = empty ? await emptyScopeMessage(scope) : "";
   p.intro("nik update --check");
-  for (const message of warnings) logWarn(message);
+  for (const message of notes) logInfo(message);
   if (empty) {
     p.outro(emptyMessage);
     return;
@@ -619,7 +618,7 @@ const reportCheck = (verdicts: UpdateVerdict[], scope: Scope): void => {
 };
 
 const runCheckJson = async (options: UpdateOptions): Promise<void> => {
-  const { scope, skills, ...target } = await checkTarget(options, logWarn);
+  const { scope, skills, ...target } = await checkTarget(options, logInfo);
   for (const violation of target.blocked) logSourceBlocked(violation);
   const verdicts = await checkVerdicts(skills, target.cooldown);
   process.exitCode = checkExitCode(verdicts, target.blocked.length);

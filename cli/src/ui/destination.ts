@@ -41,17 +41,27 @@ const scopeNotice = (scope: Scope): string =>
     ? "Using global scope. Use -p for project."
     : "Using project scope. Use -g for global.";
 
-export const chooseScope = async (
-  options: ScopeOptions & { yes?: boolean },
-  message = "Add where?",
-): Promise<Scope> => {
-  const preferred = (await readConfig()).scope ?? "project";
+type ScopeChoice = ScopeOptions & { yes?: boolean };
+
+const asksScope = (options: ScopeChoice): boolean => !options.yes && isInteractive();
+
+const preferredScope = async (): Promise<Scope> => (await readConfig()).scope ?? "project";
+
+// The scope `chooseScope` takes without asking, so its files can be checked before the frame opens.
+export const unaskedScope = (options: ScopeChoice): Promise<Scope | undefined> => {
+  const resolved = resolveScope(options, () => undefined);
+  if (resolved) return Promise.resolve(resolved);
+  return asksScope(options) ? Promise.resolve(undefined) : preferredScope();
+};
+
+export const chooseScope = async (options: ScopeChoice, message = "Add where?"): Promise<Scope> => {
+  const preferred = await preferredScope();
   const resolved = resolveScope(options, logInfo);
   if (resolved) {
     if (options.global || options.project) await remember({ scope: resolved });
     return resolved;
   }
-  if (options.yes || !isInteractive()) {
+  if (!asksScope(options)) {
     log.info(scopeNotice(preferred));
     return preferred;
   }

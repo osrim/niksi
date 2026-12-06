@@ -208,6 +208,18 @@ test("a lockfile entry with an unknown track names the file, entry, value, choic
   );
 });
 
+test("add --yes with no scope flag checks niksi.json before it opens the frame", async () => {
+  const fresh = await freshProject("bad-config-add");
+  await makeSkill(join(fresh, "skills"), "demo");
+  await writeFile(join(fresh, "niksi.json"), '{"policy":{"source":{}}}\n');
+
+  const result = await runCli(fresh, "add", "./skills/demo", "--agent", "claude", "-y");
+
+  expect(result.exitCode).toBe(2);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain("niksi.json: unknown key policy.source\n");
+});
+
 test("an unknown key in niksi.json points at the configuration docs", async () => {
   const fresh = await freshProject("bad-config");
   await writeFile(join(fresh, "niksi.json"), '{"policy":{"source":{}}}\n');

@@ -51,6 +51,7 @@ import {
   checkAgentFlag,
   chooseAgents,
   chooseScope,
+  unaskedScope,
   refuseUnsafeSkillsDirs,
   ancestorCollisions,
   scopeCollisions,
@@ -334,10 +335,8 @@ const checkAddFlags = (options: AddOptions): void => {
   checkAgentFlag(options.agent);
 };
 
-const flagScope = (options: AddOptions): Scope | undefined => {
-  if (options.path !== undefined || options.project) return "project";
-  return options.global ? "global" : undefined;
-};
+const knownScope = (options: AddOptions): Promise<Scope | undefined> =>
+  options.path === undefined ? unaskedScope(options) : Promise.resolve("project");
 
 interface Preflight {
   parsed: Coordinate;
@@ -360,7 +359,7 @@ const preflight = async (coordinate: string, options: AddOptions): Promise<Prefl
   const parsed = parseCoordinateOrFail(coordinate);
   checkAddFlags(options);
   const copyPath = await checkCopyPath(options.path);
-  const scope = flagScope(options);
+  const scope = await knownScope(options);
   if (scope === undefined) return { parsed, ...copyPath };
   return {
     parsed,

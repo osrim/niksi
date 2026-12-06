@@ -40,11 +40,14 @@ export const ask = async (
 };
 
 const counted = (findings: Finding[]): string => {
-  const counts = (["critical", "warn"] as const).flatMap((severity) => {
-    const count = findings.filter((finding) => finding.severity === severity).length;
-    return count === 0 ? [] : [`${count} ${severity}`];
-  });
-  return `${counts.join(" and ")} finding(s)`;
+  const counts = (["critical", "warn"] as const).map(
+    (severity) =>
+      [severity, findings.filter((finding) => finding.severity === severity).length] as const,
+  );
+  const shown = counts.filter(([, count]) => count > 0);
+  const total = shown.reduce((sum, [, count]) => sum + count, 0);
+  const named = shown.map(([severity, count]) => `${count} ${severity}`).join(" and ");
+  return `${named} ${total === 1 ? "finding" : "findings"}`;
 };
 
 export const clackDecisions: Decisions = {

@@ -149,7 +149,7 @@ test("list shows a disabled skill as disabled, not missing, and --json carries t
   const human = await runCli(project, "list");
   expect(human.exitCode).toBe(0);
   expect(human.stdout).toMatch(/alpha\s+\S+\s+disabled/u);
-  expect(human.stdout).toContain("2 skill(s) recorded (project); 1 disabled.");
+  expect(human.stdout).toContain("2 skills recorded (project); 1 disabled.");
   expect(human.stdout).not.toContain("missing");
 
   const json = await runCli(project, "list", "--json");
@@ -181,7 +181,7 @@ test("install restores enabled entries only and reports the disabled ones", asyn
   expect(installed.stdout).toContain("1 disabled: alpha");
   expect(installed.stdout).toContain("nik enable");
   expect(installed.stdout).not.toContain("Linking to");
-  expect(installed.stdout).toContain("Installed 1/1 skill(s)");
+  expect(installed.stdout).toContain("Installed 1/1 skill");
   expect(existsSync(join(project, "published", "delta", "SKILL.md"))).toBe(true);
   expect(existsSync(join(project, ".claude", "skills", "alpha"))).toBe(false);
   expect(existsSync(join(project, ".niksi", "skills", "alpha"))).toBe(false);
@@ -237,7 +237,7 @@ test("enable restores a reviewed skill without a file list, findings, or review"
   expect(enabled.stdout).toContain("risky: enabled");
   expect(enabled.stdout).not.toContain("critical");
   expect(enabled.stdout).not.toContain("hooks.json");
-  expect(enabled.stdout).not.toContain("file(s)");
+  expect(enabled.stdout).not.toMatch(/: \d+ files?\b/u);
   expect(enabled.stdout).not.toContain("Review files");
   expect((await lstat(join(project, ".claude", "skills", "risky"))).isSymbolicLink()).toBe(true);
   expect(await readFile(join(project, ".niksi", "skills", "risky", "hooks.json"), "utf8")).toBe(
@@ -305,7 +305,7 @@ test("disable warns that a modified skill's edits are discarded", async () => {
 
   const disabled = await runCli(project, "disable", "alpha", "-y");
   expect(disabled.exitCode).toBe(0);
-  expect(disabled.stderr).toContain("1 skill(s) modified since install: alpha");
+  expect(disabled.stderr).toContain("1 skill modified since install: alpha");
   expect(disabled.stderr).toContain("Disabling discards those edits");
   expect(existsSync(join(project, ".niksi", "skills", "alpha"))).toBe(false);
 });

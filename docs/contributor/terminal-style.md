@@ -6,6 +6,13 @@ For contributors. Rules for what `niksi` prints and asks. User-facing behavior o
 
 Human output goes to stdout inside a Clack frame. Runtime warnings, errors, and the update notice go to stderr. The review stays on stdout: the security findings, the `Review files before installing.` caution, the `declined` or `blocked` line of a skill the gate stopped, the cooldown warning of `add`, and the recap. So do the notes that `audit` prints after its findings: the `policy.denyWarn` note and the advice to read the flagged files. The `audit` warning that a modified skill gets no accepted critical finding is a runtime warning, so it goes to stderr. `list --json`, `audit --json`, and `update --check --json` write only JSON to stdout.
 
+A command checks its flags, `niksi-lock.json`, and `niksi.json` before it opens the frame. An error found then is one plain block on stderr and stdout stays empty: the first line says what happened and why, the next says what to do. A usage error ends with `` See `nik <command> --help`. ``, and an unknown option first suggests the nearest option of that command. A `niksi.json` error links to the configuration docs instead. A warning from those checks, such as `Home directory. Using global scope.`, prints once the frame opens. An error after the frame opens goes to stderr, and the frame closes on stdout with `Stopped.`, so stdout never holds an open frame.
+
+```text
+Unknown option `--chek`
+Did you mean `--check`? See `nik update --help`.
+```
+
 The internal `__scan-source` command writes JSON counts to stdout and discovery warnings and findings to stderr. The GitHub Action puts stderr in the job log.
 
 ## Prompts
@@ -105,10 +112,17 @@ One spinner covers one wait. Its final line states the result. Spinners do not n
 
 ## Lockfile errors
 
-A lockfile error is `file: name: message`, where `name` is the skill name of the lockfile entry. An invalid skill name is JSON-quoted so an empty or slash-containing name stays visible. File-level errors have no name.
+A lockfile error is `file: name: message`, then a line with the next step. `file` is shortened with `~`. `name` is the skill name of the lockfile entry. An invalid skill name is JSON-quoted so an empty or slash-containing name stays visible. The message names the field, the bad value, and what was expected. File-level errors have no name.
+
+```text
+~/project/niksi-lock.json: grilling: unknown track "latest", expected auto or pin
+Fix the entry by hand, or delete it and add the skill again.
+```
 
 ```text
 niksi-lock.json: grilling: missing integrity
 niksi-lock.json: "": invalid skill name
 niksi-lock.json: unsupported lockfile version 9
 ```
+
+An entry error ends with `Fix the entry by hand, or delete it and add the skill again.` A file-level error ends with `Fix the file by hand, or restore it from version control.`

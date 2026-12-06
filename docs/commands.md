@@ -18,6 +18,8 @@ Commands, flags, aliases, and exit codes are compatibility contracts. Paths, env
 
 `nik --help` and `nik <command> --help` print usage. `nik --version` prints the version, platform, and Bun version.
 
+A command checks its flags, `niksi-lock.json`, and `niksi.json` before it prints anything. A problem there prints one message on stderr, with what to do next, and nothing on stdout. An unknown option suggests the nearest option, as in ``Did you mean `--check`?``.
+
 ## `add`
 
 ```text
@@ -64,7 +66,8 @@ When a skill in `plugins/<plugin>/skills/` has the same name as one in `skills/`
 - When `niksi.json` sets `policy.denyWarn`, a warn finding needs approval like a critical one, and `--yes` doesn't accept it. See [security-scan.md](security-scan.md#severities).
 - `add` offers to review missing dependencies mentioned by approved skills. With
   `--yes` or without a terminal, it prints a `nik add` command instead. This
-  command uses the same discovery root. When the discovery root is in an SSH or
+  command uses the same discovery root and carries the scope, `--agent`,
+  `--copy`, and `--path` of the run, so it installs the dependency the same way. When the discovery root is in an SSH or
   `file://` source, `add` prints a warning instead of the command.
 - `add` skips a mentioned skill that the current scope records. An enabled skill
   in the other scope counts only when a link or agent copy is present in every
@@ -223,7 +226,8 @@ nik update --check [-g|-p] [--json]
 - Candidates not selected are reported as still having an update available.
 - A pinned tag or branch that now resolves to a different commit is reported and never updated automatically.
 - A named skill fails when its source no longer has it, its source is unreachable, or its pinned ref was rewritten. `update` reports it, updates the rest, and exits `1`. With `--all` or `--source` and no names, a failed skill that is not pinned also exits `1`. When a local source no longer has the skill, the message names `nik remove`.
-- `update` reports missing dependencies but does not install them. If an entry
+- `update` reports missing dependencies but does not install them. Its
+  `nik add` command carries the scope of the run. If an entry
   has a `root`, both the check and the `nik add` command use that directory.
   `https://github.com/o/r/tree/main/plugins/x` searches `plugins/x`.
   For an `https://` source, the forge URL names a ref: the recorded branch for
@@ -459,7 +463,7 @@ nik audit [-g|-p] [--json]
 - `audit` reads the files on disk, not the store. A link entry reads its canonical copy. An agent copy reads every copy present in a recorded agent's skills directory and scans copies with the same content once. A path copy reads its destination.
 - `audit` does not use the network and does not write. It skips the update notice and its release check.
 - It prints the findings of each skill with their severities. It asks nothing, so a critical finding never needs a terminal.
-- A critical finding whose rule id the lockfile entry lists in `review.acceptedRules` is accepted: `add` or `update` approved it for that content. `audit` still prints it with its severity, marks it `(accepted)`, and counts it in the summary as `N accepted finding(s)`, apart from the other findings. It does not change the exit code. See [security-scan.md](security-scan.md#accepted-findings).
+- A critical finding whose rule id the lockfile entry lists in `review.acceptedRules` is accepted: `add` or `update` approved it for that content. `audit` still prints it with its severity, marks it `(accepted)`, and counts it in the summary as `N accepted findings`, apart from the other findings. It does not change the exit code. See [security-scan.md](security-scan.md#accepted-findings).
 - An acceptance holds only while the files on disk match the entry's `integrity`. For an agent copy, every present copy must match. For a modified skill, `audit` accepts no finding and says that the skill is modified.
 - It skips disabled and missing skills and names them. Run `nik install` to restore a missing skill, then audit again.
 - It reports a modified skill only when the entry accepts rules. `list` reports every modified skill.
@@ -550,7 +554,7 @@ nik prune [-y]
 
 `prune` keeps every entry that the global lockfile or the current project's lockfile records, so `nik install` in both scopes still works without the network. `prune` deletes entries that only other projects record. The next `install` in such a project fetches them again.
 
-`prune` shows the plan grouped by source, with the size of each entry and the total, then asks. The default answer is no. `--yes` skips the question. `prune` prints how many entries it deleted and how much space it freed. It prints `Nothing to prune.` when the store is clean or does not exist.
+`prune` shows the plan grouped by source, named as `list` names it, with each entry's skill name, 8-character id, and size, and the total, then asks. The default answer is no. `--yes` skips the question. After the question, `prune` prints only the entries it cannot delete, then how many entries it deleted and how much space it freed. It prints `Nothing to prune.` when the store is clean or does not exist.
 
 `prune` never touches installed skills, agent links, copies, or any lockfile. The store is one directory for every scope, so `-g` and `-p` are unknown options and exit `2`. A positional argument exits `2`. A lockfile that does not parse stops the command before it deletes anything. `prune` reports and skips an entry that it cannot delete, and the command exits `1`.
 

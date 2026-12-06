@@ -69,7 +69,7 @@ export const run = async (options: PruneOptions): Promise<void> => {
     initialValue: false,
   });
   if (!proceed) {
-    p.outro("Nothing selected.");
+    p.outro("Nothing pruned.");
     return;
   }
 

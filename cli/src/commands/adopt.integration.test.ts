@@ -356,6 +356,7 @@ test("a critical finding without a terminal blocks the skill with exit 3", async
   );
   const adopted = await runCli(dir, "adopt", "--all", "-y");
   expect(adopted.exitCode).toBe(3);
+  expect(adopted.stdout.trimEnd().split("\n").at(-1)).toEndWith("Nothing adopted.");
   expect(existsSync(join(dir, "niksi-lock.json"))).toBe(false);
   expect(existsSync(join(dir, ".claude", "skills", "risky", "SKILL.md"))).toBe(true);
   expect(await listJson(dir)).toEqual([]);

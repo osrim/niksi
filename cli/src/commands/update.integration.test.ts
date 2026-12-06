@@ -95,7 +95,7 @@ const setupUpdate = async (
   return { project, repo, lockPath, before, upstreamCommit };
 };
 
-test("naming one skill leaves every other candidate unchanged", async () => {
+test("naming one skill leaves every other candidate unchanged and unmentioned", async () => {
   const fixture = await setupUpdate("named", ["selected", "moved", "other"], ["selected", "other"]);
 
   const result = await runCli(fixture.project, "update", "selected", "--yes");
@@ -105,8 +105,15 @@ test("naming one skill leaves every other candidate unchanged", async () => {
   expect(after.selected?.commit).toBe(fixture.upstreamCommit);
   expect(after.moved).toEqual(fixture.before.moved);
   expect(after.other).toEqual(fixture.before.other);
-  expect(result.stdout).toContain("moved: update available, not selected");
-  expect(result.stdout).toContain("other: update available, not selected");
+  expect(result.stdout).not.toContain("moved:");
+  expect(result.stdout).not.toContain("other:");
+
+  const again = await runCli(fixture.project, "update", "selected", "--yes");
+
+  expect(again.exitCode).toBe(0);
+  expect(again.stdout.trimEnd().split("\n").at(-1)).toEndWith("selected is up to date.");
+  expect(again.stdout).not.toContain("moved");
+  expect(again.stdout).not.toContain("other");
 });
 
 test("declining confirmation leaves a moved entry at its recorded revision", async () => {
@@ -197,6 +204,19 @@ test("updating a modified link skill discards the edits", async () => {
   expect(result.exitCode).toBe(0);
   expect(await readFile(canonical, "utf8")).toContain("version two");
   expect((await readSkills(fixture.lockPath)).edited?.commit).toBe(fixture.upstreamCommit);
+});
+
+test("a run where every selected skill is blocked exits 3 and ends with Nothing updated.", async () => {
+  const fixture = await setupUpdate("all-blocked", ["blocked"], []);
+  await writeFile(join(fixture.repo, "blocked", "hooks.json"), "{}\n");
+  await commitAll(fixture.repo, "add hooks");
+  await tagHead(fixture.repo, "v1.2.0");
+
+  const result = await runCli(fixture.project, "update", "blocked", "--yes");
+
+  expect(result.exitCode).toBe(3);
+  expect(result.stdout.trimEnd().split("\n").at(-1)).toEndWith("Nothing updated.");
+  expect(await readSkills(fixture.lockPath)).toEqual(fixture.before);
 });
 
 test("--report writes the updated, blocked, and skipped skills as Markdown", async () => {
@@ -683,6 +703,7 @@ test("--all --yes keeps a skill whose new release is inside the cooldown, and th
   await expectInstalled(fixture, "fresh", "version one");
   expect(result.stdout).toContain("fresh: v2.0.0 available, 1 day old, waits for cooldown");
   expect(result.stdout).toContain("Run nik update fresh to update it now.");
+  expect(result.stdout.trimEnd().split("\n").at(-1)).toEndWith("Nothing updated.");
   const report = await readFile(join(fixture.project, "update.md"), "utf8");
   expect(report).toContain("- `fresh`: `v2.0.0` (");
   expect(report).toContain(") available, 1 day old, waits for cooldown");
@@ -879,6 +900,36 @@ test("the picker shows each candidate's age and the cooldown, and an unpicked sk
   expect(result.stdout).toContain("fresh: v2.0.0 available, 1 day old, waits for cooldown");
   expect(await readSkills(fixture.lockPath)).toEqual(fixture.before);
   await expectInstalled(fixture, "fresh", "version one");
+});
+
+test("an empty picker after a refused source exits 3 and ends with Nothing updated.", async () => {
+  const fixture = await setupUpdate("policy-picker", ["allowed"], ["allowed"]);
+  const denied = join(tmp, "policy-picker-denied");
+  await makeSkill(denied, "denied", "version one\n");
+  await initRepo(denied);
+  await commitAll(denied, "version one");
+  const added = await runCli(
+    fixture.project,
+    "add",
+    pathToFileURL(denied).href,
+    "--all",
+    ...PATH_COPY,
+    "--yes",
+  );
+  expect(added.exitCode).toBe(0);
+  await writeFile(
+    join(fixture.project, "niksi.json"),
+    JSON.stringify({ policy: { sources: { git: [pathToFileURL(fixture.repo).href] } } }),
+  );
+
+  const result = await runTerminal(
+    fixture.project,
+    [{ on: "Select skills to update", send: "\r" }],
+    "update",
+  );
+
+  expect(result.exitCode).toBe(3);
+  expect(result.stdout.trimEnd().split("\n").at(-1)).toEndWith("Nothing updated.");
 });
 
 test("update skips a skill whose source niksi.json does not allow, updates the rest, and exits 3 when another skill fails", async () => {

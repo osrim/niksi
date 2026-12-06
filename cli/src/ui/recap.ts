@@ -116,7 +116,9 @@ const lastLine = (report: RunReport): string => {
   const counted =
     others.length > 0 ? `${added} of ${plural(total, "skill")}` : plural(added, "skill");
   const parts = [
-    `${report.verb} ${counted} (${report.scope}).`,
+    added === 0
+      ? `Nothing ${report.verb.toLowerCase()}.`
+      : `${report.verb} ${counted} (${report.scope}).`,
     ...(others.length > 0
       ? [`${others.map(([kind, count]) => `${count} ${kind}`).join(", ")}.`]
       : []),

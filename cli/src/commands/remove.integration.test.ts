@@ -70,6 +70,33 @@ test("remove names the skills that reference it before the confirm prompt", asyn
   ]);
 });
 
+test("answering No after picking two skills ends with Nothing removed., and an empty picker with Nothing selected.", async () => {
+  const { project, source } = await setup("confirm-no");
+  for (const name of ["grilling", "wayfinder", "implement"]) await addLink(project, source, name);
+
+  const declined = await runTerminal(
+    project,
+    [
+      { on: "Select skills to remove", send: " \u001b[B \r" },
+      { on: "(project)?", send: "n\r" },
+    ],
+    "remove",
+  );
+
+  expect(declined.exitCode).toBe(0);
+  expect(declined.stdout.trimEnd().split("\n").at(-1)).toContain("Nothing removed.");
+  expect(Object.keys(await readLockJson(project))).toHaveLength(3);
+
+  const empty = await runTerminal(
+    project,
+    [{ on: "Select skills to remove", send: "\r" }],
+    "remove",
+  );
+
+  expect(empty.exitCode).toBe(0);
+  expect(empty.stdout.trimEnd().split("\n").at(-1)).toContain("Nothing selected.");
+});
+
 test("remove -y warns and proceeds", async () => {
   const { project, source } = await setup("yes");
   await addLink(project, source, "grilling");

@@ -212,7 +212,7 @@ nik update --check [-g|-p] [--json]
 - `--source` exits `2` when you pass it twice, pass it with skill names, or give it a coordinate with a skill segment, a forge URL path, or `@ref`. A source with no recorded skills exits `1`.
 - Every update candidate goes through the same selection and confirmation. A skill whose revision moved without file changes shows `no file changes` instead of a diff and skips the review gate.
 - A changed skill shows a diff stat. The full diff is in `Read files…` at the review questions. See [security-scan.md](security-scan.md#reading-files).
-- Candidates not selected are reported as still having an update available.
+- Candidates left unselected in the picker are reported as still having an update available. Named skills leave the others unmentioned, and when every named skill is current the run ends with `<name> is up to date.`
 - A pinned tag or branch that now resolves to a different commit is reported and never updated automatically.
 - A named skill fails when its source no longer has it, its source is unreachable, or its pinned ref was rewritten. `update` reports it, updates the rest, and exits `1`. With `--all` or `--source` and no names, a failed skill that is not pinned also exits `1`. When a local source no longer has the skill, the message names `nik remove`.
 - `update` reports missing dependencies but does not install them. If an entry

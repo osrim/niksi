@@ -75,7 +75,7 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
     initialValue: false,
   });
   if (!proceed) {
-    outro("Nothing selected.");
+    outro("Nothing disabled.");
     return;
   }
 

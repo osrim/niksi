@@ -163,8 +163,7 @@ export const run = async (
   const retry = retryCommand({ coordinate, parsed, root: listing.root, scope, agents, options });
   const stopped = stoppedOutcomes(reviewed, retry);
   if (approved.length === 0 && picked.extend.length === 0) {
-    if (stopped.length === 0) p.outro("Nothing selected.");
-    else printRecap(addReport(scope, stopped, false));
+    printRecap(addReport(scope, stopped, false));
     return;
   }
 
@@ -175,7 +174,7 @@ export const run = async (
     { yes: options.yes, command: "add" },
   );
   if (!proceed) {
-    p.outro("Nothing selected.");
+    p.outro("Nothing added.");
     return;
   }
 

@@ -115,6 +115,26 @@ test("declining a warn finding skips only that skill", async () => {
   expect(await recorded(root)).toEqual(["clean"]);
 });
 
+test("declining the only skill ends with Nothing added. under its recap", async () => {
+  const root = await warned("warn-declined-only");
+
+  const result = await runTerminal(
+    root,
+    [{ on: WARN_PROMPT, send: `${DOWN}\r` }],
+    "add",
+    "./skills",
+    "warned",
+    "-p",
+    "--agent",
+    "claude",
+  );
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("Declined (1)");
+  expect(lastLine(result.stdout)).toEndWith("Nothing added. 1 declined.");
+  expect(existsSync(join(root, "niksi-lock.json"))).toBe(false);
+});
+
 test("--yes accepts a warn finding without asking", async () => {
   const root = await warned("warn-yes");
 
@@ -223,7 +243,7 @@ test("a failed write and a blocked skill both show in the recap, and the run exi
     "Run in a terminal: nik add ./skills dangerous -p --copy --path out",
   );
   expect(result.stdout.indexOf("Failed (1)")).toBeLessThan(result.stdout.indexOf("Blocked (1)"));
-  expect(lastLine(result.stdout)).toBe("└  Added 0 of 2 skills (project). 1 failed, 1 blocked.");
+  expect(lastLine(result.stdout)).toBe("└  Nothing added. 1 failed, 1 blocked.");
 });
 
 test("a critical skill declined in the middle of a batch is named on the last screen", async () => {

@@ -139,7 +139,7 @@ test("the last line counts a run where nothing landed", () => {
       { scope: "global", lockfileChanged: false },
     ),
   );
-  expect(lines().at(-1)).toContain("Added 0 of 1 skill (global). 1 blocked.");
+  expect(lines().at(-1)).toEndWith("Nothing added. 1 blocked.");
   expect(output.text()).not.toContain("Commit");
 });
 

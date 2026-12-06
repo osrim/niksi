@@ -77,7 +77,7 @@ export const run = async (names: string[], options: RemoveOptions): Promise<void
     initialValue: false,
   });
   if (!proceed) {
-    outro("Nothing selected.");
+    outro("Nothing removed.");
     return;
   }
 

@@ -53,6 +53,18 @@ test("the bash script completes real commands and skill names from the lockfile"
   expect(await complete("up", "--verb")).toEqual(["--verbose"]);
 });
 
+test("the bash script offers no file names for a free-text flag value", async () => {
+  const printed = await runCli(project, "completion", "bash");
+  const script = join(tmp, "nik-text.bash");
+  await writeFile(script, printed.stdout);
+  await writeFile(join(project, "package.json"), "{}\n");
+  const complete = bashCompleter(script, { cwd: project, env: cliEnv(tmp) });
+
+  expect(await complete("add", "x", "--report", "pack")).toEqual(["package.json"]);
+  expect(await complete("add", "x", "--min-release-age", "pack")).toEqual([]);
+  expect(await complete("add", "x", "--min-release-age", "=", "pack")).toEqual([]);
+});
+
 test("every shell gets a script", async () => {
   for (const [shell, first] of [
     ["bash", "# bash completion for nik."],

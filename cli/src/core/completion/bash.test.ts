@@ -54,6 +54,12 @@ test("completes agent ids after --agent and paths after a file flag", async () =
   expect(await complete("add", "x", "--min-release-age", "skills-")).toEqual([]);
 });
 
+test("reads the flag before an equals sign, which Bash splits into its own word", async () => {
+  expect(await complete("add", "x", "--min-release-age", "=", "skills-")).toEqual([]);
+  expect(await complete("add", "x", "--path", "=", "skills-")).toEqual(["skills-dir"]);
+  expect(await complete("add", "x", "--agent", "=", "qw")).toEqual(["qwen"]);
+});
+
 test("asks nik for skill names with the canonical command and the words typed after it", async () => {
   expect(await complete("rm", "-g", "grilling", "")).toEqual([
     "grilling",

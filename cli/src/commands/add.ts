@@ -128,7 +128,7 @@ export const run = async (
     return;
   }
 
-  const { agents, copyPath } = await chooseDestination(options, scope, mode.verb);
+  const { agents, copyPath } = await chooseDestination(options, early.copyPath, scope, mode.verb);
   const cooldown = await cooldownLine(
     source,
     rev,
@@ -340,17 +340,33 @@ const flagScope = (options: AddOptions): Scope | undefined => {
 
 interface Preflight {
   parsed: Coordinate;
+  copyPath?: string;
   config?: ProjectConfig;
   loaded?: LoadedLockfile;
 }
+
+const checkCopyPath = async (path: string | undefined): Promise<{ copyPath?: string }> => {
+  if (path === undefined) return {};
+  try {
+    return { copyPath: await normalizeCopyPath(path) };
+  } catch (e) {
+    throw usageError((e as Error).message);
+  }
+};
 
 // A scope picked at the prompt is known only after the frame opens.
 const preflight = async (coordinate: string, options: AddOptions): Promise<Preflight> => {
   const parsed = parseCoordinateOrFail(coordinate);
   checkAddFlags(options);
+  const copyPath = await checkCopyPath(options.path);
   const scope = flagScope(options);
-  if (scope === undefined) return { parsed };
-  return { parsed, config: await readProjectConfig(scope), loaded: await loadLock(scope) };
+  if (scope === undefined) return { parsed, ...copyPath };
+  return {
+    parsed,
+    ...copyPath,
+    config: await readProjectConfig(scope),
+    loaded: await loadLock(scope),
+  };
 };
 
 const chooseAddScope = (options: AddOptions, where: string): Promise<Scope> =>
@@ -369,16 +385,11 @@ interface Destination {
 
 const chooseDestination = async (
   options: AddOptions,
+  copyPath: string | undefined,
   scope: Scope,
   mode: Mode,
 ): Promise<Destination> => {
-  if (options.path !== undefined) {
-    try {
-      return { agents: [], copyPath: await normalizeCopyPath(options.path) };
-    } catch (e) {
-      throw usageError((e as Error).message);
-    }
-  }
+  if (copyPath !== undefined) return { agents: [], copyPath };
   const agents = await chooseAgents(options, scope, mode);
   await refuseUnsafeSkillsDirs(scope, agents);
   return { agents, copyPath: undefined };

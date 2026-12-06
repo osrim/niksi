@@ -115,7 +115,7 @@ test.each([false, true])(
   },
 );
 
-test("--path reports invalid combinations and escaping destinations as usage errors", async () => {
+test("--path reports invalid combinations and escaping destinations as usage errors before the frame", async () => {
   const project = join(tmp, "usage-project");
   const source = join(tmp, "usage-source");
   await mkdir(join(project, ".git"), { recursive: true });
@@ -140,6 +140,7 @@ test("--path reports invalid combinations and escaping destinations as usage err
     const result = await runCli(project, "add", source, "--all", "--yes", ...item.args);
     expect(result.exitCode).toBe(2);
     expect(result.stderr).toContain(item.message);
+    expect(result.stdout).toBe("");
   }
 });
 

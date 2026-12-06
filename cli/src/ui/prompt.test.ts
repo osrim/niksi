@@ -105,6 +105,32 @@ describe("fail", () => {
   });
 });
 
+describe("outro", () => {
+  const summary = "alpha-skill-with-a-long-name, bravo-skill-with-a-long-name are up to date.";
+
+  test("in a terminal, a long closing line wraps under its text", () => {
+    setInteractive(true);
+    const columns = process.stdout.columns;
+    process.stdout.columns = 40;
+    try {
+      outro(summary);
+    } finally {
+      process.stdout.columns = columns;
+    }
+    const lines = output.text().trimEnd().split("\n");
+    const last = lines.findIndex((line) => line.startsWith("└  "));
+    expect(lines.length - last).toBeGreaterThan(1);
+    for (const line of lines.slice(last)) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+    for (const line of lines.slice(last + 1)) expect(line).toStartWith("     ");
+    expect(lines.slice(last).join(" ").replaceAll(/\s+/gu, " ")).toContain("are up to date.");
+  });
+
+  test("piped, a long closing line stays whole", () => {
+    outro(summary);
+    expect(output.text().trimEnd().split("\n").at(-1)).toBe(`└  ${summary}`);
+  });
+});
+
 describe("requireTTY", () => {
   test("without a terminal it names the question and the remedy and exits 2", () => {
     expect(() => requireTTY("nik add needs confirmation", "Pass -y to proceed.")).toThrow("exit");

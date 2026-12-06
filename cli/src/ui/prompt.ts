@@ -1,7 +1,7 @@
 import * as p from "@clack/prompts";
 import { CRITICAL_EXIT } from "../core/scan/index.ts";
 import { logError, logInfo } from "./report.ts";
-import { log, withGutter } from "./log.ts";
+import { closingText, log, withGutter } from "./log.ts";
 
 export const isInteractive = (): boolean => Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
@@ -16,7 +16,7 @@ export const intro = (title: string): void => {
 
 export const outro = (message: string): void => {
   frameOpen = false;
-  p.outro(message);
+  p.outro(closingText(message));
 };
 
 // Checks run before the frame opens, so their notes wait for `intro`.

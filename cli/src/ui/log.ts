@@ -38,6 +38,12 @@ export const withGutter = (text: string, output: Output = process.stdout): strin
     .split("\n")
     .join(`\n${dim(p.S_BAR)}  `);
 
+// For the closing line: the frame has ended, so continuation lines sit under the text with no bar.
+export const closingText = (text: string, output: Output = process.stdout): string =>
+  wrapInGutter(text, frameWidth(output))
+    .split("\n")
+    .join(`\n${" ".repeat(GUTTER_WIDTH)}`);
+
 const wrapped =
   (write: (message: string, options?: LogOptions) => void) =>
   (message: string | string[], options?: LogOptions): void => {

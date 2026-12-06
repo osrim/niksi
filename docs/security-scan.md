@@ -8,7 +8,7 @@ Three commands scan:
 | `update` | skills whose files changed | before writing |
 | `audit` | every installed, enabled skill | on demand, with no writes |
 
-In `add`, `adopt`, and `update`, before anything is written, `nik` scans every file, shows you what it found, and lets you read any file before you say yes. `audit` prints findings only and asks nothing. `install` and `enable` do not scan; see [commands.md](commands.md#install). Flags and exit codes are also in [commands.md](commands.md).
+In `add`, `adopt`, and `update`, before anything is written, `nik` scans every file, shows you what it found, and lets you read any file before you say yes. `audit` prints findings only and asks nothing: a block for each skill with a warn finding or a critical finding that is not accepted, worst last, and a last line that names those skills. `install` and `enable` do not scan; see [commands.md](commands.md#install). Flags and exit codes are also in [commands.md](commands.md).
 
 ## Severities
 
@@ -44,7 +44,7 @@ When `add` or `update` writes a skill with critical findings, approved in a term
 
 The record holds only for the entry's current `integrity`. When `add` or `update` writes new content, it records the critical findings of that review and drops the earlier ones. A write that keeps the content, such as a moved revision or a skill added to another agent, keeps the record.
 
-`nik audit` marks a critical finding `(accepted)` when the entry accepts its rule. It still prints the finding with its severity and counts it as `N accepted findings` in the summary. An accepted finding does not change the exit code, so an audit whose only findings are accepted exits `0`. A critical finding from any other rule still exits `3`, so a critical finding that nobody approved for this content still fails the audit. The record holds only while the installed files, including every agent copy, match the entry's `integrity`. When they differ, `audit` says that the skill is modified and accepts none of its findings, so content planted after the review cannot borrow an accepted rule. The record is not signed: whoever can edit `niksi-lock.json` can also edit `acceptedRules`, so treat a change to it like any other dependency change.
+`nik audit` names a skill whose only critical findings are accepted in its last line, as `1 accepted: theta`, and prints no block for it. A skill that also has a warn finding or another critical finding gets a block, which marks the accepted finding `(accepted)`. `nik audit --verbose` prints every skill's findings and marks each accepted one. An accepted finding does not change the exit code, so an audit whose only findings are accepted exits `0`. A critical finding from any other rule still exits `3`, so a critical finding that nobody approved for this content still fails the audit. The record holds only while the installed files, including every agent copy, match the entry's `integrity`. When they differ, `audit` says that the skill is modified and accepts none of its findings, so content planted after the review cannot borrow an accepted rule. The record is not signed: whoever can edit `niksi-lock.json` can also edit `acceptedRules`, so treat a change to it like any other dependency change.
 
 ## Review
 

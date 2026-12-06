@@ -49,6 +49,7 @@ test("the bash script completes real commands and skill names from the lockfile"
   expect(await complete("rm", "-g", "")).toEqual(["codebase-design"]);
   expect(await complete("add", "x", "--verb")).toEqual(["--verbose"]);
   expect(await complete("adopt", "--verb")).toEqual(["--verbose"]);
+  expect(await complete("audit", "--verb")).toEqual(["--verbose"]);
 });
 
 test("every shell gets a script", async () => {
@@ -60,7 +61,7 @@ test("every shell gets a script", async () => {
     const printed = await runCli(project, "completion", shell!);
     expect(printed.exitCode).toBe(0);
     expect(printed.stdout.startsWith(first!)).toBe(true);
-    expect(printed.stdout.match(/--verbose\b|-l verbose\b/gu)).toHaveLength(2);
+    expect(printed.stdout.match(/--verbose\b|-l verbose\b/gu)).toHaveLength(3);
   }
 });
 

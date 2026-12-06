@@ -1,6 +1,7 @@
 import { extname } from "node:path";
 import { wrapAnsi } from "fast-wrap-ansi";
 import type { Finding } from "../core/scan/index.ts";
+import { plural } from "../core/plural.ts";
 import { ARCHIVE_EXTS } from "../core/scan/rules.ts";
 import { asText, parseFrontmatter } from "../core/skill/frontmatter.ts";
 import {
@@ -66,15 +67,13 @@ const COUNTED: [FileKind, string, string][] = [
   ["symlink", "symlink", "symlinks"],
 ];
 
-const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
-
 const fileCounts = (files: SkillFile[]): string => {
   const kinds = files.map(kindOf);
   const counted = COUNTED.flatMap(([kind, one, many]) => {
     const n = kinds.filter((found) => found === kind).length;
-    return n === 0 ? [] : [count(n, one, many)];
+    return n === 0 ? [] : [plural(n, one, many)];
   });
-  return [count(files.length, "file", "files"), ...counted].join(", ");
+  return [plural(files.length, "file", "files"), ...counted].join(", ");
 };
 
 const hostOf = (url: string): string => {
@@ -87,17 +86,17 @@ const hostOf = (url: string): string => {
 
 const linkSummary = (links: Finding[]): string => {
   const hosts = [...new Set(links.map((link) => escapeLine(hostOf(link.detail))))];
-  return `${count(links.length, "link", "links")} to ${count(hosts.length, "host", "hosts")}: ${hosts.join(", ")}`;
+  return `${plural(links.length, "link", "links")} to ${plural(hosts.length, "host", "hosts")}: ${hosts.join(", ")}`;
 };
 
-const infoSummary = (info: Finding[]): string | undefined => {
+export const infoSummary = (info: Finding[]): string | undefined => {
   const links = info.filter((finding) => finding.rule === "external-url");
   const others = info.length - links.length;
   if (links.length === 0) {
-    return others === 0 ? undefined : count(others, "info finding", "info findings");
+    return others === 0 ? undefined : plural(others, "info finding", "info findings");
   }
   if (others === 0) return linkSummary(links);
-  return `${linkSummary(links)}, ${count(others, "other info finding", "other info findings")}`;
+  return `${linkSummary(links)}, ${plural(others, "other info finding", "other info findings")}`;
 };
 
 const isNotable = (file: SkillFile, flaggedPaths: Set<string>): boolean =>
@@ -120,7 +119,7 @@ const renderFlagged = (
     ...notable.map(fileLabel),
     ...(left === 0
       ? []
-      : [`and ${count(left, "more file", "more files")} (list them with --verbose)`]),
+      : [`and ${plural(left, "more file", "more files")} (list them with --verbose)`]),
   ].join("\n");
 };
 

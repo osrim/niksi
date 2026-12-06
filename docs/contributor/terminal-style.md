@@ -121,7 +121,7 @@ A run that does nothing ends with one message for its cause:
 | --- | --- |
 | A picker was left empty | `Nothing selected.` |
 | The picker had nothing to offer | `Nothing to add\|adopt\|copy\|disable\|enable\|install\|prune\|update.` |
-| The user answered No at the confirmation | `Nothing added\|adopted\|disabled\|pruned\|removed\|updated.` |
+| The user answered No at the confirmation | `Nothing added\|adopted\|disabled\|pruned\|removed\|updated.`, under the recap when the run already left out a skill, as in `Nothing added. 1 declined.` |
 | Every selected skill was declined, blocked, waiting, or failed | `Nothing added.`, `Nothing adopted.`, or `Nothing updated.` under the recap |
 | Every skill the user named is current | `alpha is up to date.` |
 

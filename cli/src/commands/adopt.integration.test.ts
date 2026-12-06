@@ -450,6 +450,28 @@ test("skills that niksi installed are not offered", async () => {
   expect(await readLockJson(dir)).toEqual(before);
 });
 
+test("answering No at the write keeps the recap of a skill declined in review", async () => {
+  const dir = await project("declined-write-refused");
+  await makeSkill(join(dir, ".claude", "skills"), "notes");
+  await makeSkill(join(dir, ".claude", "skills"), "warned");
+  await writeFile(join(dir, ".claude", "skills", "warned", "run.sh"), "echo hi\n", { mode: 0o755 });
+
+  const adopted = await runTerminal(
+    dir,
+    [
+      { on: "warned with 1 warn finding?", send: "\u001b[B\r" },
+      { on: "Adopt 1 skill?", send: "\u001b[B\r" },
+    ],
+    "adopt",
+    "--all",
+  );
+
+  expect(adopted.exitCode).toBe(0);
+  expect(adopted.stdout).toContain("Declined (1)");
+  expect(lastLine(adopted.stdout)).toEndWith("Nothing adopted. 1 declined.");
+  expect(existsSync(join(dir, "niksi-lock.json"))).toBe(false);
+});
+
 test("in a terminal, the picker selects skills and the write is confirmed", async () => {
   const dir = await project("terminal");
   await makeSkill(join(dir, ".claude", "skills"), "notes");

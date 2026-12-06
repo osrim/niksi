@@ -41,7 +41,7 @@ import { confirmWrite, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { listSkills, pickSkillsToAdd, type Extension } from "../ui/pick.ts";
 import { createSpinner, fail, intro, outro } from "../ui/prompt.ts";
-import { printRecap } from "../ui/recap.ts";
+import { finishRun, printRecap } from "../ui/recap.ts";
 import { findingsOf, joinAnd, type Plan } from "../ui/plan.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { reviewNewSkills, type ReviewedSkill, type ReviewResult } from "../ui/review.ts";
@@ -192,7 +192,7 @@ export const run = async (
     },
   );
   if (!proceed) {
-    outro("Nothing added.");
+    finishRun(addReport(scope, stopped, false), "Nothing added.");
     return;
   }
 

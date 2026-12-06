@@ -36,7 +36,7 @@ import { confirmWrite, reviewSkills, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { fail, intro, outro, requireTTY, unwrap, noteInFrame, withSpinner } from "../ui/prompt.ts";
 import { findingsOf } from "../ui/plan.ts";
-import { printRecap } from "../ui/recap.ts";
+import { finishRun, printRecap } from "../ui/recap.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { friendlySource } from "../ui/status.ts";
 import { bold, dim, escapeControl, pad, skillName } from "../ui/style.ts";
@@ -145,7 +145,7 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     },
   });
   if (!proceed) {
-    outro("Nothing adopted.");
+    finishRun(report, "Nothing adopted.");
     return;
   }
   await landAdopted(approved, loaded, report);

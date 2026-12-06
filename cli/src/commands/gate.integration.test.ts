@@ -114,6 +114,24 @@ test("declining a warn finding skips only that skill", async () => {
   expect(await recorded(root)).toEqual(["clean"]);
 });
 
+test("answering No at the write keeps the recap of a skill declined in review", async () => {
+  const root = await warned("warn-declined-write-refused");
+
+  const result = await runTerminal(
+    root,
+    [
+      { on: WARN_PROMPT, send: `${DOWN}\r` },
+      { on: "Add 1 skill?", send: `${DOWN}\r` },
+    ],
+    ...ADD,
+  );
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("Declined (1)");
+  expect(lastLine(result.stdout)).toEndWith("Nothing added. 1 declined.");
+  expect(existsSync(join(root, "niksi-lock.json"))).toBe(false);
+});
+
 test("declining the only skill ends with Nothing added. under its recap", async () => {
   const root = await warned("warn-declined-only");
 

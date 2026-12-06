@@ -6,6 +6,11 @@ import { usageError } from "./usage.ts";
 
 export const PROJECT_CONFIG_NAME = "niksi.json";
 
+const CONFIG_REMEDY =
+  "See https://github.com/osrim/niksi/blob/main/docs/configuration.md#project-configuration for the niksi.json format.";
+
+const configError = (message: string): Error => usageError(message, CONFIG_REMEDY);
+
 const GITHUB_ORG = /^[A-Za-z\d](?:[A-Za-z\d-]*[A-Za-z\d])?$/u;
 
 const GITHUB_ERROR = "must list organization names, such as osrim";
@@ -57,10 +62,10 @@ const keyPath = (path: PropertyKey[]): string =>
 const parseError = (file: string, error: z.ZodError): Error => {
   const issue = error.issues[0]!;
   if (issue.code === "unrecognized_keys") {
-    return usageError(`${file}: unknown key ${keyPath([...issue.path, issue.keys[0]!])}`);
+    return configError(`${file}: unknown key ${keyPath([...issue.path, issue.keys[0]!])}`);
   }
   const key = keyPath(issue.path);
-  return usageError(`${file}: ${key === "" ? "" : `${key} `}${issue.message}`);
+  return configError(`${file}: ${key === "" ? "" : `${key} `}${issue.message}`);
 };
 
 export const parseProjectConfig = (text: string, file: string): ProjectConfig => {
@@ -68,7 +73,7 @@ export const parseProjectConfig = (text: string, file: string): ProjectConfig =>
   try {
     raw = JSON.parse(text);
   } catch (e) {
-    throw usageError(`${file}: ${(e as Error).message}`);
+    throw configError(`${file}: ${(e as Error).message}`);
   }
   const parsed = ProjectConfigSchema.safeParse(raw);
   if (!parsed.success) throw parseError(file, parsed.error);
@@ -83,7 +88,7 @@ export const readProjectConfig = async (scope: Scope): Promise<ProjectConfig> =>
     text = await readFile(file, "utf8");
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw usageError(`${file}: ${(e as Error).message}`);
+    throw configError(`${file}: ${(e as Error).message}`);
   }
   return parseProjectConfig(text, file);
 };

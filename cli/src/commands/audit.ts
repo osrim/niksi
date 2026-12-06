@@ -28,6 +28,7 @@ import {
   type AuditGroups,
 } from "../ui/audit-report.ts";
 import type { CommandHelp } from "../ui/help.ts";
+import { intro, outro, warnInFrame } from "../ui/prompt.ts";
 import { logBySeverity, logFindings, logSkillError, logWarn, reviewWarn } from "../ui/report.ts";
 import { emptyScopeMessage, reportDisabled } from "../ui/status.ts";
 import { skillName, tildify } from "../ui/style.ts";
@@ -117,12 +118,12 @@ const setExitCode = ({ scanned, failed }: Audit, { warn, critical }: AuditGroups
 export const run = async (options: AuditOptions): Promise<void> => {
   if (options.json) return runJson(options);
 
-  p.intro("nik audit");
-  const scope = resolveScope(options, logWarn) ?? "project";
+  const scope = resolveScope(options, warnInFrame) ?? "project";
   const loaded = await loadLock(scope);
   const { policy } = await readProjectConfig(scope);
+  intro("nik audit");
   if (Object.keys(loaded.lock.skills).length === 0) {
-    p.outro(await emptyScopeMessage(scope));
+    outro(await emptyScopeMessage(scope));
     return;
   }
 
@@ -134,7 +135,7 @@ export const run = async (options: AuditOptions): Promise<void> => {
   reportSkipped(audit, scope);
   reportRemedy(audit, groups, scope);
   setExitCode(audit, groups);
-  p.outro(auditLastLine(groups, scope));
+  outro(auditLastLine(groups, scope));
 };
 
 const warnModified = ({ name, modified }: Scanned, scope: Scope): void => {

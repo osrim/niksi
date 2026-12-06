@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -70,6 +70,33 @@ test("remove names the skills that reference it before the confirm prompt", asyn
   ]);
 });
 
+test("answering No after picking two skills ends with Nothing removed., and an empty picker with Nothing selected.", async () => {
+  const { project, source } = await setup("confirm-no");
+  for (const name of ["grilling", "wayfinder", "implement"]) await addLink(project, source, name);
+
+  const declined = await runTerminal(
+    project,
+    [
+      { on: "Select skills to remove", send: " \u001b[B \r" },
+      { on: "(project)?", send: "n\r" },
+    ],
+    "remove",
+  );
+
+  expect(declined.exitCode).toBe(0);
+  expect(declined.stdout.trimEnd().split("\n").at(-1)).toContain("Nothing removed.");
+  expect(Object.keys(await readLockJson(project))).toHaveLength(3);
+
+  const empty = await runTerminal(
+    project,
+    [{ on: "Select skills to remove", send: "\r" }],
+    "remove",
+  );
+
+  expect(empty.exitCode).toBe(0);
+  expect(empty.stdout.trimEnd().split("\n").at(-1)).toContain("Nothing selected.");
+});
+
 test("remove -y warns and proceeds", async () => {
   const { project, source } = await setup("yes");
   await addLink(project, source, "grilling");
@@ -98,7 +125,48 @@ test("remove stays quiet when nothing references the skill", async () => {
 
   expect(removed.exitCode).toBe(0);
   expect(removed.stderr).not.toContain("is referenced by");
+  expect(removed.stderr).not.toContain("modified since install");
   expect(Object.keys(await readLockJson(project))).toEqual(["grilling"]);
+});
+
+const MODIFIED_WARNING = "1 skill modified since install: grilling";
+const DISCARDS = "Removing discards those edits and cannot be undone.";
+
+const addModified = async (name: string): Promise<string> => {
+  const { project, source } = await setup(name);
+  await addLink(project, source, "grilling");
+  await writeFile(join(project, ".niksi", "skills", "grilling", "SKILL.md"), "local edit\n");
+  return project;
+};
+
+test("remove warns that a modified skill's edits are discarded before the confirm prompt", async () => {
+  const project = await addModified("modified-confirm");
+
+  const declined = await runTerminal(
+    project,
+    [{ on: "Remove grilling (project)?", send: "n\r" }],
+    "remove",
+    "grilling",
+  );
+
+  expect(declined.exitCode).toBe(0);
+  const warning = declined.stdout.indexOf(MODIFIED_WARNING);
+  expect(warning).toBeGreaterThan(-1);
+  expect(declined.stdout).toContain(DISCARDS);
+  expect(warning).toBeLessThan(declined.stdout.indexOf("Remove grilling (project)?"));
+  expect(Object.keys(await readLockJson(project))).toEqual(["grilling"]);
+});
+
+test("remove -y without a terminal warns about a modified skill and removes it", async () => {
+  const project = await addModified("modified-yes");
+
+  const removed = await runCli(project, "remove", "grilling", "-y");
+
+  expect(removed.exitCode).toBe(0);
+  expect(removed.stderr).toContain(MODIFIED_WARNING);
+  expect(removed.stderr).toContain(DISCARDS);
+  expect(existsSync(join(project, ".niksi", "skills", "grilling"))).toBe(false);
+  expect(await readLockJson(project)).toEqual({});
 });
 
 test("remove counts a disabled referrer", async () => {

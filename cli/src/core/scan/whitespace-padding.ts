@@ -1,4 +1,4 @@
-import type { Finding } from "./index.ts";
+import type { Detected, Finding, Severity } from "./index.ts";
 import { excerpt } from "./redact.ts";
 
 const GAP_LINES = 20;
@@ -72,30 +72,45 @@ const criticalRules = (found: Finding[]): string[] => [
   ...new Set(found.flatMap((f) => (f.severity === "critical" ? [f.rule] : []))),
 ];
 
+interface Judged {
+  pad: Pad;
+  rules: string[];
+  severity: Severity;
+}
+
+const firstLine = (pad: Pad): string => pad.pushed.split("\n", 1)[0]!;
+
+const shown = ({ pad, rules }: Judged): string =>
+  [
+    `${pad.what} before "${excerpt(firstLine(pad), SNIPPET_LENGTH)}"`,
+    ...(rules.length > 0 ? [`(${rules.join(", ")})`] : []),
+  ].join(" ");
+
 // `scan` runs the text rules over the pushed text. The first pad whose text has a critical match
-// wins. Alignment counts only then.
+// wins. An aligned pad counts only with a critical match.
 export const whitespacePadding = (
   text: string,
   scan: (pushed: string) => Finding[],
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+): Detected | undefined => {
   const lines = text.split("\n");
   const pads = [...gaps(text, lines), ...runs(lines)].toSorted((a, b) => a.line - b.line);
-  const plain = pads.filter((pad) => !pad.aligned);
-  let best = plain[0];
-  let rules: string[] = [];
-  for (const pad of pads) {
-    if (!pad.scanned) continue;
-    rules = criticalRules(scan(pad.pushed));
-    if (rules.length === 0) continue;
-    best = pad;
-    break;
-  }
+  const judged = pads.flatMap((pad): Judged[] => {
+    const rules = pad.scanned ? criticalRules(scan(pad.pushed)) : [];
+    if (rules.length === 0 && pad.aligned) return [];
+    return [{ pad, rules, severity: rules.length > 0 ? "critical" : "warn" }];
+  });
+  const best = judged.find(({ rules }) => rules.length > 0) ?? judged[0];
   if (!best) return undefined;
-  const count = plain.length + (best.aligned ? 1 : 0);
-  const detail = [
-    `${best.what} before "${excerpt(best.pushed.split("\n", 1)[0]!, SNIPPET_LENGTH)}"`,
-    ...(rules.length > 0 ? [`(${rules.join(", ")})`] : []),
-    ...(count > 1 ? [`(${count} matches)`] : []),
-  ].join(" ");
-  return { severity: rules.length > 0 ? "critical" : "warn", line: best.line, detail };
+  return {
+    severity: best.severity,
+    line: best.pad.line,
+    detail: [shown(best), ...(judged.length > 1 ? [`(${judged.length} matches)`] : [])].join(" "),
+    matches: judged.map((each) => ({
+      severity: each.severity,
+      line: each.pad.line,
+      text: firstLine(each.pad),
+      evidence: [each.pad.what, ...each.rules].join(" "),
+      detail: shown(each),
+    })),
+  };
 };

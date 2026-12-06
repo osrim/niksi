@@ -1,7 +1,7 @@
-import * as p from "@clack/prompts";
 import prettyBytes from "pretty-bytes";
 import { isSymlink, type SkillFile } from "../core/skill/files.ts";
 import type { Finding, Severity } from "../core/scan/index.ts";
+import { plural } from "../core/plural.ts";
 import {
   blue,
   bold,
@@ -13,6 +13,7 @@ import {
   red,
   skillName,
 } from "./style.ts";
+import { log } from "./log.ts";
 
 const headline =
   (paint: (text: string) => string) =>
@@ -22,15 +23,17 @@ const headline =
   };
 
 export const logError = (message: string): void =>
-  p.log.error(headline(red)(message), { output: process.stderr });
+  log.error(headline(red)(message), { output: process.stderr });
 
 export const logWarn = (message: string): void =>
-  p.log.warn(headline(orange)(message), { output: process.stderr });
+  log.warn(headline(orange)(message), { output: process.stderr });
+
+export const logInfo = (message: string): void => log.info(message, { output: process.stderr });
 
 export const logSkillError = (name: string, cause: unknown): void =>
   logError(`${skillName(name)}: ${(cause as Error).message}`);
 
-export const reviewWarn = (message: string): void => p.log.warn(headline(orange)(message));
+export const reviewWarn = (message: string): void => log.warn(headline(orange)(message));
 
 export const fileLabel = (file: SkillFile): string =>
   `${escapeLine(file.path)} (${isSymlink(file.mode) ? "symlink" : prettyBytes(file.content.length)})`;
@@ -38,13 +41,9 @@ export const fileLabel = (file: SkillFile): string =>
 export const renderFiles = (files: SkillFile[]): string => files.map(fileLabel).join("\n");
 
 const LOG_BY_SEVERITY: Record<Severity, (message: string) => void> = {
-  info: p.log.info,
-  warn: p.log.warn,
-  critical: p.log.error,
-};
-
-export const logSourceCaution = (): void => {
-  reviewWarn(bold("Review files before installing."));
+  info: log.info,
+  warn: log.warn,
+  critical: log.error,
 };
 
 const SEVERITY_COLOR: Record<Severity, (text: string) => string> = {
@@ -52,8 +51,6 @@ const SEVERITY_COLOR: Record<Severity, (text: string) => string> = {
   warn: orange,
   info: blue,
 };
-
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const sectionTitle = (severity: Severity, bucket: Finding[]): string =>
   severity === "critical"
@@ -75,40 +72,43 @@ const locationOf = (finding: Finding): string => {
   return finding.line ? `${file}:${finding.line}` : file;
 };
 
-export const renderFindings = (name: string, findings: Finding[]): string => {
-  if (findings.length === 0) {
-    return `${skillName(name)}: no findings`;
+const renderRuleGroup = (group: Finding[]): string[] => {
+  const lines = [`  ${bold(group[0]!.rule)}${dim(`: ${group[0]!.help}`)}`];
+  const width = group.reduce(
+    (widest, finding) => Math.max(widest, Bun.stringWidth(locationOf(finding))),
+    0,
+  );
+  let previous: Finding | undefined;
+  for (const finding of group) {
+    const where = locationOf(finding);
+    const repeated = finding.file === previous?.file && finding.line === previous?.line;
+    const shown = repeated ? "" : where;
+    previous = finding;
+    const detail = detailOf(finding);
+    lines.push(where ? `    ${pad(shown, width)}  ${detail}` : `    ${detail}`);
   }
-
-  const lines = [`${skillName(name)}: ${bold("security scan")}`];
-
-  for (const severity of ["critical", "warn", "info"] as const) {
-    const bucket = findings.filter((finding) => finding.severity === severity);
-    if (bucket.length === 0) continue;
-
-    lines.push("", bold(SEVERITY_COLOR[severity](sectionTitle(severity, bucket))));
-    for (const [rule, group] of Map.groupBy(bucket, (finding) => finding.rule)) {
-      lines.push(`  ${bold(rule)}${dim(`: ${group[0]!.help}`)}`);
-      const width = Math.max(...group.map((finding) => Bun.stringWidth(locationOf(finding))));
-      let previous: Finding | undefined;
-      for (const finding of group) {
-        const where = locationOf(finding);
-        const repeated = finding.file === previous?.file && finding.line === previous?.line;
-        const shown = repeated ? "" : where;
-        previous = finding;
-        const detail = detailOf(finding);
-        lines.push(where ? `    ${pad(shown, width)}  ${detail}` : `    ${detail}`);
-      }
-    }
-  }
-
-  return lines.join("\n");
+  return lines;
 };
 
-export const logFindings = (name: string, findings: Finding[]): void => {
-  const message = renderFindings(name, findings);
+export const renderFindingSections = (findings: Finding[]): string[] =>
+  (["critical", "warn", "info"] as const).flatMap((severity) => {
+    const bucket = findings.filter((finding) => finding.severity === severity);
+    if (bucket.length === 0) return [];
+    const groups = [...Map.groupBy(bucket, (finding) => finding.rule).values()];
+    const heading = bold(SEVERITY_COLOR[severity](sectionTitle(severity, bucket)));
+    return [[heading, ...groups.flatMap(renderRuleGroup)].join("\n")];
+  });
+
+export const renderFindings = (name: string, findings: Finding[]): string =>
+  findings.length === 0
+    ? `${skillName(name)}: no findings`
+    : [`${skillName(name)}: ${bold("security scan")}`, ...renderFindingSections(findings)].join(
+        "\n\n",
+      );
+
+export const logBySeverity = (message: string, findings: Finding[]): void => {
   if (findings.length === 0) {
-    p.log.success(message);
+    log.success(message);
     return;
   }
   const worst: Severity = findings.some(
@@ -120,3 +120,6 @@ export const logFindings = (name: string, findings: Finding[]): void => {
       : "info";
   LOG_BY_SEVERITY[worst](message);
 };
+
+export const logFindings = (name: string, findings: Finding[]): void =>
+  logBySeverity(renderFindings(name, findings), findings);

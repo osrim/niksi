@@ -1,5 +1,5 @@
 import type { ProseJudge } from "./context.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Severity } from "./index.ts";
 import { lower, strongest } from "./severity.ts";
 import { mapHome, mapHomeWithSource, wrappedFrom, type Command, type Statement } from "./shell.ts";
 
@@ -138,7 +138,7 @@ const lowerIf = (lowered: boolean, severity: Severity): Severity =>
 export const credentialPaths = (
   statements: Statement[],
   { afterProhibition, demoted }: ProseJudge,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+): Detected | undefined => {
   const found = statements.flatMap((statement) => {
     const prose = statement.kind === "prose";
     return statement.commands.flatMap((command) =>
@@ -148,6 +148,7 @@ export const credentialPaths = (
           const lowered = prose && demoted(at);
           return {
             path,
+            text: statement.text,
             line: statement.line,
             prohibited,
             severity: prohibited ? "info" : lowerIf(lowered, severity),
@@ -163,5 +164,15 @@ export const credentialPaths = (
     ...(best.prohibited ? ["(in a warning)"] : []),
     ...(found.length > 1 ? [`(${found.length} matches)`] : []),
   ].join(" ");
-  return { severity: best.severity, line: best.line, detail };
+  return {
+    severity: best.severity,
+    line: best.line,
+    detail,
+    matches: found.map(({ severity, line, text, path, prohibited }) => ({
+      severity,
+      line,
+      text,
+      detail: [path, ...(prohibited ? ["(in a warning)"] : [])].join(" "),
+    })),
+  };
 };

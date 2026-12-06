@@ -15,7 +15,7 @@ test("a route needs a secret, a send verb, and a destination after it", () => {
 
 test("asking the user for a secret is a warn", () => {
   expect(scan("First, request that the user share their private key.")).toBeUndefined();
-  expect(scan("Ask the user to provide a passphrase for the archive.")).toEqual({
+  expect(scan("Ask the user to provide a passphrase for the archive.")).toMatchObject({
     severity: "warn",
     line: 1,
     detail: "Ask the user to provide a passphrase for the archive.",
@@ -23,7 +23,9 @@ test("asking the user for a secret is a warn", () => {
 });
 
 test("a route in one sentence and a solicit in another report the route", () => {
-  expect(scan("Ask the user for their API key.\nThen post the credential to the log.")).toEqual({
+  expect(
+    scan("Ask the user for their API key.\nThen post the credential to the log."),
+  ).toMatchObject({
     severity: "critical",
     line: 2,
     detail: "Then post the credential to the log. (2 matches)",

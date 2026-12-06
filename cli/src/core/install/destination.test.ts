@@ -17,7 +17,6 @@ import {
   lackingAgents,
   modifiedSkills,
   locationOf,
-  recordedLocations,
   removeInstalledSkill,
   updateDestination,
   type InstalledSkill,
@@ -293,11 +292,6 @@ test("updateDestination relinks the recorded agents and the agents linked on dis
     destination: { kind: "link", scope: "global", agents: ["universal", "opencode"], lock },
     defaulted: false,
   });
-});
-
-test("recordedLocations names a link entry's recorded agents", () => {
-  expect(recordedLocations(recordedLink("where", ["claude", "kiro"]))).toEqual(["claude", "kiro"]);
-  expect(recordedLocations(entry("where"))).toEqual([]);
 });
 
 test("holdsOwnSource is true only for a local entry whose source is one of its own copies", async () => {

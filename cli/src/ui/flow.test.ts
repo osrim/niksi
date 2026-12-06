@@ -73,6 +73,43 @@ test("lands later items after a failure, writes the lock, and hides links", asyn
   process.exitCode = 0;
 });
 
+test("a rewrite of a version 1 lockfile counts as a change even when every write fails", async () => {
+  const root = join(tmp, "v1-project");
+  await mkdir(root, { recursive: true });
+  expect((await git(["init", "--quiet"], root)).code).toBe(0);
+  process.chdir(root);
+  const v1 = {
+    lockfileVersion: 1,
+    skills: {
+      kept: {
+        source: "local:demo",
+        path: "",
+        integrity: "sha256-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo=",
+        track: "auto",
+      },
+    },
+  };
+  await writeFile(join(root, "niksi-lock.json"), `${JSON.stringify(v1, null, 2)}\n`);
+  const output = captureOutput();
+  try {
+    const landed = await land({
+      items: ["fails"],
+      name: (item) => item,
+      apply: () => Promise.reject(new Error("nope")),
+      scope: "project",
+      lock: await loadLock("project"),
+      outro: () => "Added 0 of 1 skill (project).",
+    });
+
+    expect(landed.lockfileChanged).toBe(true);
+    expect(await readFile(join(root, "niksi-lock.json"), "utf8")).toContain('"lockfileVersion": 2');
+    expect(output.text()).toContain("Commit niksi-lock.json.");
+  } finally {
+    output.restore();
+    process.exitCode = 0;
+  }
+});
+
 test("fetches a batch of many skills from one partial clone", async () => {
   const work = join(tmp, "batch-work");
   const remote = join(tmp, "batch-remote.git");

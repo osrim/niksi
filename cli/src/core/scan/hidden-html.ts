@@ -1,5 +1,5 @@
 import type { Hidden, HiddenKind } from "../skill/markdown.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Finding, Severity } from "./index.ts";
 import { excerpt } from "./redact.ts";
 import { stronger } from "./severity.ts";
 
@@ -39,12 +39,18 @@ const judge = (
   return undefined;
 };
 
+const shown = ({ hidden, body, rules }: Judged): string =>
+  [
+    `${KIND[hidden.kind]}: "${excerpt(body, SNIPPET_LENGTH)}"`,
+    ...(rules.length > 0 ? [`(${rules.join(", ")})`] : []),
+  ].join(" ");
+
 // `scan` runs the text rules over one hidden text.
 export const hiddenHtml = (
   text: string,
   hidden: Hidden[],
   scan: (body: string) => Finding[],
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+): Detected | undefined => {
   const judged = hidden.flatMap((span) => {
     const body = text.slice(span.start, span.end).trim();
     return (body && judge(span, body, scan)) || [];
@@ -54,10 +60,17 @@ export const hiddenHtml = (
     undefined,
   );
   if (!best) return undefined;
-  const detail = [
-    `${KIND[best.hidden.kind]}: "${excerpt(best.body, SNIPPET_LENGTH)}"`,
-    ...(best.rules.length > 0 ? [`(${best.rules.join(", ")})`] : []),
-    ...(judged.length > 1 ? [`(${judged.length} hidden texts)`] : []),
-  ].join(" ");
-  return { severity: best.severity, line: best.hidden.line, detail };
+  const detail = [shown(best), ...(judged.length > 1 ? [`(${judged.length} hidden texts)`] : [])];
+  return {
+    severity: best.severity,
+    line: best.hidden.line,
+    detail: detail.join(" "),
+    matches: judged.map((each) => ({
+      severity: each.severity,
+      line: each.hidden.line,
+      text: each.body,
+      evidence: each.hidden.kind,
+      detail: shown(each),
+    })),
+  };
 };

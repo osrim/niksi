@@ -10,7 +10,7 @@ const inScript = (...lines: string[]) =>
 const inMarkdown = (text: string) => persistence(shellStatements(text, true), noProseContext);
 
 test("the strongest match is reported with the match count", () => {
-  expect(inScript("crontab -l", "crontab -l | cat - jobs.cron | crontab -")).toEqual({
+  expect(inScript("crontab -l", "crontab -l | cat - jobs.cron | crontab -")).toMatchObject({
     severity: "critical",
     line: 2,
     detail: "crontab -l | cat - jobs.cron | crontab - (3 matches)",

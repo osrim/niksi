@@ -199,7 +199,10 @@ const ReviewSchema = z
 // Zod reports the first invalid key. Check specific errors before generic fields.
 const ENTRY_FIELDS = {
   track: z.enum(["auto", "pin"], {
-    error: (issue) => `unknown track ${JSON.stringify(issue.input)}`,
+    error: (issue) =>
+      issue.input === undefined
+        ? "missing track, expected auto or pin"
+        : `unknown track ${JSON.stringify(issue.input)}, expected auto or pin`,
   }),
   integrity: z
     .string({ error: "missing integrity" })
@@ -281,7 +284,10 @@ export const isLockfileName = (name: string): boolean => SKILL_NAME.test(name);
 
 const VersionSchema = z.object({
   lockfileVersion: z.literal([1, 2], {
-    error: (issue) => `unsupported lockfile version ${String(JSON.stringify(issue.input))}`,
+    error: (issue) =>
+      issue.input === undefined
+        ? "missing lockfileVersion"
+        : `unsupported lockfile version ${JSON.stringify(issue.input)}`,
   }),
 });
 
@@ -289,12 +295,23 @@ const SkillsSchema = z.object({ skills: z.record(z.string(), z.unknown()).defaul
 
 const EntrySchemas = { 1: EntryV1Schema, 2: EntrySchema };
 
-const parseError = (file: string, error: z.ZodError, skill?: string): Error => {
+export class LockfileError extends Error {
+  override name = "LockfileError";
+
+  constructor(
+    readonly file: string,
+    readonly entry: string | undefined,
+    readonly problem: string,
+    options?: ErrorOptions,
+  ) {
+    super(`${file}: ${entry === undefined ? "" : `${entry}: `}${problem}`, options);
+  }
+}
+
+const parseError = (file: string, error: z.ZodError, skill?: string): LockfileError => {
   const issue = error.issues[0]!;
-  let where = "";
-  if (skill !== undefined) where = `${skill}: `;
-  else if (issue.path[0] === "skills") where = `${String(issue.path[1])}: `;
-  return new Error(`${file}: ${where}${issue.message}`, { cause: error });
+  const entry = skill ?? (issue.path[0] === "skills" ? String(issue.path[1]) : undefined);
+  return new LockfileError(file, entry, issue.message, { cause: error });
 };
 
 const lockEntry = (entry: z.infer<typeof EntrySchema>): LockEntry => ({
@@ -320,7 +337,7 @@ export const parseLock = (text: string, file: string): Lockfile => {
   try {
     raw = JSON.parse(text);
   } catch (e) {
-    throw new Error(`${file}: ${(e as Error).message}`, { cause: e });
+    throw new LockfileError(file, undefined, (e as Error).message, { cause: e });
   }
   const version = VersionSchema.safeParse(raw);
   if (!version.success) throw parseError(file, version.error);
@@ -334,7 +351,7 @@ export const parseLock = (text: string, file: string): Lockfile => {
   const skills = skillTable<LockEntry>();
   for (const [name, value] of Object.entries(rawSkills)) {
     if (!isLockfileName(name))
-      throw new Error(`${file}: ${JSON.stringify(name)}: invalid skill name`);
+      throw new LockfileError(file, JSON.stringify(name), "invalid skill name");
     const entry = entrySchema.safeParse(value);
     if (!entry.success) throw parseError(file, entry.error, name);
     skills[name] = lockEntry(entry.data);
@@ -351,10 +368,10 @@ const readLockFile = async (
     for (const [name, entry] of Object.entries(lock.skills)) {
       if (!entry.copyPath) continue;
       if (scope === "global") {
-        throw new Error(`${file}: ${name}: path copies require project scope`);
+        throw new LockfileError(file, name, "path copies require project scope");
       }
       await pathCopyTarget(name, entry.copyPath).catch((e: Error) => {
-        throw new Error(`${file}: ${name}: ${e.message}`, { cause: e });
+        throw new LockfileError(file, name, e.message, { cause: e });
       });
     }
     return { lock, exists: true };
@@ -371,6 +388,10 @@ export const loadLock = async (scope: Scope): Promise<LoadedLockfile> => {
   const file = effectiveLockPath(scope);
   return { scope, file, ...(await readLockFile(scope, file)) };
 };
+
+// What `writeLock` would replace: the file as read, or the in-memory lockfile when none exists yet.
+export const lockfileText = async (loaded: LoadedLockfile): Promise<string> =>
+  loaded.exists ? await readFile(loaded.file, "utf8") : serializeLock(loaded.lock);
 
 export const writeLock = async ({
   file,

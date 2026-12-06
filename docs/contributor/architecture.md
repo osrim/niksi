@@ -27,17 +27,17 @@ cli/src/
   test-color.ts      fresh-process probe for color output, tests only
   test-timing.ts     slowdown against a same-size linear baseline, tests only
   commands/          add, adopt, install, update, remove, list, audit, disable, enable, prune, completion, scan-source
-  ui/                prompts, review, gate, decisions, pager, reports, help, status, destination choices
+  ui/                prompts and the frame, error messages, review, gate, decisions, pager, reports, help, status, destination choices
   core/
     completion/      completion spec from the registered commands, bash, zsh, and fish scripts, skill names for the helper
     config.ts        remembered scope and agent choices
     paths.ts         XDG roots, project root, lockfile path
     policy.ts        lockfile entries and sources checked against the project policy
     project-config.ts niksi.json: project cooldown and project policy, read in project scope only
-    suggest.ts       command typo suggestions
+    suggest.ts       command and option typo suggestions
     update-check.ts  latest release version check
     update-report.ts Markdown report of an update run
-    usage.ts         usage error type
+    usage.ts         usage error type and its remedy
     verdicts.ts      JSON entry of each verdict and the exit code of update --check
     source/          coordinates, Git and local sources, revisions, upstream, release age, provenance hints, content match
     skill/           files, frontmatter, integrity, dependency mentions, Markdown map
@@ -71,7 +71,7 @@ Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFi
 | `enable` | `restoreSkill`, `land` |
 | `prune` | `confirm`, `land` |
 
-`restoreSkill` restores one lockfile entry. It reads the destination from the recorded placement, takes the files from the store or the source, checks the integrity, and writes. For a local source it first compares the source directory with the recorded integrity, so a stored copy cannot hide a source that changed or no longer has the skill. `land` applies each item, reports failures, writes the supplied lockfile after the batch, and hides managed links from Git. A failed item does not stop the batch. The command exits `1`. When a command supplies a lockfile, the written lockfile matches what is on disk. `add`, `remove`, `disable`, and `enable` always supply a lockfile. `update` supplies one only when a selected revision moved or a selected file update was approved. `install` supplies none because it restores the recorded state without changing it, so a failed restore leaves the recorded entry with no files on disk. `prune` supplies none because it deletes only unrecorded store entries and never changes a lockfile.
+`restoreSkill` restores one lockfile entry. It reads the destination from the recorded placement, takes the files from the store or the source, checks the integrity, and writes. For a local source it first compares the source directory with the recorded integrity, so a stored copy cannot hide a source that changed or no longer has the skill. `land` applies each item, reports failures, writes the supplied lockfile after the batch, and hides managed links from Git. A failed item does not stop the batch. The command exits `1`. When a command supplies a lockfile, the written lockfile matches what is on disk. `add`, `remove`, `disable`, and `enable` always supply a lockfile. `update` supplies one only when a selected revision moved or a selected file update was approved. `install` supplies none because it restores the recorded state without changing it, so a failed restore leaves the recorded entry with no files on disk. `prune` supplies none because it deletes only unrecorded store entries and never changes a lockfile. `prune` also passes `quiet`, so `land` prints only failures and the last line.
 
 `core/install/lockfile.ts` splits a lockfile into enabled and disabled entries. Commands that select a batch read that split. `list` shows every entry and reads the `disabled` flag per row.
 
@@ -123,20 +123,20 @@ instead of the command.
 
 Review questions and dependency offers go through a `Decisions` object from `ui/decisions.ts`. `clackDecisions` asks with Clack. Tests pass scripted decisions. Whether to ask, and what an answer means, stays in the gate and the review module.
 
-New or changed files pass through `ui/gate.ts`. The gate takes a `ReviewOptions` object with `yes`, `dangerousSkipCriticalApproval`, and `denyWarn`. `add`, `adopt`, and `update` set `denyWarn` from the project policy, and the gate then treats a warn finding as critical. It lists files, runs the scan, shows findings, and returns `pass`, `declined`, or `blocked`. `reviewSkills` also returns the findings of each skill, which `update` passes to its report. In the gate, only `blocked`, a finding that needs approval without a terminal or the dangerous flag, sets exit code `3`. `update` also sets it when it leaves out a skill whose source the project policy doesn't allow.
+New or changed files pass through `ui/gate.ts`. The gate takes a `ReviewOptions` object with `yes`, `dangerousSkipCriticalApproval`, and `denyWarn`. `add`, `adopt`, and `update` set `denyWarn` from the project policy, and the gate then treats a warn finding as critical. It lists files, runs the scan, shows findings, and returns `pass`, `declined`, or `blocked`. `reviewSkills` also returns the findings of each skill, which `update` passes to its report. `update` gives each entry its installed copy, read from disk and trusted only while it matches the entry's `integrity`. The gate then compares with `newFindings` in `core/scan/new-findings.ts`, which scans both copies with `scanMatches` (every match of each rule, before redaction), asks only about new warn and critical matches, and returns the unchanged findings beside them. In the gate, only `blocked`, a finding that needs approval without a terminal or the dangerous flag, sets exit code `3`. `update` also sets it when it leaves out a skill whose source the project policy doesn't allow.
 
 `add` and `update` ask their write confirmation through `confirmWrite` in `ui/gate.ts`, not `confirm`. The gate questions and `confirmWrite` offer `Read files…`, which passes the reviewed skills to `ui/pager.ts`. The pager module builds the session text from pure helpers and pipes it to the pager.
 
 `dangerousSkipCriticalApproval` skips critical approval after findings are printed. It leaves warn finding review controlled by `yes`, except under `denyWarn`, where warn findings gate as critical and the flag skips them too. Commands pass these options through every review path, including dependencies offered by `add`. The options apply only to the current invocation; placement and persistence code do not use the dangerous flag.
 
-`add` and `update` pass `criticalRules` of each approved skill's findings to `applySkill` as `acceptedRules`, whether a person approved them or the dangerous flag skipped approval. `applySkill` records them in the entry's `review` and keeps `review.external` when the integrity is unchanged. A write without `acceptedRules`, such as an extension to another agent or a moved revision, keeps the recorded `review` only when the integrity is unchanged.
+`add` and `update` pass `criticalRules` of each approved skill's findings to `applySkill` as `acceptedRules`, whether a person approved them or the dangerous flag skipped approval. `update` adds the accepted rules of its unchanged findings. `applySkill` records them in the entry's `review` and keeps `review.external` when the integrity is unchanged. A write without `acceptedRules`, such as an extension to another agent or a moved revision, keeps the recorded `review` only when the integrity is unchanged.
 
 - `add` checks the source against the project policy before it fetches, then reaches the gate for every new skill and for dependencies it offers to install.
 - `adopt` refuses a `--source` that the project policy doesn't allow before it fetches, and leaves out a skill whose source found on disk the policy doesn't allow. It then reaches the gate for every skill it records, with the files the entry records.
 - `update` leaves out a skill whose source the project policy doesn't allow before it checks upstream. It reaches the gate only when skill files changed. A moved revision with identical files skips it. Missing dependencies are reported, not installed.
 - `install` never reaches the gate. Every lockfile entry records content that already passed it, and the integrity check proves the files still match.
 - `enable` never reaches the gate. It restores a disabled entry through `restoreSkill`, the same path as `install`.
-- `update --check` never reaches the gate. It computes the same verdicts as `update` with no cooldown and ssh in batch mode, prints them, and installs or records nothing.
+- `update --check` never reaches the gate. It computes the same verdicts as `update`, with the cooldown of `niksi.json` and ssh in batch mode, prints them, and installs or records nothing.
 - `audit` never reaches the gate. It calls `runScanners` on the installed files, marks the critical findings that the entry's `review.acceptedRules` accepts with `markAccepted` when `integrityOf` the files equals the entry's `integrity`, and prints the findings with `logFindings`. In project scope, it marks each warn finding with `markDenyWarn` when the project policy sets `denyWarn`, and a marked finding exits `3`. It asks nothing and writes nothing.
 
 An approval covers one source, path, integrity, and scope. Adding approved content to another agent does not reopen the gate.

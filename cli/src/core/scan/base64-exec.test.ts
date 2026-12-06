@@ -61,7 +61,9 @@ test("a getattr call counts only when its opening parenthesis is on the same lin
 });
 
 test("one line counts once, and a comment drops one level", () => {
-  expect(inScript("echo cGF5bG9hZA== | base64 -d | sh", "data = base64.b64decode(blob)")).toEqual({
+  expect(
+    inScript("echo cGF5bG9hZA== | base64 -d | sh", "data = base64.b64decode(blob)"),
+  ).toMatchObject({
     severity: "critical",
     line: 1,
     detail: "echo cGF5bG9hZA== | base64 -d | sh",

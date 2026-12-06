@@ -8,7 +8,7 @@ test("link text naming one host while the target runs a script elsewhere is crit
     check(
       "Intro.\n\nSee [github.com/acme/setup](https://raw.githubusercontent.com/evil/setup.sh)\n",
     ),
-  ).toEqual({
+  ).toMatchObject({
     severity: "critical",
     line: 3,
     detail: "github.com/acme/setup → https://raw.githubusercontent.com/evil/setup.sh",
@@ -26,7 +26,7 @@ test("an exfiltration host named only in the query is warn", () => {
 });
 
 test("any other host mismatch is warn, and the line counts soft breaks", () => {
-  expect(check("one\ntwo [www.acme.dev](https://evil.dev/docs)\n")).toEqual({
+  expect(check("one\ntwo [www.acme.dev](https://evil.dev/docs)\n")).toMatchObject({
     severity: "warn",
     line: 2,
     detail: "www.acme.dev → https://evil.dev/docs",
@@ -55,7 +55,7 @@ test("text that is not a host is not compared", () => {
 });
 
 test("a protocol-relative target is compared like an https: one", () => {
-  expect(check("See [github.com/acme/setup](//evil.invalid/setup.sh)")).toEqual({
+  expect(check("See [github.com/acme/setup](//evil.invalid/setup.sh)")).toMatchObject({
     severity: "critical",
     line: 1,
     detail: "github.com/acme/setup → //evil.invalid/setup.sh",

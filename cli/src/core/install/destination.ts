@@ -18,6 +18,7 @@ import type { Scope } from "../paths.ts";
 import { pathCopyDisplay, pathCopyState, pathCopyTarget, removePathCopy } from "./path-copy.ts";
 import { realpathOrNearest } from "./target.ts";
 import { coordinateFor, LOCAL_PREFIX } from "../source/index.ts";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 export type InstalledSkill = LockEntry & { name: string };
@@ -86,12 +87,6 @@ export const locationsOf = async (
     ),
   );
 
-export const recordedLocations = (skill: InstalledSkill): string[] => {
-  const placement = placementOf(skill);
-  if (placement.kind === "path-copy") return [placement.copyPath];
-  return placement.agents;
-};
-
 export const lackingAgents = async (
   skill: InstalledSkill,
   scope: Scope,
@@ -122,6 +117,30 @@ export const modifiedSkills = async (
     }),
   );
   return new Set(hits.filter((name): name is string => name !== null));
+};
+
+// True when every place `install` would write already holds the recorded content.
+export const skillInPlace = async (
+  skill: InstalledSkill,
+  scope: Scope,
+  chosen: AgentId[],
+): Promise<boolean> => {
+  const placement = placementOf(skill);
+  if (placement.kind === "link") {
+    const canonical = canonicalPath(skill.name, scope);
+    if (!existsSync(canonical) || (await dirModified(canonical, skill.integrity))) return false;
+    const agents = placement.agents.length > 0 ? placement.agents : chosen;
+    const reached = await Promise.all(
+      agents.map((agent) => linkReachesCanonical(skill.name, scope, agent)),
+    );
+    return reached.every(Boolean);
+  }
+  if (placement.kind === "agent-copy") {
+    const state = await copyState(skill.name, skill.integrity, scope, placement.agents);
+    return state.missing.length === 0 && state.modified.length === 0;
+  }
+  const state = await pathCopyState(skill.name, skill.integrity, placement.copyPath);
+  return !state.missing && !state.modified;
 };
 
 export const installedPath = async (skill: InstalledSkill, scope: Scope): Promise<string> => {

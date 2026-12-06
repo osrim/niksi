@@ -1,15 +1,9 @@
 import { lineAt } from "../skill/text.ts";
 import { combine, type Located } from "./combine.ts";
 import type { ProseJudge } from "./context.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Severity } from "./index.ts";
 import { commandName } from "./interpreter.ts";
-import {
-  oncePerLine,
-  patternMatch,
-  statementMatch,
-  strongestLine,
-  type LineMatch,
-} from "./line-match.ts";
+import { patternMatch, statementMatch, strongestLine, type LineMatch } from "./line-match.ts";
 import type { Statement } from "./shell.ts";
 
 const DETACHERS = new Set(["nohup", "setsid"]);
@@ -113,7 +107,7 @@ export const silentExec = (
   statements: Statement[],
   judge: ProseJudge,
   escalated: (line: number) => boolean,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+): Detected | undefined => {
   const at = patternMatch(text, statements, judge);
   const candidates: Candidate[] = [
     ...statements.filter(detaches).map((statement) => ({
@@ -133,7 +127,5 @@ export const silentExec = (
       match: (severity: Severity) => at(index, found, severity),
     })),
   ];
-  return strongestLine(
-    oncePerLine(candidates.map((c) => c.match(escalated(c.line) ? "critical" : "warn"))),
-  );
+  return strongestLine(candidates.map((c) => c.match(escalated(c.line) ? "critical" : "warn")));
 };

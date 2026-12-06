@@ -1,6 +1,6 @@
-import { lineAt } from "../skill/text.ts";
+import { lineAt, lineWindow } from "../skill/text.ts";
 import type { ProseJudge } from "./context.ts";
-import type { Confidence, Finding, Severity } from "./index.ts";
+import type { Confidence, Detected, Finding, Severity } from "./index.ts";
 import { matchDetail } from "./redact.ts";
 import { gated, lower, strongest } from "./severity.ts";
 
@@ -90,7 +90,7 @@ const severityOf = (
 export const promptInjection = (
   text: string,
   context: InjectionContext,
-): Pick<Finding, "severity" | "confidence" | "line" | "detail"> | undefined => {
+): (Detected & Pick<Finding, "confidence">) | undefined => {
   const found = injections(text).map((injection) => {
     const line = lineAt(text, injection.index);
     return Object.assign(injection, { line }, severityOf(injection, line, context));
@@ -102,5 +102,11 @@ export const promptInjection = (
     confidence: best.confidence,
     line: best.line,
     detail: matchDetail(best.phrase, best.quiet, found.length),
+    matches: found.map(({ severity, line, index, phrase, quiet }) => ({
+      severity,
+      line,
+      text: lineWindow(text, index),
+      detail: [phrase, ...(quiet ? ["(in a warning)"] : [])].join(" "),
+    })),
   };
 };

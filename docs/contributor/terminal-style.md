@@ -4,7 +4,14 @@ For contributors. Rules for what `niksi` prints and asks. User-facing behavior o
 
 ## Streams
 
-Human output goes to stdout inside a Clack frame. Runtime warnings, errors, and the update notice go to stderr. The review stays on stdout: the security findings, the `Review files before installing.` caution, the `skipped` line of a declined or blocked skill, and the cooldown warning of `add`. So do the notes that `audit` prints after its findings: the `policy.denyWarn` note and the advice to read the flagged files. The `audit` warning that a modified skill gets no accepted critical finding is a runtime warning, so it goes to stderr. `list --json`, `audit --json`, and `update --check --json` write only JSON to stdout.
+Human output goes to stdout inside a Clack frame. Runtime warnings, errors, and the update notice go to stderr. The review stays on stdout: the security findings, the `declined` or `blocked` line of a skill the gate stopped, the collision warnings and the cooldown line of `add`, and the recap. So do the notes that `audit` prints after its findings: the `policy.denyWarn` note and the advice to read the flagged files. The `audit` warning that a modified skill gets no accepted critical finding is a runtime warning, so it goes to stderr. `list --json`, `audit --json`, and `update --check --json` write only JSON to stdout.
+
+A command checks its flags, `niksi-lock.json`, and `niksi.json` before it opens the frame. An error found then is one plain block on stderr and stdout stays empty: the first line says what happened and why, the next says what to do. A usage error ends with `` See `nik <command> --help`. ``, and an unknown option first suggests the nearest option of that command. A `niksi.json` error links to the configuration docs instead. A note from those checks, such as `Home directory. Using global scope.`, prints once the frame opens. An error after the frame opens goes to stderr, and the frame closes on stdout with `Stopped.`, so stdout never holds an open frame.
+
+```text
+Unknown option `--chek`
+Did you mean `--check`? See `nik update --help`.
+```
 
 The internal `__scan-source` command writes JSON counts to stdout and discovery warnings and findings to stderr. The GitHub Action puts stderr in the job log.
 
@@ -14,17 +21,43 @@ Every prompt has a flag replacement, and the replacements do not overlap:
 
 - `--all` selects skills. It never confirms a write.
 - `--yes` accepts ordinary confirmations and defaults. It never approves a critical finding, or a warn finding when the project policy sets `denyWarn`.
-- `--dangerous-skip-critical-approval` skips critical approval for the current invocation. It keeps file lists and findings visible and does not accept warn findings or confirm a write. Under `denyWarn`, it skips the approval of warn findings too, since they gate as critical.
+- `--dangerous-skip-critical-approval` skips critical approval for the current invocation. It keeps findings visible and does not accept warn findings or confirm a write. Under `denyWarn`, it skips the approval of warn findings too, since they gate as critical.
 - In `add`, `adopt`, and `update`, a critical finding needs a terminal unless `--dangerous-skip-critical-approval` is provided. Without either, the skill is skipped with exit `3`. Under `denyWarn`, a warn finding gets the same critical question and the same exit.
-- An ordinary prompt with no terminal and no replacement flag exits `2` with a message that names the flag, except in `install`.
+- An ordinary prompt with no terminal and no replacement flag exits `2` with a message that names the flag, except in `install`. When the run already blocked a skill, it exits `3` instead.
 
 Without a terminal, `install` keeps modified skills and installs the other entries, because restoring silently would destroy edits.
 
-Each skill gets at most one review question.
+Each skill gets at most one review question. There is no typed confirmation.
 
-A review question and the write confirmation of `add` and `update` are a select with `Yes`, `No`, and `Read files…`. `Read files…` opens the pager and then asks the same question again, so reading adds no question. Its hint is `press q to return`. The defaults stay `Yes` for warn and write, and `No` for critical. A question with nothing to read stays a yes/no confirm. The session contents are in [security-scan.md](../security-scan.md#reading-files).
+Worst last: within any list, the worst item comes last. `add` and `adopt` review clean skills first, then each skill with warn findings, then each skill with critical findings. Each question sits directly under its skill's block, with no other skill between them. Dependencies picked from the offer follow the same order. Then one plan sits directly above the one write confirmation:
+
+```text
+8 skills to .claude/skills and .agents/skills
+2 with warn findings: delta, golf
+1 not added: india (declined)
+Add 8 skills?
+```
+
+The plan names the destination, the skills that carry warn or critical findings, and the skills left out with the reason. Its height does not grow with the number of clean skills. `adopt` says `3 skills to record in niksi-lock.json`, `not adopted`, and `Adopt 3 skills?`. With `--yes` there is no confirmation and no plan.
+
+Facts sit directly above the question they inform. `add` asks about a local source outside the project right after the scope, before the agent picker. A collision warning prints directly above the plan, and the age of a revision inside the cooldown is the plan's last line. With `--yes`, both print in the same place without the plan.
+
+The questions of `add` and `adopt` say what each option does:
+
+| Finding | Question | Options |
+| --- | --- | --- |
+| critical | `india has 1 critical finding. Install it?` | `Skip india` (default), `Install anyway`, `Read files…` |
+| warn | `Install delta with 2 warn findings?` | `Yes` (default), `No`, `Read files…` |
+
+`adopt` says `Record it?`, `Record anyway`, and `Record delta with…`. A critical question that also covers warn findings counts both: `india has 1 critical and 2 warn findings. Install it?` Under `denyWarn`, a warn finding gets the critical question. `update` asks `india has 1 critical finding. Update it?` with `Keep the installed version` (default), `Update anyway`, and `Read files…`, and `Update delta with 2 warn findings?` with `Yes` (default), `No`, and `Read files…`. Its plan says `7 skills to update (project)` and `not updated`, and its confirmation `Update 7 skills?`.
+
+The write confirmation is a select with `Yes` (default), `No`, and `Read files…`. `Read files…` opens the pager and then asks the same question again, so reading adds no question. Its hint is `the scan only matches known patterns. Press q to return`. The pager opens on the alternate screen, so after `q` the question sits under its findings and the paged text leaves nothing in the scrollback. A question with nothing to read stays a yes/no confirm. The session contents are in [security-scan.md](../security-scan.md#reading-files).
 
 Cancel exits `130` with `Cancelled.` Completed writes remain completed.
+
+## Review layout
+
+The review of `add`, `adopt`, and `update` is short by default, and `--verbose` restores every line. A skill with no warn or critical finding is one `name: result` line. A flagged skill is one block: findings first, then the `info` line, the frontmatter values, the notable files, and the count of files left out. A list that leaves items out says how many and how to list them, as in `and 58 more files (list them with --verbose)`. Summarize repeated `info` findings as counts, such as `9 links to 2 hosts: github.com, docs.acme.dev`, and name every host. A line that names hosts wraps inside the gutter. In `update`, a changed skill shows its revision range and diff stat in place of the frontmatter values and the files, and skills that moved without file changes fold into one line. The forms are in [security-scan.md](../security-scan.md#review).
 
 ## Defaults
 
@@ -44,8 +77,7 @@ Linking to claude.
 Use `name: result` for one skill. Name the skill once. Put a remedy on the next line when there is one. Never print a stack trace.
 
 ```text
-grilling: installed @ v1.2.0
-grilling: restored @ v1.2.0
+grilling: enabled @ v1.2.0
 grilling: removed from custom-directory/grilling
 grilling: source no longer has skills/grilling
 grilling: v2.0.0 available, 1 day old, waits for cooldown
@@ -53,7 +85,47 @@ grilling: v2.0.0 available, 1 day old, waits for cooldown
 
 A failed skill does not stop the batch. The command continues, writes state that matches disk, and exits `1`.
 
-No-op messages are `Nothing selected.`, `Nothing to add|adopt|copy|install|update.`, `Nothing added.` after a declined warning, or `Nothing adopted.` when no selected skill could be checked. When the project policy refuses an entry, `install` and `enable` end with `Nothing installed.` or `Nothing enabled.` and a remedy line. `install --frozen-lockfile` without a lockfile names the path it looked for, then `Nothing installed.` and a remedy line. When it refuses the source, `add` ends with `Nothing added.`, and `adopt` with `Nothing adopted.` for a `--source`, each with a remedy line. `update`, and `adopt` for a source found on disk, print the refusal and its remedy as the skill's result line and continue.
+## Recap
+
+`add`, `adopt`, `install`, and `update` print no result line per skill. Each ends with a recap, rendered from the run report, that names every skill that is not a plain success:
+
+```text
+Blocked (1)
+  india: 1 critical finding, curl-pipe-shell at scripts/setup.sh:3
+    Run in a terminal: nik add acme/multi india -p
+Added with findings (2)
+  delta: 2 warn findings, allowed-tools
+  golf: 1 warn finding, destructive
+Added @ v1.3.2: alpha, bravo, charlie, delta, echo, foxtrot, golf, hotel
+└  Added 8 of 9 skills (project). 1 blocked. Commit niksi-lock.json.
+```
+
+- Headings, in this order when present: `Declined`, `Waiting`, `Kept your edits`, `Failed`, `Blocked`, then `Added with findings`, `Adopted with findings`, or `Updated with findings`. A heading with no skill does not print.
+- A listed skill shows its worst finding: the count at its worst severity, the rule, and the file and line. A failed skill shows the first line of its error, which also goes to stderr.
+- A blocked skill shows `Run in a terminal:` and a command with the run's scope flag. For `add`, the command has the coordinate, the skill, and the run's `--agent`, `--copy`, and `--path` flags. For `adopt`, it has the skill and the run's `--source`. For `update`, it has the skill.
+- In `update`, a skill whose source the project policy refuses shows under `Blocked` with its reason and the remedy: `Remove it with nik remove <skill> -p, or allow its source in niksi.json.` A requested skill that no longer is in its source, has no reachable upstream, or has a rewritten pinned ref shows under `Failed`.
+- A waiting skill shows its upstream label and age, as in `tdd: v2.0.0 available, 1 day old, waits for cooldown`.
+- Plain successes fold into one line of names per revision, wrapped to the terminal width. A local source has no revision label, so its line is `Added: <names>`. `update` names the revision range, as in `Updated v1.0.0 → v1.1.0: <names>`, and puts skills that moved without file changes on their own line: `Updated v1.0.0 → v1.1.0, no file changes: <names>`.
+- `install` folds its successes into one line of counts instead: `13 skills in place: 2 written, 11 already present`. A skill is already present when it was on disk with its recorded content before the run. A run where no skill landed prints no counts line.
+- A skill whose restore `install` did not do is listed under `Kept your edits` as `alpha: modified since install`, with no remedy, since the user chose to keep the edits.
+
+The last line is `<Verb> N of M skills (<scope>). <other outcomes, worst last>. Commit niksi-lock.json.`, where the verb is `Added`, `Adopted`, `Installed`, or `Updated`. `of M` appears only when a skill was left out. The other outcomes are counts such as `1 declined, 2 kept your edits, 1 failed, 1 blocked`. The commit hint appears only when the project lockfile changed. Skills that `update` did not try to write (up to date, pinned, disabled, or not selected) are not counted. When no skill landed, the last line starts with `Nothing added.` (or `Nothing adopted.`, `Nothing installed.`, `Nothing updated.`) instead, for example `Nothing added. 1 declined.`
+
+`remove`, `disable`, and `enable` print a result line per skill and no recap. Their last line has the same form with their own verb and a `failed` count, as in `Removed 1 of 2 skills (project). 1 failed. Commit niksi-lock.json.`
+
+The exclude line reports what this run changed in the exclude block, as in `Hid 2 new links from Git (.git/info/exclude).` or `Stopped hiding 1 removed link from Git (.git/info/exclude).` It does not print when the block stayed the same.
+
+A run that does nothing ends with one message for its cause:
+
+| Cause | Last line |
+| --- | --- |
+| A picker was left empty | `Nothing selected.` |
+| The picker had nothing to offer | `Nothing to add\|adopt\|copy\|disable\|enable\|install\|prune\|update.` |
+| The user answered No at the confirmation | `Nothing added\|adopted\|disabled\|pruned\|removed\|updated.`, under the recap when the run already left out a skill, as in `Nothing added. 1 declined.` |
+| Every selected skill was declined, blocked, waiting, or failed | `Nothing added.`, `Nothing adopted.`, or `Nothing updated.` under the recap |
+| Every skill the user named is current | `alpha is up to date.` |
+
+`Nothing selected.` never ends a run that exits `3`: when `update` refused a source before its picker, an empty picker ends with `Nothing updated.` When the project policy refuses an entry, `install` and `enable` end with `Nothing installed.` or `Nothing enabled.` and a remedy line. `install` without a lockfile names the path it looked for and a remedy line, then `Nothing to install.` With `--frozen-lockfile`, it names the path, then `Nothing installed.` and a remedy line. When it refuses the source, `add` ends with `Nothing added.`, and `adopt` with `Nothing adopted.` for a `--source`, each with a remedy line. `update` lists a skill whose source the policy refuses under `Blocked`, and `adopt` lists one whose source it found on disk under `Failed`. Both continue with the other skills.
 
 ## Color
 
@@ -63,11 +135,26 @@ No-op messages are `Nothing selected.`, `Nothing to add|adopt|copy|install|updat
 | bold | heading |
 | dim | secondary text or missing state |
 | green | success |
-| orange | needs attention |
+| orange | a warn finding, or something the user must act on |
 | red | failure or critical finding |
 | blue | information |
 
+Each mark has one meaning:
+
+| mark | meaning |
+| --- | --- |
+| red `■` | a critical finding, or a failure |
+| orange `▲` | a warn finding, or something the user must act on |
+| blue `●` | information: a default, the cooldown, a mention, a hint |
+| green `◆` | success |
+
+Severity never depends on colour alone: the marks are different glyphs, and the text says `critical` or `warn`. Log information with `logInfo` on stderr or `log.info` on stdout. Use `logWarn` or `reviewWarn` only for a warn finding or a step the user must take. A failed spinner prints `■`. No line warns on every run.
+
 Paint through `ui/style.ts` only. It resolves `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, and non-TTY output, and strips escape codes that Clack emits when color is off. Pass text from a skill or a source, such as a path, a frontmatter value, or a finding detail, through `escapeControl` before you paint, measure, or print it. For a single value, such as a name or a path, use `escapeLine`, which also marks tabs and newlines so the value stays on one row. `skillName` and `summarize` escape for you.
+
+## Width
+
+Print inside the frame through `log` in `ui/log.ts`, never `p.log` directly. In a terminal, it wraps each line inside the `│` gutter and indents continuation lines by two spaces. Spinners from `ui/prompt.ts` wrap their final line the same way. The closing line from `outro` wraps too, with its continuation lines indented under its text and no `│`, since the frame has ended. Piped output keeps whole lines, so a log reader can still match them.
 
 ## Tables and spinners
 
@@ -77,10 +164,17 @@ One spinner covers one wait. Its final line states the result. Spinners do not n
 
 ## Lockfile errors
 
-A lockfile error is `file: name: message`, where `name` is the skill name of the lockfile entry. An invalid skill name is JSON-quoted so an empty or slash-containing name stays visible. File-level errors have no name.
+A lockfile error is `file: name: message`, then a line with the next step. `file` is shortened with `~`. `name` is the skill name of the lockfile entry. An invalid skill name is JSON-quoted so an empty or slash-containing name stays visible. The message names the field, the bad value, and what was expected. File-level errors have no name.
+
+```text
+~/project/niksi-lock.json: grilling: unknown track "latest", expected auto or pin
+Fix the entry by hand, or delete it and add the skill again.
+```
 
 ```text
 niksi-lock.json: grilling: missing integrity
 niksi-lock.json: "": invalid skill name
 niksi-lock.json: unsupported lockfile version 9
 ```
+
+An entry error ends with `Fix the entry by hand, or delete it and add the skill again.` A file-level error ends with `Fix the file by hand, or restore it from version control.`

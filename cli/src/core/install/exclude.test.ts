@@ -131,7 +131,7 @@ test("only link entries are listed, never a unmanaged link, a copy entry, or an 
 
 test("outside a git repo nothing is written", async () => {
   await repo(false);
-  expect(await syncExcludes()).toEqual({ patterns: [], changed: false });
+  expect(await syncExcludes()).toEqual({ previous: [], patterns: [], changed: false });
 });
 
 test("a sibling worktree's entries survive a sync from this one", async () => {

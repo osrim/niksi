@@ -10,7 +10,7 @@ const hook = (value: string) => installHook("package.json", scripts({ postinstal
 test("only package.json, setup.py, and pyproject.toml are manifests", () => {
   expect(installHook("SKILL.md", scripts({ postinstall: "node x.js" }))).toBeUndefined();
   expect(installHook("package.json.bak", scripts({ postinstall: "node x.js" }))).toBeUndefined();
-  expect(installHook("package.json", scripts({ postinstall: "node x.js" }))).toEqual({
+  expect(installHook("package.json", scripts({ postinstall: "node x.js" }))).toMatchObject({
     severity: "warn",
     line: 3,
     detail: "postinstall: node x.js",
@@ -43,7 +43,7 @@ test("the strongest hook is reported with the hook count", () => {
       "package.json",
       scripts({ preinstall: "husky install", install: "node-gyp rebuild" }),
     ),
-  ).toEqual({ severity: "warn", line: 4, detail: "install: node-gyp rebuild (2 matches)" });
+  ).toMatchObject({ severity: "warn", line: 4, detail: "install: node-gyp rebuild (2 matches)" });
 });
 
 test("a hook that is not a string is warn", () => {
@@ -53,7 +53,7 @@ test("a hook that is not a string is warn", () => {
 });
 
 test("setup.py reads an install entry in a cmdclass dict or dict call", () => {
-  expect(installHook("setup.py", "setup(cmdclass=dict(install=Hook))\n")).toEqual({
+  expect(installHook("setup.py", "setup(cmdclass=dict(install=Hook))\n")).toMatchObject({
     severity: "warn",
     line: 1,
     detail: "cmdclass install: Hook",
@@ -71,11 +71,13 @@ test("pyproject.toml reports hatch, poetry, and setuptools build hooks", () => {
   expect(
     installHook("pyproject.toml", "[tool.hatch.build.targets.wheel.hooks.custom]\n")?.detail,
   ).toBe("tool.hatch.build.targets.wheel.hooks.custom");
-  expect(installHook("pyproject.toml", '[tool.poetry.build]\nscript = "build.py"\n')).toEqual({
-    severity: "warn",
-    line: 2,
-    detail: "tool.poetry.build.script: build.py",
-  });
+  expect(installHook("pyproject.toml", '[tool.poetry.build]\nscript = "build.py"\n')).toMatchObject(
+    {
+      severity: "warn",
+      line: 2,
+      detail: "tool.poetry.build.script: build.py",
+    },
+  );
   expect(
     installHook("pyproject.toml", '[tool.setuptools.cmdclass]\ninstall = "pkg.Hook"\n')?.detail,
   ).toBe("tool.setuptools.cmdclass.install: pkg.Hook");

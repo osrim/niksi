@@ -1,6 +1,6 @@
 import { domainToUnicode } from "node:url";
 import { lineAt } from "../skill/text.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Severity } from "./index.ts";
 import { codeOf } from "./invisible.ts";
 import { findLinks } from "./linkify.ts";
 import { excerpt, matchDetail } from "./redact.ts";
@@ -35,6 +35,8 @@ interface Hit {
   index: number;
   severity: Severity;
   detail: string;
+  // The whole word or URL, compared between scans.
+  text: string;
 }
 
 const mixedScripts = (word: string): string | undefined => {
@@ -58,11 +60,14 @@ const urlHit = (url: string, index: number): Hit | undefined => {
   const words = [...labels, ...(path.match(WORD) ?? [])];
   for (const word of words) {
     const mixed = mixedScripts(word);
-    if (mixed)
-      return { index, severity: "critical", detail: `${mixed} in ${excerpt(url, URL_LENGTH)}` };
+    if (mixed) {
+      const detail = `${mixed} in ${excerpt(url, URL_LENGTH)}`;
+      return { index, severity: "critical", detail, text: url };
+    }
   }
   if (!PUNYCODE.test(host[1]!)) return undefined;
-  return { index, severity: "info", detail: `punycode host ${host[1]} reads ${labels.join(".")}` };
+  const detail = `punycode host ${host[1]} reads ${labels.join(".")}`;
+  return { index, severity: "info", detail, text: url };
 };
 
 // A link that `isLocal` accepts is read as plain words, not as a host.
@@ -70,7 +75,7 @@ export const confusableHost = (
   text: string,
   isCode: (index: number) => boolean,
   isLocal: (link: LocalLink) => boolean = () => false,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+): Detected | undefined => {
   if (!LOOKALIKE.test(text) && !/xn--/iu.test(text)) return undefined;
   const urls = findLinks(text).filter((url) => !isLocal(url));
   // Words arrive in source order, so the URL cursor only moves forward.
@@ -82,7 +87,7 @@ export const confusableHost = (
   const words = [...text.matchAll(WORD)].flatMap(({ 0: word, index }): Hit[] => {
     if (!isCode(index) || inUrl(index)) return [];
     const mixed = mixedScripts(word);
-    return mixed ? [{ index, severity: "warn", detail: mixed }] : [];
+    return mixed ? [{ index, severity: "warn", detail: mixed, text: word }] : [];
   });
   const found = [...urls.flatMap((url) => urlHit(url.text, url.index) ?? []), ...words].toSorted(
     (a, b) => a.index - b.index,
@@ -93,5 +98,11 @@ export const confusableHost = (
     severity: best.severity,
     line: lineAt(text, best.index),
     detail: matchDetail(best.detail, false, found.length),
+    matches: found.map(({ index, severity, detail, text: matched }) => ({
+      severity,
+      line: lineAt(text, index),
+      text: matched,
+      detail: matchDetail(detail, false, 1),
+    })),
   };
 };

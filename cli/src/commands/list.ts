@@ -14,9 +14,12 @@ import type { Scope } from "../core/paths.ts";
 import { displayLabel } from "../core/source/revision.ts";
 import { resolveScope, scopeFlag, type ScopeOptions } from "../core/install/scope.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { logWarn } from "../ui/report.ts";
+import { intro, outro, noteInFrame } from "../ui/prompt.ts";
+import { logInfo } from "../ui/report.ts";
 import { emptyScopeMessage, friendlySource, reportModified } from "../ui/status.ts";
 import { bold, dim, pad, skillName, softOrange, tildify } from "../ui/style.ts";
+import { plural } from "../core/plural.ts";
+import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
   description: "Show revisions, agents, missing installs, and modified files.",
@@ -50,21 +53,21 @@ const isMissing = (row: ListRow): boolean => stateOf(row) === "missing";
 export const run = async (options: ListOptions): Promise<void> => {
   if (options.json) return runJson(options);
 
-  p.intro("nik list");
-  const scope = resolveScope(options, logWarn) ?? "project";
+  const scope = resolveScope(options, noteInFrame) ?? "project";
   const { file, lock } = await loadLock(scope);
+  intro("nik list");
   if (Object.keys(lock.skills).length === 0) {
-    p.outro(await emptyScopeMessage(scope));
+    outro(await emptyScopeMessage(scope));
     return;
   }
 
   const rows = await buildRows(lock, scope);
 
-  p.log.step(`Installed skills (${tildify(file)})`);
+  log.step(`Installed skills (${tildify(file)})`);
   printRows(rows);
   reportMissing(rows);
   reportModifiedRows(rows, scope);
-  p.outro(summaryLine(rows, scope));
+  outro(summaryLine(rows, scope));
 };
 
 const buildRows = async (lock: Lockfile, scope: Scope): Promise<ListRow[]> => {
@@ -99,7 +102,7 @@ const printRows = (rows: ListRow[]): void => {
   const revWidth = Math.max(...rows.map((row) => Bun.stringWidth(displayLabel(row.entry))));
 
   for (const [source, items] of Map.groupBy(rows, (row) => row.entry.source)) {
-    p.log.message([
+    log.message([
       bold(friendlySource(source)),
       ...items.map((row) => {
         const cells = [
@@ -116,7 +119,7 @@ const printRows = (rows: ListRow[]): void => {
 const reportMissing = (rows: ListRow[]): void => {
   const missing = rows.filter(isMissing);
   if (missing.length === 0) return;
-  p.log.info(
+  log.info(
     `${missing.length} missing: ${missing.map((row) => skillName(row.name)).join(", ")}\nRun \`nik install\`.`,
   );
 };
@@ -141,12 +144,12 @@ const summaryLine = (rows: ListRow[], scope: Scope): string => {
   ];
   const verb = missing > 0 || disabled > 0 ? "recorded" : "installed";
   return notes.length > 0
-    ? `${rows.length} skill(s) ${verb} (${scope}); ${notes.join(", ")}.`
-    : `${rows.length} skill(s) installed (${scope}).`;
+    ? `${plural(rows.length, "skill")} ${verb} (${scope}); ${notes.join(", ")}.`
+    : `${plural(rows.length, "skill")} installed (${scope}).`;
 };
 
 const runJson = async (options: ListOptions): Promise<void> => {
-  const scope = resolveScope(options, logWarn) ?? "project";
+  const scope = resolveScope(options, logInfo) ?? "project";
   const { file, lock } = await loadLock(scope);
   const rows = await buildRows(lock, scope);
   console.log(

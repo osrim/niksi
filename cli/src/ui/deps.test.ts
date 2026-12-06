@@ -25,7 +25,7 @@ import type { OutdatedVerdict } from "../core/source/upstream.ts";
 import { makeSkill, recordedLock } from "../test-cli.ts";
 import { captureEnv } from "../test-env.ts";
 import { captureOutput, setInteractive, type CapturedOutput } from "../test-output.ts";
-import { readOtherScopeLock, reportNotInstalled, reportUpdateDeps, warnReferrers } from "./deps.ts";
+import { readOtherScopeLock, reportNotInstalled, reportUpdateDeps, noteReferrers } from "./deps.ts";
 
 let tmp: string;
 let source: LocalSource;
@@ -105,14 +105,12 @@ const linked = async (...agents: AgentId[]): Promise<Lockfile> => {
 };
 
 const expectNoAddCommand = (location: DiscoveryLocation): void => {
-  reportNotInstalled(
-    [{ from: "primary", name: "helper", file: "SKILL.md", line: 5 }],
-    location,
-    "project",
-  );
-  expect(printed()).toContain("primary mentions helper at SKILL.md:5. not installed.");
-  expect(printed()).toContain("Cannot suggest an add command for this source.");
-  expect(printed()).not.toContain("Add them:");
+  reportNotInstalled([{ from: "primary", name: "helper", file: "SKILL.md", line: 5 }], location, {
+    scope: "project",
+  });
+  expect(printed()).toContain("●  primary mentions helper at SKILL.md:5. Not installed.");
+  expect(printed()).toContain("●  Cannot suggest an add command for this source.");
+  expect(printed()).not.toMatch(/Add (it|them):/u);
 };
 
 test("missing dependencies without a recorded revision warn without a broad add command", () => {
@@ -127,22 +125,22 @@ test("a dependency warning escapes control characters in the file path", () => {
   reportNotInstalled(
     [{ from: "primary", name: "helper", file: "docs/\u001B[2J\u202E.md", line: 5 }],
     { source: "https://github.com/o/r", root: "plugins/x" },
-    "project",
+    { scope: "project" },
   );
   expect(printed()).not.toContain("\u001B[2J");
-  expect(printed()).toContain("primary mentions helper at docs/^[[2J<U+202E>.md:5. not installed.");
+  expect(printed()).toContain("primary mentions helper at docs/^[[2J<U+202E>.md:5. Not installed.");
 });
 
 test("a dependency path with control characters gets no add command", () => {
   reportNotInstalled(
     [{ from: "primary", name: "twin", path: "b/\u001B[2Jtwin", file: "SKILL.md", line: 6 }],
     { source: "https://github.com/o/r" },
-    "project",
+    { scope: "project" },
   );
   expect(printed()).not.toContain("\u001B[2J");
-  expect(printed()).not.toContain("Add them:");
+  expect(printed()).not.toMatch(/Add (it|them):/u);
   expect(printed()).toContain(
-    "Cannot generate an add command: a dependency name or path holds control characters.",
+    "●  Cannot generate an add command: a dependency name or path holds control characters.",
   );
 });
 
@@ -153,10 +151,10 @@ test("an ambiguous dependency appears in the add command by its path", () => {
       { from: "primary", name: "twin", path: "b/twin", file: "SKILL.md", line: 6 },
     ],
     { source: "https://github.com/o/r" },
-    "project",
+    { scope: "project" },
   );
-  expect(printed()).toContain("primary mentions twin at SKILL.md:6. not installed.");
-  expect(printed()).toContain("Add them: nik add https://github.com/o/r helper b/twin\n");
+  expect(printed()).toContain("primary mentions twin at SKILL.md:6. Not installed.");
+  expect(printed()).toContain("Add them: nik add https://github.com/o/r helper b/twin -p\n");
 });
 
 test("a shadowed plugin copy gets an add command of its own", () => {
@@ -174,11 +172,11 @@ test("a shadowed plugin copy gets an add command of its own", () => {
       { from: "primary", name: "twin", path: "b/twin", file: "SKILL.md", line: 7 },
     ],
     { source: "https://github.com/o/r" },
-    "project",
+    { scope: "project" },
   );
-  expect(printed()).toContain("Add them: nik add https://github.com/o/r helper b/twin\n");
+  expect(printed()).toContain("Add them: nik add https://github.com/o/r helper b/twin -p\n");
   expect(printed()).toContain(
-    "Add them: nik add https://github.com/o/r plugins/tool/skills/demo\n",
+    "Add it: nik add https://github.com/o/r plugins/tool/skills/demo -p\n",
   );
 });
 
@@ -196,22 +194,24 @@ test("a dependency path with shell characters is one quoted argument in the add 
       { from: "primary", name: "twin", path: "plugins/it's/twin", file: "SKILL.md", line: 7 },
     ],
     { source: "https://github.com/o/r" },
-    "project",
+    { scope: "project" },
   );
   expect(printed()).toContain(
-    "Add them: nik add https://github.com/o/r 'plugins/my tool/skills/demo'\n",
+    "Add it: nik add https://github.com/o/r 'plugins/my tool/skills/demo' -p\n",
   );
-  expect(printed()).toContain("Add them: nik add https://github.com/o/r 'plugins/it'\\''s/twin'\n");
+  expect(printed()).toContain(
+    "Add it: nik add https://github.com/o/r 'plugins/it'\\''s/twin' -p\n",
+  );
 });
 
 test("an ambiguous dependency path in the add command is relative to the discovery root", () => {
   reportNotInstalled(
     [{ from: "primary", name: "twin", path: "plugins/b/twin", file: "SKILL.md", line: 6 }],
     { source: "https://github.com/o/r", branch: "main", root: "plugins" },
-    "project",
+    { scope: "project" },
   );
   expect(printed()).toContain(
-    "Add them: nik add https://github.com/o/r/tree/main/plugins b/twin\n",
+    "Add it: nik add https://github.com/o/r/tree/main/plugins b/twin -p\n",
   );
 });
 
@@ -235,7 +235,7 @@ describe("reportUpdateDeps", () => {
     );
 
     const text = printed();
-    expect(text).toContain("primary mentions helper at SKILL.md:5. not installed.");
+    expect(text).toContain("primary mentions helper at SKILL.md:5. Not installed.");
     expect(text).toContain(`Add them: nik add ${tmp} helper other -g`);
     expect(multiselect).not.toHaveBeenCalled();
     expect(lock.skills).toEqual({});
@@ -300,8 +300,8 @@ describe("reportUpdateDeps", () => {
       "global",
     );
 
-    expect(printed()).toContain(`Add them: nik add ${tmp} helper -g\n`);
-    expect(printed()).toContain(`Add them: nik add ${tmp}@v2.0.0 other -g\n`);
+    expect(printed()).toContain(`Add it: nik add ${tmp} helper -g\n`);
+    expect(printed()).toContain(`Add it: nik add ${tmp}@v2.0.0 other -g\n`);
   });
 
   test("a rooted mixed group names the followed branch and the reviewed tag in its tree URLs", async () => {
@@ -349,10 +349,10 @@ describe("reportUpdateDeps", () => {
     );
 
     expect(printed()).toContain(
-      "Add them: nik add https://github.com/o/r/tree/main/plugins/x helper -g\n",
+      "Add it: nik add https://github.com/o/r/tree/main/plugins/x helper -g\n",
     );
     expect(printed()).toContain(
-      "Add them: nik add https://github.com/o/r/tree/v2.0.0/plugins/x@v2.0.0 other -g\n",
+      "Add it: nik add https://github.com/o/r/tree/v2.0.0/plugins/x@v2.0.0 other -g\n",
     );
   });
 
@@ -370,7 +370,7 @@ describe("reportUpdateDeps", () => {
       "global",
     );
 
-    expect(printed()).toContain("linker mentions helper at SKILL.md:5. not installed.");
+    expect(printed()).toContain("linker mentions helper at SKILL.md:5. Not installed.");
   });
 
   test("links to two shadowed copies of one name each get an add command", async () => {
@@ -405,8 +405,8 @@ describe("reportUpdateDeps", () => {
       "project",
     );
 
-    expect(printed()).toContain(`Add them: nik add ${repo} plugins/a/skills/demo\n`);
-    expect(printed()).toContain(`Add them: nik add ${repo} plugins/b/skills/demo\n`);
+    expect(printed()).toContain(`Add it: nik add ${repo} plugins/a/skills/demo -p\n`);
+    expect(printed()).toContain(`Add it: nik add ${repo} plugins/b/skills/demo -p\n`);
   });
 
   test("a recorded discovery root scopes the check and the add hint to that subtree", async () => {
@@ -440,10 +440,10 @@ describe("reportUpdateDeps", () => {
     );
 
     const text = printed();
-    expect(text).toContain("primary mentions helper at SKILL.md:5. not installed.");
+    expect(text).toContain("primary mentions helper at SKILL.md:5. Not installed.");
     expect(text).not.toContain("primary mentions friend");
-    expect(text).toContain(`Add them: nik add ${join(collection, "plugins", "x")} helper -g`);
-    expect(text).toContain(`Add them: nik add ${join(collection, "plugins", "y")} friend -g`);
+    expect(text).toContain(`Add it: nik add ${join(collection, "plugins", "x")} helper -g`);
+    expect(text).toContain(`Add it: nik add ${join(collection, "plugins", "y")} friend -g`);
   });
 
   test("a dependency linked globally for the selected agent is not reported missing in a project update", async () => {
@@ -462,7 +462,7 @@ describe("reportUpdateDeps", () => {
 
     const text = printed();
     expect(text).toContain("primary mentions helper, recorded in global scope.");
-    expect(text).toContain(`Add them: nik add ${tmp} other\n`);
+    expect(text).toContain(`Add it: nik add ${tmp} other -p\n`);
   });
 
   test("a dependency needed by different agents is reported for the agent without it", async () => {
@@ -485,8 +485,8 @@ describe("reportUpdateDeps", () => {
     );
 
     expect(printed()).toContain("primary mentions helper, recorded in global scope.");
-    expect(printed()).toContain("secondary mentions helper at SKILL.md:5. not installed.");
-    expect(printed()).toContain(`Add them: nik add ${tmp} other helper\n`);
+    expect(printed()).toContain("secondary mentions helper at SKILL.md:5. Not installed.");
+    expect(printed()).toContain(`Add them: nik add ${tmp} other helper -p\n`);
   });
 
   test("an agent copy in the other scope counts only while its recorded agent has the copy", async () => {
@@ -507,7 +507,7 @@ describe("reportUpdateDeps", () => {
       "project",
     );
 
-    expect(printed()).toContain(`Add them: nik add ${tmp} other\n`);
+    expect(printed()).toContain(`Add it: nik add ${tmp} other -p\n`);
     await rm(join(skillsDir("global", "claude"), "helper"), { recursive: true });
     await reportUpdateDeps(
       [
@@ -521,7 +521,7 @@ describe("reportUpdateDeps", () => {
       { scope: "global", enabled: other },
       "project",
     );
-    expect(printed()).toContain(`Add them: nik add ${tmp} helper other\n`);
+    expect(printed()).toContain(`Add them: nik add ${tmp} helper other -p\n`);
   });
 
   test("a source that cannot be read skips the check with a warning", async () => {
@@ -535,7 +535,7 @@ describe("reportUpdateDeps", () => {
     );
 
     expect(printed()).toContain(
-      `${join(tmp, "missing")}: dependency check skipped. no such directory: ${join(tmp, "missing")}`,
+      `●  ${join(tmp, "missing")}: dependency check skipped. no such directory: ${join(tmp, "missing")}`,
     );
   });
 });
@@ -564,6 +564,7 @@ describe("readOtherScopeLock", () => {
 
     expect(await readOtherScopeLock("project")).toEqual({ scope: "global", enabled: emptyLock() });
     expect(printed()).toContain("Dependency check ignores global scope.");
+    expect(printed()).toContain("▲  ");
   });
 });
 
@@ -581,17 +582,17 @@ const unreadable = async (name: string): Promise<InstalledSkill> => {
   return skill;
 };
 
-describe("warnReferrers", () => {
+describe("noteReferrers", () => {
   test("one line per referenced target names its sorted referrers from the store", async () => {
     const survivors = [
       await stored("wayfinder", "hand off to /grilling and /tdd"),
       await stored("implement", "run the `grilling` skill"),
     ];
 
-    await warnReferrers(survivors, ["grilling", "tdd", "research"]);
+    await noteReferrers(survivors, ["grilling", "tdd", "research"]);
 
     const text = printed();
-    expect(text).toContain("grilling is referenced by implement, wayfinder");
+    expect(text).toContain("●  grilling is referenced by implement, wayfinder");
     expect(text).toContain("tdd is referenced by wayfinder");
     expect(text).not.toContain("research");
   });
@@ -602,7 +603,7 @@ describe("warnReferrers", () => {
       source: "https://github.com/o/other",
     };
 
-    await warnReferrers([gone], ["grilling"]);
+    await noteReferrers([gone], ["grilling"]);
 
     expect(printed()).toBe("");
   });
@@ -610,10 +611,10 @@ describe("warnReferrers", () => {
   test("a survivor whose store entry cannot be read is skipped with a warning", async () => {
     const survivors = [await unreadable("broken"), await stored("wayfinder", "then /grilling")];
 
-    await warnReferrers(survivors, ["grilling"]);
+    await noteReferrers(survivors, ["grilling"]);
 
     const text = printed();
-    expect(text).toContain("broken: mention check skipped. ENOTDIR");
+    expect(text).toContain("●  broken: mention check skipped. ENOTDIR");
     expect(text).toContain("grilling is referenced by wayfinder");
   });
 
@@ -623,13 +624,13 @@ describe("warnReferrers", () => {
       await stored("grilling", "red, green"),
     ];
 
-    await warnReferrers(survivors, ["grilling"]);
+    await noteReferrers(survivors, ["grilling"]);
 
     expect(printed()).toContain("grilling is referenced by wayfinder");
   });
 
   test("a selected skill is never read", async () => {
-    await warnReferrers([await unreadable("broken")], ["broken", "grilling"]);
+    await noteReferrers([await unreadable("broken")], ["broken", "grilling"]);
 
     expect(printed()).toBe("");
   });

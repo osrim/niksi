@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import { loadLock, type LoadedLockfile } from "../core/install/lockfile.ts";
 import {
   installedPaths,
@@ -20,10 +19,19 @@ import {
 import { rank } from "../core/scan/severity.ts";
 import { readDirFiles, type SkillFile } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
+import {
+  auditLastLine,
+  cleanCountLine,
+  groupAudited,
+  renderAuditBlock,
+  type AuditGroups,
+} from "../ui/audit-report.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { logFindings, logSkillError, logWarn, reviewWarn } from "../ui/report.ts";
+import { intro, outro, noteInFrame } from "../ui/prompt.ts";
+import { logBySeverity, logFindings, logInfo, logSkillError, logWarn } from "../ui/report.ts";
 import { emptyScopeMessage, reportDisabled } from "../ui/status.ts";
 import { skillName, tildify } from "../ui/style.ts";
+import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
   description:
@@ -33,9 +41,11 @@ export const help: CommandHelp = {
 
 interface AuditOptions extends ScopeOptions {
   json?: boolean;
+  verbose?: boolean;
 }
 
 interface Scanned {
+  name: string;
   skill: InstalledSkill;
   findings: Finding[];
   // The entry accepts rules, but the files on disk are not the content it accepted them for.
@@ -49,22 +59,8 @@ interface Audit {
   failed: boolean;
 }
 
-type Flag = "critical" | "warn";
-
-const flags = (finding: Finding, flag: Flag): boolean =>
-  finding.severity === flag && !finding.accepted;
-
-const flagged = (scanned: Scanned[], flag: Flag): number =>
-  scanned.filter(({ findings }) => findings.some((finding) => flags(finding, flag))).length;
-
 const deniesWarn = (scanned: Scanned[]): boolean =>
   scanned.some(({ findings }) => findings.some(({ deniedBy }) => deniedBy !== undefined));
-
-const acceptedCount = (scanned: Scanned[]): number =>
-  scanned.reduce(
-    (sum, { findings }) => sum + findings.filter(({ accepted }) => accepted).length,
-    0,
-  );
 
 // Copies with the same content give the same findings, so scan each distinct content once.
 const scanCopies = (name: string, contents: SkillFile[][]): Finding[] => {
@@ -83,9 +79,9 @@ const scanSkill = (
   const findings = markDenyWarn(scanCopies(skill.name, [...contents.values()]), denyWarn);
   const recorded = skill.review?.acceptedRules ?? [];
   if (recorded.length > 0 && [...contents.keys()].some((sum) => sum !== skill.integrity)) {
-    return { skill, findings, modified: true };
+    return { name: skill.name, skill, findings, modified: true };
   }
-  return { skill, findings: markAccepted(findings, recorded), modified: false };
+  return { name: skill.name, skill, findings: markAccepted(findings, recorded), modified: false };
 };
 
 const auditLock = async (
@@ -114,78 +110,83 @@ const auditLock = async (
   return audit;
 };
 
-const setExitCode = ({ scanned, failed }: Audit): void => {
-  if (flagged(scanned, "critical") > 0 || deniesWarn(scanned)) process.exitCode = CRITICAL_EXIT;
-  else if (failed || flagged(scanned, "warn") > 0) process.exitCode = 1;
+const setExitCode = ({ scanned, failed }: Audit, { warn, critical }: AuditGroups): void => {
+  if (critical.length > 0 || deniesWarn(scanned)) process.exitCode = CRITICAL_EXIT;
+  else if (failed || warn.length > 0) process.exitCode = 1;
 };
 
 export const run = async (options: AuditOptions): Promise<void> => {
   if (options.json) return runJson(options);
 
-  p.intro("nik audit");
-  const scope = resolveScope(options, logWarn) ?? "project";
+  const scope = resolveScope(options, noteInFrame) ?? "project";
   const loaded = await loadLock(scope);
   const { policy } = await readProjectConfig(scope);
+  intro("nik audit");
   if (Object.keys(loaded.lock.skills).length === 0) {
-    p.outro(await emptyScopeMessage(scope));
+    outro(await emptyScopeMessage(scope));
     return;
   }
 
-  p.log.step(`Scanning installed skills (${tildify(loaded.file)})`);
+  log.step(`Scanning installed skills (${tildify(loaded.file)})`);
   const audit = await auditLock(loaded, scope, policy?.denyWarn);
-  for (const scanned of audit.scanned) reportScanned(scanned, scope);
+  const groups = groupAudited(audit.scanned);
+  if (options.verbose) reportEvery(groups, scope);
+  else reportFlagged(groups, scope);
   reportSkipped(audit, scope);
-  reportRemedy(audit, scope);
-  setExitCode(audit);
-  p.outro(summaryLine(audit, scope));
+  reportRemedy(audit, groups, scope);
+  setExitCode(audit, groups);
+  outro(auditLastLine(groups, scope));
 };
 
-const reportScanned = ({ skill, findings, modified }: Scanned, scope: Scope): void => {
-  logFindings(skill.name, findings);
+const warnModified = ({ name, modified }: Scanned, scope: Scope): void => {
   if (!modified) return;
   logWarn(
-    `${skillName(skill.name)}: modified, so no critical finding is accepted.\nRun \`nik install${scopeFlag(scope)}\` to restore the reviewed files.`,
+    `${skillName(name)}: modified, so no critical finding is accepted.\nRun \`nik install${scopeFlag(scope)}\` to restore the reviewed files.`,
   );
+};
+
+const reportEvery = (groups: AuditGroups<Scanned>, scope: Scope): void => {
+  for (const scanned of [...groups.clean, ...groups.accepted, ...groups.warn, ...groups.critical]) {
+    logFindings(scanned.name, scanned.findings);
+    warnModified(scanned, scope);
+  }
+};
+
+const reportFlagged = (groups: AuditGroups<Scanned>, scope: Scope): void => {
+  const folded = cleanCountLine(groups);
+  if (folded !== undefined) log.success(folded);
+  for (const scanned of [...groups.clean, ...groups.accepted]) warnModified(scanned, scope);
+  for (const scanned of [...groups.warn, ...groups.critical]) {
+    logBySeverity(renderAuditBlock(scanned), scanned.findings);
+    warnModified(scanned, scope);
+  }
 };
 
 const reportSkipped = ({ missing, disabled }: Audit, scope: Scope): void => {
   if (missing.length > 0) {
-    p.log.info(
+    log.info(
       `${missing.length} missing: ${missing.map(skillName).join(", ")}\nRun \`nik install${scopeFlag(scope)}\`, then audit again.`,
     );
   }
   reportDisabled(disabled, scope);
 };
 
-const reportRemedy = ({ scanned }: Audit, scope: Scope): void => {
-  if (flagged(scanned, "critical") + flagged(scanned, "warn") === 0) return;
+const reportRemedy = ({ scanned }: Audit, { warn, critical }: AuditGroups, scope: Scope): void => {
+  if (warn.length + critical.length === 0) return;
   if (deniesWarn(scanned)) {
-    reviewWarn(`${PROJECT_CONFIG_NAME} sets policy.denyWarn, so warn findings fail the audit.`);
+    log.info(`${PROJECT_CONFIG_NAME} sets policy.denyWarn, so warn findings fail the audit.`);
   }
-  reviewWarn(
+  log.info(
     `Read the flagged files. Run \`nik disable${scopeFlag(scope)}\` or \`nik remove${scopeFlag(scope)}\` to stop agents loading a skill.`,
   );
 };
 
-const summaryLine = ({ scanned }: Audit, scope: Scope): string => {
-  const accepted = acceptedCount(scanned);
-  const notes = [
-    ...(["critical", "warn"] as const).flatMap((flag) => {
-      const count = flagged(scanned, flag);
-      return count > 0 ? [`${count} with ${flag} findings`] : [];
-    }),
-    ...(accepted > 0 ? [`${accepted} accepted finding(s)`] : []),
-  ];
-  const result = notes.length > 0 ? notes.join(", ") : "no warn or critical findings";
-  return `${scanned.length} skill(s) scanned (${scope}): ${result}.`;
-};
-
 const runJson = async (options: AuditOptions): Promise<void> => {
-  const scope = resolveScope(options, logWarn) ?? "project";
+  const scope = resolveScope(options, logInfo) ?? "project";
   const loaded = await loadLock(scope);
   const { policy } = await readProjectConfig(scope);
   const audit = await auditLock(loaded, scope, policy?.denyWarn);
-  setExitCode(audit);
+  setExitCode(audit, groupAudited(audit.scanned));
   console.log(
     JSON.stringify(
       {

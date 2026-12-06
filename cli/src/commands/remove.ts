@@ -4,17 +4,18 @@ import {
   occupiedLocationAgents,
   locationDisplayPath,
   locationsOf,
+  modifiedSkills,
   removeInstalledSkill,
 } from "../core/install/destination.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
-import { warnReferrers } from "../ui/deps.ts";
+import { noteReferrers } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
+import { countLine } from "../ui/recap.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { pickRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
-import { fail, intro, outro } from "../ui/prompt.ts";
-import { logWarn } from "../ui/report.ts";
-import { emptyScopeMessage } from "../ui/status.ts";
+import { fail, intro, outro, noteInFrame } from "../ui/prompt.ts";
+import { emptyScopeMessage, reportModified } from "../ui/status.ts";
 import { skillName } from "../ui/style.ts";
 
 export const help: CommandHelp = {
@@ -28,10 +29,9 @@ interface RemoveOptions extends ScopeOptions {
 }
 
 export const run = async (names: string[], options: RemoveOptions): Promise<void> => {
-  intro("nik remove");
-  const scope = resolveScope(options, logWarn) ?? "project";
-
+  const scope = resolveScope(options, noteInFrame) ?? "project";
   const loaded = await loadLock(scope);
+  intro("nik remove");
   const installed = Object.keys(loaded.lock.skills).toSorted();
   if (installed.length === 0) {
     outro(await emptyScopeMessage(scope));
@@ -61,7 +61,14 @@ export const run = async (names: string[], options: RemoveOptions): Promise<void
   }
   const agents = new Set(selection.flatMap((name) => occupiedLocationAgents(locations.get(name)!)));
   await refuseUnsafeSkillsDirs(scope, agents);
-  await warnReferrers(skills, selection);
+  const modified = await modifiedSkills(
+    skills.filter((skill) => selection.includes(skill.name)),
+    scope,
+  );
+  if (modified.size > 0) {
+    reportModified([...modified], "Removing discards those edits and cannot be undone.");
+  }
+  await noteReferrers(skills, selection);
 
   const proceed = await confirm(`Remove ${selection.map(skillName).join(", ")} (${scope})?`, {
     yes: options.yes,
@@ -69,7 +76,7 @@ export const run = async (names: string[], options: RemoveOptions): Promise<void
     initialValue: false,
   });
   if (!proceed) {
-    outro("Nothing selected.");
+    outro("Nothing removed.");
     return;
   }
 
@@ -85,6 +92,7 @@ export const run = async (names: string[], options: RemoveOptions): Promise<void
     },
     scope,
     lock: loaded,
-    outro: (removed) => `Removed ${removed} skill(s). Scope: ${scope}.`,
+    outro: ({ applied, failed }) =>
+      countLine({ verb: "Removed", scope, done: applied, others: { failed } }),
   });
 };

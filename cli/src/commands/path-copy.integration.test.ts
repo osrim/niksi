@@ -87,7 +87,7 @@ test.each([false, true])(
       project,
       [
         { on: "Add these dependencies?", send: " \r" },
-        { on: "Copy primary, helper?", send: "\r" },
+        { on: "Copy 2 skills?", send: "\r" },
       ],
       "add",
       sourceDir,
@@ -99,6 +99,9 @@ test.each([false, true])(
     );
 
     expect(result.exitCode).toBe(0);
+    const plan = result.stdout.slice(0, result.stdout.indexOf("Copy 2 skills?"));
+    expect(plan).toContain("2 skills to published");
+    expect(plan.includes("1 with critical findings: helper")).toBe(critical);
     expect(existsSync(join(project, "published", "primary", "SKILL.md"))).toBe(true);
     expect(existsSync(join(project, "published", "helper", "SKILL.md"))).toBe(true);
     const lock = JSON.parse(await readFile(join(project, "niksi-lock.json"), "utf8"));
@@ -107,12 +110,12 @@ test.each([false, true])(
     if (critical) {
       expect(result.stdout).toContain("critical");
       expect(result.stdout).toContain("hooks.json");
-      expect(result.stdout).not.toContain("Approve helper with");
+      expect(result.stdout).not.toContain("helper has 1 critical finding");
     }
   },
 );
 
-test("--path reports invalid combinations and escaping destinations as usage errors", async () => {
+test("--path reports invalid combinations and escaping destinations as usage errors before the frame", async () => {
   const project = join(tmp, "usage-project");
   const source = join(tmp, "usage-source");
   await mkdir(join(project, ".git"), { recursive: true });
@@ -137,6 +140,7 @@ test("--path reports invalid combinations and escaping destinations as usage err
     const result = await runCli(project, "add", source, "--all", "--yes", ...item.args);
     expect(result.exitCode).toBe(2);
     expect(result.stderr).toContain(item.message);
+    expect(result.stdout).toBe("");
   }
 });
 
@@ -163,6 +167,7 @@ test("list identifies a path copy and JSON keeps source and destination paths di
   const human = await runCli(project, "list");
   expect(human.exitCode).toBe(0);
   expect(human.stdout).toContain("custom-directory/demo");
+  expect(human.stdout).toContain("1 skill installed (project).");
   expect(human.stdout).not.toContain("1 missing");
 
   const json = await runCli(project, "list", "--json");
@@ -228,7 +233,8 @@ test("install restores a missing path copy without selecting agents", async () =
   expect(installed.exitCode).toBe(0);
   expect(installed.stdout).not.toContain("Linking to");
   expect(installed.stderr).not.toContain("No agent detected");
-  expect(installed.stdout).toContain("Installed 1/1 skill(s) (project: published)");
+  expect(installed.stdout).toContain("1 skill in place: 1 written, 0 already present");
+  expect(installed.stdout).toContain("Installed 1 skill (project).");
   expect(await readFile(join(target, "SKILL.md"), "utf8")).toContain("name: demo");
 });
 
@@ -279,7 +285,8 @@ test("install keeps a modified path copy without --yes and replaces it with --ye
   const kept = await runCli(project, "install");
   expect(kept.exitCode).toBe(1);
   expect(await readFile(file, "utf8")).toBe("keep me\n");
-  expect(kept.stderr).toContain("modified, skipped");
+  expect(kept.stdout).toContain("Kept your edits (1)");
+  expect(kept.stderr).not.toContain("demo:");
 
   const restored = await runCli(project, "install", "--yes");
   expect(restored.exitCode).toBe(0);
@@ -329,8 +336,12 @@ test.each([false, true])(
       ...(critical ? ["--dangerous-skip-critical-approval"] : []),
     );
     expect(result.exitCode).toBe(1);
-    if (critical) expect(result.stdout).toContain("critical");
+    if (critical) expect(result.stdout).toContain("beta: 1 critical finding, agent-config");
     expect(result.stderr).toContain("exists but is unmanaged");
+    expect(result.stdout).toMatch(/Failed \(1\)\n.*alpha: .*exists but is unmanaged/u);
+    expect(result.stdout.trimEnd().split("\n").at(-1)).toBe(
+      "└  Added 1 of 2 skills (project). 1 failed. Commit niksi-lock.json.",
+    );
     expect(await readFile(join(project, "published", "alpha", "mine.txt"), "utf8")).toBe("mine\n");
     expect(await readFile(join(project, "published", "beta", "SKILL.md"), "utf8")).toContain(
       "name: beta",
@@ -444,7 +455,7 @@ test("the dangerous flag writes a path copy while retaining critical findings", 
   expect(result.exitCode).toBe(0);
   expect(result.stdout).toContain("critical");
   expect(result.stdout).toContain("hooks.json");
-  expect(result.stdout).toContain("2 file(s)");
+  expect(result.stdout).toContain("and 1 more file (list them with --verbose)");
   expect(await readFile(join(project, "published", "dangerous", "hooks.json"), "utf8")).toBe(
     "{}\n",
   );
@@ -505,6 +516,7 @@ test("a path-copy update needs a fresh critical approval override on each invoca
   expect(updatedLock).not.toContain("dangerousSkipCriticalApproval");
 
   await makeSkill(source, "demo", "version three\n");
+  await writeFile(join(source, "demo", "settings.json"), "{}\n");
   expect((await runCli(project, "update", "--all", "--yes")).exitCode).toBe(3);
   expect(await readFile(installed, "utf8")).toContain("version two");
   expect(await readFile(lockPath, "utf8")).toBe(updatedLock);

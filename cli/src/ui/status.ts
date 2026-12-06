@@ -1,5 +1,5 @@
-import * as p from "@clack/prompts";
 import { readLock } from "../core/install/lockfile.ts";
+import { nikCommand } from "../core/shell-word.ts";
 import type { Scope } from "../core/paths.ts";
 import type { PolicyViolation } from "../core/policy.ts";
 import { PROJECT_CONFIG_NAME } from "../core/project-config.ts";
@@ -15,7 +15,9 @@ import {
 } from "../core/source/upstream.ts";
 import { fail, markFailed } from "./prompt.ts";
 import { logError, logWarn } from "./report.ts";
-import { bold, dim, skillName, tildify } from "./style.ts";
+import { bold, dim, escapeLine, pad, skillName, tildify } from "./style.ts";
+import { plural } from "../core/plural.ts";
+import { frameWidth, log } from "./log.ts";
 
 export const emptyScopeMessage = async (scope: Scope): Promise<string> => {
   const other = otherScope(scope);
@@ -31,13 +33,13 @@ export const sourceGone = (path: string): string => `source no longer has ${path
 export const removeHint = (name: string, scope: Scope): string => {
   // From the home directory, a command without -p acts on the global scope.
   const flag = scope === "global" ? "-g" : "-p";
-  return `Run ${dim(`nik remove ${name} ${flag}`)} to remove it.`;
+  return `Run ${dim(nikCommand("remove", [name], [flag]))} to remove it.`;
 };
 
 export const reportModified = (names: string[], remedy: string): void => {
   logWarn(
     [
-      `${names.length} skill(s) modified since install: ${names.map(skillName).join(", ")}`,
+      `${plural(names.length, "skill")} modified since install: ${names.map(skillName).join(", ")}`,
       remedy,
     ].join("\n"),
   );
@@ -45,7 +47,7 @@ export const reportModified = (names: string[], remedy: string): void => {
 
 export const reportDisabled = (names: string[], scope: Scope): void => {
   if (names.length === 0) return;
-  p.log.info(
+  log.info(
     `${names.length} disabled: ${names.map(skillName).join(", ")}\nRun \`nik enable${scopeFlag(scope)}\`.`,
   );
 };
@@ -60,7 +62,7 @@ export const refuseViolations = (violations: PolicyViolation[], outcome: string)
 
 export const logSourceBlocked = ({ name, reason }: PolicyViolation): void => {
   logError(
-    `${skillName(name)}: ${reason}\nRemove it with \`nik remove ${name}\`, or allow its source in ${PROJECT_CONFIG_NAME}.`,
+    `${skillName(name)}: ${reason}\nRemove it with \`${nikCommand("remove", [name])}\`, or allow its source in ${PROJECT_CONFIG_NAME}.`,
   );
 };
 
@@ -104,8 +106,8 @@ export const reportVerdicts = (
         );
         break;
       case "pinned":
-        p.log.info(
-          `${skillName(skill.name)}: pinned at ${displayLabel(skill)}. Latest: ${displayLabel(verdict.upstream)}.\nRun ${dim(`nik update ${skill.name}${scopeFlag(scope)}`)} to update.`,
+        log.info(
+          `${skillName(skill.name)}: pinned at ${displayLabel(skill)}. Latest: ${displayLabel(verdict.upstream)}.\nRun ${dim(nikCommand("update", [skill.name], [scopeFlag(scope).trim()]))} to update.`,
         );
         break;
       case "moved":
@@ -123,38 +125,108 @@ export const reportVerdicts = (
 };
 
 const describeAhead = (verdict: OutdatedVerdict): string =>
-  verdict.ahead > 0 ? `${verdict.ahead} new commit(s)` : "content changed";
+  verdict.ahead > 0 ? `${plural(verdict.ahead, "new commit")}` : "content changed";
 
-const describeChange = (verdict: UpdatableVerdict): string => {
-  if (verdict.kind === "moved") return "no file changes";
-  const range = revisionRange(verdict);
-  return range ? `${describeAhead(verdict)} (${range})` : describeAhead(verdict);
-};
-
-export const describeUpdate = (verdict: UpdatableVerdict): string =>
+// A picker row leaves the revision range to its group line.
+export const describeCandidate = (verdict: UpdatableVerdict): string =>
   [
-    describeChange(verdict),
+    verdict.kind === "moved" ? "no file changes" : describeAhead(verdict),
     ...(verdict.age === undefined ? [] : [describeAge(verdict.age)]),
     ...(verdict.kind === "outdated" && verdict.waiting ? ["waits for cooldown"] : []),
   ].join(", ");
 
+const ageNotes = (verdict: OutdatedVerdict): string[] => [
+  ...(verdict.age === undefined ? [] : [describeAge(verdict.age)]),
+  ...(verdict.waiting ? ["waits for cooldown"] : []),
+];
+
+// A local source has no revision labels, so its row says what changed instead.
+export const changeLabel = (verdict: OutdatedVerdict): string =>
+  revisionRange(verdict) || "content changed";
+
+// In a terminal, notes that pass the frame width continue on lines aligned under the first note.
+// Piped, the row stays whole.
+const wrapNotes = (lead: string, notes: string[], width = frameWidth()): string[] => {
+  if (width === undefined) return [`${lead}${notes.join(", ")}`.trimEnd()];
+  const indent = Bun.stringWidth(lead);
+  const lines: string[] = [];
+  for (const [index, note] of notes.entries()) {
+    const piece = index < notes.length - 1 ? `${note},` : note;
+    const last = lines.at(-1);
+    const joined = `${last} ${piece}`;
+    if (last !== undefined && indent + Bun.stringWidth(joined) <= width)
+      lines[lines.length - 1] = joined;
+    else lines.push(piece);
+  }
+  const [first = "", ...rest] = lines;
+  return [`${lead}${first}`.trimEnd(), ...rest.map((line) => " ".repeat(indent) + line)];
+};
+
+const outdatedRows = (verdicts: OutdatedVerdict[]): Map<string, string[]> => {
+  const nameWidth = Math.max(...verdicts.map(({ skill }) => Bun.stringWidth(skill.name)));
+  const rangeWidth = Math.max(...verdicts.map((verdict) => Bun.stringWidth(changeLabel(verdict))));
+  const row = (verdict: OutdatedVerdict): string[] =>
+    wrapNotes(
+      `  ${pad(skillName(verdict.skill.name), nameWidth)}  ${pad(changeLabel(verdict), rangeWidth)}  `,
+      ageNotes(verdict),
+    );
+  const groups = Map.groupBy(verdicts, ({ skill }) => skill.source);
+  return new Map([...groups].map(([source, items]) => [source, items.flatMap(row)]));
+};
+
+export const reportOutdated = (verdicts: UpdatableVerdict[]): void => {
+  const outdated = verdicts.filter((verdict) => verdict.kind === "outdated");
+  for (const [source, rows] of outdatedRows(outdated)) {
+    log.message([bold(friendlySource(source)), ...rows]);
+  }
+  const moved = verdicts.filter((verdict) => verdict.kind === "moved");
+  if (moved.length === 0) return;
+  const names = moved.map(({ skill }) => skillName(skill.name)).join(", ");
+  log.info(`${moved.length} moved without file changes: ${names}`);
+};
+
+// Worst last, so the outcome that needs attention ends the line.
+const CHECK_ORDER: UpdateVerdict["kind"][] = [
+  "up-to-date",
+  "moved",
+  "pinned",
+  "outdated",
+  "gone",
+  "rewritten",
+  "unreachable",
+];
+
+export const checkSummary = (verdicts: UpdateVerdict[], blocked: number, scope: Scope): string => {
+  const total = verdicts.length + blocked;
+  const checked = blocked > 0 ? `${verdicts.length} of ${total}` : `${total}`;
+  const notes = CHECK_ORDER.flatMap((kind) => {
+    const count = verdicts.filter((verdict) => verdict.kind === kind).length;
+    return count > 0 ? [`${count} ${kind.replaceAll("-", " ")}`] : [];
+  });
+  if (blocked > 0) notes.push(`${blocked} blocked`);
+  const head = `Checked ${checked} ${total === 1 ? "skill" : "skills"} (${scope}).`;
+  return notes.length > 0 ? `${head} ${notes.join(", ")}.` : head;
+};
+
 export const reportWaiting = (verdict: UpdatableVerdict, scope: Scope): void => {
   const { skill, upstream, age = 0 } = verdict;
-  p.log.info(
-    `${skillName(skill.name)}: ${describeWaiting(displayLabel(upstream), age)}\nRun ${dim(`nik update ${skill.name}${scopeFlag(scope)}`)} to update it now.`,
+  log.info(
+    `${skillName(skill.name)}: ${describeWaiting(displayLabel(upstream), age)}\nRun ${dim(nikCommand("update", [skill.name], [scopeFlag(scope).trim()]))} to update it now.`,
   );
 };
 
 export const revisionRange = (verdict: UpdatableVerdict): string => {
   const to = displayLabel(verdict.upstream);
-  return to ? `${displayLabel(verdict.skill)} → ${to}` : "";
+  return to ? escapeLine(`${displayLabel(verdict.skill)} → ${to}`) : "";
 };
 
 export const friendlySource = (source: string): string =>
-  source
-    .replace(/^(https?:\/\/|ssh:\/\/|git@|file:\/\/)/u, "")
-    .replace(/^github\.com[:/]/u, "")
-    .replace(/\.git$/u, "");
+  escapeLine(
+    source
+      .replace(/^(https?:\/\/|ssh:\/\/|git@|file:\/\/)/u, "")
+      .replace(/^github\.com[:/]/u, "")
+      .replace(/\.git$/u, ""),
+  );
 
 export const groupLabel = (source: string, items: UpdatableVerdict[]): string => {
   const name = bold(friendlySource(source));
@@ -163,5 +235,7 @@ export const groupLabel = (source: string, items: UpdatableVerdict[]): string =>
   if (oldTags.size !== 1 || newTags.size !== 1) return name;
   const [oldTag] = oldTags;
   const [newTag] = newTags;
-  return oldTag === newTag ? name : `${name} (${oldTag} → ${newTag})`;
+  return newTag === "" || oldTag === newTag
+    ? name
+    : `${name} (${escapeLine(`${oldTag} → ${newTag}`)})`;
 };

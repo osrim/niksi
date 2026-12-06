@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import { mentionKey, missingDeps, referrersTo, type MissingDep } from "../core/skill/deps.ts";
 import { pathInRoot, type DiscoveredSkill } from "../core/source/discover.ts";
 import type { SkillFile } from "../core/skill/files.ts";
@@ -11,23 +10,25 @@ import {
 } from "../core/install/destination.ts";
 import { storedFiles } from "../core/install/store.ts";
 import type { Scope } from "../core/paths.ts";
-import { otherScope, scopeFlag } from "../core/install/scope.ts";
+import { otherScope } from "../core/install/scope.ts";
 import { discoveryCoordinate, type Changes, type DiscoveryLocation } from "../core/source/index.ts";
 import type { Revision } from "../core/source/revision.ts";
 import type { OutdatedVerdict } from "../core/source/upstream.ts";
 import { withSpinner } from "./prompt.ts";
-import { logWarn } from "./report.ts";
+import { logInfo, logWarn } from "./report.ts";
 import { dim, escapeLine, skillName } from "./style.ts";
+import { nikCommand, shellWord } from "../core/shell-word.ts";
+import { log } from "./log.ts";
 
-export const warnMentions = (missing: MissingDep[], note: string): void => {
+export const noteMentions = (missing: MissingDep[], note: string): void => {
   for (const dep of missing) {
-    logWarn(
+    logInfo(
       `${skillName(dep.from)} mentions ${skillName(dep.name)} at ${escapeLine(dep.file)}:${dep.line}. ${note}.`,
     );
   }
 };
 
-export const warnReferrers = async (
+export const noteReferrers = async (
   survivors: InstalledSkill[],
   targets: string[],
 ): Promise<void> => {
@@ -39,49 +40,62 @@ export const warnReferrers = async (
         source,
         path,
         files: await storedFiles(source, name, integrity).catch((e: Error) => {
-          logWarn(`${skillName(name)}: mention check skipped. ${e.message}`);
+          logInfo(`${skillName(name)}: mention check skipped. ${e.message}`);
           return [];
         }),
       })),
   );
   const known = targets.map((name) => survivors.find((skill) => skill.name === name) ?? { name });
   for (const [target, referrers] of referrersTo(batch, known)) {
-    logWarn(`${skillName(target)} is referenced by ${referrers.map(skillName).join(", ")}`);
+    logInfo(`${skillName(target)} is referenced by ${referrers.map(skillName).join(", ")}`);
   }
 };
 
-const shellWord = (word: string): string =>
-  /^[\w./:@%+=-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+export interface AddDestination {
+  scope: Scope;
+  agents?: AgentId[];
+  copy?: boolean;
+  copyPath?: string | undefined;
+}
+
+const addFlags = ({ scope, agents = [], copy = false, copyPath }: AddDestination): string =>
+  [
+    copy ? "--copy" : "",
+    copyPath === undefined ? "" : `--path ${shellWord(copyPath)}`,
+    agents.length > 0 ? `--agent ${agents.join(",")}` : "",
+    scope === "global" ? "-g" : "-p",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
 export const reportNotInstalled = (
   missing: MissingDep[],
   discovered: DiscoveryLocation,
-  scope: Scope,
+  destination: AddDestination,
   ref?: string,
 ): void => {
-  warnMentions(missing, "not installed");
+  noteMentions(missing, "Not installed");
   const coordinate = discoveryCoordinate(discovered);
   if (coordinate === undefined) {
-    logWarn("Cannot suggest an add command for this source.");
+    logInfo("Cannot suggest an add command for this source.");
     return;
   }
   const pathOf = (dep: MissingDep): string =>
     dep.path === undefined ? dep.name : pathInRoot(discovered.root, dep.path);
   if (missing.some((dep) => escapeLine(pathOf(dep)) !== pathOf(dep))) {
-    logWarn("Cannot generate an add command: a dependency name or path holds control characters.");
+    logInfo("Cannot generate an add command: a dependency name or path holds control characters.");
     return;
   }
-  const selectorOf = (dep: MissingDep): string => shellWord(pathOf(dep));
   const at = ref === undefined ? "" : `@${ref}`;
   // `add` takes the path of a shadowed plugin copy only as its one skill.
   const commands = [
-    missing.filter((dep) => dep.shadowed !== true).map(selectorOf),
-    ...missing.filter((dep) => dep.shadowed === true).map((dep) => [selectorOf(dep)]),
+    missing.filter((dep) => dep.shadowed !== true).map(pathOf),
+    ...missing.filter((dep) => dep.shadowed === true).map((dep) => [pathOf(dep)]),
   ].filter((selectors) => selectors.length > 0);
+  const flags = addFlags(destination);
   for (const selectors of commands) {
-    p.log.info(
-      `Add them: ${dim(`nik add ${coordinate}${at} ${selectors.join(" ")}${scopeFlag(scope)}`)}`,
-    );
+    const lead = selectors.length === 1 ? "Add it" : "Add them";
+    log.info(`${lead}: ${dim(nikCommand(`add ${coordinate}${at}`, selectors, [flags]))}`);
   }
 };
 
@@ -116,7 +130,7 @@ export const reportRecordedElsewhere = async (
       remaining.push(dep);
       continue;
     }
-    p.log.info(
+    log.info(
       `${skillName(dep.from)} mentions ${skillName(dep.name)}, recorded in ${other.scope} scope.`,
     );
   }
@@ -160,7 +174,7 @@ export const reportUpdateDeps = async (
         () => null,
       );
     } catch (e) {
-      logWarn(`${source.display}: dependency check skipped. ${(e as Error).message}`);
+      logInfo(`${source.display}: dependency check skipped. ${(e as Error).message}`);
       continue;
     }
     const inBatch = new Set(group.map((item) => item.verdict.skill.name));
@@ -197,13 +211,13 @@ const reportGroupHints = (
   const atReviewed = missing.filter((dep) => !mentionedByAuto.has(mentionKey(dep)));
   if (atLatest.length > 0) {
     const followed = group.find((item) => item.verdict.skill.track !== "pin")!.verdict.skill;
-    reportNotInstalled(atLatest, followed, scope);
+    reportNotInstalled(atLatest, followed, { scope });
   }
   if (atReviewed.length > 0) {
     const { skill, upstream } = group.find((item) => item.verdict.skill.track === "pin")!.verdict;
     // The tree URL names the reviewed ref too, so it still resolves after the recorded ref is gone.
     const ref = pinnedRef(upstream);
     const reviewed = ref === undefined ? skill : { ...skill, pinnedAs: ref };
-    reportNotInstalled(atReviewed, reviewed, scope, ref);
+    reportNotInstalled(atReviewed, reviewed, { scope }, ref);
   }
 };

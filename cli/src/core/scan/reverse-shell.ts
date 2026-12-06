@@ -1,12 +1,6 @@
 import type { ProseJudge } from "./context.ts";
-import type { Finding } from "./index.ts";
-import {
-  oncePerLine,
-  patternMatch,
-  statementMatch,
-  strongestLine,
-  type LineMatch,
-} from "./line-match.ts";
+import type { Detected } from "./index.ts";
+import { patternMatch, statementMatch, strongestLine, type LineMatch } from "./line-match.ts";
 import type { Statement } from "./shell.ts";
 import {
   everyMatch,
@@ -55,14 +49,12 @@ export const reverseShell = (
   text: string,
   statements: Statement[],
   judge: ProseJudge,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+): Detected | undefined => {
   const at = patternMatch(text, statements, judge);
-  return strongestLine(
-    oncePerLine([
-      ...PATTERNS.flatMap((find) =>
-        find(text).map((found) => at(found.index, found.text, "critical")),
-      ),
-      ...commandMatches(statements, judge),
-    ]),
-  );
+  return strongestLine([
+    ...PATTERNS.flatMap((find) =>
+      find(text).map((found) => at(found.index, found.text, "critical")),
+    ),
+    ...commandMatches(statements, judge),
+  ]);
 };

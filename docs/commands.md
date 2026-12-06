@@ -18,10 +18,14 @@ Commands, flags, aliases, and exit codes are compatibility contracts. Paths, env
 
 `nik --help` and `nik <command> --help` print usage. `nik --version` prints the version, platform, and Bun version.
 
+Words after `--` are skill names, so a name that starts with a dash reads as a name, as in `nik update -p -- --sample`. A command that `nik` prints for you to paste puts such a name after `--`.
+
+A command checks its flags, `niksi-lock.json`, and `niksi.json` before it prints anything. A problem there prints one message on stderr, with what to do next, and nothing on stdout. An unknown option suggests the nearest option, as in ``Did you mean `--check`?``.
+
 ## `add`
 
 ```text
-nik add <coordinate> [...skills] [-g|-p] [-a] [-y] [--agent <id>] [--copy [--path <directory>]] [--dangerous-skip-critical-approval] [--min-release-age <days>]
+nik add <coordinate> [...skills] [-g|-p] [-a] [-y] [--agent <id>] [--copy [--path <directory>]] [--dangerous-skip-critical-approval] [--verbose] [--min-release-age <days>]
 ```
 
 A coordinate names a source:
@@ -58,26 +62,43 @@ When a skill in `plugins/<plugin>/skills/` has the same name as one in `skills/`
 - Named skills must exist in the source and have distinct names.
 - `add` doesn't install a skill when the scope already has one by that name from another source or another path. When you name the skill, `add` says where the installed one came from and exits `1`. The picker shows the skill as unavailable, and `--all` leaves it out. Run `nik remove <skill>` first.
 - `@ref` pins the skill. A pinned skill updates only when you name it in `nik update`.
-- Without `@ref`, `add` installs the upstream revision, a tag or the head of a branch (see [Tag or branch](#tag-or-branch)), even when it is younger than the [cooldown](#cooldown), and prints one warning with its age: `v2.0.0 is 1 day old, inside the 3-day cooldown.` `--min-release-age 0` turns the warning off.
-- `add` shows and scans every file before writing. `Read files…` at the review questions opens the files in a pager. See [security-scan.md](security-scan.md).
+- Without `@ref`, `add` installs the upstream revision, a tag or the head of a branch (see [Tag or branch](#tag-or-branch)), even when it is younger than the [cooldown](#cooldown), and prints its age as the last line of the plan: `v2.0.0 is 1 day old, inside the 3-day cooldown.` `--min-release-age 0` turns the line off.
+- `add` scans every file before writing and shows what it found. A skill with no warn or critical finding takes one line. A flagged skill shows its findings, then its notable files. `--verbose` lists every file and every `info` finding. `Read files…` at the review questions opens the files in a pager. See [security-scan.md](security-scan.md#review).
+- `add` reviews clean skills first and the worst skill last: skills with warn findings, then skills with critical findings, each with its question directly under it. A critical question asks `india has 1 critical finding. Install it?`, and Enter picks `Skip india`. A warn question asks `Install delta with 2 warn findings?`, and Enter picks `Yes`. Dependencies picked from the offer follow the same order.
+- Before it writes, `add` prints a plan and asks once. The plan names the destination, the skills with findings, and the skills not added, with the reason. A revision inside the cooldown adds its age as the last line. A skill whose name is also in the other scope's skills directory, or in an agent skills directory above the project, gets a warning directly above the plan:
+
+  ```text
+  golf is also at ~/.claude/skills. Claude Code loads that one and ignores this install.
+  8 skills to .claude/skills and .agents/skills
+  2 with warn findings: delta, golf
+  1 not added: india (declined)
+  v2.0.0 is 1 day old, inside the 3-day cooldown.
+  Add 8 skills?
+  ```
+
+  `--yes` skips the question and the plan, and still prints the collision warnings and the cooldown line in their place.
 - In project scope, `add` checks the source against the policy in `niksi.json` before it fetches anything, so it asks for the scope first. When the policy doesn't allow the source, `add` names it, adds nothing, and exits `1`. See [Project configuration](configuration.md#project-configuration).
 - When `niksi.json` sets `policy.denyWarn`, a warn finding needs approval like a critical one, and `--yes` doesn't accept it. See [security-scan.md](security-scan.md#severities).
 - `add` offers to review missing dependencies mentioned by approved skills. With
   `--yes` or without a terminal, it prints a `nik add` command instead. This
-  command uses the same discovery root. When the discovery root is in an SSH or
-  `file://` source, `add` prints a warning instead of the command.
+  command uses the same discovery root and carries the scope, `--agent`,
+  `--copy`, and `--path` of the run, so it installs the dependency the same way. When the discovery root is in an SSH or
+  `file://` source, `add` prints a note instead of the command.
 - `add` skips a mentioned skill that the current scope records. An enabled skill
   in the other scope counts only when a link or agent copy is present in every
   selected agent directory. When it counts, `add` names that scope. Path copies
   do not count as other-scope dependencies, and exports with `--path` do not use
   other-scope dependencies.
 - `--copy` writes a real directory instead of a link. To switch a skill between link and copy, remove it and add it again.
-- In project scope, a local directory outside the project root, or a symlink to one, is recorded by a path that other machines cannot resolve. `add` warns and asks before it records it. `-y` answers yes. Use `--copy` to put the files in the project, or `-g` to install for this machine only.
+- In project scope, a local directory outside the project root, or a symlink to one, is recorded by a path that other machines cannot resolve. `add` warns and asks right after the scope, before it picks agents. `-y` answers yes. Use `--copy` to put the files in the project, or `-g` to install for this machine only.
 - `--path <directory>` writes each selected skill to `<directory>/<skill name>`. It requires `--copy` and selects project scope. It skips agent selection.
 - Do not combine `--path` with `--global` or `--agent`. Relative paths resolve from the project root. Absolute paths must resolve inside the project root.
 - A path cannot contain `..` or escape the project root through a symlinked ancestor.
 - A matching lockfile entry manages an existing path-copy destination. `niksi` skips other existing directories and continues the batch.
 - `add` holds a disabled skill from the same source. It names `nik enable` and does not offer to extend the skill to more agents.
+- `add` ends with a recap. It lists each skill that was declined, failed, or blocked, and each skill added with warn or critical findings, with its worst finding. A blocked skill comes with the command to run in a terminal. The added skills follow on one line of names per revision, as in `Added @ v1.2.0: alpha, bravo`. The last line counts the outcomes, as in `Added 8 of 9 skills (project). 1 blocked. Commit niksi-lock.json.`
+- In project scope, a command that changes `niksi-lock.json` ends its last line with `Commit niksi-lock.json.` A run in global scope, or one that leaves the lockfile as it was, does not.
+- In project scope, a command that changes the exclude block in `.git/info/exclude` prints one line that counts what this run changed, as in `Hid 2 new links from Git (.git/info/exclude).` or `Stopped hiding 1 removed link from Git (.git/info/exclude).` A run that leaves the block as it was prints no such line.
 
 ### Tag or branch
 
@@ -94,7 +115,7 @@ Some sources tag one release and keep committing without tagging again. When the
 ## `adopt`
 
 ```text
-nik adopt [...skills] [-g|-p] [-a] [-y] [--source <coordinate>] [--dangerous-skip-critical-approval]
+nik adopt [...skills] [-g|-p] [-a] [-y] [--source <coordinate>] [--dangerous-skip-critical-approval] [--verbose]
 ```
 
 `adopt` records skills that you installed by hand, with `gh skill`, or with
@@ -160,8 +181,13 @@ that ref only.
   [Project configuration](configuration.md#project-configuration).
 
 Every entry is an agent copy for the skills directories that hold the skill.
-Before it writes, `adopt` shows each skill with its source and revision, lists
-and scans its files as `add` does, and asks once to confirm. `--yes` accepts
+Before it writes, `adopt` shows each skill with its source and revision, scans
+its files and shows what it found as `add` does, worst last, then prints a plan
+and asks once to confirm, as in `3 skills to record in niksi-lock.json` and
+`Adopt 3 skills?`. A critical question asks
+`india has 1 critical finding. Record it?` with `Skip india` (default),
+`Record anyway`, and `Read files…`. A warn question asks
+`Record delta with 2 warn findings?`. `--yes` accepts
 warn findings and the confirmation, unless `niksi.json` sets
 `policy.denyWarn`: then a warn finding needs approval like a critical one. A
 critical finding needs a terminal, or
@@ -171,6 +197,14 @@ critical finding needs a terminal, or
 skill's files change between the scan and the write, `adopt` skips it and
 exits `1`.
 
+`adopt` ends with a recap, as `add` does. It lists each skill that was
+declined, failed, or blocked, and each skill adopted with warn or critical
+findings. A blocked skill comes with the command to run in a terminal, such as
+`nik adopt risky -p`. The adopted skills follow on one line of names per
+revision, as in `Adopted @ v1.2.0: pdf`, or `Adopted: notes` for a skill
+recorded as a local copy. The last line counts the outcomes, as in
+`Adopted 1 of 2 skills (project). 1 blocked. Commit niksi-lock.json.`
+
 ## `install`
 
 ```text
@@ -179,7 +213,7 @@ nik install [-g|-p] [-y] [--agent <id>] [--frozen-lockfile]
 
 `install` restores every enabled lockfile entry. It takes no positional arguments; passing one exits `2`.
 
-Without a lockfile, `install` prints `Nothing to install.` and exits `0`. With `--frozen-lockfile`, it names the lockfile path it looked for, installs nothing, and exits `1`. Use it in CI, so a job without `niksi-lock.json` fails instead of passing with no skills. A lockfile with no skills passes.
+Without a lockfile, `install` names the lockfile path it looked for, prints `Nothing to install.`, and exits `0`. With `--frozen-lockfile`, it names the same path, installs nothing, and exits `1`. Use it in CI, so a job without `niksi-lock.json` fails instead of passing with no skills. A lockfile with no skills passes.
 
 `install` does not scan. `add` or `update` reviewed every entry, and `install` verifies each file against the recorded integrity before writing it. An entry whose content does not match is skipped and the command exits `1`.
 
@@ -187,7 +221,17 @@ In project scope, `install` first checks every enabled entry against the policy 
 
 For a local source, `install` reads the source directory even when the store holds the recorded content. If the source changed since `niksi-lock.json`, `install` skips the entry, names `nik update <skill>`, and exits `1`. If the source no longer has the skill, `install` skips the entry, names `nik remove <skill>`, and exits `1`.
 
-Restoring a modified skill discards your edits, so `install` asks first. Without a terminal it keeps the edits and installs the other entries. `--yes` restores without asking.
+Restoring a modified skill discards your edits, so `install` asks first. Without a terminal it keeps the edits and installs the other entries. `--yes` restores without asking. A skill whose edits `install` kept is listed under `Kept your edits`, and the command exits `1`, because that skill does not match its recorded integrity.
+
+`install` prints a line for a skill only when it needs attention: a warning, or an error on stderr. The rest is counts, such as `13 skills in place: 2 written, 11 already present`. Already present means the skill was on disk with its recorded content before the run. Then the recap lists the skills under `Kept your edits` and `Failed`, and the last line counts them:
+
+```text
+Kept your edits (2)
+  alpha: modified since install
+  bravo: modified since install
+11 skills in place: 2 written, 9 already present
+└  Installed 11 of 13 skills (project). 2 kept your edits.
+```
 
 Agent copies install to the agents recorded in the entry. Path copies install to their recorded destination roots.
 
@@ -198,29 +242,52 @@ Link entries install to the agents recorded in the entry. A link entry without r
 ## `update`
 
 ```text
-nik update [...skills] [-g|-p] [-a] [--source <coordinate>] [-y] [--dangerous-skip-critical-approval] [--report <file>] [--min-release-age <days>]
+nik update [...skills] [-g|-p] [-a] [--source <coordinate>] [-y] [--dangerous-skip-critical-approval] [--verbose] [--report <file>] [--min-release-age <days>]
 nik update --check [-g|-p] [--json]
 ```
 
 `update` checks every installed skill against its source, then shows and scans changed files before writing.
 
-- Without names, `--all`, or `--source`, it opens a picker of every skill with an available update.
+- Without names, `--all`, or `--source`, it opens a picker of every skill with an available update. Nothing starts selected. Skills are grouped by source, and a group line shows the revision range its skills share. When the list is taller than the terminal, the picker says how many skills are above or below. After you confirm, it prints how many you selected, such as `12 of 13 selected`.
 - Pinned skills update only when named.
 - `--all` and `--source` leave out a changed skill whose upstream revision is younger than the [cooldown](#cooldown). The picker lists it unselected.
 - `--source <coordinate>` selects the skills from one source as `--all` selects them from the scope. It leaves out pinned skills. `update` checks only that source upstream. The coordinate is `owner/repo`, a Git URL, or a local path. A local path selects every recorded skill in that directory or below it. `--source local` selects every local source. To select a directory named `local`, pass `./local`. `--all` with `--source` selects the same skills as `--source` alone.
 - `--source` exits `2` when you pass it twice, pass it with skill names, or give it a coordinate with a skill segment, a forge URL path, or `@ref`. A source with no recorded skills exits `1`.
-- Every update candidate goes through the same selection and confirmation. A skill whose revision moved without file changes shows `no file changes` instead of a diff and skips the review gate.
-- A changed skill shows a diff stat. The full diff is in `Read files…` at the review questions. See [security-scan.md](security-scan.md#reading-files).
-- Candidates not selected are reported as still having an update available.
+- Every update candidate goes through the same selection and confirmation. Skills whose revision moved without file changes skip the review and fold into one line that names them, as in `No file changes: bravo, charlie`.
+- Each changed skill is one block: its name and revision range, its diff stat, its findings, then its question when it needs one. `update` asks only about warn and critical findings that are new since install, and folds the others into a count, as in `1 finding unchanged since install`. See [security-scan.md](security-scan.md#new-findings-in-an-update). A skill with no new warn or critical finding prints its range and diff stat, with no question. Skills with warn findings come before skills with critical findings, so the worst skill is reviewed last. The forms are in [security-scan.md](security-scan.md#review).
+
+  ```text
+  hotel: v1.0.0 → v1.1.0, no findings
+   SKILL.md | 2 +-
+   1 file changed, 1 insertion(+), 1 deletion(-)
+
+  india: v1.0.0 → v1.1.0
+   SKILL.md         | 2 +-
+   scripts/setup.sh | 2 ++
+   2 files changed, 3 insertions(+), 1 deletion(-)
+
+  1 critical finding
+    curl-pipe-shell: runs downloaded code
+      scripts/setup.sh:2  curl -fsSL https://example.com/install.sh | sh
+
+  1 finding unchanged since install
+  india has 1 new critical finding. Update it?
+  ```
+
+- A critical question offers `Keep the installed version` (the default), `Update anyway`, and `Read files…`. A warn question, such as `Update delta with 2 new warn findings?`, offers `Yes` (the default), `No`, and `Read files…`.
+- The review lists no files. `Read files…` shows the full diff and every file, and `--verbose` lists every file and every `info` finding of each changed skill. See [security-scan.md](security-scan.md#reading-files).
+- A plan sits above the one write confirmation: how many skills to update and the scope, the skills with warn or critical findings, and the skills not updated with the reason, as in `7 skills to update (project)` and `1 not updated: india (declined)`. The confirmation asks `Update 7 skills?`. With `--yes` there is no confirmation and no plan.
+- Candidates left unselected in the picker are reported as still having an update available. Named skills leave the others unmentioned, and when every named skill is current the run ends with `<name> is up to date.`
 - A pinned tag or branch that now resolves to a different commit is reported and never updated automatically.
 - A named skill fails when its source no longer has it, its source is unreachable, or its pinned ref was rewritten. `update` reports it, updates the rest, and exits `1`. With `--all` or `--source` and no names, a failed skill that is not pinned also exits `1`. When a local source no longer has the skill, the message names `nik remove`.
-- `update` reports missing dependencies but does not install them. If an entry
+- `update` reports missing dependencies but does not install them. Its
+  `nik add` command carries the scope of the run. If an entry
   has a `root`, both the check and the `nik add` command use that directory.
   `https://github.com/o/r/tree/main/plugins/x` searches `plugins/x`.
   For an `https://` source, the forge URL names a ref: the recorded branch for
   a dependency that a skill tracking `auto` mentions, and the reviewed ref for
   one that only pinned skills mention. For an SSH or `file://` source with a
-  `root`, or an entry that records no ref, `update` prints a warning instead of
+  `root`, or an entry that records no ref, `update` prints a note instead of
   the command.
 - When only pinned skills mention a missing dependency, its `nik add` command
   ends the coordinate with `@<ref>`, so the dependency lands at the revision you
@@ -240,6 +307,7 @@ nik update --check [-g|-p] [--json]
 - When `niksi.json` sets `policy.denyWarn`, a warn finding in changed files needs approval like a critical one, and `--yes` doesn't accept it. See [security-scan.md](security-scan.md#severities).
 - `--report <file>` writes a Markdown review of the run. See [Update report](#update-report).
 - `--check` only shows which skills have updates, and installs and records nothing. See [Check for updates](#check-for-updates).
+- `update` ends with a recap, as `add` does. It lists each skill that was declined, waiting for the cooldown, failed, or blocked, and each skill updated with warn or critical findings. A skill blocked by its findings comes with the command to run in a terminal, and a skill the project policy blocks comes with its remedy. The updated skills follow on one line of names per revision range, as in `Updated v1.0.0 → v1.1.0: alpha, bravo`, and skills that moved without file changes get their own line, as in `Updated v1.0.0 → v1.1.0, no file changes: charlie`. The last line counts the outcomes, as in `Updated 9 of 10 skills (project). 1 blocked. Commit niksi-lock.json.`
 
 ### Cooldown
 
@@ -266,7 +334,7 @@ An upstream revision that changes a skill's files waits 3 days before `update` t
 
 The report has these sections. A section with no skills is left out.
 
-- **Updated**: each written skill with its old and new revision, the diff stat, and its findings grouped by severity. A moved revision shows `No file changes.` instead.
+- **Updated**: each written skill with its old and new revision, the diff stat, its new warn and critical findings under `New critical:` and `New warn:`, its `info` findings, and the count of the others, as in `2 findings unchanged since install.` A moved revision shows `No file changes.` instead.
 - **Needs a person**: each skill that critical findings blocked, or warn findings under `policy.denyWarn`, with the same detail and the `nik update` command to run in a terminal. Then each skill whose source the project policy doesn't allow, with its source.
 - **Not updated**: each other skill and its reason: declined at review, write not confirmed, update available but not selected, waiting for the cooldown with the upstream revision's age, write failed, pinned, pinned ref rewritten, no longer in the source, no upstream, or disabled.
 - **Up to date**: the names of the checked skills that had no update.
@@ -287,11 +355,25 @@ nik update --check [-g|-p] [--json]
 
 With `--check`, `update` checks every enabled skill against its source and shows which skills have an update. It doesn't install, update, or record anything. It never asks: ssh fails instead of asking for a host key or a passphrase. It runs the same with or without a terminal. Run `nik update` to choose which updates to install.
 
+```text
+acme/toolkit
+  alpha  503c279e → v1.1.0    9 days old
+  beta   503c279e → v1.1.0    9 days old
+acme/extras
+  eta    0851120b → ac0b453d  less than an hour old, waits for cooldown
+5 moved without file changes: epsilon, kappa, lambda, theta, zeta
+Run nik update to choose which updates to install.
+Checked 9 skills (project). 1 up to date, 5 moved, 3 outdated.
+```
+
 - It checks the same upstream revision as `update`: the latest stable tag, or the head of the branch (see [Tag or branch](#tag-or-branch)). A pinned skill shows the revision that `nik update <skill>` would move it to.
-- It ignores the [cooldown](#cooldown). A skill with a young upstream revision still counts as outdated.
+- It lists the skills whose files changed under their source, one row each, with the revision range and the age of the upstream revision. A local source has no revisions, so its row says `content changed`.
+- A skill whose upstream revision is younger than the [cooldown](#cooldown) says `waits for cooldown`, because `nik update --all` would leave it out. It still counts as outdated.
+- It names the skills whose revision moved without file changes on one line.
+- The last line counts each verdict, worst last. When the policy leaves skills out, it reads `Checked 8 of 9 skills (project).` and ends with `1 blocked`.
 - It doesn't check disabled skills. It names them in one info line.
 - In project scope, it doesn't check a skill whose source the policy in `niksi.json` doesn't allow. It names each such skill and its source. See [Project configuration](configuration.md#project-configuration).
-- It takes only `-g`, `-p`, and `--json`. Skill names, `--all`, `--source`, `--yes`, `--dangerous-skip-critical-approval`, `--report`, and `--min-release-age` with `--check` exit `2`. So does `--json` without `--check`.
+- It takes only `-g`, `-p`, and `--json`. Skill names, `--all`, `--source`, `--yes`, `--dangerous-skip-critical-approval`, `--report`, `--min-release-age`, and `--verbose` with `--check` exit `2`. So does `--json` without `--check`.
 
 `--json` writes one JSON object to stdout and nothing else. Diagnostics go to stderr. `skills` holds each checked skill, sorted by name. `disabled` holds the names of disabled skills, and `blocked` holds the names of skills that the project policy left out. The check covers neither.
 
@@ -364,13 +446,17 @@ Without names or `--all`, it opens a picker. `--all` selects every installed ski
 
 `remove` also deletes disabled entries. The picker labels them `[disabled]`.
 
-Before it confirms, `remove` warns when another installed skill in the same scope still mentions a selected skill. It prints one line per mentioned skill and names the skills that mention it:
+Before it confirms, `remove` warns when a selected skill is modified, because removing it discards the edits. The warning prints with `--yes` too.
+
+Before it confirms, `remove` notes when another installed skill in the same scope still mentions a selected skill. It prints one line per mentioned skill and names the skills that mention it:
 
 ```text
 grilling is referenced by implement, wayfinder
 ```
 
-The check reads the stored files of every other entry in the scope's lockfile, from any source, disabled ones included. It skips an entry whose files are missing from the store. `nik install` restores them. It also skips an entry whose stored files cannot be read, and names it in a warning. Mentions between selected skills do not count. It uses the same mention detection as `add`, so it can miss or over-match a mention. The warning never blocks. `--yes` proceeds.
+The check reads the stored files of every other entry in the scope's lockfile, from any source, disabled ones included. It skips an entry whose files are missing from the store. `nik install` restores them. It also skips an entry whose stored files cannot be read, and names it in a note. Mentions between selected skills do not count. It uses the same mention detection as `add`, so it can miss or over-match a mention. The note never blocks. `--yes` proceeds.
+
+The last line counts the removed skills, as in `Removed 1 skill (project). Commit niksi-lock.json.` When a skill fails, it reads `Removed 1 of 2 skills (project). 1 failed.` The exclude line and the commit hint follow the rules under [`add`](#add).
 
 ## `list`
 
@@ -425,15 +511,17 @@ A link or agent copy counts as at its recorded location when at least one agent 
 ## `audit`
 
 ```text
-nik audit [-g|-p] [--json]
+nik audit [-g|-p] [--json] [--verbose]
 ```
 
 `audit` scans every installed skill with the current rules. `add` and `update` scan a skill once, when they write it. Run `audit` after you upgrade `niksi` to check skills you approved under older rules.
 
 - `audit` reads the files on disk, not the store. A link entry reads its canonical copy. An agent copy reads every copy present in a recorded agent's skills directory and scans copies with the same content once. A path copy reads its destination.
 - `audit` does not use the network and does not write. It skips the update notice and its release check.
-- It prints the findings of each skill with their severities. It asks nothing, so a critical finding never needs a terminal.
-- A critical finding whose rule id the lockfile entry lists in `review.acceptedRules` is accepted: `add` or `update` approved it for that content. `audit` still prints it with its severity, marks it `(accepted)`, and counts it in the summary as `N accepted finding(s)`, apart from the other findings. It does not change the exit code. See [security-scan.md](security-scan.md#accepted-findings).
+- It prints a block only for a skill with a warn finding or a critical finding that is not accepted: skills with warn findings first, skills with critical findings last. A block lists the warn and critical findings, then the `info` findings on one line, such as `9 links to 2 hosts: github.com, example.com`. The other skills fold into one line, such as `7 skills with no warn or critical findings`. It asks nothing, so a critical finding never needs a terminal.
+- The last line names the flagged skills, worst last, for example `Scanned 13 skills (project). 1 accepted: theta. 4 with warn findings: beta, delta, eta, nu. 1 with critical findings: gamma.` A skill is named once, under its worst finding.
+- `--verbose` prints a block for every skill, in the same order, with every `info` finding.
+- A critical finding whose rule id the lockfile entry lists in `review.acceptedRules` is accepted: `add` or `update` approved it for that content. A skill whose only critical findings are accepted gets no block, and the last line names it as accepted. A block marks an accepted finding `(accepted)`. It does not change the exit code. See [security-scan.md](security-scan.md#accepted-findings).
 - An acceptance holds only while the files on disk match the entry's `integrity`. For an agent copy, every present copy must match. For a modified skill, `audit` accepts no finding and says that the skill is modified.
 - It skips disabled and missing skills and names them. Run `nik install` to restore a missing skill, then audit again.
 - It reports a modified skill only when the entry accepts rules. `list` reports every modified skill.
@@ -487,11 +575,12 @@ nik disable [...skills|source] [-g|-p] [-a] [-y]
 - `--all` selects every enabled skill. Without names or `--all`, a picker opens. It groups skills by source. A group header selects the whole source.
 - A skill that is already disabled prints `name: already disabled`. `disable` drops it from the batch.
 - `disable` warns when a selected skill is modified, because it discards the edits. One confirmation covers the batch. `--yes` skips it.
-- `disable` warns before it confirms when an enabled skill in the same scope still mentions a selected skill, as `remove` does. A disabled skill that mentions it does not count, because it does not run either.
+- `disable` notes before it confirms when an enabled skill in the same scope still mentions a selected skill, as `remove` does. A disabled skill that mentions it does not count, because it does not run either.
 - `disable` skips a skill whose copy is also its local source, as `nik adopt`
   records a skill with no known source, because removing the copy would delete
   the source. It names `nik remove` and exits `1`.
 - The disabled state is in `niksi-lock.json`. Commit it to share it. `install`, `update`, and `list` read it. `remove` deletes a disabled entry.
+- The last line counts the disabled skills as `remove` does, as in `Disabled 2 skills (project). Commit niksi-lock.json.`
 
 ## `enable`
 
@@ -505,6 +594,7 @@ nik enable [...skills|source] [-g|-p] [-a] [-y] [--agent <id>]
 - Link entries restore to their recorded agents. A link entry without recorded agents needs agents: `enable` uses `--agent`, else the remembered choice, else the detected defaults, else a prompt, and records them in the entry. Agent copies and path copies restore to their recorded agents or destination root. When `enable` restores at least one entry and none is a link entry without recorded agents, it selects no agents, and `enable --agent` says that it ignores the flag. An unknown agent in `--agent`, or a value with no agent such as `,`, exits `2` before `enable` reads the lockfile.
 - If the content of an entry does not match its integrity, `enable` reports it as `install` does. The entry stays disabled. The command exits `1`.
 - In project scope, `enable` checks the selected entries against the policy in `niksi.json` first, as `install` does. When an entry comes from a source that the policy doesn't allow, `enable` names each such entry, enables nothing, and exits `1`.
+- The last line counts the enabled skills as `remove` does, as in `Enabled 1 skill (project). Commit niksi-lock.json.`
 
 For global scope, `lockfile` reports the effective path: the config path, or the legacy data path while `niksi` still uses one. See [Moving an existing global lockfile](configuration.md#moving-an-existing-global-lockfile).
 
@@ -524,7 +614,7 @@ nik prune [-y]
 
 `prune` keeps every entry that the global lockfile or the current project's lockfile records, so `nik install` in both scopes still works without the network. `prune` deletes entries that only other projects record. The next `install` in such a project fetches them again.
 
-`prune` shows the plan grouped by source, with the size of each entry and the total, then asks. The default answer is no. `--yes` skips the question. `prune` prints how many entries it deleted and how much space it freed. It prints `Nothing to prune.` when the store is clean or does not exist.
+`prune` shows the plan grouped by source, named as `list` names it, with each entry's skill name, 8-character id, and size, and the total, then asks. The default answer is no. `--yes` skips the question. After the question, `prune` prints only the entries it cannot delete, then how many entries it deleted and how much space it freed. It prints `Nothing to prune.` when the store is clean or does not exist.
 
 `prune` never touches installed skills, agent links, copies, or any lockfile. The store is one directory for every scope, so `-g` and `-p` are unknown options and exit `2`. A positional argument exits `2`. A lockfile that does not parse stops the command before it deletes anything. `prune` reports and skips an entry that it cannot delete, and the command exits `1`.
 
@@ -570,7 +660,8 @@ An unknown shell exits `2`.
 | `--agent <id>` | `add`, `install`, `enable` | Install to `universal`, `claude`, `opencode`, `kiro`, `cline`, or `qwen`. An agent name such as `cursor` or `codex` resolves to the directory that agent reads. Repeat the flag or separate values with commas. An unknown agent, or a value with no agent such as `,`, exits `2`. |
 | `-a`, `--all` | `add`, `adopt`, `update`, `remove`, `disable`, `enable` | Select every skill. `disable` selects enabled skills and `enable` selects disabled skills. It does not confirm or approve anything. |
 | `-y`, `--yes` | `add`, `adopt`, `install`, `update`, `remove`, `disable`, `enable`, `prune` | Accept ordinary confirmations and defaults. It cannot approve critical findings, or warn findings under `policy.denyWarn`. |
-| `--dangerous-skip-critical-approval` | `add`, `adopt`, `update` | Skip approval for critical findings. Dangerous. Files and findings remain visible. |
+| `--dangerous-skip-critical-approval` | `add`, `adopt`, `update` | Skip approval for critical findings. Dangerous. Findings remain visible. |
+| `--verbose` | `add`, `adopt`, `update`, `audit` | List every file and every `info` finding of each skill in the review. In `update`, list them for each changed skill. In `audit`, print every skill and every `info` finding. It has no short form: `-v` is `--version`. |
 | `--copy` | `add` | Write directories instead of links. |
 | `--path <directory>` | `add` | With `--copy`, write named skill directories below a project destination root. |
 | `--check` | `update` | Only show which skills have updates. Install and record nothing, and never ask. |
@@ -601,7 +692,7 @@ Running a command from your home directory selects global scope.
 | Warn finding review | Pass `--yes`. Under `policy.denyWarn`, it needs the critical finding approval instead. |
 | Critical finding approval | Run in a terminal, or pass `--dangerous-skip-critical-approval` to skip approval. |
 
-An ordinary prompt with no terminal and no replacement flag exits `2`. In `add`, `adopt`, and `update`, critical findings, and warn findings under `policy.denyWarn`, instead block the skill with exit `3` unless `--dangerous-skip-critical-approval` is provided. `install` keeps modified skills and continues when there is no terminal.
+An ordinary prompt with no terminal and no replacement flag exits `2`, or `3` when the run already blocked a skill. In `add`, `adopt`, and `update`, critical findings, and warn findings under `policy.denyWarn`, instead block the skill with exit `3` unless `--dangerous-skip-critical-approval` is provided. `install` keeps modified skills and continues when there is no terminal.
 
 Ctrl-C exits `130`. Files already written stay written.
 
@@ -662,7 +753,7 @@ The report is written outside the repository, so `git add -A` does not commit it
 | code | meaning |
 | --- | --- |
 | `0` | Success or nothing to do. |
-| `1` | A skill failed. The rest of the batch still ran. In `install` and `enable`, this includes a local source that changed since `niksi-lock.json` or no longer has the skill. In `install --frozen-lockfile`, also no lockfile. In `install` and `enable`, also an entry from a source that the policy in `niksi.json` doesn't allow, and in `add`, a source that the policy doesn't allow. Then the command writes nothing. In `adopt`, also a skill whose source the policy doesn't allow. In `add`, `install`, `enable`, `remove`, and `disable`, also a skills directory that niksi refuses to write to (see [Agents](configuration.md#agents)). Then the command changes no skill. In `audit`, also a warn finding. In `update --check`, also a skill that isn't up to date. |
-| `2` | Invalid usage, an invalid `niksi.json`, or a prompt had no terminal and no flag. |
+| `1` | A skill failed. The rest of the batch still ran. In `install` and `enable`, this includes a local source that changed since `niksi-lock.json` or no longer has the skill. In `install`, also a modified skill whose edits it kept. In `install --frozen-lockfile`, also no lockfile. In `install` and `enable`, also an entry from a source that the policy in `niksi.json` doesn't allow, and in `add`, a source that the policy doesn't allow. Then the command writes nothing. In `adopt`, also a skill whose source the policy doesn't allow. In `add`, `install`, `enable`, `remove`, and `disable`, also a skills directory that niksi refuses to write to (see [Agents](configuration.md#agents)). Then the command changes no skill. In `audit`, also a warn finding. In `update --check`, also a skill that isn't up to date. |
+| `2` | Invalid usage, an invalid `niksi.json`, or a prompt had no terminal and no flag. A run that also blocked a skill exits `3`. |
 | `3` | Critical findings, or warn findings under `policy.denyWarn`, blocked at least one skill in `add`, `adopt`, or `update` without `--dangerous-skip-critical-approval`. In `update` and `update --check`, also a skill whose source the policy in `niksi.json` doesn't allow. In `audit`, a critical finding in an installed skill whose rule the lockfile entry does not accept, or a warn finding under `policy.denyWarn`. Accepted critical findings do not change the `audit` exit code. When a run has reasons for both `1` and `3`, it exits `3`. |
 | `130` | Cancelled. |

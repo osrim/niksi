@@ -134,9 +134,12 @@ const review = async (
 
 const summary = ({ approved, declined, blocked }: ReviewResult) => ({
   approved: approved.map(({ skill }) => selector(skill)),
-  declined,
-  blocked,
+  declined: declined.map(({ skill }) => skill.name),
+  blocked: blocked.map(({ skill }) => skill.name),
 });
+
+const gatingRules = (findings: { rule: string; severity: string }[]): string[] =>
+  findings.filter((finding) => finding.severity !== "info").map((finding) => finding.rule);
 
 const recorded = (...names: string[]): Lockfile => recordedLock(source.id, ...names);
 
@@ -265,7 +268,7 @@ describe("reviewNewSkills", () => {
     await review(["primary"], { other: await linked("global", ["helper"]) });
 
     expect(output.text()).toContain("primary mentions helper, recorded in global scope.");
-    expect(output.text()).toContain(`Add them: nik add ${tmp} other\n`);
+    expect(output.text()).toContain(`Add it: nik add ${tmp} other --agent claude -p\n`);
   });
 
   test("a dependency linked globally only for another agent is still offered", async () => {
@@ -370,7 +373,7 @@ describe("reviewNewSkills", () => {
     });
     expect(result.approved.map(({ skill }) => skill.name)).toEqual(["parent"]);
     expect(output.text()).toContain(
-      `Add them: nik add ${join(collection, "plugins/x")} dependency -g`,
+      `Add it: nik add ${join(collection, "plugins/x")} dependency --agent claude -g`,
     );
     expect(output.text()).not.toContain("mentions outside");
   });
@@ -395,7 +398,7 @@ describe("reviewNewSkills", () => {
       expect(result.approved).toEqual(["skills/links-demo"]);
       expect(result.offered).toEqual([]);
       expect(output.text()).toContain(
-        `Add them: nik add ${result.repo} plugins/tool/skills/demo\n`,
+        `Add it: nik add ${result.repo} plugins/tool/skills/demo --agent claude -p\n`,
       );
     });
   });
@@ -437,9 +440,32 @@ describe("reviewNewSkills", () => {
     );
 
     expect(result.approved.map(({ skill, acceptedRules }) => [skill.name, acceptedRules])).toEqual([
-      ["risky", ["agent-config"]],
       ["other", []],
+      ["risky", ["agent-config"]],
     ]);
+  });
+
+  test("the result keeps the findings of approved, declined, and blocked skills", async () => {
+    setInteractive(false);
+    const result = await reviewNewSkills({
+      source,
+      rev: { track: "auto" },
+      root: "",
+      skills,
+      selected: ["risky", "scripted"].map((name) => skills.find((skill) => skill.name === name)!),
+      lock: emptyLock(),
+      other: { scope: "global", enabled: emptyLock() },
+      scope: "project",
+      agents: ["claude"],
+      options: { yes: true },
+    });
+
+    expect(
+      result.blocked.map(({ skill, findings }) => [skill.name, gatingRules(findings)]),
+    ).toEqual([["risky", ["agent-config"]]]);
+    expect(
+      result.approved.map(({ skill, findings }) => [skill.name, gatingRules(findings)]),
+    ).toEqual([["scripted", ["executable"]]]);
   });
 
   test("--dangerous-skip-critical-approval also applies to an offered dependency", async () => {

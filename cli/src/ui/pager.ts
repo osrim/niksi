@@ -1,14 +1,16 @@
-import * as p from "@clack/prompts";
 import prettyBytes from "pretty-bytes";
 import { onPath } from "../core/install/agents.ts";
 import { byPath, decodeText, isSymlink, type SkillFile } from "../core/skill/files.ts";
+import type { Finding } from "../core/scan/index.ts";
 import type { Changes } from "../core/source/index.ts";
-import { fileLabel } from "./report.ts";
+import { fileLabel, renderFindingSections } from "./report.ts";
 import { blue, bold, colorOn, dim, escapeControl, escapeLine, green, red } from "./style.ts";
+import { log } from "./log.ts";
 
 export interface PagedSkill {
   name: string;
   files: SkillFile[];
+  findings: Finding[];
   diff?: Changes | undefined;
 }
 
@@ -56,9 +58,10 @@ const renderFile = (file: SkillFile, highlight: Highlight): string => {
 const skillFirst = (a: SkillFile, b: SkillFile): number =>
   Number(b.path === "SKILL.md") - Number(a.path === "SKILL.md") || byPath(a, b);
 
-const renderSkill = ({ name, files, diff }: PagedSkill, highlight: Highlight): string =>
+const renderSkill = ({ name, files, findings, diff }: PagedSkill, highlight: Highlight): string =>
   [
     bold(`==> ${escapeLine(name)}`),
+    ...renderFindingSections(findings),
     ...(diff?.patch ? [colorDiff(escapeControl(diff.patch.trimEnd()))] : []),
     ...files.toSorted(skillFirst).map((file) => renderFile(file, highlight)),
   ].join("\n\n");
@@ -70,7 +73,7 @@ export const pagerCommand = (
   env: Record<string, string | undefined>,
 ): { command: string; env: { LESS: string } } => ({
   command: env.PAGER || "less",
-  env: { LESS: env.LESS ?? "FRX" },
+  env: { LESS: env.LESS ?? "R" },
 });
 
 const bat: Highlight = (path, text) => {
@@ -108,5 +111,5 @@ const page = async (text: string): Promise<boolean> => {
 
 export const pageSkills = async (skills: PagedSkill[]): Promise<void> => {
   const session = renderSession(skills, onPath("bat") ? bat : numberLines);
-  if (!(await page(session))) p.log.message(session);
+  if (!(await page(session))) log.message(session);
 };

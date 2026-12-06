@@ -8,7 +8,7 @@ Three commands scan:
 | `update` | skills whose files changed | before writing |
 | `audit` | every installed, enabled skill | on demand, with no writes |
 
-`add` and `update` show every file and every finding before writing. `audit` prints findings only and asks nothing. `install` and `enable` do not scan; see [commands.md](commands.md#install). Flags and exit codes are also in [commands.md](commands.md).
+In `add`, `adopt`, and `update`, before anything is written, `nik` scans every file, shows you what it found, and lets you read any file before you say yes. `audit` prints findings only and asks nothing: a block for each skill with a warn finding or a critical finding that is not accepted, worst last, and a last line that names those skills. `install` and `enable` do not scan; see [commands.md](commands.md#install). Flags and exit codes are also in [commands.md](commands.md).
 
 ## Severities
 
@@ -32,7 +32,7 @@ Each finding also has a confidence: `high`, `medium`, or `low`. Severity says ho
 
 A `critical` finding with `low` confidence shows and gates as `warn`, so `--yes` accepts it. The gate, `nik audit`, and `nik update --report` mark it `(low confidence)`. `nik audit --json` gives every finding a `confidence` field.
 
-`add`, `adopt`, and `update` accept `--dangerous-skip-critical-approval` in interactive and non-interactive runs. It skips only critical approval for that invocation. The gate still lists every file, runs the scan, and prints every finding with its original severity. Warn finding review and the final write confirmation still use `--yes`, except under `policy.denyWarn` (see [Severities](#severities)). The flag is never remembered. The rule ids of the critical findings it skipped are recorded in the lockfile entry as accepted, for that content only, so review them in the lockfile diff.
+`add`, `adopt`, and `update` accept `--dangerous-skip-critical-approval` in interactive and non-interactive runs. It skips only critical approval for that invocation. The gate still runs the scan and prints every warn and critical finding with its original severity. Warn finding review and the final write confirmation still use `--yes`, except under `policy.denyWarn` (see [Severities](#severities)). The flag is never remembered. The rule ids of the critical findings it skipped are recorded in the lockfile entry as accepted, for that content only, so review them in the lockfile diff.
 
 An approval covers one source, path, integrity, and scope. Adding approved content to another agent does not reopen the review. `nik audit` reports a critical finding that an approval accepted, and the finding does not change its exit code.
 
@@ -42,21 +42,53 @@ Rules change between `niksi` versions. A skill approved under older rules can ha
 
 When `add` or `update` writes a skill with critical findings, approved in a terminal or skipped with `--dangerous-skip-critical-approval`, it records their rule ids in the lockfile entry's `review.acceptedRules`. See [lockfile.md](lockfile.md#review) for the field. Both ways are recorded the same, with no marker for the flag. Review each accepted rule id in the lockfile diff of the pull request.
 
-The record holds only for the entry's current `integrity`. When `add` or `update` writes new content, it records the critical findings of that review and drops the earlier ones. A write that keeps the content, such as a moved revision or a skill added to another agent, keeps the record.
+The record holds only for the entry's current `integrity`. When `add` or `update` writes new content, it records the critical findings of that review and drops the earlier ones. `update` also keeps an accepted rule whose matches are all unchanged (see [New findings in an update](#new-findings-in-an-update)). A write that keeps the content, such as a moved revision or a skill added to another agent, keeps the record.
 
-`nik audit` marks a critical finding `(accepted)` when the entry accepts its rule. It still prints the finding with its severity and counts it as `N accepted finding(s)` in the summary. An accepted finding does not change the exit code, so an audit whose only findings are accepted exits `0`. A critical finding from any other rule still exits `3`, so a critical finding that nobody approved for this content still fails the audit. The record holds only while the installed files, including every agent copy, match the entry's `integrity`. When they differ, `audit` says that the skill is modified and accepts none of its findings, so content planted after the review cannot borrow an accepted rule. The record is not signed: whoever can edit `niksi-lock.json` can also edit `acceptedRules`, so treat a change to it like any other dependency change.
+`nik audit` names a skill whose only critical findings are accepted in its last line, as `1 accepted: theta`, and prints no block for it. A skill that also has a warn finding or another critical finding gets a block, which marks the accepted finding `(accepted)`. `nik audit --verbose` prints every skill's findings and marks each accepted one. An accepted finding does not change the exit code, so an audit whose only findings are accepted exits `0`. A critical finding from any other rule still exits `3`, so a critical finding that nobody approved for this content still fails the audit. The record holds only while the installed files, including every agent copy, match the entry's `integrity`. When they differ, `audit` says that the skill is modified and accepts none of its findings, so content planted after the review cannot borrow an accepted rule. The record is not signed: whoever can edit `niksi-lock.json` can also edit `acceptedRules`, so treat a change to it like any other dependency change.
+
+## New findings in an update
+
+`update` scans the upstream content and the installed copy on disk with the current rules, and asks only about new warn and critical matches. A match is new when the installed copy has no match of the same rule, in the same file, with the same matched text. Line numbers don't count, so a match that only moved is not new. A match in a renamed or added file is new, and so is a match that got stronger, such as a secret that now sits next to a network call. When the installed copy is missing, or its files differ from the entry's `integrity`, every match is new.
+
+The scan keeps every match of a rule, so a line added to a file that already had a finding of that rule shows on its own, with its file, line, and matched text. The other warn and critical findings fold into one line, as in `2 findings unchanged since install`, and `--verbose` lists them. `info` findings show in full.
+
+A skill with only unchanged findings gets no question, and without a terminal it is not blocked. A rule that a newer `niksi` added and that matches unchanged content does not ask during `update` either. `nik audit` scans all installed content, old and new, and reports it.
+
+An accepted rule carries over to the updated entry while all its matches are unchanged. A new match of an accepted rule asks again, and approving it records the rule for the new content.
+
+## Review
+
+`add` and `adopt` show each skill in one of two forms, and `update` shows each changed skill in the same two forms with its change in place of its files (see below). A run without a terminal prints the same forms. Clean skills come first, then skills with warn findings, then skills with critical findings, so the worst skill is reviewed last. Each review question sits directly under its skill's block. A plan of the write then sits above the write confirmation (see [commands.md](commands.md#add)).
+
+A skill with no warn or critical finding takes one line: its file count, its links with every host they point to, and a count of its other `info` findings.
+
+```text
+alpha: no findings (6 files, 1 script)
+bravo: 9 links to 2 hosts: github.com, docs.acme.dev (6 files)
+charlie: 4 links to 1 host: github.com, 3 other info findings (12 files)
+```
+
+A skill with a warn or critical finding is a block, in this order:
+
+1. Every warn and critical finding in full: rule, file and line, detail.
+2. Its `info` findings as one line, in the form above.
+3. The `description` and `allowed-tools` values from the `SKILL.md` frontmatter.
+4. Its notable files, each with its size. A notable file is a script, an executable, a binary, an archive, or a symlink, plus any file with a warn or critical finding. Other text files, such as Markdown, JSON, YAML, or SVG, are left out.
+5. `and 58 more files (list them with --verbose)`, when files were left out.
+
+`update` shows the change in place of the files. A changed skill's line or block starts with its name and revision range, then its diff stat: each changed file with its line counts. A skill with no new warn or critical finding adds its `info` line to the range, as in `alpha: v1.0.0 → v1.1.0, no findings` or `bravo: v1.0.0 → v1.1.0, no new findings, 2 findings unchanged since install`, and gets no question. A flagged skill's block then lists every new warn and critical finding in full, its `info` line, and the count of unchanged findings, with no frontmatter values and no file list. Skills whose revision moved without file changes fold into one line, as in `No file changes: bravo, charlie`.
+
+`--verbose` lists every file of every skill, with the frontmatter values above the paths, and every `info` finding. In `update`, it lists them for each changed skill, above its range and diff stat.
 
 ## Reading files
 
-The file list shows the `description` and `allowed-tools` values from the `SKILL.md` frontmatter above the paths. `update` also prints a diff stat for each changed skill: each changed file with its line counts.
+A warn or critical question and the final write confirmation offer `Read files…`. It opens one pager session, then asks the same question again. From a warn or critical question, the session holds that skill. From the write confirmation, it holds every approved skill in the batch, in review order.
 
-A warn or critical question and the final write confirmation offer `Read files…`. It opens one pager session, then asks the same question again. From a warn or critical question, the session holds that skill. From the write confirmation, it holds every reviewed skill in the batch, in batch order.
+Each skill's section starts with its findings: the rule, the file and line, and the detail. A skill with no findings has no findings section. Then the section shows the full diff during `update`, then `SKILL.md`, then the other files by path. Each file starts with its path and size, and its lines are numbered. A symlink shows its target. A binary file shows its size. A text file shows the text the scan reads: without NUL bytes, and decoded from UTF-16 or UTF-32 when it starts with a byte-order mark.
 
-For each skill, the session shows the full diff during `update`, then `SKILL.md`, then the other files by path. Each file starts with its path and size, and its lines are numbered. A symlink shows its target. A binary file shows its size. A text file shows the text the scan reads: without NUL bytes, and decoded from UTF-16 or UTF-32 when it starts with a byte-order mark.
+Control characters in files and diffs show as caret markers, for example `^[` for ESC. Other control and format characters, such as a bidi override, show as their code point, for example `<U+202E>`. Skill names, file paths, and finding details show the same way in the file list, the findings, and the session, so a skill cannot hide text or change the screen with escape codes. A finding shortens a long line, with `…` where text is cut, and the session shows the whole line. Files are syntax-colored when `bat` is on `PATH`. The session goes to `$PAGER`, else `less`. When `LESS` is unset, `niksi` sets `LESS=R`, so `less` opens on the alternate screen. Press `q` to leave the pager: the screen is as it was, the question sits under its findings, and nothing you paged through stays in the scrollback. A `PAGER` or `LESS` you set is used as it is. If the pager does not start or exits nonzero, `niksi` prints the session inline.
 
-Control characters in files and diffs show as caret markers, for example `^[` for ESC. Other control and format characters, such as a bidi override, show as their code point, for example `<U+202E>`. Skill names, file paths, and finding details show the same way in the file list, the findings, and the session, so a skill cannot hide text or change the screen with escape codes. A finding shortens a long line, with `…` where text is cut, and the session shows the whole line. Files are syntax-colored when `bat` is on `PATH`. The session goes to `$PAGER`, else `less`. When `LESS` is unset, `niksi` sets `LESS=FRX`. Press `q` to leave the pager and return to the question. If the pager does not start or exits nonzero, `niksi` prints the session inline.
-
-`--yes` skips the warn question and the write confirmation, so it offers no `Read files…`. A critical question still offers it. A run without a terminal asks no question and never starts a pager.
+`--yes` skips the warn question and the write confirmation, so it offers no `Read files…`. A critical question still offers it. In `add` and `adopt`, a critical question offers `Skip <name>` (the default), `Install anyway` or `Record anyway`, and `Read files…`. In `update`, it offers `Keep the installed version` (the default), `Update anyway`, and `Read files…`. A warn question offers `Yes` (the default), `No`, and `Read files…`. A run without a terminal asks no question and never starts a pager.
 
 ## What is scanned
 

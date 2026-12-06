@@ -1,5 +1,5 @@
 import { lineAt } from "../skill/text.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Severity } from "./index.ts";
 import { isMap, keyIndex, keyLine, readJson } from "./manifest.ts";
 import { matchDetail } from "./redact.ts";
 import { strongest } from "./severity.ts";
@@ -41,6 +41,8 @@ interface Hook {
   severity: Severity;
   line?: number | undefined;
   text: string;
+  // The code the hook runs, when `text` only names it.
+  evidence?: string;
 }
 
 const runsCode = (text: string): boolean => RUNS_INLINE.test(text) || DOWNLOADS(text).length > 0;
@@ -102,6 +104,7 @@ const setupHooks = (text: string): Hook[] => {
       severity: runsCode(body) || PYTHON_DOWNLOAD.test(body) ? "critical" : "warn",
       line: lineAt(text, start),
       text: `cmdclass install: ${command}`,
+      evidence: body,
     },
   ];
 };
@@ -196,10 +199,7 @@ const MANIFESTS: Record<string, (text: string) => Hook[]> = {
 };
 
 // `name` is the manifest's file name, without its directory.
-export const installHook = (
-  name: string,
-  text: string,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+export const installHook = (name: string, text: string): Detected | undefined => {
   const hooks = Object.hasOwn(MANIFESTS, name) ? MANIFESTS[name]!(text) : [];
   const best = strongest(hooks);
   if (!best) return undefined;
@@ -207,5 +207,11 @@ export const installHook = (
     severity: best.severity,
     ...(best.line === undefined ? {} : { line: best.line }),
     detail: matchDetail(best.text, false, hooks.length),
+    matches: hooks.map((hook) => ({
+      severity: hook.severity,
+      line: hook.line,
+      text: hook.text,
+      evidence: hook.evidence,
+    })),
   };
 };

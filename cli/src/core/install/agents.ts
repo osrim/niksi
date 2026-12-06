@@ -298,7 +298,7 @@ export const defaultAgents = (
   detected: DetectedAgent[] = detectAgents(scope),
 ): AgentId[] => (detected.length === 0 ? ["claude"] : cover(detected).toSorted());
 
-export const overlapWarnings = (
+export const overlapNotes = (
   chosen: AgentId[],
   scope: Scope,
   detected: DetectedAgent[],
@@ -352,7 +352,11 @@ export const parseAgentFlag = (value: string | string[] | undefined): AgentId[] 
   const unknown = tokens.filter(
     (token) => !isAgentId(token) && agentByNameOnly(token) === undefined,
   );
-  if (unknown.length > 0) throw agentFlagError(`Unknown agent(s): ${unknown.join(", ")}`);
+  if (unknown.length > 0) {
+    throw agentFlagError(
+      `Unknown ${unknown.length === 1 ? "agent" : "agents"}: ${unknown.join(", ")}`,
+    );
+  }
   const ids = tokens.map((token) => (isAgentId(token) ? token : homeOf(agentByNameOnly(token)!)));
   return [...new Set(ids)];
 };

@@ -1,7 +1,8 @@
-import type { Finding, Severity } from "./index.ts";
-import { invisibleHits, label, TAG_TEXT, type InvisibleHit } from "./invisible.ts";
+import type { Detected, Severity } from "./index.ts";
+import { hitMatch, invisibleHits, label, TAG_TEXT, type InvisibleHit } from "./invisible.ts";
 import { excerpt } from "./redact.ts";
 import { rank } from "./severity.ts";
+import { plural } from "../plural.ts";
 
 const ESCAPE =
   /\\u\{(\p{AHex}{1,6})\}|\\u(\p{AHex}{4})|\\U(\p{AHex}{8})|&#[xX](\p{AHex}{1,6});|&#(\d{1,7});|((?:%\p{AHex}{2})+)/gu;
@@ -12,6 +13,7 @@ const TEST_CUE =
   /\b(?:test|spec|expect|assert|fixture|TEST|SPEC|EXPECT|ASSERT|FIXTURE)|(?:Test|Spec|Expect|Assert|Fixture)/u;
 
 const CRITICAL_TAGS = 4;
+const NOUN = "escaped invisible character";
 const CODES_LENGTH = 60;
 
 const MAX_CODE_POINT = 0x10ffff;
@@ -81,9 +83,7 @@ const lineHits = (line: string, number: number): Hit[] => {
 
 const cappedAtWarn = (hit: InvisibleHit): Severity => (hit.severity === "info" ? "info" : "warn");
 
-export const escapedInvisibles = (
-  text: string,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+export const escapedInvisibles = (text: string): Detected | undefined => {
   const hits = text.split("\n").flatMap((line, i) => lineHits(line, i + 1));
   if (hits.length === 0) return undefined;
   const tagRuns = hits.filter((hit) => hit.tags !== undefined);
@@ -96,7 +96,8 @@ export const escapedInvisibles = (
     return {
       severity: "critical",
       line: tagRuns[0]!.line,
-      detail: `${total} escaped invisible character(s): ${excerpt(codes, CODES_LENGTH)} (tags decode to "${tags.slice(0, TAG_TEXT)}")`,
+      detail: `${plural(total, NOUN)}: ${excerpt(codes, CODES_LENGTH)} (tags decode to "${tags.slice(0, TAG_TEXT)}")`,
+      matches: hits.map((hit) => hitMatch(hit, hit.tags ? "critical" : cappedAtWarn(hit), NOUN)),
     };
   }
   const ranked = hits.toSorted((a, b) => rank(cappedAtWarn(b)) - rank(cappedAtWarn(a)));
@@ -104,6 +105,7 @@ export const escapedInvisibles = (
   return {
     severity: cappedAtWarn(ranked[0]!),
     line: ranked[0]!.line,
-    detail: `${total} escaped invisible character(s): ${sample}`,
+    detail: `${plural(total, NOUN)}: ${sample}`,
+    matches: hits.map((hit) => hitMatch(hit, cappedAtWarn(hit), NOUN)),
   };
 };

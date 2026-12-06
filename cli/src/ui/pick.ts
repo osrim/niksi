@@ -26,7 +26,8 @@ import { displayLabel, type Revision } from "../core/source/revision.ts";
 import type { UpdatableVerdict } from "../core/source/upstream.ts";
 import { USAGE_ERROR } from "../core/usage.ts";
 import { fail, requireTTY, unwrap, withSpinner } from "./prompt.ts";
-import { describeUpdate, friendlySource, groupLabel } from "./status.ts";
+import { groupPicker, type PickerOption } from "./group-picker.ts";
+import { describeCandidate, friendlySource, groupLabel } from "./status.ts";
 import {
   escapeControl,
   escapeLine,
@@ -36,22 +37,19 @@ import {
   summarize,
   unstruck,
 } from "./style.ts";
+import { plural } from "../core/plural.ts";
+import { log } from "./log.ts";
 
 const COORDINATE_REMEDY = "Pass skill names, owner/repo/skill, or --all.";
 const SELECTION_REMEDY = "Pass skill names or --all.";
-
-interface SelectOption {
-  value: string;
-  label: string;
-}
 
 const groupOptionsBySource = <T>(
   items: T[],
   sourceOf: (item: T) => string,
   labelOf: (source: string, items: T[]) => string,
-  optionOf: (item: T) => SelectOption,
-): Record<string, SelectOption[]> => {
-  const groups: Record<string, SelectOption[]> = {};
+  optionOf: (item: T) => PickerOption,
+): Record<string, PickerOption[]> => {
+  const groups: Record<string, PickerOption[]> = {};
   for (const [source, rows] of Map.groupBy(items, sourceOf)) {
     groups[labelOf(source, rows)] = rows.map(optionOf);
   }
@@ -208,7 +206,7 @@ const pickFrom = async (
   const picked = new Set(
     unwrap(
       await p.multiselect<string>({
-        message: `${message} from ${friendlySource(source)}. ${offered.length} skill(s).`,
+        message: `${message} from ${friendlySource(source)}. ${plural(offered.length, "skill")}.`,
         options: offered.map(skillOption),
         required: false,
       }),
@@ -221,7 +219,7 @@ const pickFrom = async (
 
 const listHeld = (held: PickerRow[], skipped: (row: PickerRow) => string): void => {
   for (const row of held) {
-    p.log.info(`${skillName(row.skill.name)}: ${row.why ?? skipped(row)}`);
+    log.info(`${skillName(row.skill.name)}: ${row.why ?? skipped(row)}`);
   }
 };
 
@@ -264,7 +262,7 @@ const approvedMissingAgentsByPath = async (
   });
   if (candidates.length === 0) return new Map();
   const pairs = await withSpinner(
-    `Checking ${candidates.length} installed skill(s) against ${source.display}`,
+    `Checking ${plural(candidates.length, "installed skill")} against ${source.display}`,
     () =>
       Promise.all(
         candidates.map(async (skill): Promise<[DiscoveredSkill, string]> => [
@@ -272,7 +270,7 @@ const approvedMissingAgentsByPath = async (
           integrityOf(await source.fetchFiles(rev.commit, skill.path)),
         ]),
       ),
-    (checked) => `Checked ${checked.length} installed skill(s)`,
+    (checked) => `Checked ${plural(checked.length, "installed skill")}`,
   );
   const lacking = new Map<string, AgentId[]>();
   for (const [skill, integrity] of pairs) {
@@ -333,7 +331,7 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     ? `already at ${options.copyPath}, skipped`
     : `already in ${agents.join(", ")}, skipped`;
   const skipComplete = (skill: DiscoveredSkill): void =>
-    p.log.info(`${skillName(skill.name)}: ${alreadyIn}`);
+    log.info(`${skillName(skill.name)}: ${alreadyIn}`);
   const split = (chosen: DiscoveredSkill[], asked: boolean): Picked => {
     const picked: Picked = { skills: [], extend: [], asked };
     for (const skill of chosen) {
@@ -396,14 +394,16 @@ export const pickUpdates = async (updatable: UpdatableVerdict[]): Promise<string
     groupLabel,
     (verdict) => ({
       value: verdict.skill.name,
-      label: `${skillName(verdict.skill.name)}: ${describeUpdate(verdict)}`,
+      label: skillName(verdict.skill.name),
+      detail: `: ${describeCandidate(verdict)}`,
     }),
   );
   return unwrap(
-    await p.groupMultiselect({
+    await groupPicker({
       message: "Select skills to update",
-      options: groups,
-      required: false,
+      groups,
+      noun: "skill",
+      echo: (picked, offered) => `${picked.length} of ${offered} selected`,
     }),
   );
 };
@@ -431,20 +431,22 @@ export const pickRecorded = async ({
   const groups = groupOptionsBySource(
     names,
     (name) => friendlySource(lock.skills[name]!.source),
-    (source, rows) => `${source} (${rows.length} skill(s))`,
+    (source, rows) => `${source} (${plural(rows.length, "skill")})`,
     (name) => {
       const entry = lock.skills[name]!;
       return {
         value: name,
-        label: `${skillName(name)}: ${displayLabel(entry)} ${stateLabel(name, entry, locations.get(name)!)}`,
+        label: skillName(name),
+        detail: `: ${displayLabel(entry)} ${stateLabel(name, entry, locations.get(name)!)}`,
       };
     },
   );
   return unwrap(
-    await p.groupMultiselect<string>({
+    await groupPicker({
       message: `Select skills to ${command}`,
-      options: groups,
-      required: false,
+      groups,
+      noun: "skill",
+      echo: (picked) => (picked.length === 0 ? "none" : picked.map(skillName).join(", ")),
     }),
   );
 };
@@ -504,7 +506,7 @@ export const selectRecorded = async (
   }
   for (const name of requested) {
     if (!offered.includes(name)) {
-      p.log.info(`${skillName(name)}: already ${REQUESTED_STATE[command]}`);
+      log.info(`${skillName(name)}: already ${REQUESTED_STATE[command]}`);
     }
   }
   return { names: requested.filter((name) => offered.includes(name)), asked: false };

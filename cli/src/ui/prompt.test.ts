@@ -4,8 +4,11 @@ import { captureOutput, setInteractive, type CapturedOutput } from "../test-outp
 import {
   fail,
   failNoTTY,
+  intro,
   isInteractive,
   markFailed,
+  noteInFrame,
+  outro,
   requireTTY,
   unwrap,
   withSpinner,
@@ -70,10 +73,61 @@ describe("unwrap", () => {
 });
 
 describe("fail", () => {
-  test("logs the message and exits 1", () => {
+  test("before the frame opens, it prints one plain block on stderr and exits 1", () => {
+    expect(() => fail("broken\nFix it.")).toThrow("exit");
+    expect(exits).toEqual([1]);
+    expect(output.stderr()).toBe("broken\nFix it.\n");
+    expect(output.stdout()).toBe("");
+  });
+
+  test("after the frame opens, it logs on stderr and closes the frame on stdout", () => {
+    intro("nik demo");
     expect(() => fail("broken")).toThrow("exit");
     expect(exits).toEqual([1]);
-    expect(output.text()).toContain("broken");
+    expect(output.stderr()).toContain("broken");
+    expect(output.stderr()).not.toContain("└");
+    expect(output.stdout()).toStartWith("┌  nik demo");
+    expect(output.stdout().trimEnd()).toEndWith("└  Stopped.");
+  });
+
+  test("a note held for the frame prints as information once the frame opens", () => {
+    noteInFrame("Home directory. Using global scope.");
+    intro("nik demo");
+    outro("done");
+    expect(output.stderr()).toContain("●  Home directory. Using global scope.");
+    expect(output.text()).not.toContain("▲");
+  });
+
+  test("a note held for the frame prints above an error that comes first", () => {
+    noteInFrame("Home directory. Using global scope.");
+    expect(() => fail("broken")).toThrow("exit");
+    expect(output.stderr()).toBe("Home directory. Using global scope.\nbroken\n");
+  });
+});
+
+describe("outro", () => {
+  const summary = "alpha-skill-with-a-long-name, bravo-skill-with-a-long-name are up to date.";
+
+  test("in a terminal, a long closing line wraps under its text", () => {
+    setInteractive(true);
+    const columns = process.stdout.columns;
+    process.stdout.columns = 40;
+    try {
+      outro(summary);
+    } finally {
+      process.stdout.columns = columns;
+    }
+    const lines = output.text().trimEnd().split("\n");
+    const last = lines.findIndex((line) => line.startsWith("└  "));
+    expect(lines.length - last).toBeGreaterThan(1);
+    for (const line of lines.slice(last)) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+    for (const line of lines.slice(last + 1)) expect(line).toStartWith("     ");
+    expect(lines.slice(last).join(" ").replaceAll(/\s+/gu, " ")).toContain("are up to date.");
+  });
+
+  test("piped, a long closing line stays whole", () => {
+    outro(summary);
+    expect(output.text().trimEnd().split("\n").at(-1)).toBe(`└  ${summary}`);
   });
 });
 
@@ -82,7 +136,7 @@ describe("requireTTY", () => {
     expect(() => requireTTY("nik add needs confirmation", "Pass -y to proceed.")).toThrow("exit");
     expect(exits).toEqual([2]);
     expect(output.text()).toContain(
-      "nik add needs confirmation, and there is no terminal to ask.\n│  Pass -y to proceed.",
+      "nik add needs confirmation, and there is no terminal to ask.\nPass -y to proceed.",
     );
   });
 
@@ -96,6 +150,17 @@ describe("requireTTY", () => {
     setInteractive(true);
     expect(() => failNoTTY("nik remove needs to know which skills", "Pass names.")).toThrow("exit");
     expect(exits).toEqual([2]);
+  });
+
+  test("failNoTTY keeps a pending exit 3", () => {
+    const saved = process.exitCode;
+    process.exitCode = 3;
+    try {
+      expect(() => failNoTTY("nik add needs confirmation", "Pass -y to proceed.")).toThrow("exit");
+    } finally {
+      process.exitCode = saved;
+    }
+    expect(exits).toEqual([3]);
   });
 });
 
@@ -138,7 +203,32 @@ describe("withSpinner", () => {
         () => "done",
       ),
     ).rejects.toThrow("offline");
-    expect(output.text()).toContain("Fetching: failed");
+    expect(output.text()).toContain("■  Fetching: failed");
+    expect(output.text()).not.toContain("▲");
+  });
+
+  test("a done line longer than the terminal wraps inside the gutter", async () => {
+    setInteractive(true);
+    const columns = process.stdout.columns;
+    process.stdout.columns = 40;
+    try {
+      await withSpinner(
+        "Fetching",
+        () => Promise.resolve(0),
+        () => "/Users/someone/projects/a-very-long-directory-name/skills: 12 skills",
+      );
+    } finally {
+      process.stdout.columns = columns;
+    }
+    const lines = output.text().trimEnd().split("\n");
+    const done = lines.findIndex((line) => line.startsWith("◇  /Users"));
+    expect(done).toBeGreaterThan(-1);
+    expect(lines.length - done).toBeGreaterThan(1);
+    for (const line of lines.slice(done)) {
+      expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+    }
+    for (const line of lines.slice(done + 1)) expect(line).toStartWith("│  ");
+    expect(lines.slice(done).join("")).toContain("12 skills");
   });
 
   describe("without a terminal", () => {
@@ -172,7 +262,7 @@ describe("withSpinner", () => {
         ),
       ).rejects.toThrow("offline");
       expect(output.raw()).not.toContain(CURSOR_CODE);
-      expect(output.text()).toBe("│\n▲  Fetching: failed\n");
+      expect(output.text()).toBe("│\n■  Fetching: failed\n");
     });
   });
 });

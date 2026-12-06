@@ -1,19 +1,35 @@
 import * as p from "@clack/prompts";
+import { nikCommand } from "../core/shell-word.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import { applySkill, PlacementError, type Applied } from "../core/install/apply.ts";
 import { installDestination, type InstalledSkill } from "../core/install/destination.ts";
 import type { DiscoveredSkill } from "../core/source/discover.ts";
 import { sourceFor, type Source } from "../core/source/index.ts";
 import type { SkillFile } from "../core/skill/files.ts";
-import { writeLock, type LoadedLockfile } from "../core/install/lockfile.ts";
+import {
+  lockfileText,
+  serializeLock,
+  writeLock,
+  type LoadedLockfile,
+} from "../core/install/lockfile.ts";
 import { IntegrityError } from "../core/install/store.ts";
 import type { Scope } from "../core/paths.ts";
 import { scopeFlag } from "../core/install/scope.ts";
-import { failNoTTY, isInteractive, markFailed, unwrap, withSpinner } from "./prompt.ts";
+import {
+  failNoTTY,
+  isInteractive,
+  markFailed,
+  outro as closeFrame,
+  unwrap,
+  withSpinner,
+} from "./prompt.ts";
 import { logError, logSkillError } from "./report.ts";
 import { removeHint, sourceGone, warnLeftover, warnRestored } from "./status.ts";
 import { dim, skillName } from "./style.ts";
 import { hideLinksFromGit } from "./destination.ts";
+import { plural } from "../core/plural.ts";
+import { log } from "./log.ts";
+import { withCommitHint } from "./recap.ts";
 
 export interface SkillFiles {
   skill: DiscoveredSkill;
@@ -26,7 +42,7 @@ export const fetchSkillFiles = (
   skills: DiscoveredSkill[],
 ): Promise<SkillFiles[]> =>
   withSpinner(
-    `Fetching ${skills.length} skill(s) from ${source.display}`,
+    `Fetching ${plural(skills.length, "skill")} from ${source.display}`,
     async () => {
       const fetched: SkillFiles[] = [];
       for (const skill of skills) {
@@ -34,7 +50,7 @@ export const fetchSkillFiles = (
       }
       return fetched;
     },
-    (fetched) => `Fetched ${fetched.length} skill(s) from ${source.display}`,
+    (fetched) => `Fetched ${plural(fetched.length, "skill")} from ${source.display}`,
   );
 
 type LocalSourceState = "changed" | "gone";
@@ -46,7 +62,7 @@ class LocalSourceError extends Error {
 }
 
 const updateHint = (name: string, scope: Scope): string =>
-  `Run ${dim(`nik update ${name}${scopeFlag(scope)}`)} to review the new content.`;
+  `Run ${dim(nikCommand("update", [name], [scopeFlag(scope).trim()]))} to review the new content.`;
 
 const LOCAL_SOURCE_REPORT: Record<
   LocalSourceState,
@@ -82,26 +98,21 @@ export const restoreSkill = async (
   );
 };
 
+export const restoreErrorText = (entry: InstalledSkill, scope: Scope, error: unknown): string => {
+  if (error instanceof LocalSourceError) return LOCAL_SOURCE_REPORT[error.state](entry, scope);
+  if (!(error instanceof IntegrityError)) return (error as Error).message;
+  return [
+    "source files do not match niksi-lock.json",
+    `  expected  ${error.expected}`,
+    `  actual    ${error.actual}`,
+    sourceFor(entry.source).kind === "local"
+      ? updateHint(entry.name, scope)
+      : "Run `nik add` to re-review the content.",
+  ].join("\n");
+};
+
 export const reportRestoreError = (entry: InstalledSkill, scope: Scope, error: unknown): void => {
-  const { name } = entry;
-  if (error instanceof LocalSourceError) {
-    logError(`${skillName(name)}: ${LOCAL_SOURCE_REPORT[error.state](entry, scope)}`);
-    return;
-  }
-  if (!(error instanceof IntegrityError)) {
-    logSkillError(name, error);
-    return;
-  }
-  logError(
-    [
-      `${skillName(name)}: source files do not match niksi-lock.json`,
-      `  expected  ${error.expected}`,
-      `  actual    ${error.actual}`,
-      sourceFor(entry.source).kind === "local"
-        ? updateHint(name, scope)
-        : "Run `nik add` to re-review the content.",
-    ].join("\n"),
-  );
+  logError(`${skillName(entry.name)}: ${restoreErrorText(entry, scope, error)}`);
 };
 
 interface ConfirmOptions {
@@ -118,6 +129,11 @@ export const confirm = async (message: string, options: ConfirmOptions): Promise
   return unwrap(await p.confirm({ message, initialValue: options.initialValue ?? true }));
 };
 
+interface LandingSummary {
+  applied: number;
+  failed: number;
+}
+
 interface Landing<T> {
   items: T[];
   name: (item: T) => string;
@@ -126,53 +142,65 @@ interface Landing<T> {
   spinner?: (item: T) => string | null;
   scope: Scope;
   lock: LoadedLockfile | null;
-  outro?: (applied: number) => string;
+  // Without it, the command prints its own last line. The commit hint joins the line when it applies.
+  outro?: (summary: LandingSummary) => string;
+  quiet?: boolean;
 }
 
 interface LandingResult {
-  success: string;
+  // Without it, the skill gets no result line, because the command prints a recap instead.
+  success?: string;
   restored?: boolean;
   leftovers?: string[];
 }
 
-export const land = async <T>({
-  items,
-  name,
-  apply,
-  onError,
-  spinner,
-  scope,
-  lock,
-  outro,
-}: Landing<T>): Promise<number> => {
-  let applied = 0;
-  let failed = 0;
-  for (const item of items) {
-    try {
-      const message = spinner?.(item);
-      const result = message
-        ? await withSpinner(
-            message,
-            () => apply(item),
-            (outcome) => `${skillName(name(item))}: ${outcome.success}`,
-          )
-        : await apply(item);
-      if (result.restored) warnRestored(name(item));
-      for (const leftover of result.leftovers ?? []) warnLeftover(name(item), leftover);
-      if (!message) p.log.success(`${skillName(name(item))}: ${result.success}`);
-      applied++;
-    } catch (e) {
-      if (onError) onError(item, e);
-      else logSkillError(name(item), e);
-      if (e instanceof PlacementError) {
-        for (const leftover of e.leftovers) warnLeftover(name(item), leftover);
-      }
-      failed++;
+export interface Landed {
+  applied: number;
+  lockfileChanged: boolean;
+}
+
+const landOne = async <T>(
+  item: T,
+  { name, apply, onError, spinner, quiet = false }: Landing<T>,
+): Promise<boolean> => {
+  try {
+    const message = spinner?.(item);
+    const result = message
+      ? await withSpinner(
+          message,
+          () => apply(item),
+          (outcome) =>
+            outcome.success === undefined ? null : `${skillName(name(item))}: ${outcome.success}`,
+        )
+      : await apply(item);
+    if (result.restored) warnRestored(name(item));
+    for (const leftover of result.leftovers ?? []) warnLeftover(name(item), leftover);
+    if (!message && !quiet && result.success !== undefined) {
+      log.success(`${skillName(name(item))}: ${result.success}`);
     }
+    return true;
+  } catch (e) {
+    if (onError) onError(item, e);
+    else logSkillError(name(item), e);
+    if (e instanceof PlacementError) {
+      for (const leftover of e.leftovers) warnLeftover(name(item), leftover);
+    }
+    return false;
   }
+};
+
+export const land = async <T>(landing: Landing<T>): Promise<Landed> => {
+  const { items, scope, lock, outro } = landing;
+  const before = lock === null ? null : await lockfileText(lock);
+  let applied = 0;
+  for (const item of items) {
+    if (await landOne(item, landing)) applied++;
+  }
+  const failed = items.length - applied;
   if (failed > 0) markFailed();
+  const lockfileChanged = lock !== null && serializeLock(lock.lock) !== before;
   if (lock) await writeLock(lock);
   await hideLinksFromGit(scope);
-  if (outro) p.outro(outro(applied));
-  return applied;
+  if (outro) closeFrame(withCommitHint(outro({ applied, failed }), scope, lockfileChanged));
+  return { applied, lockfileChanged };
 };

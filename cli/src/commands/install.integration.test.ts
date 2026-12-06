@@ -90,6 +90,15 @@ test("a fresh checkout installs every entry with --agent claude --yes", async ()
   }
   expect(await readFile(join(root, "niksi-lock.json"), "utf8")).toBe(lock);
   expect(result.stdout).not.toContain("\x1b");
+  expect(result.stdout).toContain("2 skills in place: 2 written, 0 already present");
+  expect(result.stdout).not.toMatch(/(local|remote): /u);
+  expect(result.stdout.trimEnd().split("\n").at(-1)).toContain("Installed 2 skills (project).");
+
+  const again = await run(root, "install");
+
+  expect(again.exitCode).toBe(0);
+  expect(again.stdout).toContain("2 skills in place: 0 written, 2 already present");
+  expect(again.stdout).not.toMatch(/(local|remote): /u);
 });
 
 test.each([
@@ -119,6 +128,15 @@ test.each([
     expect(await isLink(join(root, ".claude", "skills", "intact"))).toBe(true);
     expect(await isLink(join(root, ".claude", "skills", "changed"))).toBe(false);
     expect(await lstat(join(root, ".niksi", "skills", "changed")).catch(() => null)).toBeNull();
+    expect(result.stdout).toContain("Failed (1)");
+    expect(result.stdout).toContain(
+      state === "changed"
+        ? "changed: source changed since niksi-lock.json"
+        : "changed: source no longer has",
+    );
+    expect(result.stdout.trimEnd().split("\n").at(-1)).toContain(
+      "Installed 1 of 2 skills (project). 1 failed.",
+    );
   },
 );
 
@@ -137,6 +155,8 @@ test("install keeps a modified link skill without a terminal", async () => {
 
   expect(result.exitCode).toBe(1);
   expect(await readFile(file, "utf8")).toBe("local edit\n");
+  expect(result.stdout).toContain("Kept your edits (1)");
+  expect(result.stderr).not.toContain("demo:");
 });
 
 test("install asks before restoring a modified link skill in a terminal", async () => {
@@ -144,23 +164,29 @@ test("install asks before restoring a modified link skill in a terminal", async 
 
   const kept = await runTerminal(
     root,
-    [{ on: "Restore 1 modified skill(s) from the source?", send: "\r" }],
+    [{ on: "Restore 1 modified skill from the source?", send: "\r" }],
     "install",
     "--agent",
     "claude",
   );
   expect(kept.exitCode).toBe(1);
   expect(await readFile(file, "utf8")).toBe("local edit\n");
+  expect(kept.stdout).toContain("Kept your edits (1)");
+  expect(kept.stdout).toContain("demo: modified since install");
+  expect(kept.stdout).not.toContain("skipped");
+  expect(kept.stdout).not.toContain("nik install -y");
+  expect(kept.stdout).toContain("Nothing installed. 1 kept your edits.");
 
   const restored = await runTerminal(
     root,
-    [{ on: "Restore 1 modified skill(s) from the source?", send: "y\r" }],
+    [{ on: "Restore 1 modified skill from the source?", send: "y\r" }],
     "install",
     "--agent",
     "claude",
   );
   expect(restored.exitCode).toBe(0);
   expect(await readFile(file, "utf8")).toContain("name: demo");
+  expect(restored.stdout).toContain("1 skill in place: 1 written, 0 already present");
 });
 
 test("install --yes restores a modified link skill", async () => {
@@ -198,6 +224,7 @@ test("a teammate's install restores recorded link agents and picks agents only f
   const result = await run(root, "install", "--agent", "opencode", "--yes");
 
   expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("Installed 2 skills (project).");
   expect(await isLink(join(root, ".claude", "skills", "recorded"))).toBe(true);
   expect(await isLink(join(root, ".agents", "skills", "recorded"))).toBe(true);
   expect(await isLink(join(root, ".opencode", "skills", "recorded"))).toBe(false);
@@ -346,7 +373,10 @@ test("install --frozen-lockfile exits 1 without a lockfile in either scope, and 
   expect(frozen.exitCode).toBe(1);
   expect(existsSync(join(root, "niksi-lock.json"))).toBe(false);
   expect(existsSync(join(root, ".niksi"))).toBe(false);
-  expect((await runCli(root, "install")).exitCode).toBe(0);
+  const plain = await runCli(root, "install");
+  expect(plain.exitCode).toBe(0);
+  expect(plain.stdout).toContain("No lockfile at ~/frozen-absent/niksi-lock.json.");
+  expect(plain.stdout).not.toContain("empty");
   expect((await runCli(root, "install", "-g", "--frozen-lockfile")).exitCode).toBe(1);
 });
 

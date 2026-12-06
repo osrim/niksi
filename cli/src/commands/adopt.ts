@@ -1,7 +1,7 @@
 import * as p from "@clack/prompts";
 import { relative } from "node:path";
 import { adoptSkill, type AdoptPlan } from "../core/install/adopt.ts";
-import { loadLock, type Lockfile } from "../core/install/lockfile.ts";
+import { loadLock, type LoadedLockfile, type Lockfile } from "../core/install/lockfile.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import {
   findUnmanaged,
@@ -15,7 +15,8 @@ import {
   readProjectConfig,
   type ProjectPolicy,
 } from "../core/project-config.ts";
-import { criticalRules } from "../core/scan/index.ts";
+import type { RunReport } from "../core/run-report.ts";
+import { criticalRules, type Finding } from "../core/scan/index.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import { parseSource } from "../core/source/coordinate.ts";
 import { GitSource } from "../core/source/git-source.ts";
@@ -30,12 +31,18 @@ import { ghSkillHint, readSkillsLockHints, type UpstreamHint } from "../core/sou
 import { displayLabel, type Revision } from "../core/source/revision.ts";
 import { usageError, USAGE_ERROR } from "../core/usage.ts";
 import { land } from "../ui/flow.ts";
+import { reviewDecisions } from "../ui/decisions.ts";
 import { confirmWrite, reviewSkills, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { fail, requireTTY, unwrap, withSpinner } from "../ui/prompt.ts";
+import { fail, intro, outro, requireTTY, unwrap, noteInFrame, withSpinner } from "../ui/prompt.ts";
+import { findingsOf } from "../ui/plan.ts";
+import { finishRun, printRecap } from "../ui/recap.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { friendlySource } from "../ui/status.ts";
 import { bold, dim, escapeControl, pad, skillName } from "../ui/style.ts";
+import { nikCommand, shellWord } from "../core/shell-word.ts";
+import { plural } from "../core/plural.ts";
+import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
   description:
@@ -80,12 +87,12 @@ const sourceOption = (raw: string | string[] | undefined): Source | undefined =>
 };
 
 export const run = async (names: string[], options: AdoptOptions): Promise<void> => {
-  p.intro("nik adopt");
-  const scope = resolveScope(options, logWarn) ?? "project";
+  const scope = resolveScope(options, noteInFrame) ?? "project";
   const from = sourceOption(options.source);
   const { policy } = await readProjectConfig(scope);
-  refuseSource(from, policy);
   const loaded = await loadLock(scope);
+  intro("nik adopt");
+  refuseSource(from, policy);
   const { skills, skipped } = await findUnmanaged(scope, loaded.lock);
   reportSkipped(skipped, names);
   const { selected, asked } = await selectSkills(
@@ -94,49 +101,119 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     options,
   );
   if (selected.length === 0) {
-    p.outro(asked ? "Nothing selected." : "Nothing to adopt.");
+    outro(asked ? "Nothing selected." : "Nothing to adopt.");
     return;
   }
 
-  const resolved = await resolveAll(selected, { scope, from, policy });
+  const report: RunReport = { verb: "Adopted", scope, skills: [], lockfileChanged: false };
+  const resolved = await resolveAll(selected, { scope, from, policy }, report);
   if (resolved.length === 0) {
-    p.outro("Nothing adopted.");
+    printRecap(report);
     return;
   }
   preview(resolved, loaded.file);
   const review = await reviewSkills(
     resolved.map((item) => ({ name: item.skill.name, files: item.files, item })),
     { ...options, denyWarn: policy?.denyWarn },
+    reviewDecisions("Record"),
   );
+  recordStopped(review, report, retryCommand(scope, options.source));
   if (review.approved.length === 0) {
-    p.outro("Nothing selected.");
+    printRecap(report);
     return;
   }
   const approved = review.approved.map(({ item, name }) =>
-    Object.assign({ acceptedRules: criticalRules(review.findings.get(name) ?? []) }, item),
+    Object.assign({ findings: review.findings.get(name) ?? [] }, item),
   );
-  const proceed = await confirmWrite(
-    `Adopt ${approved.map((item) => skillName(item.skill.name)).join(", ")}?`,
-    approved.map((item) => ({ name: item.skill.name, files: item.files })),
-    { yes: options.yes, command: "adopt" },
-  );
+  const reviewed = approved.map((item) => ({
+    name: item.skill.name,
+    files: item.files,
+    findings: item.findings,
+  }));
+  const proceed = await confirmWrite(`Adopt ${plural(approved.length, "skill")}?`, reviewed, {
+    yes: options.yes,
+    command: "adopt",
+    plan: {
+      count: approved.length,
+      where: `to record in ${shown(loaded.file)}`,
+      ...findingsOf(reviewed),
+      leftOut: [
+        ...review.declined.map(({ name }) => ({ name, reason: "declined" as const })),
+        ...review.blocked.map(({ name }) => ({ name, reason: "blocked" as const })),
+      ],
+      notDone: "not adopted",
+    },
+  });
   if (!proceed) {
-    p.outro("Nothing selected.");
+    finishRun(report, "Nothing adopted.");
     return;
   }
-  await land({
+  await landAdopted(approved, loaded, report);
+  printRecap(report);
+};
+
+type Approved = Resolved & { findings: Finding[] };
+
+const landAdopted = async (
+  approved: Approved[],
+  loaded: LoadedLockfile,
+  report: RunReport,
+): Promise<void> => {
+  const { lockfileChanged } = await land({
     items: approved,
     name: (item) => item.skill.name,
     apply: async (item) => {
       await adoptSkill(planOf(item), loaded.lock);
-      return {
-        success: `adopted @ ${displayLabel({ ...item.revision, integrity: item.integrity })}`,
-      };
+      report.skills.push({
+        kind: "landed",
+        name: item.skill.name,
+        label: item.matched ? displayLabel(item.revision) : "",
+        findings: item.findings,
+      });
+      return {};
     },
-    scope,
+    onError: (item, error) => {
+      logSkillError(item.skill.name, error);
+      report.skills.push({ kind: "failed", name: item.skill.name, error: errorText(error) });
+    },
+    scope: report.scope,
     lock: loaded,
-    outro: (adopted) => `Adopted ${adopted} skill(s) (${scope}).`,
   });
+  report.lockfileChanged = lockfileChanged;
+};
+
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+// The command a person pastes into a terminal to review one blocked skill with this run's flags.
+const retryCommand =
+  (scope: Scope, source: string | string[] | undefined) =>
+  (name: string): string =>
+    nikCommand(
+      "adopt",
+      [name],
+      [
+        scope === "global" ? "-g" : "-p",
+        ...(typeof source === "string" ? ["--source", shellWord(source)] : []),
+      ],
+    );
+
+const recordStopped = (
+  review: {
+    declined: { name: string }[];
+    blocked: { name: string }[];
+    findings: Map<string, Finding[]>;
+  },
+  report: RunReport,
+  retry: (name: string) => string,
+): void => {
+  const findingsFor = (name: string): Finding[] => review.findings.get(name) ?? [];
+  for (const { name } of review.declined) {
+    report.skills.push({ kind: "declined", name, findings: findingsFor(name) });
+  }
+  for (const { name } of review.blocked) {
+    report.skills.push({ kind: "blocked", name, findings: findingsFor(name), retry: retry(name) });
+  }
 };
 
 const refuseSource = (from: Source | undefined, policy: ProjectPolicy | undefined): void => {
@@ -151,7 +228,7 @@ const upstreamSkillMd = (item: Resolved): { skillMd?: Buffer } => {
   return item.matched && skillMd ? { skillMd: skillMd.content } : {};
 };
 
-const planOf = (item: Resolved & { acceptedRules: string[] }): AdoptPlan => ({
+const planOf = (item: Approved): AdoptPlan => ({
   name: item.skill.name,
   source: item.source,
   path: item.path,
@@ -162,7 +239,7 @@ const planOf = (item: Resolved & { acceptedRules: string[] }): AdoptPlan => ({
   dirs: item.skill.dirs,
   scannedIntegrity: item.skill.integrity,
   ...upstreamSkillMd(item),
-  acceptedRules: item.acceptedRules,
+  acceptedRules: criticalRules(item.findings),
 });
 
 const shown = (path: string): string => {
@@ -199,7 +276,7 @@ const selectSkills = async (
 ): Promise<{ selected: UnmanagedSkill[]; asked: boolean }> => {
   if (names.length > 0) {
     for (const name of names) {
-      if (lock.skills[name] !== undefined) p.log.info(`${skillName(name)}: already recorded`);
+      if (lock.skills[name] !== undefined) log.info(`${skillName(name)}: already recorded`);
     }
     const known = (name: string): boolean =>
       lock.skills[name] !== undefined ||
@@ -287,12 +364,16 @@ const resolveOne = async (
   return asMatched(skill, source.forScope(scope), match, hint);
 };
 
-const resolveAll = async (skills: UnmanagedSkill[], resolving: Resolving): Promise<Resolved[]> => {
+const resolveAll = async (
+  skills: UnmanagedSkill[],
+  resolving: Resolving,
+  report: RunReport,
+): Promise<Resolved[]> => {
   const { scope, from } = resolving;
   const hints = from ? new Map<string, UpstreamHint>() : await readSkillsLockHints(scope);
   const failed: Array<[string, unknown]> = [];
   const resolved = await withSpinner(
-    `Matching ${skills.length} skill(s) with their sources`,
+    `Matching ${plural(skills.length, "skill")} with their sources`,
     async () => {
       const found: Resolved[] = [];
       for (const skill of skills) {
@@ -309,7 +390,10 @@ const resolveAll = async (skills: UnmanagedSkill[], resolving: Resolving): Promi
       return `${matched} matched a source, ${found.length - matched} local`;
     },
   );
-  for (const [name, error] of failed) logSkillError(name, error);
+  for (const [name, error] of failed) {
+    logSkillError(name, error);
+    report.skills.push({ kind: "failed", name, error: errorText(error) });
+  }
   if (failed.length > 0) process.exitCode = 1;
   return resolved;
 };
@@ -319,9 +403,9 @@ const preview = (resolved: Resolved[], file: string): void => {
     displayLabel({ ...item.revision, integrity: item.integrity });
   const nameWidth = Math.max(...resolved.map((item) => Bun.stringWidth(item.skill.name)));
   const labelWidth = Math.max(...resolved.map((item) => Bun.stringWidth(label(item))));
-  p.log.step(`Skills to record in ${tildify(file)}`);
+  log.step(`Skills to record in ${tildify(file)}`);
   for (const [source, items] of Map.groupBy(resolved, (item) => item.source)) {
-    p.log.message([
+    log.message([
       bold(friendlySource(source)),
       ...items.map((item) => {
         const cells = [

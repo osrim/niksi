@@ -26,6 +26,14 @@ export const lineAt = (text: string, index: number): number => {
   return lineOf(indexed.starts, index) + 1;
 };
 
+// The line around `index`, cut at `reach` characters each side so a long line costs each match the same.
+export const lineWindow = (text: string, index: number, reach = 160): string => {
+  const before = text.slice(Math.max(0, index - reach), index);
+  const after = text.slice(index, index + reach);
+  const end = after.indexOf("\n");
+  return before.slice(before.lastIndexOf("\n") + 1) + (end === -1 ? after : after.slice(0, end));
+};
+
 const markdown = new MarkdownIt();
 
 export interface Fence {

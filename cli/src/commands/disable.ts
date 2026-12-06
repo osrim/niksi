@@ -1,4 +1,5 @@
 import { loadLock, recordLinkAgents, splitDisabled } from "../core/install/lockfile.ts";
+import { nikCommand } from "../core/shell-word.ts";
 import {
   holdsOwnSource,
   installedSkills,
@@ -9,13 +10,13 @@ import {
   removeInstalledSkill,
 } from "../core/install/destination.ts";
 import { resolveScope, scopeFlag, type ScopeOptions } from "../core/install/scope.ts";
-import { warnReferrers } from "../ui/deps.ts";
+import { noteReferrers } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
+import { countLine } from "../ui/recap.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { selectRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
-import { intro, outro } from "../ui/prompt.ts";
-import { logWarn } from "../ui/report.ts";
+import { intro, outro, noteInFrame } from "../ui/prompt.ts";
 import { emptyScopeMessage, reportModified } from "../ui/status.ts";
 import { skillName } from "../ui/style.ts";
 
@@ -36,10 +37,9 @@ interface DisableOptions extends ScopeOptions {
 }
 
 export const run = async (args: string[], options: DisableOptions): Promise<void> => {
-  intro("nik disable");
-  const scope = resolveScope(options, logWarn) ?? "project";
-
+  const scope = resolveScope(options, noteInFrame) ?? "project";
   const loaded = await loadLock(scope);
+  intro("nik disable");
   if (Object.keys(loaded.lock.skills).length === 0) {
     outro(await emptyScopeMessage(scope));
     return;
@@ -67,7 +67,7 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
   if (modified.size > 0) {
     reportModified([...modified], "Disabling discards those edits and cannot be undone.");
   }
-  await warnReferrers(skills, names);
+  await noteReferrers(skills, names);
 
   const proceed = await confirm(`Disable ${names.map(skillName).join(", ")} (${scope})?`, {
     yes: options.yes,
@@ -75,7 +75,7 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
     initialValue: false,
   });
   if (!proceed) {
-    outro("Nothing selected.");
+    outro("Nothing disabled.");
     return;
   }
 
@@ -87,7 +87,7 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
       const entry = loaded.lock.skills[name]!;
       if (await holdsOwnSource({ name, ...entry }, scope)) {
         throw new Error(
-          `its files are its own source, so disabling would delete them.\nRun \`nik remove ${name}${scopeFlag(scope)}\` to delete it, or keep it enabled.`,
+          `its files are its own source, so disabling would delete them.\nRun \`${nikCommand("remove", [name], [scopeFlag(scope).trim()])}\` to delete it, or keep it enabled.`,
         );
       }
       await removeInstalledSkill(name, scope, location);
@@ -97,6 +97,7 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
     },
     scope,
     lock: loaded,
-    outro: (disabled) => `Disabled ${disabled} skill(s). Scope: ${scope}.`,
+    outro: ({ applied, failed }) =>
+      countLine({ verb: "Disabled", scope, done: applied, others: { failed } }),
   });
 };

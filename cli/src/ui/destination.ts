@@ -8,7 +8,7 @@ import {
   defaultAgents,
   detectAgents,
   loadedScope,
-  overlapWarnings,
+  overlapNotes,
   parseAgentFlag,
   shortSkillsDir,
   skillsDir,
@@ -25,8 +25,11 @@ import { projectRoot, type Scope } from "../core/paths.ts";
 import { otherScope, resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { usageError } from "../core/usage.ts";
 import { fail, isInteractive, unwrap } from "./prompt.ts";
-import { logWarn } from "./report.ts";
+import { logInfo, logWarn } from "./report.ts";
 import { dim, escapeControl, pad, skillName, tildify } from "./style.ts";
+import { plural } from "../core/plural.ts";
+import { groupPicker } from "./group-picker.ts";
+import { log } from "./log.ts";
 
 interface AgentSelection {
   agent?: string | string[];
@@ -38,18 +41,28 @@ const scopeNotice = (scope: Scope): string =>
     ? "Using global scope. Use -p for project."
     : "Using project scope. Use -g for global.";
 
-export const chooseScope = async (
-  options: ScopeOptions & { yes?: boolean },
-  message = "Add where?",
-): Promise<Scope> => {
-  const preferred = (await readConfig()).scope ?? "project";
-  const resolved = resolveScope(options, logWarn);
+type ScopeChoice = ScopeOptions & { yes?: boolean };
+
+const asksScope = (options: ScopeChoice): boolean => !options.yes && isInteractive();
+
+const preferredScope = async (): Promise<Scope> => (await readConfig()).scope ?? "project";
+
+// The scope `chooseScope` takes without asking, so its files can be checked before the frame opens.
+export const unaskedScope = (options: ScopeChoice): Promise<Scope | undefined> => {
+  const resolved = resolveScope(options, () => undefined);
+  if (resolved) return Promise.resolve(resolved);
+  return asksScope(options) ? Promise.resolve(undefined) : preferredScope();
+};
+
+export const chooseScope = async (options: ScopeChoice, message = "Add where?"): Promise<Scope> => {
+  const preferred = await preferredScope();
+  const resolved = resolveScope(options, logInfo);
   if (resolved) {
     if (options.global || options.project) await remember({ scope: resolved });
     return resolved;
   }
-  if (options.yes || !isInteractive()) {
-    p.log.info(scopeNotice(preferred));
+  if (!asksScope(options)) {
+    log.info(scopeNotice(preferred));
     return preferred;
   }
   const picked = unwrap(
@@ -156,20 +169,20 @@ export const chooseAgents = async (
   if (explicit) {
     for (const warning of unreadWarnings(options.agent, scope)) logWarn(warning);
     await remember({ agents: explicit });
-    return warnOverlap(explicit, scope, detected);
+    return noteOverlap(explicit, scope, detected);
   }
 
   const remembered = (await readConfig()).agents;
 
   if (options.yes || !isInteractive()) {
     const preferred = preferredAgents(scope, remembered, detected);
-    if (!remembered && detected.length === 0) logWarn(NO_AGENT);
-    p.log.info(`${gerund} to ${preferred.join(", ")}.`);
-    return warnOverlap(preferred, scope, detected);
+    if (!remembered && detected.length === 0) logInfo(NO_AGENT);
+    log.info(`${gerund} to ${preferred.join(", ")}.`);
+    return noteOverlap(preferred, scope, detected);
   }
 
   const preferred = preferredAgents(scope, remembered, detected);
-  if (explainer) p.log.info(explainer);
+  if (explainer) log.info(explainer);
   const picker = agentRows(scope, detected, preferred);
   const message = `${imperative} to which agents?`;
   const picked = unwrap(
@@ -180,9 +193,11 @@ export const chooseAgents = async (
           initialValues: preferred,
           required: true,
         })
-      : await p.groupMultiselect<AgentId>({
+      : await groupPicker<AgentId>({
           message,
-          options: picker.groups,
+          groups: picker.groups,
+          noun: "agent",
+          echo: (agents) => agents.map(agentDisplay).join(", "),
           initialValues: preferred,
           required: true,
           selectableGroups: false,
@@ -190,11 +205,11 @@ export const chooseAgents = async (
         }),
   );
   await remember({ agents: picked });
-  return warnOverlap(picked, scope, detected);
+  return noteOverlap(picked, scope, detected);
 };
 
-const warnOverlap = (agents: AgentId[], scope: Scope, detected: DetectedAgent[]): AgentId[] => {
-  for (const warning of overlapWarnings(agents, scope, detected)) logWarn(warning);
+const noteOverlap = (agents: AgentId[], scope: Scope, detected: DetectedAgent[]): AgentId[] => {
+  for (const note of overlapNotes(agents, scope, detected)) logInfo(note);
   return agents;
 };
 
@@ -208,16 +223,13 @@ export const refuseUnsafeSkillsDirs = async (
   }
 };
 
-export const warnAncestorCollisions = (names: string[]): void => {
+export const ancestorCollisions = (names: string[]): string[] => {
   const dirs = ancestorSkillsDirs();
-  if (dirs.length === 0) return;
-  for (const name of names) {
-    for (const dir of dirs) {
-      if (existsSync(join(dir, name))) {
-        logWarn(`${skillName(name)} is also at ${tildify(dir)}. opencode loads both.`);
-      }
-    }
-  }
+  return names.flatMap((name) =>
+    dirs
+      .filter((dir) => existsSync(join(dir, name)))
+      .map((dir) => `${skillName(name)} is also at ${tildify(dir)}. opencode loads both.`),
+  );
 };
 
 export const shadowNote = (scope: Scope, agent: AgentId): string => {
@@ -228,17 +240,15 @@ export const shadowNote = (scope: Scope, agent: AgentId): string => {
     : `${agentDisplay(agent)} loads that one and ignores this install.`;
 };
 
-export const warnScopeCollisions = (names: string[], scope: Scope, agents: AgentId[]): void => {
+export const scopeCollisions = (names: string[], scope: Scope, agents: AgentId[]): string[] => {
   const other = otherScope(scope);
-  for (const agent of agents) {
+  return agents.flatMap((agent) => {
     const dir = skillsDir(other, agent);
-    if (dir === skillsDir(scope, agent)) continue;
-    for (const name of names) {
-      if (existsSync(join(dir, name))) {
-        logWarn(`${skillName(name)} is also at ${tildify(dir)}. ${shadowNote(scope, agent)}`);
-      }
-    }
-  }
+    if (dir === skillsDir(scope, agent)) return [];
+    return names
+      .filter((name) => existsSync(join(dir, name)))
+      .map((name) => `${skillName(name)} is also at ${tildify(dir)}. ${shadowNote(scope, agent)}`);
+  });
 };
 
 const recordedLinkAgents = (skill: InstalledSkill): AgentId[] | null => {
@@ -255,7 +265,7 @@ export const restoreAgents = async (
   scope: Scope,
 ): Promise<AgentId[]> => {
   if (!needsAgents(skills)) {
-    if (options.agent !== undefined) logWarn(AGENT_IGNORED);
+    if (options.agent !== undefined) logInfo(AGENT_IGNORED);
     return [];
   }
   const agents = await chooseAgents(options, scope);
@@ -271,8 +281,21 @@ export const warnLinkCollisions = (
   for (const skill of skills) {
     const recorded = recordedLinkAgents(skill);
     if (recorded === null) continue;
-    warnScopeCollisions([skill.name], scope, recorded.length > 0 ? recorded : chosen);
+    const agents = recorded.length > 0 ? recorded : chosen;
+    for (const collision of scopeCollisions([skill.name], scope, agents)) logWarn(collision);
   }
+};
+
+export const excludeChange = (previous: string[], patterns: string[]): string | null => {
+  const hid = patterns.filter((pattern) => !previous.includes(pattern)).length;
+  const unhid = previous.filter((pattern) => !patterns.includes(pattern)).length;
+  const parts = [
+    ...(hid > 0 ? [`hid ${plural(hid, "new link")}`] : []),
+    ...(unhid > 0 ? [`stopped hiding ${plural(unhid, "removed link")}`] : []),
+  ];
+  if (parts.length === 0) return null;
+  const sentence = parts.join(" and ");
+  return `${sentence[0]!.toUpperCase()}${sentence.slice(1)} from Git (.git/info/exclude).`;
 };
 
 export const hideLinksFromGit = async (scope: Scope): Promise<void> => {
@@ -282,9 +305,6 @@ export const hideLinksFromGit = async (scope: Scope): Promise<void> => {
     return null;
   });
   if (!sync?.changed) return;
-  p.log.info(
-    sync.patterns.length === 0
-      ? "Cleared niksi's entries from .git/info/exclude."
-      : `${sync.patterns.length} link(s) hidden with .git/info/exclude. Commit niksi-lock.json.`,
-  );
+  const change = excludeChange(sync.previous, sync.patterns);
+  if (change !== null) log.info(change);
 };

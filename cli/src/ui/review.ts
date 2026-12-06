@@ -1,22 +1,21 @@
 import type { Lockfile } from "../core/install/lockfile.ts";
-import { criticalRules } from "../core/scan/index.ts";
+import { criticalRules, type Finding } from "../core/scan/index.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
 import { missingDeps, type MissingDep } from "../core/skill/deps.ts";
 import type { DiscoveredSkill } from "../core/source/discover.ts";
 import type { Source } from "../core/source/index.ts";
 import type { Revision } from "../core/source/revision.ts";
-import { clackDecisions, type Decisions, type DependencyOffer } from "./decisions.ts";
+import { reviewDecisions, type Decisions, type DependencyOffer } from "./decisions.ts";
 import {
   reportNotInstalled,
   reportRecordedElsewhere,
-  warnMentions,
+  noteMentions,
   type OtherScopeLock,
 } from "./deps.ts";
 import { fetchSkillFiles, type SkillFiles } from "./flow.ts";
 import { reviewSkills, type ReviewOptions } from "./gate.ts";
 import { isInteractive } from "./prompt.ts";
-import { logSourceCaution } from "./report.ts";
 import { escapeLine, summarize } from "./style.ts";
 
 export interface ReviewRequest {
@@ -29,17 +28,25 @@ export interface ReviewRequest {
   other: OtherScopeLock;
   scope: Scope;
   agents: AgentId[];
+  copy?: boolean;
+  copyPath?: string | undefined;
   options: ReviewOptions;
 }
 
 export interface ReviewedSkill extends SkillFiles {
   acceptedRules: string[];
+  findings: Finding[];
+}
+
+export interface StoppedSkill {
+  skill: DiscoveredSkill;
+  findings: Finding[];
 }
 
 export interface ReviewResult {
   approved: ReviewedSkill[];
-  declined: string[];
-  blocked: string[];
+  declined: StoppedSkill[];
+  blocked: StoppedSkill[];
 }
 
 const reviewBatch = async (
@@ -59,15 +66,19 @@ const reviewBatch = async (
     request.options,
     decisions,
   );
+  const findingsOf = (name: string): Finding[] => review.findings.get(name) ?? [];
   result.approved.push(
-    ...review.approved.map(({ name, skill, files }) => ({
-      skill,
-      files,
-      acceptedRules: criticalRules(review.findings.get(name) ?? []),
-    })),
+    ...review.approved.map(({ name, skill, files }) => {
+      const findings = findingsOf(name);
+      return { skill, files, acceptedRules: criticalRules(findings), findings };
+    }),
   );
-  result.declined.push(...review.declined.map(({ name }) => name));
-  result.blocked.push(...review.blocked.map(({ name }) => name));
+  result.declined.push(
+    ...review.declined.map(({ name, skill }) => ({ skill, findings: findingsOf(name) })),
+  );
+  result.blocked.push(
+    ...review.blocked.map(({ name, skill }) => ({ skill, findings: findingsOf(name) })),
+  );
   return review.approved.length;
 };
 
@@ -107,11 +118,11 @@ const expandDependencies = async (
       reportNotInstalled(
         printed,
         { source: request.source.id, root: request.root, ...request.rev },
-        request.scope,
+        request,
       );
     }
     if (offerable.length === 0) return;
-    warnMentions(offerable, "not installed");
+    noteMentions(offerable, "Not installed");
 
     const picked = new Set(
       await decisions.pickDependencies(offerable.map((dep) => offerFor(request, dep))),
@@ -126,9 +137,8 @@ const expandDependencies = async (
 
 export const reviewNewSkills = async (
   request: ReviewRequest,
-  decisions: Decisions = clackDecisions,
+  decisions: Decisions = reviewDecisions("Install"),
 ): Promise<ReviewResult> => {
-  logSourceCaution();
   const result: ReviewResult = { approved: [], declined: [], blocked: [] };
   const approved = await reviewBatch(request, request.selected, decisions, result);
   if (approved > 0) await expandDependencies(request, decisions, result);

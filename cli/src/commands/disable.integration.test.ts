@@ -53,6 +53,10 @@ const setup = async (name: string): Promise<{ project: string; source: string }>
   return { project, source };
 };
 
+const HID_ONE = "Hid 1 new link from Git (.git/info/exclude).";
+
+const lastLine = (stdout: string): string => stdout.trimEnd().split("\n").at(-1) ?? "";
+
 const addLink = async (project: string, source: string, name: string): Promise<void> => {
   const result = await runCli(project, "add", source, name, "--project", "--agent", "claude", "-y");
   expect(result.exitCode).toBe(0);
@@ -64,13 +68,18 @@ test("disable removes the link and canonical copy, keeps the entry, and rebuilds
   await mkdir(project, { recursive: true });
   expect((await Bun.$`git init -q ${project}`.quiet()).exitCode).toBe(0);
   await makeSkill(source, "alpha");
-  await addLink(project, source, "alpha");
+  const added = await runCli(project, "add", source, "alpha", "-p", "--agent", "claude", "-y");
+  expect(added.exitCode).toBe(0);
+  expect(added.stdout.split(HID_ONE).length).toBe(2);
+  expect(added.stdout).not.toContain("hidden with");
   const exclude = join(project, ".git", "info", "exclude");
   expect(await readFile(exclude, "utf8")).toContain(".claude/skills/alpha");
 
   const disabled = await runCli(project, "disable", "alpha", "-y");
   expect(disabled.exitCode).toBe(0);
   expect(disabled.stdout).toContain("alpha: disabled");
+  expect(disabled.stdout).toContain("Stopped hiding 1 removed link from Git (.git/info/exclude).");
+  expect(lastLine(disabled.stdout)).toBe("└  Disabled 1 skill (project). Commit niksi-lock.json.");
   expect(existsSync(join(project, ".claude", "skills", "alpha"))).toBe(false);
   expect(existsSync(join(project, ".niksi", "skills", "alpha"))).toBe(false);
   const lock = await readLockJson(project);
@@ -84,6 +93,8 @@ test("disable removes the link and canonical copy, keeps the entry, and rebuilds
   const enabled = await runCli(project, "enable", "alpha", "-y", "--agent", "claude");
   expect(enabled.exitCode).toBe(0);
   expect(enabled.stdout).toMatch(/alpha: enabled @ \w+/u);
+  expect(enabled.stdout).toContain(HID_ONE);
+  expect(lastLine(enabled.stdout)).toBe("└  Enabled 1 skill (project). Commit niksi-lock.json.");
   expect(await readFile(exclude, "utf8")).toContain(".claude/skills/alpha");
 });
 
@@ -149,7 +160,7 @@ test("list shows a disabled skill as disabled, not missing, and --json carries t
   const human = await runCli(project, "list");
   expect(human.exitCode).toBe(0);
   expect(human.stdout).toMatch(/alpha\s+\S+\s+disabled/u);
-  expect(human.stdout).toContain("2 skill(s) recorded (project); 1 disabled.");
+  expect(human.stdout).toContain("2 skills recorded (project); 1 disabled.");
   expect(human.stdout).not.toContain("missing");
 
   const json = await runCli(project, "list", "--json");
@@ -181,7 +192,7 @@ test("install restores enabled entries only and reports the disabled ones", asyn
   expect(installed.stdout).toContain("1 disabled: alpha");
   expect(installed.stdout).toContain("nik enable");
   expect(installed.stdout).not.toContain("Linking to");
-  expect(installed.stdout).toContain("Installed 1/1 skill(s)");
+  expect(installed.stdout).toContain("Installed 1 skill (project).");
   expect(existsSync(join(project, "published", "delta", "SKILL.md"))).toBe(true);
   expect(existsSync(join(project, ".claude", "skills", "alpha"))).toBe(false);
   expect(existsSync(join(project, ".niksi", "skills", "alpha"))).toBe(false);
@@ -201,7 +212,7 @@ test("update skips a disabled skill and refuses to check it by name", async () =
   const all = await runCli(project, "update", "--all", "-y");
   expect(all.exitCode).toBe(0);
   expect(all.stdout).toContain("1 disabled: alpha");
-  expect(all.stdout).toContain("beta: updated");
+  expect(all.stdout).toContain("Updated: beta\n");
   expect(existsSync(join(project, ".niksi", "skills", "alpha"))).toBe(false);
   const after = await readLockJson(project);
   expect(after["alpha"]).toEqual(JSON.parse(before).skills.alpha);
@@ -237,7 +248,7 @@ test("enable restores a reviewed skill without a file list, findings, or review"
   expect(enabled.stdout).toContain("risky: enabled");
   expect(enabled.stdout).not.toContain("critical");
   expect(enabled.stdout).not.toContain("hooks.json");
-  expect(enabled.stdout).not.toContain("file(s)");
+  expect(enabled.stdout).not.toMatch(/: \d+ files?\b/u);
   expect(enabled.stdout).not.toContain("Review files");
   expect((await lstat(join(project, ".claude", "skills", "risky"))).isSymbolicLink()).toBe(true);
   expect(await readFile(join(project, ".niksi", "skills", "risky", "hooks.json"), "utf8")).toBe(
@@ -305,7 +316,7 @@ test("disable warns that a modified skill's edits are discarded", async () => {
 
   const disabled = await runCli(project, "disable", "alpha", "-y");
   expect(disabled.exitCode).toBe(0);
-  expect(disabled.stderr).toContain("1 skill(s) modified since install: alpha");
+  expect(disabled.stderr).toContain("1 skill modified since install: alpha");
   expect(disabled.stderr).toContain("Disabling discards those edits");
   expect(existsSync(join(project, ".niksi", "skills", "alpha"))).toBe(false);
 });
@@ -333,8 +344,9 @@ test("add holds a disabled skill and names nik enable", async () => {
   expect(Object.keys(await readLockJson(project))).toEqual(["alpha"]);
 });
 
-test("remove deletes a disabled entry", async () => {
+test("remove deletes a disabled entry without an exclude line, since the block did not change", async () => {
   const { project, source } = await setup("remove");
+  expect((await Bun.$`git init -q ${project}`.quiet()).exitCode).toBe(0);
   await makeSkill(source, "alpha");
   await addLink(project, source, "alpha");
   expect((await runCli(project, "disable", "alpha", "-y")).exitCode).toBe(0);
@@ -342,6 +354,8 @@ test("remove deletes a disabled entry", async () => {
   const removed = await runCli(project, "remove", "alpha", "-y");
   expect(removed.exitCode).toBe(0);
   expect(removed.stdout).toContain("alpha: removed");
+  expect(removed.stdout).not.toContain(".git/info/exclude");
+  expect(lastLine(removed.stdout)).toBe("└  Removed 1 skill (project). Commit niksi-lock.json.");
   expect(await readLockJson(project)).toEqual({});
 });
 

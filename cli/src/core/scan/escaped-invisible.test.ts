@@ -4,10 +4,10 @@ import { escapedInvisibles } from "./escaped-invisible.ts";
 test("four escaped tag characters are critical and the detail decodes them", () => {
   expect(
     escapedInvisibles('ok\nconst marker = "\\u{E0069}\\u{E0067}\\u{E006E}\\u{E006F}";\n'),
-  ).toEqual({
+  ).toMatchObject({
     severity: "critical",
     line: 2,
-    detail: '4 escaped invisible character(s): U+E0069…U+E006F (tags decode to "igno")',
+    detail: '4 escaped invisible characters: U+E0069…U+E006F (tags decode to "igno")',
   });
 });
 
@@ -17,7 +17,7 @@ test("tag characters count across the file, and control tags show escaped", () =
   );
   expect(found?.severity).toBe("critical");
   expect(found?.detail).toBe(
-    '5 escaped invisible character(s): U+E0068…U+E0001, U+E0069, U+E0021…U+E0021 (tags decode to "h\\x01i!!")',
+    '5 escaped invisible characters: U+E0068…U+E0001, U+E0069, U+E0021…U+E0021 (tags decode to "h\\x01i!!")',
   );
 });
 
@@ -37,17 +37,17 @@ test("every escape form resolves its code point", () => {
     "&#8203;",
     "%E2%80%8B",
   ]) {
-    expect(escapedInvisibles(`word ${escape} here`)).toEqual({
+    expect(escapedInvisibles(`word ${escape} here`)).toMatchObject({
       severity: "warn",
       line: 1,
-      detail: "1 escaped invisible character(s): U+200B",
+      detail: "1 escaped invisible character: U+200B",
     });
   }
 });
 
 test("a surrogate pair decodes to one tag character", () => {
   expect(escapedInvisibles('"\\uDB40\\uDC69"')?.detail).toBe(
-    '1 escaped invisible character(s): U+E0069 (tags decode to "i")',
+    '1 escaped invisible character: U+E0069 (tags decode to "i")',
   );
 });
 

@@ -1,6 +1,6 @@
 import { lineAt } from "../skill/text.ts";
 import { AUTH_HEADER_NAME, isPlaceholder } from "./secret-patterns.ts";
-import type { Finding, Severity } from "./index.ts";
+import type { Detected, Severity } from "./index.ts";
 import { strongest } from "./severity.ts";
 
 const URL_PASSWORD = /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]{1,50}:([^\s@/]{3,50})@[A-Za-z0-9.-]+/gu;
@@ -47,9 +47,7 @@ const authHeaders = (text: string): Credential[] =>
     return [{ index, severity: placeholder(value) ? "info" : "warn", detail: match[1]! }];
   });
 
-export const urlCredentials = (
-  text: string,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined => {
+export const urlCredentials = (text: string): Detected | undefined => {
   const found = [...urlPasswords(text), ...authHeaders(text)].toSorted((a, b) => a.index - b.index);
   const best = strongest(found);
   if (!best) return undefined;
@@ -58,5 +56,10 @@ export const urlCredentials = (
     severity: best.severity,
     line: lineAt(text, best.index),
     detail: `${best.detail}${count}`,
+    matches: found.map(({ severity, index, detail }) => ({
+      severity,
+      line: lineAt(text, index),
+      text: detail,
+    })),
   };
 };

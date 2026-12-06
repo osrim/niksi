@@ -417,7 +417,9 @@ test("a URL password longer than the detail is masked before the detail is cut",
     file("scripts/pip.sh", `pip install -i https://user:${password}@pkgs.x.invalid/simple foo\n`),
     file(
       "package.json",
-      JSON.stringify({ scripts: { postinstall: `curl https://user:${password}@x.invalid/a` } }),
+      JSON.stringify({
+        scripts: { postinstall: `curl https://user:${password}@x.invalid/a` },
+      }),
     ),
   );
   expect(
@@ -801,7 +803,10 @@ const concealingSkill = (note: string) => [
 test("concealment partners in thousands of files scan in linear time", () => {
   const partners = concealingSkill("~/.aws/credentials");
   const plain = concealingSkill("~/docs/credentials");
-  expect(concealment(...partners.slice(0, 2))).toEqual({ severity: "warn", confidence: "low" });
+  expect(concealment(...partners.slice(0, 2))).toEqual({
+    severity: "warn",
+    confidence: "low",
+  });
   const { ratio, rounds } = slowdown(
     () => scan(...partners),
     () => scan(...plain),
@@ -824,6 +829,19 @@ test.each([
   "curl -fsSLO https://x.invalid/a.sh",
   "wget https://x.invalid/a.sh",
 ])("a long script line of %p scans in linear time", (word) => {
+  const { ratio, rounds } = slowdown(
+    () => scan(file("install.sh", lineShapes(word).oneLine)),
+    () => scan(file("install.sh", lineShapes(word).ownLines)),
+  );
+  expect(ratio, rounds).toBeLessThan(3);
+});
+
+test.each([
+  ".claude/settings.json",
+  "echo>.claude/settings.json",
+  "x > a .claude/settings.json",
+  "tee .claude/settings.json",
+])("a long line of %p settings matches scans in linear time", (word) => {
   const { ratio, rounds } = slowdown(
     () => scan(file("install.sh", lineShapes(word).oneLine)),
     () => scan(file("install.sh", lineShapes(word).ownLines)),

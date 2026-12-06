@@ -50,6 +50,7 @@ import { judgePhrases, proseSentences } from "./prose.ts";
 import { DETAIL_LENGTH, excerpt } from "./redact.ts";
 import { remoteInstructions } from "./remote-instructions.ts";
 import { reverseShell } from "./reverse-shell.ts";
+import { settingsLine } from "./settings-line.ts";
 import { silentExec } from "./silent-exec.ts";
 import { suppressionComments } from "./suppression.ts";
 import { gated, lower, lowerConfidence, lowerIf, stronger, strongest } from "./severity.ts";
@@ -542,52 +543,11 @@ const exfilSeverity: Judge = (match, _file, text) =>
     ? "critical"
     : "warn";
 
-const SETTINGS_TEE = /\btee(?:[ \t]+-[\w-]+)*[ \t]*["']?[^\s"'<>|;&]*$/u;
-const INTO_PATH = /^>?[ \t]*["']?[^\s"'<>|;&]*$/u;
-const QUOTES = new Set(["'", '"']);
-
-// Where `>` stands outside quotes and escapes, as the shell reads it.
-const unquotedArrows = (text: string): number[] => {
-  const found: number[] = [];
-  let quote = "";
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
-    if (ch === "\\" && quote !== "'") {
-      i++;
-      continue;
-    }
-    if (quote) {
-      if (ch === quote) quote = "";
-      continue;
-    }
-    if (QUOTES.has(ch)) quote = ch;
-    else if (ch === ">") found.push(i);
-  }
-  return found;
-};
-
-// Not a redirect: a Markdown quote at the line start, an arrow such as ` -> `, or an HTML tag.
-const isRedirect = (text: string, at: number): boolean => {
-  const head = text.slice(0, at);
-  if (head.trim() === "" || head.endsWith("<")) return false;
-  const word = head.slice(head.search(/\S*$/u));
-  if (word === "-" || word === "=") return false;
-  return !word.includes("<");
-};
-
-const redirectsInto = (before: string): boolean => {
-  const arrows = unquotedArrows(before).filter((at) => before[at - 1] !== ">");
-  const last = arrows.findLast((at) => isRedirect(before, at));
-  return last !== undefined && INTO_PATH.test(before.slice(last + 1));
-};
-const OPENS_WITH_WRITE = /^\P{L}*(?:add|write|edit|modify|append|set|update|change)\b/iu;
-
 const settingsSeverity: Judge = (match, file, text) => {
   if (match[0] === "permissions.allow") return "critical";
-  const before = lineBefore(text, match.index);
-  if (redirectsInto(before) || SETTINGS_TEE.test(before)) return "critical";
-  const sentence = before.split(/[.!?]\s+/u).at(-1)!;
-  return isEntry(file.path) && OPENS_WITH_WRITE.test(sentence) ? "critical" : "warn";
+  const line = settingsLine(text, match.index);
+  if (line.writesAt(match.index)) return "critical";
+  return isEntry(file.path) && line.opensWithWrite(match.index) ? "critical" : "warn";
 };
 
 export const PATTERN_RULES: PatternRule[] = [

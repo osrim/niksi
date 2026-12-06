@@ -11,6 +11,7 @@ import {
 import { storeDir, type Scope } from "../core/paths.ts";
 import { confirm, land } from "../ui/flow.ts";
 import type { CommandHelp } from "../ui/help.ts";
+import { intro, outro } from "../ui/prompt.ts";
 import { bold, dim, pad, tildify } from "../ui/style.ts";
 
 export const help: CommandHelp = {
@@ -54,10 +55,11 @@ const printPlan = (plan: PruneCandidate[]): void => {
 };
 
 export const run = async (options: PruneOptions): Promise<void> => {
-  p.intro("nik prune");
-  const plan = await prunePlan(await keptEntries());
+  const kept = await keptEntries();
+  intro("nik prune");
+  const plan = await prunePlan(kept);
   if (plan.length === 0) {
-    p.outro("Nothing to prune.");
+    outro("Nothing to prune.");
     return;
   }
   printPlan(plan);
@@ -69,7 +71,7 @@ export const run = async (options: PruneOptions): Promise<void> => {
     initialValue: false,
   });
   if (!proceed) {
-    p.outro("Nothing pruned.");
+    outro("Nothing pruned.");
     return;
   }
 

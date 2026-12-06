@@ -1,5 +1,5 @@
 import { loadLock, recordLinkAgents, splitDisabled } from "../core/install/lockfile.ts";
-import { shellWord } from "../core/shell-word.ts";
+import { nikCommand } from "../core/shell-word.ts";
 import {
   holdsOwnSource,
   installedSkills,
@@ -87,7 +87,7 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
       const entry = loaded.lock.skills[name]!;
       if (await holdsOwnSource({ name, ...entry }, scope)) {
         throw new Error(
-          `its files are its own source, so disabling would delete them.\nRun \`nik remove ${shellWord(name)}${scopeFlag(scope)}\` to delete it, or keep it enabled.`,
+          `its files are its own source, so disabling would delete them.\nRun \`${nikCommand("remove", [name], [scopeFlag(scope).trim()])}\` to delete it, or keep it enabled.`,
         );
       }
       await removeInstalledSkill(name, scope, location);

@@ -46,7 +46,7 @@ import { findingsOf, joinAnd, type Plan } from "../ui/plan.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { reviewNewSkills, type ReviewedSkill, type ReviewResult } from "../ui/review.ts";
 import { escapeLine, tildify } from "../ui/style.ts";
-import { shellWord } from "../core/shell-word.ts";
+import { nikCommand, shellWord } from "../core/shell-word.ts";
 import {
   checkAgentFlag,
   chooseAgents,
@@ -288,15 +288,16 @@ const retryCommand =
     const selected = pathInRoot(root, skill.path);
     const named =
       parsed.skill !== undefined && [skill.name, skill.path, selected].includes(parsed.skill);
-    return [
-      "nik add",
-      shellWord(coordinate),
-      ...(named ? [] : [shellWord(skill.ambiguous ? selected : skill.name)]),
-      scope === "global" ? "-g" : "-p",
-      ...(options.agent === undefined ? [] : ["--agent", agents.join(",")]),
-      ...(options.copy ? ["--copy"] : []),
-      ...(options.path === undefined ? [] : ["--path", shellWord(options.path)]),
-    ].join(" ");
+    return nikCommand(
+      `add ${shellWord(coordinate)}`,
+      named ? [] : [skill.ambiguous ? selected : skill.name],
+      [
+        scope === "global" ? "-g" : "-p",
+        ...(options.agent === undefined ? [] : ["--agent", agents.join(",")]),
+        ...(options.copy ? ["--copy"] : []),
+        ...(options.path === undefined ? [] : ["--path", shellWord(options.path)]),
+      ],
+    );
   };
 
 const stoppedOutcomes = (

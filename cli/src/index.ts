@@ -33,6 +33,12 @@ const isCommandName = (name: string | undefined): name is CommandName =>
 
 let matchedHelp: CommandHelp | undefined;
 
+// cac keeps the words after `--` apart, and they are skill names too.
+const operands = (skills: string[], options: { "--"?: string[] }): string[] => [
+  ...skills,
+  ...(options["--"] ?? []),
+];
+
 const buildCli = (): CAC => {
   const cli = cac("nik");
   cli
@@ -57,7 +63,7 @@ const buildCli = (): CAC => {
       "Warn when the release is younger than this many days. Default 3, or minimumReleaseAge in niksi.json. 0 turns it off",
     )
     .action(async (coordinate, skills, options) =>
-      (await LOADERS.add()).run(coordinate, skills, options),
+      (await LOADERS.add()).run(coordinate, operands(skills, options), options),
     );
   cli
     .command("adopt [...skills]", "Record skills already in agent skills directories")
@@ -68,7 +74,9 @@ const buildCli = (): CAC => {
     .option("--dangerous-skip-critical-approval", "Skip approval for critical findings. Dangerous.")
     .option("--verbose", "List every file and every info finding of each skill")
     .option("--source <coordinate>", "Match the skills against one source")
-    .action(async (skills, options) => (await LOADERS.adopt()).run(skills, options));
+    .action(async (skills, options) =>
+      (await LOADERS.adopt()).run(operands(skills, options), options),
+    );
   cli
     .command("install", "Restore skills from niksi-lock.json")
     .alias("i")
@@ -101,7 +109,9 @@ const buildCli = (): CAC => {
     )
     .option("--check", "Only show which skills have updates. Never ask, install, or record")
     .option("--json", "With --check, write JSON")
-    .action(async (skills, options) => (await LOADERS.update()).run(skills, options));
+    .action(async (skills, options) =>
+      (await LOADERS.update()).run(operands(skills, options), options),
+    );
   cli
     .command("remove [...skills]", "Remove installed skills")
     .alias("rm")
@@ -109,7 +119,9 @@ const buildCli = (): CAC => {
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all installed skills")
     .option("-y, --yes", "Confirm removal")
-    .action(async (skills, options) => (await LOADERS.remove()).run(skills, options));
+    .action(async (skills, options) =>
+      (await LOADERS.remove()).run(operands(skills, options), options),
+    );
   cli
     .command("list", "Show installed skills")
     .alias("ls")
@@ -130,7 +142,9 @@ const buildCli = (): CAC => {
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all enabled skills")
     .option("-y, --yes", "Confirm disabling")
-    .action(async (skills, options) => (await LOADERS.disable()).run(skills, options));
+    .action(async (skills, options) =>
+      (await LOADERS.disable()).run(operands(skills, options), options),
+    );
   cli
     .command("enable [...skills]", "Restore disabled skills from niksi-lock.json")
     .option("-g, --global", "Use the global scope")
@@ -141,7 +155,9 @@ const buildCli = (): CAC => {
       "--agent <id>",
       "Agents to link to: universal, claude, opencode, kiro, cline, qwen. Agent names such as cursor or codex are accepted. Repeatable",
     )
-    .action(async (skills, options) => (await LOADERS.enable()).run(skills, options));
+    .action(async (skills, options) =>
+      (await LOADERS.enable()).run(operands(skills, options), options),
+    );
   cli
     .command("prune", "Delete unrecorded store entries")
     .option("-y, --yes", "Confirm deletion")

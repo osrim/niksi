@@ -18,6 +18,8 @@ Commands, flags, aliases, and exit codes are compatibility contracts. Paths, env
 
 `nik --help` and `nik <command> --help` print usage. `nik --version` prints the version, platform, and Bun version.
 
+Words after `--` are skill names, so a name that starts with a dash reads as a name, as in `nik update -p -- --sample`. A command that `nik` prints for you to paste puts such a name after `--`.
+
 A command checks its flags, `niksi-lock.json`, and `niksi.json` before it prints anything. A problem there prints one message on stderr, with what to do next, and nothing on stdout. An unknown option suggests the nearest option, as in ``Did you mean `--check`?``.
 
 ## `add`

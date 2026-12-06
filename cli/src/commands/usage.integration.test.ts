@@ -167,6 +167,13 @@ test("add without --yes and without a terminal writes nothing and exits 2", asyn
   expect(existsSync(join(fresh, ".claude", "skills", "demo"))).toBe(false);
 });
 
+test("skill names after -- reach the command, so a name that starts with a dash is not an option", async () => {
+  const result = await runCli(root, "remove", "-p", "-y", "--", "--sample");
+
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain("Not installed: --sample");
+});
+
 test("an error after the frame opens closes the frame", async () => {
   const result = await runCli(root, "remove", "nope", "-y");
 

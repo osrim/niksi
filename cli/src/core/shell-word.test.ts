@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { shellWord } from "./shell-word.ts";
+import { nikCommand, shellWord } from "./shell-word.ts";
 
 test.each([
   ["pdf", "pdf"],
@@ -10,4 +10,14 @@ test.each([
   ["$(id)", "'$(id)'"],
 ])("shellWord(%p) is %p", (word, quoted) => {
   expect(shellWord(word)).toBe(quoted);
+});
+
+test.each([
+  [["pdf"], ["-p"], "nik update pdf -p"],
+  [["--sample"], ["-p"], "nik update -p -- --sample"],
+  [["pdf", "-x"], ["-g"], "nik update -g -- pdf -x"],
+  [["my skill"], [], "nik update 'my skill'"],
+  [[], ["-p"], "nik update -p"],
+])("nikCommand(update, %p, %p) is %p", (names, flags, command) => {
+  expect(nikCommand("update", names, flags)).toBe(command);
 });

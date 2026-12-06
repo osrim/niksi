@@ -17,7 +17,7 @@ import type { OutdatedVerdict } from "../core/source/upstream.ts";
 import { withSpinner } from "./prompt.ts";
 import { logInfo, logWarn } from "./report.ts";
 import { dim, escapeLine, skillName } from "./style.ts";
-import { shellWord } from "../core/shell-word.ts";
+import { nikCommand, shellWord } from "../core/shell-word.ts";
 import { log } from "./log.ts";
 
 export const noteMentions = (missing: MissingDep[], note: string): void => {
@@ -86,17 +86,16 @@ export const reportNotInstalled = (
     logInfo("Cannot generate an add command: a dependency name or path holds control characters.");
     return;
   }
-  const selectorOf = (dep: MissingDep): string => shellWord(pathOf(dep));
   const at = ref === undefined ? "" : `@${ref}`;
   // `add` takes the path of a shadowed plugin copy only as its one skill.
   const commands = [
-    missing.filter((dep) => dep.shadowed !== true).map(selectorOf),
-    ...missing.filter((dep) => dep.shadowed === true).map((dep) => [selectorOf(dep)]),
+    missing.filter((dep) => dep.shadowed !== true).map(pathOf),
+    ...missing.filter((dep) => dep.shadowed === true).map((dep) => [pathOf(dep)]),
   ].filter((selectors) => selectors.length > 0);
   const flags = addFlags(destination);
   for (const selectors of commands) {
     const lead = selectors.length === 1 ? "Add it" : "Add them";
-    log.info(`${lead}: ${dim(`nik add ${coordinate}${at} ${selectors.join(" ")} ${flags}`)}`);
+    log.info(`${lead}: ${dim(nikCommand(`add ${coordinate}${at}`, selectors, [flags]))}`);
   }
 };
 

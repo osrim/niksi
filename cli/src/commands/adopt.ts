@@ -118,7 +118,11 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
   );
   const proceed = await confirmWrite(
     `Adopt ${approved.map((item) => skillName(item.skill.name)).join(", ")}?`,
-    approved.map((item) => ({ name: item.skill.name, files: item.files })),
+    approved.map((item) => ({
+      name: item.skill.name,
+      files: item.files,
+      findings: review.findings.get(item.skill.name) ?? [],
+    })),
     { yes: options.yes, command: "adopt" },
   );
   if (!proceed) {

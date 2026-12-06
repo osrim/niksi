@@ -134,9 +134,12 @@ const review = async (
 
 const summary = ({ approved, declined, blocked }: ReviewResult) => ({
   approved: approved.map(({ skill }) => selector(skill)),
-  declined,
-  blocked,
+  declined: declined.map(({ skill }) => skill.name),
+  blocked: blocked.map(({ skill }) => skill.name),
 });
+
+const gatingRules = (findings: { rule: string; severity: string }[]): string[] =>
+  findings.filter((finding) => finding.severity !== "info").map((finding) => finding.rule);
 
 const recorded = (...names: string[]): Lockfile => recordedLock(source.id, ...names);
 
@@ -440,6 +443,29 @@ describe("reviewNewSkills", () => {
       ["risky", ["agent-config"]],
       ["other", []],
     ]);
+  });
+
+  test("the result keeps the findings of approved, declined, and blocked skills", async () => {
+    setInteractive(false);
+    const result = await reviewNewSkills({
+      source,
+      rev: { track: "auto" },
+      root: "",
+      skills,
+      selected: ["risky", "scripted"].map((name) => skills.find((skill) => skill.name === name)!),
+      lock: emptyLock(),
+      other: { scope: "global", enabled: emptyLock() },
+      scope: "project",
+      agents: ["claude"],
+      options: { yes: true },
+    });
+
+    expect(
+      result.blocked.map(({ skill, findings }) => [skill.name, gatingRules(findings)]),
+    ).toEqual([["risky", ["agent-config"]]]);
+    expect(
+      result.approved.map(({ skill, findings }) => [skill.name, gatingRules(findings)]),
+    ).toEqual([["scripted", ["executable"]]]);
   });
 
   test("--dangerous-skip-critical-approval also applies to an offered dependency", async () => {

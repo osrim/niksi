@@ -1,0 +1,141 @@
+import * as p from "@clack/prompts";
+import { LEFT_OUT, outcomesOf, type RunReport, type SkillOutcome } from "../core/run-report.ts";
+import type { Finding } from "../core/scan/index.ts";
+import { describeWaiting } from "../core/source/release-age.ts";
+import { displayLabel } from "../core/source/revision.ts";
+import { plural } from "./report.ts";
+import { bold, dim, escapeLine, skillName } from "./style.ts";
+import { log } from "./log.ts";
+
+const GUTTER = 3;
+const INDENT = "  ";
+
+const worstOf = (findings: Finding[]): Finding[] => {
+  const critical = findings.filter((finding) => finding.severity === "critical");
+  return critical.length > 0 ? critical : findings.filter((finding) => finding.severity === "warn");
+};
+
+const where = ({ file, line }: Finding): string => {
+  if (!file) return "";
+  return ` at ${escapeLine(line ? `${file}:${line}` : file)}`;
+};
+
+const hasFindings = (findings: Finding[]): boolean => worstOf(findings).length > 0;
+
+const describeFindings = (findings: Finding[]): string => {
+  const worst = worstOf(findings);
+  const first = worst[0];
+  if (!first) return "no findings";
+  return `${plural(worst.length, `${first.severity} finding`)}, ${first.rule}${where(first)}`;
+};
+
+const firstLine = (text: string): string => escapeLine(text.split("\n")[0] ?? "");
+
+const describe = (skill: SkillOutcome): string[] => {
+  const name = skillName(skill.name);
+  switch (skill.kind) {
+    case "landed":
+    case "declined":
+      return [`${name}: ${describeFindings(skill.findings)}`];
+    case "blocked":
+      return [
+        `${name}: ${describeFindings(skill.findings)}`,
+        `${INDENT}Run in a terminal: ${dim(skill.retry)}`,
+      ];
+    case "failed":
+      return [`${name}: ${firstLine(skill.error)}`];
+    case "waiting":
+      return [`${name}: ${describeWaiting(displayLabel(skill.to), skill.age)}`];
+  }
+};
+
+type Log = (message: string) => void;
+
+const HEADINGS: Record<(typeof LEFT_OUT)[number], { title: string; log: Log }> = {
+  declined: { title: "Declined", log: log.info },
+  waiting: { title: "Waiting", log: log.info },
+  failed: { title: "Failed", log: log.error },
+  blocked: { title: "Blocked", log: log.warn },
+};
+
+const printGroup = (title: string, skills: SkillOutcome[], write: Log): void => {
+  if (skills.length === 0) return;
+  write(
+    [
+      bold(`${title} (${skills.length})`),
+      ...skills.flatMap(describe).map((line) => `${INDENT}${line}`),
+    ].join("\n"),
+  );
+};
+
+const width = (): number => Math.max(40, (process.stdout.columns || 80) - GUTTER);
+
+interface Row {
+  text: string;
+  width: number;
+  empty: boolean;
+}
+
+// Names wrap at commas, and continuation rows indent under the heading.
+const wrapNames = (head: string, names: string[], columns: number): string => {
+  const rows: Row[] = [{ text: head, width: Bun.stringWidth(head), empty: false }];
+  for (const [index, name] of names.entries()) {
+    const comma = index < names.length - 1 ? "," : "";
+    const wide = Bun.stringWidth(escapeLine(name) + comma);
+    let row = rows.at(-1)!;
+    if (!row.empty && row.width + 1 + wide > columns) {
+      row = { text: INDENT, width: INDENT.length, empty: true };
+      rows.push(row);
+    }
+    row.text += `${row.empty ? "" : " "}${skillName(name)}${comma}`;
+    row.width += (row.empty ? 0 : 1) + wide;
+    row.empty = false;
+  }
+  return rows.map((row) => row.text).join("\n");
+};
+
+const printLanded = (report: RunReport): void => {
+  const landed = outcomesOf(report, "landed");
+  for (const [label, group] of Map.groupBy(landed, (skill) => skill.label)) {
+    const head = label === "" ? `${report.verb}:` : `${report.verb} @ ${escapeLine(label)}:`;
+    log.success(
+      wrapNames(
+        head,
+        group.map((skill) => skill.name),
+        width(),
+      ),
+    );
+  }
+};
+
+const lastLine = (report: RunReport): string => {
+  const total = report.skills.length;
+  const added = outcomesOf(report, "landed").length;
+  const others = LEFT_OUT.map((kind) => [kind, outcomesOf(report, kind).length] as const).filter(
+    ([, count]) => count > 0,
+  );
+  const counted =
+    others.length > 0 ? `${added} of ${plural(total, "skill")}` : plural(added, "skill");
+  const parts = [
+    `${report.verb} ${counted} (${report.scope}).`,
+    ...(others.length > 0
+      ? [`${others.map(([kind, count]) => `${count} ${kind}`).join(", ")}.`]
+      : []),
+    ...(report.lockfileChanged && report.scope === "project" ? ["Commit niksi-lock.json."] : []),
+  ];
+  return parts.join(" ");
+};
+
+export const printRecap = (report: RunReport): void => {
+  for (const kind of LEFT_OUT) {
+    const { title, log: write } = HEADINGS[kind];
+    printGroup(title, outcomesOf(report, kind), write);
+  }
+  printGroup(
+    `${report.verb} with findings`,
+    outcomesOf(report, "landed").filter((skill) => hasFindings(skill.findings)),
+    log.warn,
+  );
+  printLanded(report);
+  p.outro(lastLine(report));
+};

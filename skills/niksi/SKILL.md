@@ -14,7 +14,7 @@ Your shell has no terminal, so `nik` asks nothing: every answer is a flag, and e
 
 A coordinate is `owner/repo`, `owner/repo/skill`, `owner/repo@v1.2.0`, a repository URL, or a local directory. Skill names follow it, or `--all` takes every skill.
 
-1. Preview run: `nik add <coordinate> <skill>... -p`. Without `--yes`, `nik` lists and scans the files, writes nothing, and exits `2` with `needs confirmation, and there is no terminal to ask`. Act on these lines:
+1. Preview run: `nik add <coordinate> <skill>... -p`. Without `--yes`, `nik` lists and scans the files, writes nothing, and stops with `needs confirmation, and there is no terminal to ask`. It exits `3` when a skill is blocked, else `2`. Act on these lines:
    - `needs to know which skills`: ask the user which, or pass `--all`.
    - `Linking to <ids>.`: the skills directories it will fill. Your id is `claude` for Claude Code, and `universal` for Codex, Gemini CLI, and most others ([agents table](https://raw.githubusercontent.com/osrim/niksi/main/docs/configuration.md)). If yours is missing, pass `--agent` with the listed ids plus yours, such as `--agent universal,claude`.
    - `is outside this project`: ask the user for `--copy` (files go into the project) or `-g`, then preview again.
@@ -22,7 +22,7 @@ A coordinate is `owner/repo`, `owner/repo/skill`, `owner/repo@v1.2.0`, a reposit
    `nik` saves `-p`, `-g`, and `--agent` for later runs, even from a preview run. Tell the user when you change them.
 2. Triage the findings.
 3. Rerun with `--yes`, naming only the approved skills. Done when it exits `0`.
-4. Read `nik list -p --json`: the skill is installed (see Installed state) and its `agents` holds your id. Report the name, source, label (from `installed @ <label>`), agents, and every finding.
+4. Read `nik list -p --json`: the skill is installed (see Installed state) and its `agents` holds your id. Report the name, source, label (from the `Added @ <label>:` line), agents, and every finding.
 
 When `nik add` prints another `nik add` command for a skill the new one mentions, offer it to the user as a new install.
 
@@ -38,11 +38,11 @@ When `nik add` prints another `nik add` command for a skill the new one mentions
 
 ## Triage
 
-Act on each skill's worst finding. Read the findings, not the exit code: a run where only some skills are blocked still exits `2`.
+Act on each skill's worst finding. Read the findings, not only the exit code: `--yes` accepts warn findings and still exits `0`. `nik add` ends with a recap that lists every skill under `Declined`, `Failed`, `Blocked`, or `Added with findings`, then one line of counts.
 
 - None, or `info`: go on.
 - `warn`: show the user each finding (rule, file and line, detail). Go on only on a yes; `--yes` accepts it.
-- `critical`, or `warn` when `niksi.json` sets `policy.denyWarn`: `nik` skips the skill with `review ... findings in a terminal.`, and exits `3` when every skill is blocked. Show the user the findings and give them the same command to run in their own terminal, where they decide. That decision is theirs alone: leave `--dangerous-skip-critical-approval` out of every command you run.
+- `critical`, or `warn` when `niksi.json` sets `policy.denyWarn`: `nik` skips the skill with `review ... findings in a terminal.`, and exits `3`. The `nik add` recap lists the skill under `Blocked` with `Run in a terminal: <command>`. Show the user the findings and give them that command to run in their own terminal, where they decide. That decision is theirs alone: leave `--dangerous-skip-critical-approval` out of every command you run.
 
 ## Installed state
 

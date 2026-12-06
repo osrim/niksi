@@ -131,7 +131,8 @@ interface Landing<T> {
 }
 
 interface LandingResult {
-  success: string;
+  // Without it, the skill gets no result line, because the command prints a recap instead.
+  success?: string;
   restored?: boolean;
   leftovers?: string[];
 }
@@ -155,12 +156,15 @@ export const land = async <T>({
         ? await withSpinner(
             message,
             () => apply(item),
-            (outcome) => `${skillName(name(item))}: ${outcome.success}`,
+            (outcome) =>
+              outcome.success === undefined ? null : `${skillName(name(item))}: ${outcome.success}`,
           )
         : await apply(item);
       if (result.restored) warnRestored(name(item));
       for (const leftover of result.leftovers ?? []) warnLeftover(name(item), leftover);
-      if (!message) log.success(`${skillName(name(item))}: ${result.success}`);
+      if (!message && result.success !== undefined) {
+        log.success(`${skillName(name(item))}: ${result.success}`);
+      }
       applied++;
     } catch (e) {
       if (onError) onError(item, e);

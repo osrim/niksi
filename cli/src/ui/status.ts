@@ -14,7 +14,7 @@ import {
 } from "../core/source/upstream.ts";
 import { fail, markFailed } from "./prompt.ts";
 import { logError, logWarn } from "./report.ts";
-import { bold, dim, skillName, tildify } from "./style.ts";
+import { bold, dim, pad, skillName, tildify } from "./style.ts";
 import { log } from "./log.ts";
 
 export const emptyScopeMessage = async (scope: Scope): Promise<string> => {
@@ -125,25 +125,87 @@ export const reportVerdicts = (
 const describeAhead = (verdict: OutdatedVerdict): string =>
   verdict.ahead > 0 ? `${verdict.ahead} new commit(s)` : "content changed";
 
-const describeChange = (verdict: UpdatableVerdict): string => {
-  if (verdict.kind === "moved") return "no file changes";
-  const range = revisionRange(verdict);
-  return range ? `${describeAhead(verdict)} (${range})` : describeAhead(verdict);
-};
-
-const describeWithAge = (change: string, verdict: UpdatableVerdict): string =>
+// A picker row leaves the revision range to its group line.
+export const describeCandidate = (verdict: UpdatableVerdict): string =>
   [
-    change,
+    verdict.kind === "moved" ? "no file changes" : describeAhead(verdict),
     ...(verdict.age === undefined ? [] : [describeAge(verdict.age)]),
     ...(verdict.kind === "outdated" && verdict.waiting ? ["waits for cooldown"] : []),
   ].join(", ");
 
-export const describeUpdate = (verdict: UpdatableVerdict): string =>
-  describeWithAge(describeChange(verdict), verdict);
+const ageNotes = (verdict: OutdatedVerdict): string[] => [
+  ...(verdict.age === undefined ? [] : [describeAge(verdict.age)]),
+  ...(verdict.waiting ? ["waits for cooldown"] : []),
+];
 
-// A picker row leaves the revision range to its group line.
-export const describeCandidate = (verdict: UpdatableVerdict): string =>
-  describeWithAge(verdict.kind === "moved" ? "no file changes" : describeAhead(verdict), verdict);
+// A local source has no revision labels, so its row says what changed instead.
+const changeLabel = (verdict: OutdatedVerdict): string =>
+  revisionRange(verdict) || "content changed";
+
+// An 80-column terminal minus the 3-column gutter of a Clack log line.
+const ROW_WIDTH = 77;
+
+// Notes that pass the row width continue on lines aligned under the first note.
+const wrapNotes = (lead: string, notes: string[]): string[] => {
+  const indent = Bun.stringWidth(lead);
+  const lines: string[] = [];
+  for (const [index, note] of notes.entries()) {
+    const piece = index < notes.length - 1 ? `${note},` : note;
+    const last = lines.at(-1);
+    const joined = `${last} ${piece}`;
+    if (last !== undefined && indent + Bun.stringWidth(joined) <= ROW_WIDTH)
+      lines[lines.length - 1] = joined;
+    else lines.push(piece);
+  }
+  const [first = "", ...rest] = lines;
+  return [`${lead}${first}`.trimEnd(), ...rest.map((line) => " ".repeat(indent) + line)];
+};
+
+const outdatedRows = (verdicts: OutdatedVerdict[]): Map<string, string[]> => {
+  const nameWidth = Math.max(...verdicts.map(({ skill }) => Bun.stringWidth(skill.name)));
+  const rangeWidth = Math.max(...verdicts.map((verdict) => Bun.stringWidth(changeLabel(verdict))));
+  const row = (verdict: OutdatedVerdict): string[] =>
+    wrapNotes(
+      `  ${pad(skillName(verdict.skill.name), nameWidth)}  ${pad(changeLabel(verdict), rangeWidth)}  `,
+      ageNotes(verdict),
+    );
+  const groups = Map.groupBy(verdicts, ({ skill }) => skill.source);
+  return new Map([...groups].map(([source, items]) => [source, items.flatMap(row)]));
+};
+
+export const reportOutdated = (verdicts: UpdatableVerdict[]): void => {
+  const outdated = verdicts.filter((verdict) => verdict.kind === "outdated");
+  for (const [source, rows] of outdatedRows(outdated)) {
+    log.message([bold(friendlySource(source)), ...rows]);
+  }
+  const moved = verdicts.filter((verdict) => verdict.kind === "moved");
+  if (moved.length === 0) return;
+  const names = moved.map(({ skill }) => skillName(skill.name)).join(", ");
+  log.info(`${moved.length} moved without file changes: ${names}`);
+};
+
+// Worst last, so the outcome that needs attention ends the line.
+const CHECK_ORDER: UpdateVerdict["kind"][] = [
+  "up-to-date",
+  "moved",
+  "pinned",
+  "outdated",
+  "gone",
+  "rewritten",
+  "unreachable",
+];
+
+export const checkSummary = (verdicts: UpdateVerdict[], blocked: number, scope: Scope): string => {
+  const total = verdicts.length + blocked;
+  const checked = blocked > 0 ? `${verdicts.length} of ${total}` : `${total}`;
+  const notes = CHECK_ORDER.flatMap((kind) => {
+    const count = verdicts.filter((verdict) => verdict.kind === kind).length;
+    return count > 0 ? [`${count} ${kind.replaceAll("-", " ")}`] : [];
+  });
+  if (blocked > 0) notes.push(`${blocked} blocked`);
+  const head = `Checked ${checked} ${total === 1 ? "skill" : "skills"} (${scope}).`;
+  return notes.length > 0 ? `${head} ${notes.join(", ")}.` : head;
+};
 
 export const reportWaiting = (verdict: UpdatableVerdict, scope: Scope): void => {
   const { skill, upstream, age = 0 } = verdict;

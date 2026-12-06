@@ -18,7 +18,8 @@ const WINDOW_MARGIN = 1024;
 // The longest label before a credential that a space ends, such as "Authorization: Bearer ".
 const LABEL_LENGTH = 64;
 
-// A longer word running into the excerpt is masked there, so masking still reads a bounded window.
+// A longer word running into the excerpt is masked up to the match, so masking still reads a bounded
+// window.
 const WORD_LIMIT = 4096;
 
 const KEY_HEADER = /-----BEGIN [ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----$/u;
@@ -41,20 +42,26 @@ const endOf = (flat: string, at: number, stop: string): number => {
 };
 
 // A private key body, or a word too long to mask whole, runs from before `start` up to the end returned.
-const unmaskableEnd = (flat: string, start: number, wordStart: number): number | undefined => {
+const unmaskableEnd = (
+  flat: string,
+  start: number,
+  wordStart: number,
+  matchAt: number,
+): number | undefined => {
   const keyStart = flat.lastIndexOf("-", start - 1) + 1;
   if (keyStart > 0 && KEY_HEADER.test(flat.slice(Math.max(0, keyStart - 160), keyStart))) {
     return endOf(flat, start, "-");
   }
-  return start - wordStart > WORD_LIMIT ? endOf(flat, start, " ") : undefined;
+  return start - wordStart > WORD_LIMIT ? Math.min(endOf(flat, start, " "), matchAt) : undefined;
 };
 
 // The masked window reaches back past the word the cut lands in, so the label of a credential in it
 // is masked along with the credential, whatever its length.
-const maskedWindow = (flat: string, start: number, max: number) => {
+const maskedWindow = (flat: string, start: number, max: number, matchAt: number) => {
   const wordStart = flat.lastIndexOf(" ", start - 1) + 1;
-  const end = unmaskableEnd(flat, start, wordStart);
-  const source = end === undefined ? flat : `${flat.slice(0, start)}${MASK}${flat.slice(end)}`;
+  const end = unmaskableEnd(flat, start, wordStart, matchAt);
+  const hides = end !== undefined && end > start;
+  const source = hides ? `${flat.slice(0, start)}${MASK}${flat.slice(end)}` : flat;
   const reach = end === undefined ? wordStart - LABEL_LENGTH : start;
   const low = Math.max(0, Math.min(start - WINDOW_MARGIN, reach));
   const window = source.slice(low, start + max + WINDOW_MARGIN);
@@ -73,7 +80,7 @@ export const excerpt = (text: string, max: number, matchAt = 0): string => {
   const flat = oneLine(text.trim());
   const centre = oneLine(text.slice(0, matchAt).trimStart()).length;
   const start = Math.max(0, Math.min(centre - Math.floor(max / 2), flat.length - max));
-  const { shown, whole } = maskedWindow(flat, start, max);
+  const { shown, whole } = maskedWindow(flat, start, max, centre);
   const lead = start > 0 ? "…" : "";
   if (whole && shown.length <= max) return `${lead}${shown}`;
   return `${lead}${shown.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`;

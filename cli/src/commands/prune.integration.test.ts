@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serializeLock } from "../core/install/lockfile.ts";
@@ -85,12 +86,30 @@ test("prune keeps entries that either lockfile records and deletes the rest", as
   const recorded = await storeEntries();
   expect(recorded).toHaveLength(2);
   await storeEntry("github.com_acme_toolkit", "stale@25778dee96cf");
+  const listed = async (scope: string) => {
+    const result = await runCli(project, "list", scope, "--json");
+    expect(result.exitCode).toBe(0);
+    return JSON.parse(result.stdout) as { lockfile: string; skills: Record<string, unknown>[] };
+  };
+  const lockfiles = [(await listed("-p")).lockfile, (await listed("-g")).lockfile];
+  const lockText = await Promise.all(lockfiles.map((file) => readFile(file, "utf8")));
 
   const pruned = await runCli(project, "prune", "-y");
 
   expect(pruned.exitCode).toBe(0);
   expect(pruned.stdout).toMatch(/Pruned 1 store entry, freed .+\./u);
   expect(await storeEntries()).toEqual(recorded);
+  expect(await Promise.all(lockfiles.map((file) => readFile(file, "utf8")))).toEqual(lockText);
+  for (const [scope, skill] of [
+    ["-p", "local"],
+    ["-g", "shared"],
+  ] as const) {
+    const { skills } = await listed(scope);
+    expect(skills.map(({ name, state }) => ({ name, state }))).toEqual([
+      { name: skill, state: "installed" },
+    ]);
+  }
+  expect(existsSync(join(project, ".niksi", "skills", "local", "SKILL.md"))).toBe(true);
 
   const again = await runCli(project, "prune", "-y");
   expect(again.exitCode).toBe(0);

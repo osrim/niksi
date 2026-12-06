@@ -4,6 +4,64 @@ What each release changes for people who run `nik` or the niksi action. To add
 an entry, run `/start-release X.Y.Z`.
 Draft notes for upcoming releases go under `Unreleased`.
 
+## [0.5.2](https://github.com/osrim/niksi/releases/tag/v0.5.2) (2026-12-06)
+
+Skill reviews are shorter, and `nik update` asks only about new findings.
+`nik remove` and `nik enable` preserve files placed at a disabled skill's old
+location.
+
+### Upgrading
+
+- **Action required** if your CI relies on updates pausing for existing
+  findings, run `nik audit` before updating because `nik update` and the
+  action's update mode now require approval only for new warn and critical
+  findings. (#120)
+- **Action required** if `nik enable` finds a file, directory, or link at a
+  disabled skill's old location, move it out of the named path and retry
+  `nik enable <skill>`. (#121)
+- A run that already blocked a skill exits `3` if it reaches a confirmation
+  without a terminal, and an unknown option passed to `nik` without a command
+  now exits `2`. (#120, #121)
+- `nik list --json` reports disabled skills with `modified: false` and empty
+  `agents` and `links`, and `nik remove` deletes only the lockfile entry for a
+  disabled skill. (#121)
+- Long finding details are shortened to excerpts, including in
+  `nik audit --json`. (#117)
+
+### Highlights
+
+`nik add`, `nik adopt`, and `nik update` put the most serious findings last,
+next to the approval question, then recap what landed and what needs attention.
+Use `--verbose` for every file and `info` finding. (#120)
+
+### Changes
+
+- `nik update --report` and the action's update reports use `New critical:` and
+  `New warn:` for new critical and warn findings and count findings unchanged
+  since install. (#120)
+- `nik audit` shows a block for each skill with a warn finding or an
+  unaccepted critical finding, and `nik audit --verbose` shows every skill and
+  finding. (#120)
+- `nik update` groups the picker by source, and `nik update --check` shows which
+  revisions are still inside the cooldown. (#120)
+- `nik remove` warns before discarding local edits, even with `--yes`. (#120)
+- You can use forge URLs with custom ports and pin sources to full SHA-256 Git
+  commits. (#121)
+
+### Fixes
+
+- `nik update` keeps the installed skill when its source drops `SKILL.md`, and
+  `nik update --check` reports it as `gone`. (#121)
+- The scan catches more commands that run downloaded code or write to Claude
+  settings, reads UTF-16 skill text correctly, and handles long lines without
+  stalling. (#121)
+- The scan's external host list skips file names and code properties such as
+  `AGENTS.md` and `user.id`. (#118)
+- The action's update mode ignores reports left by earlier steps and tells
+  maintainers how to approve pending workflows on its pull requests. (#121)
+- Commands that take skill names accept names starting with a dash after `--`,
+  and retry commands from `nik` include it when needed. (#120, #121)
+
 ## [0.5.1](https://github.com/osrim/niksi/releases/tag/v0.5.1) (2026-12-05)
 
 A project install can no longer write into your global skills through a symlink, the review shows characters a skill could use to hide text, and the scan catches more downloads that a skill saves and then runs.

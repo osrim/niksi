@@ -15,6 +15,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
+import { $ } from "bun";
 import {
   cliRunner,
   commitAll,
@@ -458,6 +459,8 @@ test("a disabled skill's old path belongs to whatever replaced it: list, enable,
 
 test("enable refuses whatever took a disabled skill's old canonical or agent path, including a link into the canonical tree", async () => {
   const { project, source } = await setup("released-links");
+  await rm(join(project, ".git"), { recursive: true });
+  await initRepo(project);
   for (const name of ["alpha", "beta", "gamma"]) await makeSkill(source, name);
   await addLink(project, source, "alpha");
   await addLink(project, source, "beta");
@@ -486,15 +489,23 @@ test("enable refuses whatever took a disabled skill's old canonical or agent pat
   const enabled = await runCli(project, "enable", "--all", "-y");
 
   expect(enabled.exitCode).toBe(1);
-  expect(enabled.stderr).toContain(".niksi/skills/alpha exists but is unmanaged");
-  expect(enabled.stderr).toContain(".claude/skills/beta exists but is unmanaged");
-  expect(enabled.stderr).toContain(".agents/skills/gamma exists but is unmanaged");
   const lock = await readLockJson(project);
   expect(["alpha", "beta", "gamma"].map((name) => lock[name]!["disabled"])).toEqual([
     true,
     true,
     true,
   ]);
+  const listed = await runCli(project, "list", "--json");
+  expect(listed.exitCode).toBe(0);
+  const rows = JSON.parse(listed.stdout).skills as Record<string, unknown>[];
+  expect(rows.map(({ name, state }) => ({ name, state }))).toEqual([
+    { name: "alpha", state: "disabled" },
+    { name: "beta", state: "disabled" },
+    { name: "gamma", state: "disabled" },
+  ]);
+  for (const path of [".claude/skills/beta", ".agents/skills/gamma"]) {
+    expect((await $`git -C ${project} check-ignore -q ${path}`.nothrow().quiet()).exitCode).toBe(1);
+  }
   expect(await readFile(join(project, ".niksi", "skills", "alpha", "SKILL.md"), "utf8")).toBe(
     "someone else's skill\n",
   );

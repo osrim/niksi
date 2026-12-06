@@ -6,6 +6,7 @@ import { AGENT_IDS, type AgentId } from "./agents.ts";
 import { effectiveLockPath, type Scope } from "../paths.ts";
 import { pathCopyTarget } from "./path-copy.ts";
 import { sameSkill } from "../source/index.ts";
+import { COMMIT_HASH } from "../source/revision.ts";
 
 export interface LockEntry {
   source: string;
@@ -158,8 +159,6 @@ export const serializeLock = (lock: Lockfile): string => {
   return `${JSON.stringify({ lockfileVersion: 2, skills }, null, 2)}\n`;
 };
 
-const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
-
 // Git reads an argument that starts with `-` as an option, and any other scheme or
 // `<transport>::` runs a remote helper.
 const SOURCE_SHAPES = [
@@ -225,7 +224,7 @@ const ENTRY_FIELDS = {
     .optional(),
   commit: z
     .string()
-    .regex(COMMIT, { error: "commit must be a 40- or 64-character lowercase hex hash" })
+    .regex(COMMIT_HASH, { error: "commit must be a 40- or 64-character lowercase hex hash" })
     .optional(),
   pinnedAs: z.string().optional(),
   tag: z.string().optional(),
@@ -277,7 +276,7 @@ const EntrySchema = z
   .refine(onePlacement, ONE_PLACEMENT);
 
 // One path segment: not empty, not `.` or `..`, no separator. Looser than STANDARD_NAME in
-// source/discover.ts, which only warns: fallback names such as `My_Skill` still install.
+// skill/name.ts, which only warns: fallback names such as `My_Skill` still install.
 const SKILL_NAME = /^(?!\.\.?$)[^/\\]+$/u;
 
 export const isLockfileName = (name: string): boolean => SKILL_NAME.test(name);

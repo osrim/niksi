@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { readDirFiles, type SkillFile } from "../skill/files.ts";
 import { discoverIn, type DiscoveredSkill } from "./discover.ts";
-import { git, splitDiff, STAT_ARG } from "./git.ts";
+import { git, PLAIN_DIFF_ARGS, splitDiff } from "./git.ts";
 import { integrityOf } from "../skill/integrity.ts";
 import type { Revision } from "./revision.ts";
 import type { InstalledSkill } from "../install/destination.ts";
@@ -65,11 +66,12 @@ export class LocalSource implements Source {
       return { revision: NO_REVISION, outdated: false, moved: false, gone: true, ahead: 0 };
     }
     const files = await readDirFiles(dir);
+    const gone = !files.some((file) => file.path === "SKILL.md");
     return {
       revision: NO_REVISION,
-      outdated: files.length > 0 && integrityOf(files) !== skill.integrity,
+      outdated: !gone && integrityOf(files) !== skill.integrity,
       moved: false,
-      gone: files.length === 0,
+      gone,
       ahead: 0,
     };
   }
@@ -103,16 +105,19 @@ export class LocalSource implements Source {
     if (!existsSync(before)) {
       return { stat: "(installed content is missing; showing no diff)", patch: "" };
     }
-    const diffed = await git([
-      "diff",
-      "--no-index",
-      STAT_ARG,
-      "--patch",
-      "--src-prefix=installed/",
-      "--dst-prefix=current/",
-      before,
-      after,
-    ]);
+    const diffed = await git(
+      [
+        "diff",
+        "--no-index",
+        ...PLAIN_DIFF_ARGS,
+        "--src-prefix=installed/",
+        "--dst-prefix=current/",
+        "--",
+        before,
+        after,
+      ],
+      tmpdir(),
+    );
     return splitDiff(diffed.code <= 1 ? diffed.buf.toString("utf8") : "");
   }
 }

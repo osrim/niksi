@@ -75,6 +75,14 @@ const refNamespaceOf = (segments: string[]): RefNamespace | undefined =>
     ? segments[1]
     : undefined;
 
+const decodeSegment = (segment: string): string => {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    throw new Error(`Invalid percent-encoding in URL path segment ${JSON.stringify(segment)}.`);
+  }
+};
+
 const parseWebUrl = (raw: string): WebUrl | null => {
   let url: URL;
   try {
@@ -84,8 +92,8 @@ const parseWebUrl = (raw: string): WebUrl | null => {
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
 
-  const host = url.hostname.replace(/^www\./u, "");
-  const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  const host = url.host.replace(/^www\./u, "");
+  const parts = url.pathname.split("/").filter(Boolean).map(decodeSegment);
 
   if (host === "raw.githubusercontent.com") {
     const [owner, repo, ...rest] = parts;
@@ -167,6 +175,7 @@ export const parseCoordinate = (raw: string): Coordinate => {
   if (ref === "") throw new Error(`invalid coordinate "${raw}": empty ref after @`);
   if (!base) throw new Error(`invalid coordinate "${raw}": no repo`);
   if (scp) return cloneUrl(base, ref);
+  assertSafeUrl(input);
 
   if (isLocalPath(base)) {
     if (ref !== undefined) {
@@ -176,8 +185,6 @@ export const parseCoordinate = (raw: string): Coordinate => {
     }
     return { repo: localPath(base), kind: "local" };
   }
-
-  assertSafeUrl(base);
 
   const web = /^https?:\/\//u.test(base) ? parseWebUrl(base) : null;
   if (web) {

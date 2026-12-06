@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalSource } from "./local-source.ts";
 import { MODE_EXEC, MODE_FILE } from "../skill/files.ts";
+import { captureEnv } from "../../test-env.ts";
 
 let tmp: string;
 
@@ -86,4 +87,32 @@ test("changes shows no diff when the installed content is missing", async () => 
     stat: "(installed content is missing; showing no diff)",
     patch: "",
   });
+});
+
+test("changes ignores a user's external diff tool and color setting", async () => {
+  const restoreEnv = captureEnv("GIT_CONFIG_GLOBAL");
+  const config = join(tmp, "hostile-gitconfig");
+  await writeFile(config, "[diff]\n\texternal = echo EXTERNAL\n[color]\n\tdiff = always\n");
+  const before = join(tmp, "-installed");
+  await mkdir(before, { recursive: true });
+  await writeFile(join(before, "SKILL.md"), "---\nname: old\n---\n");
+  try {
+    process.env.GIT_CONFIG_GLOBAL = config;
+    const changes = await new LocalSource(join(tmp, "repo")).changes(
+      {
+        name: "demo",
+        source: "local:./repo",
+        path: "skills/demo",
+        integrity: "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        track: "auto",
+      },
+      undefined,
+      before,
+    );
+    expect(changes.patch).toContain("+name: demo");
+    expect(changes.patch).not.toContain("EXTERNAL");
+    expect(changes.patch).not.toContain("\u001b[");
+  } finally {
+    restoreEnv();
+  }
 });

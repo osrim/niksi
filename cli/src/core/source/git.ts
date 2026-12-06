@@ -387,7 +387,8 @@ export const defaultBranch = async (clone: string): Promise<string> => {
 };
 
 // The stat shows in a note, which wraps its content 6 columns short of the 80-column default.
-export const STAT_ARG = "--stat=74";
+const STAT_ARG = "--stat=74";
+export const PLAIN_DIFF_ARGS = ["--no-ext-diff", "--no-color", STAT_ARG, "--patch"];
 
 export const diffSubtree = async (
   clone: string,
@@ -397,7 +398,7 @@ export const diffSubtree = async (
 ): Promise<string> => {
   const revspec = (rev: string): string => (path ? `${rev}:${path}` : `${rev}^{tree}`);
   const result = await git(
-    ["diff", STAT_ARG, "--patch", "--end-of-options", revspec(oldRev), revspec(newRev)],
+    ["diff", ...PLAIN_DIFF_ARGS, "--end-of-options", revspec(oldRev), revspec(newRev)],
     clone,
   );
   return result.code === 0 ? result.buf.toString("utf8") : "";

@@ -19,7 +19,7 @@ export interface Revision {
   tag?: string;
 }
 
-export const COMMIT_HASH = /^[0-9a-f]{40}$/u;
+export const COMMIT_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
 export const shortId = (entry: { commit?: string; integrity?: string }): string =>
   (entry.commit ?? (entry.integrity === undefined ? "" : integrityHex(entry.integrity))).slice(

@@ -13,6 +13,7 @@ import {
   lockPath,
   projectRoot,
   storeDir,
+  tildify,
   userHome,
 } from "./paths.ts";
 
@@ -137,4 +138,37 @@ test("envPath reports an absolute value unchanged", () => {
   process.env.NIKSI_HOME = "/var/lib/niksi";
   expect(envPath("NIKSI_HOME")).toBe("/var/lib/niksi");
   expect(envPath("NIKSI_NOT_SET_AT_ALL")).toBeUndefined();
+});
+
+test("envPath drops a trailing slash", () => {
+  process.env.NIKSI_HOME = "/var/lib/niksi/";
+  expect(envPath("NIKSI_HOME")).toBe("/var/lib/niksi");
+});
+
+test("tildify replaces the home only at a path boundary", () => {
+  expect(tildify("/fixture/home")).toBe("~");
+  expect(tildify("/fixture/home/x/y")).toBe("~/x/y");
+  expect(tildify("/fixture/homex/y")).toBe("/fixture/homex/y");
+});
+
+test("a HOME with a trailing slash still tildifies", () => {
+  process.env.HOME = "/fixture/home/";
+  expect(userHome()).toBe("/fixture/home");
+  expect(tildify("/fixture/home/x")).toBe("~/x");
+});
+
+test("projectRoot stays at the cwd under a HOME with a trailing slash", async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "niksi-paths-test-")));
+  const nested = join(home, "work");
+  const prev = process.cwd();
+  try {
+    await mkdir(join(home, ".claude"), { recursive: true });
+    await mkdir(nested);
+    process.env.HOME = `${home}/`;
+    process.chdir(nested);
+    expect(projectRoot()).toBe(nested);
+  } finally {
+    process.chdir(prev);
+    await rm(home, { recursive: true, force: true });
+  }
 });

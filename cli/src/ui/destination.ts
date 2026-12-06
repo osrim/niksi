@@ -28,6 +28,8 @@ import { fail, isInteractive, unwrap } from "./prompt.ts";
 import { logWarn } from "./report.ts";
 import { dim, escapeControl, pad, skillName, tildify } from "./style.ts";
 import { plural } from "../core/plural.ts";
+import { groupPicker } from "./group-picker.ts";
+import { log } from "./log.ts";
 
 interface AgentSelection {
   agent?: string | string[];
@@ -50,7 +52,7 @@ export const chooseScope = async (
     return resolved;
   }
   if (options.yes || !isInteractive()) {
-    p.log.info(scopeNotice(preferred));
+    log.info(scopeNotice(preferred));
     return preferred;
   }
   const picked = unwrap(
@@ -165,12 +167,12 @@ export const chooseAgents = async (
   if (options.yes || !isInteractive()) {
     const preferred = preferredAgents(scope, remembered, detected);
     if (!remembered && detected.length === 0) logWarn(NO_AGENT);
-    p.log.info(`${gerund} to ${preferred.join(", ")}.`);
+    log.info(`${gerund} to ${preferred.join(", ")}.`);
     return warnOverlap(preferred, scope, detected);
   }
 
   const preferred = preferredAgents(scope, remembered, detected);
-  if (explainer) p.log.info(explainer);
+  if (explainer) log.info(explainer);
   const picker = agentRows(scope, detected, preferred);
   const message = `${imperative} to which agents?`;
   const picked = unwrap(
@@ -181,9 +183,11 @@ export const chooseAgents = async (
           initialValues: preferred,
           required: true,
         })
-      : await p.groupMultiselect<AgentId>({
+      : await groupPicker<AgentId>({
           message,
-          options: picker.groups,
+          groups: picker.groups,
+          noun: "agent",
+          echo: (agents) => agents.map(agentDisplay).join(", "),
           initialValues: preferred,
           required: true,
           selectableGroups: false,
@@ -283,7 +287,7 @@ export const hideLinksFromGit = async (scope: Scope): Promise<void> => {
     return null;
   });
   if (!sync?.changed) return;
-  p.log.info(
+  log.info(
     sync.patterns.length === 0
       ? "Cleared niksi's entries from .git/info/exclude."
       : `${plural(sync.patterns.length, "link")} hidden with .git/info/exclude. Commit niksi-lock.json.`,

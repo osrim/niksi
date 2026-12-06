@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import { LEFT_OUT, outcomesOf, type RunReport, type SkillOutcome } from "../core/run-report.ts";
 import type { Finding } from "../core/scan/index.ts";
 import { describeWaiting } from "../core/source/release-age.ts";
@@ -6,6 +5,7 @@ import { displayLabel } from "../core/source/revision.ts";
 import { outro } from "./prompt.ts";
 import { plural } from "../core/plural.ts";
 import { bold, dim, escapeLine, skillName } from "./style.ts";
+import { log } from "./log.ts";
 
 const GUTTER = 3;
 const INDENT = "  ";
@@ -52,15 +52,15 @@ const describe = (skill: SkillOutcome): string[] => {
 type Log = (message: string) => void;
 
 const HEADINGS: Record<(typeof LEFT_OUT)[number], { title: string; log: Log }> = {
-  declined: { title: "Declined", log: p.log.info },
-  waiting: { title: "Waiting", log: p.log.info },
-  failed: { title: "Failed", log: p.log.error },
-  blocked: { title: "Blocked", log: p.log.warn },
+  declined: { title: "Declined", log: log.info },
+  waiting: { title: "Waiting", log: log.info },
+  failed: { title: "Failed", log: log.error },
+  blocked: { title: "Blocked", log: log.warn },
 };
 
-const printGroup = (title: string, skills: SkillOutcome[], log: Log): void => {
+const printGroup = (title: string, skills: SkillOutcome[], write: Log): void => {
   if (skills.length === 0) return;
-  log(
+  write(
     [
       bold(`${title} (${skills.length})`),
       ...skills.flatMap(describe).map((line) => `${INDENT}${line}`),
@@ -98,7 +98,7 @@ const printLanded = (report: RunReport): void => {
   const landed = outcomesOf(report, "landed");
   for (const [label, group] of Map.groupBy(landed, (skill) => skill.label)) {
     const head = label === "" ? `${report.verb}:` : `${report.verb} @ ${escapeLine(label)}:`;
-    p.log.success(
+    log.success(
       wrapNames(
         head,
         group.map((skill) => skill.name),
@@ -128,13 +128,13 @@ const lastLine = (report: RunReport): string => {
 
 export const printRecap = (report: RunReport): void => {
   for (const kind of LEFT_OUT) {
-    const { title, log } = HEADINGS[kind];
-    printGroup(title, outcomesOf(report, kind), log);
+    const { title, log: write } = HEADINGS[kind];
+    printGroup(title, outcomesOf(report, kind), write);
   }
   printGroup(
     `${report.verb} with findings`,
     outcomesOf(report, "landed").filter((skill) => hasFindings(skill.findings)),
-    p.log.warn,
+    log.warn,
   );
   printLanded(report);
   outro(lastLine(report));

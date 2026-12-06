@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import prettyBytes from "pretty-bytes";
 import { onPath } from "../core/install/agents.ts";
 import { byPath, decodeText, isSymlink, type SkillFile } from "../core/skill/files.ts";
@@ -6,6 +5,7 @@ import type { Finding } from "../core/scan/index.ts";
 import type { Changes } from "../core/source/index.ts";
 import { fileLabel, renderFindingSections } from "./report.ts";
 import { blue, bold, colorOn, dim, escapeControl, escapeLine, green, red } from "./style.ts";
+import { log } from "./log.ts";
 
 export interface PagedSkill {
   name: string;
@@ -111,5 +111,5 @@ const page = async (text: string): Promise<boolean> => {
 
 export const pageSkills = async (skills: PagedSkill[]): Promise<void> => {
   const session = renderSession(skills, onPath("bat") ? bat : numberLines);
-  if (!(await page(session))) p.log.message(session);
+  if (!(await page(session))) log.message(session);
 };

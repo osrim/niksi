@@ -208,7 +208,7 @@ nik update --check [-g|-p] [--json]
 
 `update` checks every installed skill against its source, then shows and scans changed files before writing.
 
-- Without names, `--all`, or `--source`, it opens a picker of every skill with an available update.
+- Without names, `--all`, or `--source`, it opens a picker of every skill with an available update. Nothing starts selected. Skills are grouped by source, and a group line shows the revision range its skills share. When the list is taller than the terminal, the picker says how many skills are above or below. After you confirm, it prints how many you selected, such as `12 of 13 selected`.
 - Pinned skills update only when named.
 - `--all` and `--source` leave out a changed skill whose upstream revision is younger than the [cooldown](#cooldown). The picker lists it unselected.
 - `--source <coordinate>` selects the skills from one source as `--all` selects them from the scope. It leaves out pinned skills. `update` checks only that source upstream. The coordinate is `owner/repo`, a Git URL, or a local path. A local path selects every recorded skill in that directory or below it. `--source local` selects every local source. To select a directory named `local`, pass `./local`. `--all` with `--source` selects the same skills as `--source` alone.

@@ -19,6 +19,7 @@ import { logWarn } from "../ui/report.ts";
 import { emptyScopeMessage, friendlySource, reportModified } from "../ui/status.ts";
 import { bold, dim, pad, skillName, softOrange, tildify } from "../ui/style.ts";
 import { plural } from "../core/plural.ts";
+import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
   description: "Show revisions, agents, missing installs, and modified files.",
@@ -62,7 +63,7 @@ export const run = async (options: ListOptions): Promise<void> => {
 
   const rows = await buildRows(lock, scope);
 
-  p.log.step(`Installed skills (${tildify(file)})`);
+  log.step(`Installed skills (${tildify(file)})`);
   printRows(rows);
   reportMissing(rows);
   reportModifiedRows(rows, scope);
@@ -101,7 +102,7 @@ const printRows = (rows: ListRow[]): void => {
   const revWidth = Math.max(...rows.map((row) => Bun.stringWidth(displayLabel(row.entry))));
 
   for (const [source, items] of Map.groupBy(rows, (row) => row.entry.source)) {
-    p.log.message([
+    log.message([
       bold(friendlySource(source)),
       ...items.map((row) => {
         const cells = [
@@ -118,7 +119,7 @@ const printRows = (rows: ListRow[]): void => {
 const reportMissing = (rows: ListRow[]): void => {
   const missing = rows.filter(isMissing);
   if (missing.length === 0) return;
-  p.log.info(
+  log.info(
     `${missing.length} missing: ${missing.map((row) => skillName(row.name)).join(", ")}\nRun \`nik install\`.`,
   );
 };

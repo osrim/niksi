@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import { readLock } from "../core/install/lockfile.ts";
 import type { Scope } from "../core/paths.ts";
 import type { PolicyViolation } from "../core/policy.ts";
@@ -17,6 +16,7 @@ import { fail, markFailed } from "./prompt.ts";
 import { logError, logWarn } from "./report.ts";
 import { bold, dim, pad, skillName, tildify } from "./style.ts";
 import { plural } from "../core/plural.ts";
+import { log } from "./log.ts";
 
 export const emptyScopeMessage = async (scope: Scope): Promise<string> => {
   const other = otherScope(scope);
@@ -46,7 +46,7 @@ export const reportModified = (names: string[], remedy: string): void => {
 
 export const reportDisabled = (names: string[], scope: Scope): void => {
   if (names.length === 0) return;
-  p.log.info(
+  log.info(
     `${names.length} disabled: ${names.map(skillName).join(", ")}\nRun \`nik enable${scopeFlag(scope)}\`.`,
   );
 };
@@ -105,7 +105,7 @@ export const reportVerdicts = (
         );
         break;
       case "pinned":
-        p.log.info(
+        log.info(
           `${skillName(skill.name)}: pinned at ${displayLabel(skill)}. Latest: ${displayLabel(verdict.upstream)}.\nRun ${dim(`nik update ${skill.name}${scopeFlag(scope)}`)} to update.`,
         );
         break;
@@ -126,15 +126,10 @@ export const reportVerdicts = (
 const describeAhead = (verdict: OutdatedVerdict): string =>
   verdict.ahead > 0 ? `${plural(verdict.ahead, "new commit")}` : "content changed";
 
-const describeChange = (verdict: UpdatableVerdict): string => {
-  if (verdict.kind === "moved") return "no file changes";
-  const range = revisionRange(verdict);
-  return range ? `${describeAhead(verdict)} (${range})` : describeAhead(verdict);
-};
-
-export const describeUpdate = (verdict: UpdatableVerdict): string =>
+// A picker row leaves the revision range to its group line.
+export const describeCandidate = (verdict: UpdatableVerdict): string =>
   [
-    describeChange(verdict),
+    verdict.kind === "moved" ? "no file changes" : describeAhead(verdict),
     ...(verdict.age === undefined ? [] : [describeAge(verdict.age)]),
     ...(verdict.kind === "outdated" && verdict.waiting ? ["waits for cooldown"] : []),
   ].join(", ");
@@ -182,12 +177,12 @@ const outdatedRows = (verdicts: OutdatedVerdict[]): Map<string, string[]> => {
 export const reportOutdated = (verdicts: UpdatableVerdict[]): void => {
   const outdated = verdicts.filter((verdict) => verdict.kind === "outdated");
   for (const [source, rows] of outdatedRows(outdated)) {
-    p.log.message([bold(friendlySource(source)), ...rows]);
+    log.message([bold(friendlySource(source)), ...rows]);
   }
   const moved = verdicts.filter((verdict) => verdict.kind === "moved");
   if (moved.length === 0) return;
   const names = moved.map(({ skill }) => skillName(skill.name)).join(", ");
-  p.log.info(`${moved.length} moved without file changes: ${names}`);
+  log.info(`${moved.length} moved without file changes: ${names}`);
 };
 
 // Worst last, so the outcome that needs attention ends the line.
@@ -215,7 +210,7 @@ export const checkSummary = (verdicts: UpdateVerdict[], blocked: number, scope: 
 
 export const reportWaiting = (verdict: UpdatableVerdict, scope: Scope): void => {
   const { skill, upstream, age = 0 } = verdict;
-  p.log.info(
+  log.info(
     `${skillName(skill.name)}: ${describeWaiting(displayLabel(upstream), age)}\nRun ${dim(`nik update ${skill.name}${scopeFlag(scope)}`)} to update it now.`,
   );
 };
@@ -238,5 +233,5 @@ export const groupLabel = (source: string, items: UpdatableVerdict[]): string =>
   if (oldTags.size !== 1 || newTags.size !== 1) return name;
   const [oldTag] = oldTags;
   const [newTag] = newTags;
-  return oldTag === newTag ? name : `${name} (${oldTag} → ${newTag})`;
+  return newTag === "" || oldTag === newTag ? name : `${name} (${oldTag} → ${newTag})`;
 };

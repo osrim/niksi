@@ -102,6 +102,10 @@ No-op messages are `Nothing selected.`, `Nothing to add|adopt|copy|install|updat
 
 Paint through `ui/style.ts` only. It resolves `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, and non-TTY output, and strips escape codes that Clack emits when color is off. Pass text from a skill or a source, such as a path, a frontmatter value, or a finding detail, through `escapeControl` before you paint, measure, or print it. For a single value, such as a name or a path, use `escapeLine`, which also marks tabs and newlines so the value stays on one row. `skillName` and `summarize` escape for you.
 
+## Width
+
+Print inside the frame through `log` in `ui/log.ts`, never `p.log` directly. In a terminal, it wraps each line inside the `│` gutter and indents continuation lines by two spaces. Spinners from `ui/prompt.ts` wrap their final line the same way. Piped output keeps whole lines, so a log reader can still match them.
+
 ## Tables and spinners
 
 Tables have no borders. Group rows by source and indent skill rows by two spaces. Measure rendered width with `Bun.stringWidth`.

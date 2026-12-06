@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import { loadLock, type LoadedLockfile } from "../core/install/lockfile.ts";
 import {
   installedPaths,
@@ -26,6 +25,7 @@ import { logFindings, logSkillError, logWarn, reviewWarn } from "../ui/report.ts
 import { emptyScopeMessage, reportDisabled } from "../ui/status.ts";
 import { skillName, tildify } from "../ui/style.ts";
 import { plural } from "../core/plural.ts";
+import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
   description:
@@ -133,7 +133,7 @@ export const run = async (options: AuditOptions): Promise<void> => {
     return;
   }
 
-  p.log.step(`Scanning installed skills (${tildify(loaded.file)})`);
+  log.step(`Scanning installed skills (${tildify(loaded.file)})`);
   const audit = await auditLock(loaded, scope, policy?.denyWarn);
   for (const scanned of audit.scanned) reportScanned(scanned, scope);
   reportSkipped(audit, scope);
@@ -152,7 +152,7 @@ const reportScanned = ({ skill, findings, modified }: Scanned, scope: Scope): vo
 
 const reportSkipped = ({ missing, disabled }: Audit, scope: Scope): void => {
   if (missing.length > 0) {
-    p.log.info(
+    log.info(
       `${missing.length} missing: ${missing.map(skillName).join(", ")}\nRun \`nik install${scopeFlag(scope)}\`, then audit again.`,
     );
   }

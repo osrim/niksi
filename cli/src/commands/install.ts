@@ -19,6 +19,7 @@ import { refuseViolations, reportDisabled, reportModified } from "../ui/status.t
 import { skillName, tildify } from "../ui/style.ts";
 import { checkAgentFlag, restoreAgents, warnLinkCollisions } from "../ui/destination.ts";
 import { plural } from "../core/plural.ts";
+import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
   description: "Restore every skill in niksi-lock.json. Modified files need confirmation.",
@@ -47,7 +48,7 @@ export const run = async (options: InstallOptions): Promise<void> => {
   const disabledNames = Object.keys(disabled.skills).toSorted();
   reportDisabled(disabledNames, scope);
   if (skills.length === 0) {
-    if (disabledNames.length === 0) p.log.info(`${scope} lockfile is empty. Run \`nik add\`.`);
+    if (disabledNames.length === 0) log.info(`${scope} lockfile is empty. Run \`nik add\`.`);
     outro("Nothing to install.");
     return;
   }

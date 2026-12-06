@@ -22,6 +22,7 @@ import { removeHint, sourceGone, warnLeftover, warnRestored } from "./status.ts"
 import { dim, skillName } from "./style.ts";
 import { hideLinksFromGit } from "./destination.ts";
 import { plural } from "../core/plural.ts";
+import { log } from "./log.ts";
 
 export interface SkillFiles {
   skill: DiscoveredSkill;
@@ -172,7 +173,7 @@ export const land = async <T>({
       if (result.restored) warnRestored(name(item));
       for (const leftover of result.leftovers ?? []) warnLeftover(name(item), leftover);
       if (!message && !quiet && result.success !== undefined) {
-        p.log.success(`${skillName(name(item))}: ${result.success}`);
+        log.success(`${skillName(name(item))}: ${result.success}`);
       }
       applied++;
     } catch (e) {

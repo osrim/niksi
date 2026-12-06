@@ -6,7 +6,7 @@ import { captureOutput, type CapturedOutput } from "../test-output.ts";
 import { intro } from "./prompt.ts";
 import {
   checkSummary,
-  describeUpdate,
+  describeCandidate,
   friendlySource,
   groupLabel,
   logSourceBlocked,
@@ -38,32 +38,32 @@ const base = (name = "tdd", over: Partial<Revision> = {}, upstream: Partial<Revi
 
 const verdict = (kind: UpdatableVerdict["kind"]): UpdatableVerdict => ({ kind, ...base() });
 
-describe("describeUpdate", () => {
+describe("describeCandidate", () => {
   test("a moved skill is hinted no file changes", () => {
-    expect(describeUpdate(verdict("moved"))).toBe("no file changes");
+    expect(describeCandidate(verdict("moved"))).toBe("no file changes");
   });
 
-  test("an outdated skill keeps its commits and revision range", () => {
-    expect(describeUpdate(verdict("outdated"))).toBe("2 new commits (aaaaaaaa → bbbbbbbb)");
+  test("an outdated skill names its new commits and leaves the range to the group line", () => {
+    expect(describeCandidate(verdict("outdated"))).toBe("2 new commits");
   });
 
   test("a candidate with a known age names it", () => {
-    expect(describeUpdate({ ...verdict("outdated"), age: 5 * 86_400 })).toBe(
-      "2 new commits (aaaaaaaa → bbbbbbbb), 5 days old",
+    expect(describeCandidate({ ...verdict("outdated"), age: 5 * 86_400 })).toBe(
+      "2 new commits, 5 days old",
     );
-    expect(describeUpdate({ ...verdict("moved"), age: 7200 })).toBe("no file changes, 2 hours old");
+    expect(describeCandidate({ ...verdict("moved"), age: 7200 })).toBe(
+      "no file changes, 2 hours old",
+    );
   });
 
   test("a waiting candidate says it waits for the cooldown", () => {
-    expect(describeUpdate({ kind: "outdated", ...base(), age: 86_400, waiting: true })).toBe(
-      "2 new commits (aaaaaaaa → bbbbbbbb), 1 day old, waits for cooldown",
+    expect(describeCandidate({ kind: "outdated", ...base(), age: 86_400, waiting: true })).toBe(
+      "2 new commits, 1 day old, waits for cooldown",
     );
   });
 
   test("an outdated skill without new commits says its content changed", () => {
-    expect(describeUpdate({ ...verdict("outdated"), ahead: 0 })).toBe(
-      "content changed (aaaaaaaa → bbbbbbbb)",
-    );
+    expect(describeCandidate({ ...verdict("outdated"), ahead: 0 })).toBe("content changed");
   });
 });
 
@@ -125,6 +125,12 @@ describe("friendlySource", () => {
   });
 });
 
+const localVerdict = (name: string): UpdatableVerdict => {
+  const { skill, source } = base(name);
+  const { branch: _branch, ...installed } = skill;
+  return { kind: "outdated", skill: installed, source, upstream: { track: "auto" }, ahead: 0 };
+};
+
 describe("groupLabel", () => {
   test("one shared tag move is named beside the source", () => {
     const items: UpdatableVerdict[] = [
@@ -132,6 +138,11 @@ describe("groupLabel", () => {
       { kind: "outdated", ...base("b", { tag: "v1" }, { tag: "v2" }) },
     ];
     expect(Bun.stripANSI(groupLabel("https://github.com/o/r", items))).toBe("o/r (v1 → v2)");
+  });
+
+  test("a local source prints no empty range", () => {
+    const label = Bun.stripANSI(groupLabel("/tmp/src", [localVerdict("a"), localVerdict("b")]));
+    expect(label).toBe("/tmp/src");
   });
 
   test("different revisions leave only the source", () => {

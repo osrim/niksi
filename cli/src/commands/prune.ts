@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import prettyBytes from "pretty-bytes";
 import { basename, dirname, relative } from "node:path";
 import { readLock } from "../core/install/lockfile.ts";
@@ -17,6 +16,7 @@ import { intro, outro } from "../ui/prompt.ts";
 import { logError } from "../ui/report.ts";
 import { friendlySource } from "../ui/status.ts";
 import { bold, dim, pad, tildify } from "../ui/style.ts";
+import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
   description: [
@@ -69,7 +69,7 @@ const entryLabel = (path: string): string =>
 const printPlan = (plan: PruneCandidate[], sources: Map<string, string>): void => {
   const nameWidth = Math.max(...plan.map(({ path }) => Bun.stringWidth(entryLabel(path))));
   for (const [dir, items] of Map.groupBy(plan, ({ path }) => dirname(path))) {
-    p.log.message([
+    log.message([
       bold(sourceLabel(dir, sources)),
       ...items.map(
         ({ path, bytes }) => `  ${pad(entryLabel(path), nameWidth)}  ${dim(prettyBytes(bytes))}`,

@@ -140,9 +140,14 @@ test("envPath reports an absolute value unchanged", () => {
   expect(envPath("NIKSI_NOT_SET_AT_ALL")).toBeUndefined();
 });
 
-test("envPath drops a trailing slash", () => {
+test("envPath drops trailing slashes and keeps every other segment", () => {
   process.env.NIKSI_HOME = "/var/lib/niksi/";
   expect(envPath("NIKSI_HOME")).toBe("/var/lib/niksi");
+  // Through a symlinked `alias`, `alias/..` is not the directory that holds `alias`.
+  process.env.NIKSI_HOME = "/var/alias/../niksi//";
+  expect(envPath("NIKSI_HOME")).toBe("/var/alias/../niksi");
+  process.env.NIKSI_HOME = "/";
+  expect(envPath("NIKSI_HOME")).toBe("/");
 });
 
 test("tildify replaces the home only at a path boundary", () => {

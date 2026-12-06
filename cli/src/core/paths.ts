@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { homedir } from "node:os";
 import * as find from "empathic/find";
 
@@ -15,9 +15,11 @@ export const childPath = (dir: string, name: string): string => {
   return child;
 };
 
+// Keeps `..` and other segments as written, since a symlink before `..` changes where it leads.
 const withoutTrailingSep = (path: string): string => {
-  const normal = normalize(path);
-  return normal.length > 1 && normal.endsWith(sep) ? normal.slice(0, -1) : normal;
+  let end = path.length;
+  while (end > 1 && path[end - 1] === sep) end -= 1;
+  return path.slice(0, end);
 };
 
 export const envPath = (name: string, required = true): string | undefined => {

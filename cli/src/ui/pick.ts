@@ -49,7 +49,8 @@ export const groupOptionsBySource = <T>(
   labelOf: (source: string, items: T[]) => string,
   optionOf: (item: T) => PickerOption,
 ): Record<string, PickerOption[]> => {
-  const groups: Record<string, PickerOption[]> = {};
+  // A label such as `constructor` must not read an inherited property.
+  const groups = Object.create(null) as Record<string, PickerOption[]>;
   for (const [source, rows] of Map.groupBy(items, sourceOf)) {
     const label = labelOf(source, rows);
     groups[label] = [...(groups[label] ?? []), ...rows.map(optionOf)];

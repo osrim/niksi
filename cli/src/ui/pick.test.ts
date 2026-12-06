@@ -40,6 +40,20 @@ test("two sources with one label share a group instead of replacing it", () => {
   });
 });
 
+test("a group label that names an Object property starts its own group", () => {
+  const labels = ["constructor", "__proto__"];
+  const groups = groupOptionsBySource(
+    labels,
+    (label) => label,
+    (label) => label,
+    (label) => ({ value: label, label }),
+  );
+
+  expect(Object.keys(groups)).toEqual(labels);
+  expect(groups["constructor"]).toEqual([{ value: "constructor", label: "constructor" }]);
+  expect(groups["__proto__"]).toEqual([{ value: "__proto__", label: "__proto__" }]);
+});
+
 describe("skillOption", () => {
   test("a held skill is disabled and its description is hidden", () => {
     const option = skillOption({

@@ -3,6 +3,7 @@ import { sourceFor } from "../core/source/index.ts";
 import type { Revision } from "../core/source/revision.ts";
 import type { UpdatableVerdict, UpdateVerdict } from "../core/source/upstream.ts";
 import { captureOutput, type CapturedOutput } from "../test-output.ts";
+import { intro } from "./prompt.ts";
 import {
   describeUpdate,
   friendlySource,
@@ -237,6 +238,7 @@ describe("refuseViolations", () => {
   });
 
   test("names each entry and its refused source, then exits 1", () => {
+    intro("nik install");
     const exit = spyOn(process, "exit").mockImplementation((() => {
       throw new Error("exit");
     }) as typeof process.exit);

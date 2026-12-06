@@ -1,7 +1,15 @@
 export const USAGE_ERROR = "UsageError";
 
-export const usageError = (message: string): Error => {
-  const error = new Error(message);
-  error.name = USAGE_ERROR;
-  return error;
-};
+export class UsageError extends Error {
+  override name = USAGE_ERROR;
+
+  constructor(
+    message: string,
+    readonly remedy?: string,
+  ) {
+    super(message);
+  }
+}
+
+export const usageError = (message: string, remedy?: string): UsageError =>
+  new UsageError(message, remedy);

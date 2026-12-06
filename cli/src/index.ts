@@ -3,9 +3,9 @@
 import { cac, type CAC } from "cac";
 import { completeSkills, SKILLS_HELPER } from "./core/completion/skills.ts";
 import { checkReleaseAgeArgs } from "./core/source/release-age.ts";
-import { USAGE_ERROR } from "./core/usage.ts";
 import { nearest } from "./core/suggest.ts";
 import { startUpdateCheck } from "./core/update-check.ts";
+import type { ErrorContext } from "./ui/errors.ts";
 import { applyCommandHelp, applyRootHelp, type CommandHelp } from "./ui/help.ts";
 import { enforceColorPolicy } from "./ui/style.ts";
 import pkg from "../package.json" with { type: "json" };
@@ -162,11 +162,21 @@ const suggestCommand = (cli: CAC, typo: string): string | undefined =>
     ...cli.commands.flatMap((command) => command.aliasNames),
   ]);
 
+const errorContext = (cli: CAC | undefined): ErrorContext => {
+  const command = cli?.matchedCommand;
+  const options = [...(command?.options ?? []), ...(cli?.globalCommand.options ?? [])];
+  return {
+    command: command?.name || undefined,
+    options: options.flatMap((option) => option.rawName.match(/--[\w-]+/gu) ?? []),
+  };
+};
+
 const printNotice = async (notice: Promise<string | null>): Promise<void> => {
   const message = await notice;
   if (message && !process.exitCode) console.error(message);
 };
 
+let cli: CAC | undefined;
 try {
   const argv = process.argv;
   if (argv[2] === SKILLS_HELPER) {
@@ -179,7 +189,7 @@ try {
     process.exit(0);
   }
   checkReleaseAgeArgs(argv);
-  const cli = buildCli();
+  cli = buildCli();
   cli.parse(argv, { run: false });
   const notice = startUpdateCheck(
     pkg.version,
@@ -229,10 +239,10 @@ try {
   await cli.runMatchedCommand();
   await printNotice(notice);
 } catch (e) {
-  if (e instanceof Error && (e.name === "CACError" || e.name === USAGE_ERROR)) {
-    console.error(`${e.message}\nSee \`nik --help\`.`);
-    process.exit(2);
-  }
-  console.error(`Error: ${e instanceof Error ? e.message : e}`);
-  process.exit(1);
+  const [{ describeError }, { exitWithError }] = await Promise.all([
+    import("./ui/errors.ts"),
+    import("./ui/prompt.ts"),
+  ]);
+  const { message, exitCode } = describeError(e, errorContext(cli));
+  exitWithError(message, exitCode);
 }

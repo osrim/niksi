@@ -9,6 +9,7 @@ import * as pager from "./pager.ts";
 const skill = {
   name: "demo",
   files: [{ path: "SKILL.md", content: Buffer.from("demo\n"), mode: MODE_FILE }],
+  findings: [],
 };
 
 const finding = (severity: Finding["severity"]): Finding => ({

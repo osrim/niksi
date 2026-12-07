@@ -3,20 +3,21 @@ import { resolveScope } from "../install/scope.ts";
 
 export const SKILLS_HELPER = "__complete-skills";
 
-const offered = (lock: Lockfile, command: string): string[] => {
-  const { enabled, disabled } = splitDisabled(lock);
-  switch (command) {
-    case "enable":
-      return Object.keys(disabled.skills);
-    case "disable":
-    case "update":
-      return Object.keys(enabled.skills);
-    case "remove":
-      return Object.keys(lock.skills);
-    default:
-      return [];
-  }
+const enabledNames = (lock: Lockfile): string[] => Object.keys(splitDisabled(lock).enabled.skills);
+
+// The commands whose skill arguments name lockfile entries, with the entries each one offers.
+const RECORDED_SKILLS: Record<string, (lock: Lockfile) => string[]> = {
+  enable: (lock) => Object.keys(splitDisabled(lock).disabled.skills),
+  disable: enabledNames,
+  update: enabledNames,
+  remove: (lock) => Object.keys(lock.skills),
 };
+
+export const completesRecordedSkills = (command: string): boolean =>
+  Object.hasOwn(RECORDED_SKILLS, command);
+
+const offered = (lock: Lockfile, command: string): string[] =>
+  completesRecordedSkills(command) ? RECORDED_SKILLS[command]!(lock) : [];
 
 export const skillCandidates = (lock: Lockfile, command: string, words: string[]): string[] =>
   offered(lock, command)

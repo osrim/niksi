@@ -1,6 +1,7 @@
 import type { CAC, Command } from "cac";
 import { AGENT_IDS, AGENTS } from "../install/agents.ts";
 import { usageError } from "../usage.ts";
+import { completesRecordedSkills } from "./skills.ts";
 
 export const SHELLS = ["bash", "zsh", "fish"] as const;
 
@@ -63,13 +64,10 @@ const ARG_KINDS: Record<string, CompletionCommand["positional"]> = {
   shell: "shells",
 };
 
-// The commands whose skill arguments name lockfile entries, as `offered` in skills.ts completes.
-const RECORDED_SKILL_COMMANDS = new Set(["enable", "disable", "update", "remove"]);
-
 const positionalOf = (command: Command): CompletionCommand["positional"] => {
   const first = command.args[0]?.value;
   if (first === undefined) return "none";
-  if (first === "skills" && !RECORDED_SKILL_COMMANDS.has(command.name)) return "none";
+  if (first === "skills" && !completesRecordedSkills(command.name)) return "none";
   return ARG_KINDS[first] ?? "files";
 };
 

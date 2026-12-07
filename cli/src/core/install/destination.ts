@@ -96,14 +96,32 @@ export const locationsOf = async (
     ),
   );
 
+export interface Shortfall {
+  agents: AgentId[];
+  restore: boolean;
+}
+
+export const shortfallOf = async (
+  skill: InstalledSkill,
+  scope: Scope,
+  chosen: AgentId[],
+): Promise<Shortfall> => {
+  const location = await locationOf(skill, scope);
+  const agents = locationAgents(location);
+  return {
+    agents: chosen.filter((agent) => !agents.includes(agent)),
+    restore: location.kind === "path-copy" && !location.present,
+  };
+};
+
+export const shortfallEmpty = ({ agents, restore }: Shortfall): boolean =>
+  agents.length === 0 && !restore;
+
 export const lackingAgents = async (
   skill: InstalledSkill,
   scope: Scope,
   chosen: AgentId[],
-): Promise<AgentId[]> => {
-  const agents = locationAgents(await locationOf(skill, scope));
-  return chosen.filter((agent) => !agents.includes(agent));
-};
+): Promise<AgentId[]> => (await shortfallOf(skill, scope, chosen)).agents;
 
 export const modifiedSkills = async (
   skills: InstalledSkill[],

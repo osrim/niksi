@@ -73,6 +73,25 @@ test("add --copy --path writes every skill below the destination root and record
   expect(lock.skills.alpha.agents).toBeUndefined();
 });
 
+test("repeating add --copy --path restores a deleted path copy", async () => {
+  const project = join(tmp, "restore-project");
+  const source = join(tmp, "restore-source");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(source, "alpha");
+  const add = ["add", source, "alpha", "--copy", "--path", "published", "--yes"];
+  expect((await runCli(project, ...add)).exitCode).toBe(0);
+  const lockBefore = await readFile(join(project, "niksi-lock.json"), "utf8");
+  await rm(join(project, "published", "alpha"), { recursive: true });
+
+  const result = await runCli(project, ...add);
+
+  expect(result.exitCode).toBe(0);
+  expect(await readFile(join(project, "published", "alpha", "SKILL.md"), "utf8")).toContain(
+    "name: alpha",
+  );
+  expect(await readFile(join(project, "niksi-lock.json"), "utf8")).toBe(lockBefore);
+});
+
 test.each([false, true])(
   "an approved dependency uses the same path-copy destination root, critical: %s",
   async (critical) => {

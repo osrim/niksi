@@ -4,10 +4,12 @@ import type { AgentId } from "../core/install/agents.ts";
 import { pathInRoot, selector, type DiscoveredSkill } from "../core/source/discover.ts";
 import { occupiedAgents } from "../core/install/link.ts";
 import {
-  lackingAgents,
   locationDisplayPath,
   locationPresent,
+  shortfallEmpty,
+  shortfallOf,
   type Location,
+  type Shortfall,
 } from "../core/install/destination.ts";
 import { nearest } from "../core/suggest.ts";
 import { isApproved, type LockEntry, type Lockfile } from "../core/install/lockfile.ts";
@@ -256,7 +258,7 @@ interface Held {
 const approvedMissingAgentsByPath = async (
   selection: AddSelection,
   held: (skill: DiscoveredSkill) => Held | undefined,
-): Promise<Map<string, AgentId[]>> => {
+): Promise<Map<string, Shortfall>> => {
   const { skills, lock, scope, agents, source, rev } = selection;
   const candidates = skills.filter((skill) => {
     const entry = lock.skills[skill.name];
@@ -274,21 +276,24 @@ const approvedMissingAgentsByPath = async (
       ),
     (checked) => `Checked ${plural(checked.length, "installed skill")}`,
   );
-  const lacking = new Map<string, AgentId[]>();
+  const lacking = new Map<string, Shortfall>();
   for (const [skill, integrity] of pairs) {
     if (held(skill) !== undefined) continue;
     if (!isApproved(lock, skill.name, { source: source.id, path: skill.path, integrity })) {
       continue;
     }
     const entry = lock.skills[skill.name]!;
-    lacking.set(skill.path, await lackingAgents({ name: skill.name, ...entry }, scope, agents));
+    lacking.set(skill.path, await shortfallOf({ name: skill.name, ...entry }, scope, agents));
   }
   return lacking;
 };
 
-const extendRow = (skill: DiscoveredSkill, scope: Scope, missing: AgentId[]): PickerRow => {
-  const mark = unmanagedMark(skill, scope, missing);
-  return mark === undefined ? { skill, why: `not in ${missing.join(", ")}` } : { skill, mark };
+const extendRow = (skill: DiscoveredSkill, scope: Scope, missing: Shortfall): PickerRow => {
+  if (missing.restore) return { skill, why: "missing" };
+  const mark = unmanagedMark(skill, scope, missing.agents);
+  return mark === undefined
+    ? { skill, why: `not in ${missing.agents.join(", ")}` }
+    : { skill, mark };
 };
 
 const recordedLocation = (entry: LockEntry): string =>
@@ -328,7 +333,10 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
       `${skill.name} is already ${why}.\nRun \`${command} ${skill.name}${scopeFlag(scope)}\` first.`,
     );
   const lacking = await approvedMissingAgentsByPath(selection, held);
-  const complete = (skill: DiscoveredSkill): boolean => lacking.get(skill.path)?.length === 0;
+  const complete = (skill: DiscoveredSkill): boolean => {
+    const missing = lacking.get(skill.path);
+    return missing !== undefined && shortfallEmpty(missing);
+  };
   const alreadyIn = options.copyPath
     ? `already at ${options.copyPath}, skipped`
     : `already in ${agents.join(", ")}, skipped`;
@@ -339,7 +347,7 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     for (const skill of chosen) {
       const missing = lacking.get(skill.path);
       if (missing === undefined) picked.skills.push(skill);
-      else if (missing.length > 0) picked.extend.push({ skill, agents: missing });
+      else if (!shortfallEmpty(missing)) picked.extend.push({ skill, agents: missing.agents });
     }
     return picked;
   };
@@ -375,7 +383,7 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     const reason = held(skill);
     if (reason) return { skill, held: true, why: `${reason.why}, use ${reason.command}` };
     const missing = lacking.get(skill.path);
-    if (missing === undefined || missing.length === 0) return { skill, held: true };
+    if (missing === undefined || shortfallEmpty(missing)) return { skill, held: true };
     return extendRow(skill, scope, missing);
   });
   if (rows.every((row) => row.held === true)) {

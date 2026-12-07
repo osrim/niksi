@@ -45,7 +45,7 @@ test("renderFormula points each platform at its tagged asset", () => {
   expect(formula).toContain('generate_completions_from_executable(bin/"nik", "completion")');
   expect(formula).toContain("class Niksi < Formula");
   expect(formula).toContain('conflicts_with "osrim/tap/niksi-alpha"');
-  expect(formula).toContain("ski was renamed to niksi. The command is now nik.");
+  expect(formula).not.toContain("def caveats");
   expect(() => renderFormula("stable", "0.1.0", `${ARM}  niksi-darwin-arm64.tar.gz\n`)).toThrow(
     "x64",
   );
@@ -60,7 +60,7 @@ test("the alpha formula is its own formula that conflicts with the stable one", 
   );
   expect(formula).toContain('conflicts_with "osrim/tap/niksi", because:');
   expect(formula).toContain("brew uninstall niksi-alpha && brew install osrim/tap/niksi");
-  expect(formula).not.toContain("ski was renamed");
+  expect(formula).toContain("def caveats");
 });
 
 test("formulaVersion reads the version a rendered formula holds", () => {

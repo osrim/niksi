@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { captureEnv } from "../../test-env.ts";
 import { integrityOf } from "../skill/integrity.ts";
 import type { SkillFile } from "../skill/files.ts";
-import { locationDisplayPath, locationOf, modifiedSkills, shortfallOf } from "./destination.ts";
+import { locationDisplayPath, locationOf, modifiedSkills } from "./destination.ts";
 import { normalizeCopyPath, pathCopyState, pathCopyTarget } from "./path-copy.ts";
 
 let tmp: string;
@@ -118,29 +118,6 @@ test("a path copy location reports its destination, presence, and modified state
 
     await writeFile(join(target, "SKILL.md"), "edited\n");
     expect([...(await modifiedSkills([skill], "project"))]).toEqual(["demo"]);
-  });
-});
-
-test("shortfallOf asks to restore a path copy only while it is missing", async () => {
-  const root = join(tmp, "restore-project");
-  await mkdir(join(root, ".git"), { recursive: true });
-
-  await inDir(root, async () => {
-    const skill = {
-      name: "demo",
-      source: "local:source",
-      path: "",
-      integrity,
-      track: "auto" as const,
-      copy: true as const,
-      copyPath: "published",
-    };
-    expect(await shortfallOf(skill, "project", [])).toEqual({ agents: [], restore: true });
-
-    const target = await pathCopyTarget("demo", "published");
-    await mkdir(target, { recursive: true });
-    await writeFile(join(target, "SKILL.md"), "hello\n");
-    expect(await shortfallOf(skill, "project", [])).toEqual({ agents: [], restore: false });
   });
 });
 

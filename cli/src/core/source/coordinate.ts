@@ -40,21 +40,30 @@ export const repoName = (repo: string): string =>
 
 const URL_AUTHORITY = /^[a-z][a-z\d+.-]*:\/\/[^/]*/iu;
 const PATH_REF_SEPARATOR = /(?<!\/)@/gu;
+const GIT_REF_SEPARATOR = /\.git@/gu;
 
-// A ref can hold slashes (feature/x), so it starts at the first @ past a URL's user info that
-// doesn't open a path segment. A local directory can hold an @, so a local path's ref must come
-// after its last slash.
-const refSeparatorOf = (input: string): number => {
-  if (isLocalPath(input)) {
-    const last = input.lastIndexOf("@");
-    return last > input.lastIndexOf("/") ? last : -1;
-  }
-  PATH_REF_SEPARATOR.lastIndex = URL_AUTHORITY.exec(input)?.[0].length ?? 0;
-  return PATH_REF_SEPARATOR.exec(input)?.index ?? -1;
+const refAfterLastSlash = (input: string): number => {
+  const last = input.lastIndexOf("@");
+  return last > input.lastIndexOf("/") ? last : -1;
 };
 
-const splitRef = (input: string): { base: string; ref?: string } => {
-  const refSeparator = refSeparatorOf(input);
+const firstMatchFrom = (pattern: RegExp, input: string, from: number): number => {
+  pattern.lastIndex = from;
+  return pattern.exec(input)?.index ?? -1;
+};
+
+// A ref can hold slashes (feature/x). A local or URL path can hold an @ too, so there a ref with
+// slashes must follow a repo path that ends in .git, as in pip's git+https://host/repo.git@ref.
+const refSeparatorOf = (input: string, scp: boolean): number => {
+  if (!scp && isLocalPath(input)) return refAfterLastSlash(input);
+  const authority = URL_AUTHORITY.exec(input)?.[0];
+  if (authority === undefined) return firstMatchFrom(PATH_REF_SEPARATOR, input, 0);
+  const afterGit = firstMatchFrom(GIT_REF_SEPARATOR, input, authority.length);
+  return afterGit === -1 ? refAfterLastSlash(input) : afterGit + ".git".length;
+};
+
+const splitRef = (input: string, scp: boolean): { base: string; ref?: string } => {
+  const refSeparator = refSeparatorOf(input, scp);
   if (refSeparator > 0) {
     return { base: input.slice(0, refSeparator), ref: input.slice(refSeparator + 1) };
   }
@@ -63,11 +72,12 @@ const splitRef = (input: string): { base: string; ref?: string } => {
 
 const splitRefPastAuthority = (input: string): { base: string; ref?: string; scp: boolean } => {
   const authority = SCP_AUTHORITY.exec(input)?.[0] ?? "";
-  const { base, ref } = splitRef(input.slice(authority.length));
+  const scp = authority !== "";
+  const { base, ref } = splitRef(input.slice(authority.length), scp);
   return {
     base: base && authority + base,
     ...(ref !== undefined ? { ref } : {}),
-    scp: authority !== "",
+    scp,
   };
 };
 

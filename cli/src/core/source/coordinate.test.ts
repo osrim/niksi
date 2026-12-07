@@ -35,26 +35,48 @@ test("a ref after @ may hold slashes", () => {
     skill: "tdd",
     ref: "release/1.0",
   });
-  expect(parseCoordinate("https://github.com/o/r@feature/x")).toEqual({
-    repo: "https://github.com/o/r",
+  expect(parseCoordinate("https://example.com/o/r.git@feature/x")).toEqual({
+    repo: "https://example.com/o/r.git",
     kind: "git",
     ref: "feature/x",
   });
-  expect(parseCoordinate("https://github.com/o/r/tree/main/skills@release/1.0")).toMatchObject({
-    repo: "https://github.com/o/r",
-    ref: "release/1.0",
-    tree: ["main", "skills"],
-  });
   expect(parseCoordinate("git@github.com:o/r@feature/x")).toMatchObject({
     repo: "git@github.com:o/r",
+    ref: "feature/x",
+  });
+  expect(parseCoordinate("git@example.com:/srv/repos/tools.git@feature/x")).toEqual({
+    repo: "git@example.com:/srv/repos/tools.git",
+    kind: "git",
     ref: "feature/x",
   });
   expect(parseCoordinate("ssh://git@example.com/acme/p.git@release/1.0")).toMatchObject({
     repo: "ssh://git@example.com/acme/p.git",
     ref: "release/1.0",
   });
-  expect(parseCoordinate("file:///tmp/x@feature/x")).toMatchObject({
-    repo: "file:///tmp/x",
+  expect(parseCoordinate("file:///tmp/x.git@feature/x")).toMatchObject({
+    repo: "file:///tmp/x.git",
+    ref: "feature/x",
+  });
+});
+
+test("an @ inside a URL path keeps its place in the path", () => {
+  expect(parseCoordinate("https://github.com/o/r/tree/main/tool@beta/skills")).toEqual({
+    repo: "https://github.com/o/r",
+    kind: "git",
+    tree: ["main", "tool@beta", "skills"],
+  });
+  expect(parseCoordinate("file:///tmp/cache@2/repo.git")).toEqual({
+    repo: "file:///tmp/cache@2/repo.git",
+    kind: "git",
+  });
+  expect(parseCoordinate("file:///tmp/store/pkg@1.0/repo.git@v1")).toEqual({
+    repo: "file:///tmp/store/pkg@1.0/repo.git",
+    kind: "git",
+    ref: "v1",
+  });
+  expect(parseCoordinate("file:///tmp/cache@2/repo.git@feature/x")).toEqual({
+    repo: "file:///tmp/cache@2/repo.git",
+    kind: "git",
     ref: "feature/x",
   });
 });

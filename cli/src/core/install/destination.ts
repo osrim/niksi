@@ -79,8 +79,11 @@ export const locationOf = async (skill: InstalledSkill, scope: Scope): Promise<L
     };
   }
   const { copyPath } = placement;
-  const { missing } = await pathCopyState(skill.name, skill.integrity, copyPath);
-  return { kind: "path-copy", copyPath, present: !missing };
+  return {
+    kind: "path-copy",
+    copyPath,
+    present: existsSync(await pathCopyTarget(skill.name, copyPath)),
+  };
 };
 
 export const locationsOf = async (

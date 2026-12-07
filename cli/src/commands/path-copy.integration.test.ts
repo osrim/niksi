@@ -92,6 +92,26 @@ test("repeating add --copy --path restores a deleted path copy", async () => {
   expect(await readFile(join(project, "niksi-lock.json"), "utf8")).toBe(lockBefore);
 });
 
+test("a named add --copy --path ignores a changed copy of another skill", async () => {
+  const project = join(tmp, "named-project");
+  const source = join(tmp, "named-source");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(source, "alpha");
+  await makeSkill(source, "beta");
+  expect(
+    (await runCli(project, "add", source, "alpha", "--copy", "--path", "out", "-y")).exitCode,
+  ).toBe(0);
+  await rm(join(project, "out", "alpha"), { recursive: true });
+  await writeFile(join(project, "out", "alpha"), "not a directory\n");
+  await makeSkill(source, "alpha", "changed upstream\n");
+
+  const result = await runCli(project, "add", source, "beta", "--copy", "--path", "out", "-y");
+
+  expect(result.exitCode).toBe(0);
+  expect(await readFile(join(project, "out", "beta", "SKILL.md"), "utf8")).toContain("name: beta");
+  expect(await readFile(join(project, "out", "alpha"), "utf8")).toBe("not a directory\n");
+});
+
 test.each([false, true])(
   "an approved dependency uses the same path-copy destination root, critical: %s",
   async (critical) => {

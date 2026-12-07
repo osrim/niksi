@@ -73,7 +73,7 @@ const writeGlobal = (lock: Lockfile): Promise<void> =>
 
 interface XdgLockPaths {
   config: string;
-  legacy: string;
+  data: string;
 }
 
 const withXdgRoots = async <T>(
@@ -88,7 +88,7 @@ const withXdgRoots = async <T>(
   try {
     return await fn({
       config: join(root, "config", "niksi", "niksi-lock.json"),
-      legacy: join(root, "data", "niksi", "niksi-lock.json"),
+      data: join(root, "data", "niksi", "niksi-lock.json"),
     });
   } finally {
     restore();
@@ -99,31 +99,32 @@ test("missing lockfile reads as empty", async () => {
   expect(await readLock("global")).toEqual(emptyLock());
 });
 
-test("a legacy global lockfile remains the read and write target", async () => {
-  await withXdgRoots("legacy", async ({ config, legacy }) => {
-    await mkdir(dirname(legacy), { recursive: true });
-    await writeFile(legacy, serializeLock({ lockfileVersion: 2, skills: { tdd: entry } }));
+test("a lockfile in the data directory is not the global lockfile", async () => {
+  await withXdgRoots("data-lockfile", async ({ config, data }) => {
+    await mkdir(dirname(data), { recursive: true });
+    const old = serializeLock({ lockfileVersion: 2, skills: { tdd: entry } });
+    await writeFile(data, old);
 
     const loaded = await loadLock("global");
-    expect(loaded.file).toBe(legacy);
-    expect(loaded.lock.skills["tdd"]).toEqual(entry);
+    expect(loaded.file).toBe(config);
+    expect(loaded.exists).toBe(false);
     loaded.lock.skills["mine"] = local;
     await writeLock(loaded);
 
-    expect(await readFile(legacy, "utf8")).toContain('"mine"');
-    expect(existsSync(config)).toBe(false);
+    expect(await readFile(config, "utf8")).toContain('"mine"');
+    expect(await readFile(data, "utf8")).toBe(old);
   });
 });
 
 test("a new global lockfile is created at the config path", async () => {
-  await withXdgRoots("new", async ({ config, legacy }) => {
+  await withXdgRoots("new", async ({ config, data }) => {
     const loaded = await loadLock("global");
     expect(loaded.file).toBe(config);
     loaded.lock.skills["tdd"] = entry;
     await writeLock(loaded);
 
     expect(existsSync(config)).toBe(true);
-    expect(existsSync(legacy)).toBe(false);
+    expect(existsSync(data)).toBe(false);
   });
 });
 
@@ -150,31 +151,10 @@ test("an existing config-path global lockfile is loaded", async () => {
   });
 });
 
-test("the config-path global lockfile wins when both paths exist", async () => {
-  await withXdgRoots("both", async ({ config, legacy }) => {
+test("a global parse error names the lockfile", async () => {
+  await withXdgRoots("config-error", async ({ config }) => {
     await mkdir(dirname(config), { recursive: true });
-    await mkdir(dirname(legacy), { recursive: true });
-    await writeFile(config, serializeLock({ lockfileVersion: 2, skills: { tdd: entry } }));
-    await writeFile(legacy, serializeLock({ lockfileVersion: 2, skills: { mine: local } }));
-
-    const loaded = await loadLock("global");
-    expect(loaded.file).toBe(config);
-    expect(Object.keys(loaded.lock.skills)).toEqual(["tdd"]);
-  });
-});
-
-test("global parse errors name the lockfile selected by precedence", async () => {
-  await withXdgRoots("legacy-error", async ({ legacy }) => {
-    await mkdir(dirname(legacy), { recursive: true });
-    await writeFile(legacy, "not json");
-    await expect(loadLock("global")).rejects.toThrow(`${legacy}:`);
-  });
-
-  await withXdgRoots("config-error", async ({ config, legacy }) => {
-    await mkdir(dirname(config), { recursive: true });
-    await mkdir(dirname(legacy), { recursive: true });
     await writeFile(config, "not json");
-    await writeFile(legacy, serializeLock(emptyLock()));
     await expect(loadLock("global")).rejects.toThrow(`${config}:`);
   });
 });

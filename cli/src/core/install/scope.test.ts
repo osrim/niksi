@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { captureEnv } from "../../test-env.ts";
 import { USAGE_ERROR } from "../usage.ts";
 import { otherScope, resolveScope, scopeFlag } from "./scope.ts";
 
@@ -26,6 +30,22 @@ test("no flag leaves the scope unresolved", () => {
 test("the global flag adds -g to a suggested command", () => {
   expect(scopeFlag("global")).toBe(" -g");
   expect(scopeFlag("project")).toBe("");
+});
+
+test("from the home directory, a suggested project command adds -p", async () => {
+  const restoreEnv = captureEnv("HOME");
+  const home = await realpath(await mkdtemp(join(tmpdir(), "niksi-scope-home-")));
+  const previous = process.cwd();
+  process.env.HOME = home;
+  process.chdir(home);
+  try {
+    expect(scopeFlag("project")).toBe(" -p");
+    expect(scopeFlag("global")).toBe(" -g");
+  } finally {
+    process.chdir(previous);
+    restoreEnv();
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test("each scope names the other", () => {

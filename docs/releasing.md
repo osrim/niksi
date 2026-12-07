@@ -18,13 +18,13 @@ An alpha gets its own entry. A stable version's entry covers every commit since 
 
 ## Release command
 
-From `cli/`, on `main`, with the `CHANGELOG.md` entry as the only change:
+From `cli/`, on `main`, with only the changes `/start-release` leaves: the `CHANGELOG.md` entry and, for a stable version, the version examples in `docs/ci.md` and `docs/commands.md`:
 
 ```sh
 bun run release X.Y.Z
 ```
 
-`bumpp` writes `cli/package.json`, commits it with `CHANGELOG.md` as `chore: release vX.Y.Z`, tags `vX.Y.Z`, and pushes. The tag push starts `release.yml`. `cli/bump.config.ts` stops the bump when `CHANGELOG.md` has no entry for the version.
+`bumpp` writes `cli/package.json`, commits it with `CHANGELOG.md` and the version examples in `docs/ci.md` and `docs/commands.md` as `chore: release vX.Y.Z`, tags `vX.Y.Z`, and pushes. The tag push starts `release.yml`. `cli/bump.config.ts` stops the bump when `CHANGELOG.md` has no entry for the version.
 
 `bumpp` is a pinned dev dependency. Do not run `bunx bumpp`. `bunx` fetches the latest version and its dependencies at release time and runs them on the machine that holds push rights. The pin, the lockfile hash, and the three-day `minimumReleaseAge` in `bunfig.toml` cover `bumpp` like any other dependency.
 

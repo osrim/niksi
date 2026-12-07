@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import {
   lstat,
   mkdir,
@@ -13,8 +13,11 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  cli,
+  cliEnv,
   cliRunner,
   makeSkill,
+  spawnTerminal,
   terminalRunner,
   type RunCli,
   type RunTerminal,
@@ -71,6 +74,78 @@ test("add --copy --path writes every skill below the destination root and record
     copyPath: "custom-directory",
   });
   expect(lock.skills.alpha.agents).toBeUndefined();
+});
+
+test("repeating add --copy --path restores a deleted path copy", async () => {
+  const project = join(tmp, "restore-project");
+  const source = join(tmp, "restore-source");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(source, "alpha");
+  const add = ["add", source, "alpha", "--copy", "--path", "published", "--yes"];
+  expect((await runCli(project, ...add)).exitCode).toBe(0);
+  const lockBefore = await readFile(join(project, "niksi-lock.json"), "utf8");
+  await rm(join(project, "published", "alpha"), { recursive: true });
+
+  const result = await runCli(project, ...add);
+
+  expect(result.exitCode).toBe(0);
+  expect(await readFile(join(project, "published", "alpha", "SKILL.md"), "utf8")).toContain(
+    "name: alpha",
+  );
+  expect(await readFile(join(project, "niksi-lock.json"), "utf8")).toBe(lockBefore);
+  const listed = await runCli(project, "list", "-p", "--json");
+  expect(listed.exitCode).toBe(0);
+  expect(JSON.parse(listed.stdout).skills).toMatchObject([
+    { name: "alpha", state: "installed", copyPath: "published" },
+  ]);
+});
+
+test("a path-copy restore keeps files that appear while it waits for confirmation", async () => {
+  const project = join(tmp, "restore-race-project");
+  const source = join(tmp, "restore-race-source");
+  const target = join(project, "published", "alpha");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(source, "alpha");
+  const add = ["add", source, "alpha", "--copy", "--path", "published"];
+  expect((await runCli(project, ...add, "--yes")).exitCode).toBe(0);
+  await rm(target, { recursive: true });
+
+  let answered = false;
+  const { output } = await spawnTerminal(
+    [process.execPath, cli, ...add],
+    { cwd: project, env: cliEnv(tmp) },
+    (sofar, terminal) => {
+      if (answered || !sofar.includes("Copy 1 skill?")) return;
+      answered = true;
+      mkdirSync(target, { recursive: true });
+      writeFileSync(join(target, "handwritten.txt"), "mine\n");
+      terminal.write("\r");
+    },
+  );
+
+  expect(answered).toBe(true);
+  expect(output).toContain("published/alpha exists but is");
+  expect(await readFile(join(target, "handwritten.txt"), "utf8")).toBe("mine\n");
+});
+
+test("a named add --copy --path ignores a changed copy of another skill", async () => {
+  const project = join(tmp, "named-project");
+  const source = join(tmp, "named-source");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(source, "alpha");
+  await makeSkill(source, "beta");
+  expect(
+    (await runCli(project, "add", source, "alpha", "--copy", "--path", "out", "-y")).exitCode,
+  ).toBe(0);
+  await rm(join(project, "out", "alpha"), { recursive: true });
+  await writeFile(join(project, "out", "alpha"), "not a directory\n");
+  await makeSkill(source, "alpha", "changed upstream\n");
+
+  const result = await runCli(project, "add", source, "beta", "--copy", "--path", "out", "-y");
+
+  expect(result.exitCode).toBe(0);
+  expect(await readFile(join(project, "out", "beta", "SKILL.md"), "utf8")).toContain("name: beta");
+  expect(await readFile(join(project, "out", "alpha"), "utf8")).toBe("not a directory\n");
 });
 
 test.each([false, true])(

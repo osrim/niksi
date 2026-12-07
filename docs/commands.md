@@ -61,7 +61,7 @@ When a skill in `plugins/<plugin>/skills/` has the same name as one in `skills/`
   The lockfile records this discovery root as `root`.
 - Named skills must exist in the source and have distinct names.
 - `add` doesn't install a skill when the scope already has one by that name from another source or another path. When you name the skill, `add` says where the installed one came from and exits `1`. The picker shows the skill as unavailable, and `--all` leaves it out. Run `nik remove <skill>` first.
-- `@ref` pins the skill. A pinned skill updates only when you name it in `nik update`.
+- `@ref` pins the skill. A pinned skill updates only when you name it in `nik update`. A ref can contain slashes, as in `owner/repo@release/1.0`. In a URL, a ref with slashes goes after a path that ends in `.git`, as in `https://example.com/acme/tools.git@release/1.0`.
 - Without `@ref`, `add` installs the upstream revision, a tag or the head of a branch (see [Tag or branch](#tag-or-branch)), even when it is younger than the [cooldown](#cooldown), and prints its age as the last line of the plan: `v2.0.0 is 1 day old, inside the 3-day cooldown.` `--min-release-age 0` turns the line off.
 - `add` scans every file before writing and shows what it found. A skill with no warn or critical finding takes one line. A flagged skill shows its findings, then its notable files. `--verbose` lists every file and every `info` finding. `Read files…` at the review questions opens the files in a pager. See [security-scan.md](security-scan.md#review).
 - `add` reviews clean skills first and the worst skill last: skills with warn findings, then skills with critical findings, each with its question directly under it. A critical question asks `india has 1 critical finding. Install it?`, and Enter picks `Skip india`. A warn question asks `Install delta with 2 warn findings?`, and Enter picks `Yes`. Dependencies picked from the offer follow the same order.
@@ -93,6 +93,7 @@ When a skill in `plugins/<plugin>/skills/` has the same name as one in `skills/`
 - In project scope, a local directory outside the project root, or a symlink to one, is recorded by a path that other machines cannot resolve. `add` warns and asks right after the scope, before it picks agents. `-y` answers yes. Use `--copy` to put the files in the project, or `-g` to install for this machine only.
 - `--path <directory>` writes each selected skill to `<directory>/<skill name>`. It requires `--copy` and selects project scope. It skips agent selection.
 - Do not combine `--path` with `--global` or `--agent`. Relative paths resolve from the project root. Absolute paths must resolve inside the project root.
+- Running the same `add --copy --path` again puts back a recorded skill whose copy was deleted. When the source still has the approved content, it skips the review.
 - A path cannot contain `..` or escape the project root through a symlinked ancestor.
 - A matching lockfile entry manages an existing path-copy destination. `niksi` skips other existing directories and continues the batch.
 - `add` holds a disabled skill from the same source. It names `nik enable` and does not offer to extend the skill to more agents.
@@ -278,7 +279,7 @@ nik update --check [-g|-p] [--json]
 - The review lists no files. `Read files…` shows the full diff and every file, and `--verbose` lists every file and every `info` finding of each changed skill. See [security-scan.md](security-scan.md#reading-files).
 - A plan sits above the one write confirmation: how many skills to update and the scope, the skills with warn or critical findings, and the skills not updated with the reason, as in `7 skills to update (project)` and `1 not updated: india (declined)`. The confirmation asks `Update 7 skills?`. With `--yes` there is no confirmation and no plan.
 - Candidates left unselected in the picker are reported as still having an update available. Named skills leave the others unmentioned, and when every named skill is current the run ends with `<name> is up to date.`
-- A pinned tag or branch that now resolves to a different commit is reported and never updated automatically.
+- A pinned tag, or another pinned ref that is not a branch, that now resolves to a different commit is reported as rewritten and never updated automatically. A pinned branch is never reported as rewritten.
 - A named skill fails when its source no longer has it, its source is unreachable, or its pinned ref was rewritten. `update` reports it, updates the rest, and exits `1`. With `--all` or `--source` and no names, a failed skill that is not pinned also exits `1`. When a local source no longer has the skill, the message names `nik remove`.
 - `update` reports missing dependencies but does not install them. Its
   `nik add` command carries the scope of the run. If an entry
@@ -413,7 +414,7 @@ Checked 9 skills (project). 1 up to date, 5 moved, 3 outdated.
 | `outdated` | The upstream files differ from the installed files. |
 | `moved` | The upstream revision changed, but the skill's files didn't. |
 | `pinned` | The skill is pinned, and upstream has a newer revision. Only `nik update <skill>` takes it. |
-| `rewritten` | The pinned tag or branch now resolves to a different commit. |
+| `rewritten` | The pinned tag, or another pinned ref that is not a branch, now resolves to a different commit. A pinned branch is never `rewritten`. |
 | `gone` | The source no longer has the skill at its recorded path. |
 | `unreachable` | The source can't be cloned or fetched. The skill also has an `error` field with the message. |
 
@@ -507,8 +508,6 @@ Each skill carries its lockfile fields (see [lockfile.md](lockfile.md#entry-fiel
 | `disabled` | `nik disable` removed it on purpose. `nik enable` restores it. |
 
 A link or agent copy counts as at its recorded location when at least one agent has it, as in the `nik list` table. A link counts only when it leads to its canonical copy. To find an entry that is missing for some of its agents, compare `agents` with the lockfile entry's `agents`. `modified` stays `true` for a missing link entry whose canonical copy has edits, but its `state` is `missing`. A disabled entry carries `disabled: true` and `modified: false`, with empty `agents` and `links`. Its lockfile `agents` or `copyPath` stays recorded so `enable` can restore the placement.
-
-For global scope, `lockfile` reports the effective path: the config path, or the legacy data path while `niksi` still uses one. See [Moving an existing global lockfile](configuration.md#moving-an-existing-global-lockfile).
 
 ## `audit`
 

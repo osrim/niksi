@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import * as p from "@clack/prompts";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applySkill } from "../core/install/apply.ts";
-import { emptyLock } from "../core/install/lockfile.ts";
+import { emptyLock, type Lockfile } from "../core/install/lockfile.ts";
+import { integrityOf } from "../core/skill/integrity.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import type { DiscoveredSkill } from "../core/source/discover.ts";
 import { GitSource } from "../core/source/git-source.ts";
@@ -11,7 +13,7 @@ import type { Source } from "../core/source/index.ts";
 import { LocalSource } from "../core/source/local-source.ts";
 import { groupOptionsBySource, listSkills, pickSkillsToAdd, skillOption } from "./pick.ts";
 import { captureEnv } from "../test-env.ts";
-import { captureOutput } from "../test-output.ts";
+import { captureOutput, setInteractive } from "../test-output.ts";
 
 const skill = (over: Partial<DiscoveredSkill> = {}): DiscoveredSkill => ({
   name: "tdd",
@@ -186,6 +188,7 @@ describe("pickSkillsToAdd", () => {
     expect(both).toEqual({
       skills: [],
       extend: [{ skill: only, agents: ["universal"] }],
+      restore: new Set(),
       asked: false,
     });
 
@@ -200,7 +203,7 @@ describe("pickSkillsToAdd", () => {
       rev,
       options: { copy: false },
     });
-    expect(same).toEqual({ skills: [], extend: [], asked: false });
+    expect(same).toEqual({ skills: [], extend: [], restore: new Set(), asked: false });
   });
 
   test("a skill path resolves by its last segment when no path matches", async () => {
@@ -215,7 +218,7 @@ describe("pickSkillsToAdd", () => {
       rev,
       options: { copy: false },
     });
-    expect(picked).toEqual({ skills: [only], extend: [], asked: false });
+    expect(picked).toEqual({ skills: [only], extend: [], restore: new Set(), asked: false });
   });
 
   test("an exact path wins over another skill whose name is the last segment", async () => {
@@ -231,7 +234,7 @@ describe("pickSkillsToAdd", () => {
       rev,
       options: { copy: false },
     });
-    expect(picked).toEqual({ skills: [renamed], extend: [], asked: false });
+    expect(picked).toEqual({ skills: [renamed], extend: [], restore: new Set(), asked: false });
   });
 
   test("a path relative to the discovery root selects one of two skills sharing a name", async () => {
@@ -248,7 +251,7 @@ describe("pickSkillsToAdd", () => {
       rev,
       options: { copy: false },
     });
-    expect(picked).toEqual({ skills: [second], extend: [], asked: false });
+    expect(picked).toEqual({ skills: [second], extend: [], restore: new Set(), asked: false });
   });
 
   test("a path relative to the discovery root wins over the same path from the source root", async () => {
@@ -265,7 +268,7 @@ describe("pickSkillsToAdd", () => {
       rev,
       options: { copy: false },
     });
-    expect(picked).toEqual({ skills: [inner], extend: [], asked: false });
+    expect(picked).toEqual({ skills: [inner], extend: [], restore: new Set(), asked: false });
   });
 
   test("a path matching neither a path nor a last-segment name stops the run", async () => {
@@ -324,7 +327,7 @@ describe("pickSkillsToAdd", () => {
       options: { copy: false },
     });
 
-    expect(picked).toEqual({ skills: [changed], extend: [], asked: false });
+    expect(picked).toEqual({ skills: [changed], extend: [], restore: new Set(), asked: false });
   });
 
   test("--all extends a copy entry into the chosen agents its row does not name", async () => {
@@ -354,8 +357,95 @@ describe("pickSkillsToAdd", () => {
     expect(picked).toEqual({
       skills: [],
       extend: [{ skill: copied, agents: ["opencode"] }],
+      restore: new Set(),
       asked: false,
     });
+  });
+
+  const pathCopyLock = (...names: string[]): Lockfile => {
+    const lock = emptyLock();
+    for (const name of names) {
+      lock.skills[name] = {
+        source: sourceId,
+        path: name,
+        integrity: integrityOf(files),
+        track: "auto",
+        copy: true,
+        copyPath: "published",
+      };
+    }
+    return lock;
+  };
+
+  const inProject = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const project = await mkdtemp(join(tmp, "project-"));
+    await mkdir(join(project, ".git"));
+    const previous = process.cwd();
+    process.chdir(project);
+    try {
+      return await fn();
+    } finally {
+      process.chdir(previous);
+    }
+  };
+
+  test("a named approved path copy that is missing on disk comes back as a restore", async () => {
+    const copied = skill({ name: "copied", path: "copied" });
+    const picked = await inProject(() =>
+      pickSkillsToAdd({
+        skills: [copied],
+        names: ["copied"],
+        lock: pathCopyLock("copied"),
+        scope: "project",
+        agents: [],
+        source: upstream,
+        root: "",
+        rev,
+        options: { copy: true, copyPath: "published" },
+      }),
+    );
+    expect(picked).toEqual({
+      skills: [],
+      extend: [{ skill: copied, agents: [] }],
+      restore: new Set(["copied"]),
+      asked: false,
+    });
+  });
+
+  test("the picker offers a missing path copy whose upstream content changed for review", async () => {
+    const copied = skill({ name: "copied", path: "copied" });
+    const changed = skill({ name: "changed", path: "changed" });
+    const restoreTTY = setInteractive(true);
+    const multiselect = spyOn(p, "multiselect").mockResolvedValue(["changed"]);
+    try {
+      const picked = await inProject(() =>
+        pickSkillsToAdd({
+          skills: [copied, changed],
+          names: [],
+          lock: pathCopyLock("copied", "changed"),
+          scope: "project",
+          agents: [],
+          source: upstream,
+          root: "",
+          rev,
+          options: { copy: true, copyPath: "published" },
+        }),
+      );
+      expect(picked).toEqual({
+        skills: [changed],
+        extend: [],
+        restore: new Set(["changed"]),
+        asked: true,
+      });
+      const [{ options }] = multiselect.mock.calls[0]!;
+      expect(options.find((option) => option.value === "changed")).toMatchObject({
+        hint: "missing",
+      });
+      expect(options.find((option) => option.value === "changed")?.disabled).toBeUndefined();
+    } finally {
+      multiselect.mockRestore();
+      restoreTTY();
+    }
   });
 
   const refusal = async (source: Source, entry: { source: string; path: string }) => {

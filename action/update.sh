@@ -54,6 +54,37 @@ push_branch() {
   git push -q --force origin "HEAD:refs/heads/$INPUT_BRANCH"
 }
 
+# Earlier steps of the job may have written or staged other files. Commit only what nik update
+# writes: update_paths holds those paths, NUL-separated so that any path survives.
+recorded_paths() {
+  nik list --project --json | jq -j '
+    (.lockfile | sub("/[^/]*$"; "")) as $root
+    | (.lockfile,
+      (.skills[] | select(.copy == true)
+        | if .copyPath == "." then "\($root)/\(.name)"
+          elif .copyPath then "\($root)/\(.copyPath)/\(.name)"
+          else .links[] end)) + "\u0000"'
+}
+
+stage_update() {
+  local recorded=() path untracked="$RUNNER_TEMP/niksi-untracked-paths"
+  update_paths=()
+  recorded_paths > "$RUNNER_TEMP/niksi-recorded-paths"
+  while IFS= read -r -d '' path; do recorded+=("$path"); done < "$RUNNER_TEMP/niksi-recorded-paths"
+
+  # Ignored files stay out, as they did when the action staged the whole tree. A copy can hold
+  # more new files than fit in one command line, so Git reads them from a file.
+  GIT_LITERAL_PATHSPECS=1 git ls-files -z --others --exclude-standard -- "${recorded[@]}" > "$untracked"
+  if [ -s "$untracked" ]; then
+    GIT_LITERAL_PATHSPECS=1 git add --pathspec-from-file="$untracked" --pathspec-file-nul
+  fi
+
+  for path in "${recorded[@]}"; do
+    if [ -n "$(GIT_LITERAL_PATHSPECS=1 git ls-files -- "$path")" ]; then update_paths+=("$path"); fi
+  done
+  if [ "${#update_paths[@]}" -gt 0 ]; then GIT_LITERAL_PATHSPECS=1 git add -u -- "${update_paths[@]}"; fi
+}
+
 open_pull_request() {
   local base="${GITHUB_REF#refs/heads/}" open number url
   open=$(gh pr list --head "$INPUT_BRANCH" --base "$base" --state open --json number,url \
@@ -61,17 +92,19 @@ open_pull_request() {
   number="${open%% *}"
   url="${open#* }"
 
-  git add -A
-  if git diff --cached --quiet; then
+  stage_update
+  if [ "${#update_paths[@]}" -eq 0 ] \
+    || GIT_LITERAL_PATHSPECS=1 git diff --cached --quiet -- "${update_paths[@]}"; then
     echo "Nothing to update."
-    if [ -n "$open" ]; then
+    if [ -n "$open" ] && [ "$status" -ne 3 ]; then
       gh pr close "$number" --delete-branch --comment "\`nik update\` found no update to apply, so this pull request is no longer needed. The job summary lists any skill that waits for the cooldown."
     fi
     return
   fi
 
   git switch -q -C "$INPUT_BRANCH"
-  git -c user.name="$bot_name" -c user.email="$bot_email" commit -q -m "$INPUT_TITLE"
+  GIT_LITERAL_PATHSPECS=1 git -c user.name="$bot_name" -c user.email="$bot_email" \
+    commit -q -m "$INPUT_TITLE" -- "${update_paths[@]}"
   push_branch
   write_body
   if [ -n "$open" ]; then

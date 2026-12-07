@@ -16,13 +16,16 @@ const changelogEntry = (changelog: string, version: string): string => {
 export default defineConfig({
   execute: (operation) => {
     const { newVersion, updatedFiles } = operation.state;
-    const changelog = resolve(operation.options.cwd, "..", "CHANGELOG.md");
+    const root = resolve(operation.options.cwd, "..");
+    const changelog = resolve(root, "CHANGELOG.md");
     if (changelogEntry(readFileSync(changelog, "utf8"), newVersion).trim() === "") {
       throw new Error(
         `CHANGELOG.md has no entry for ${newVersion}. Run /start-release ${newVersion} first. ` +
           "To undo the bump: git restore package.json",
       );
     }
-    operation.update({ updatedFiles: [...updatedFiles, changelog] });
+    // /start-release sets the version examples in these docs.
+    const docs = ["docs/ci.md", "docs/commands.md"].map((doc) => resolve(root, doc));
+    operation.update({ updatedFiles: [...updatedFiles, changelog, ...docs] });
   },
 });

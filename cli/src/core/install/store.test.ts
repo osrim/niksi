@@ -199,6 +199,30 @@ test("materialize restores an entry whose files were edited", async () => {
   expect(await entryMatches(entry, integrity)).toBe(true);
 });
 
+test("concurrent materialize calls each restore an edited entry and finish", async () => {
+  const { entry, integrity } = await materialize(SOURCE, "demo", files("v1"));
+  await writeFile(join(entry, "SKILL.md"), "edited");
+
+  const written = await Promise.allSettled(
+    Array.from({ length: 16 }, () => materialize(SOURCE, "demo", files("v1"))),
+  );
+
+  expect(written.filter((result) => result.status === "rejected")).toEqual([]);
+  expect(await entryMatches(entry, integrity)).toBe(true);
+  expect(await readdir(join(storeDir(), "github.com_o_r"))).toEqual([basename(entry)]);
+});
+
+test("materialize removes its temporary directory when writing fails", async () => {
+  const clash: SkillFile[] = [
+    { path: "SKILL.md", content: Buffer.from("a"), mode: "100644" },
+    { path: "SKILL.md/inner", content: Buffer.from("b"), mode: "100644" },
+  ];
+
+  await expect(materialize(SOURCE, "demo", clash)).rejects.toThrow();
+
+  expect(await readdir(join(storeDir(), "github.com_o_r"))).toEqual([]);
+});
+
 test("materialize rejects files that do not match the expected integrity and keeps nothing", async () => {
   const expected = (await materialize(OTHER, "demo", files("v1"))).integrity;
 

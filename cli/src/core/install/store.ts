@@ -64,18 +64,41 @@ export const materialize = async (
 ): Promise<Materialized> => {
   await mkdir(entryDir(source), { recursive: true });
   const tmp = await mkdtemp(`${childPath(entryDir(source), name)}.tmp-`);
-  await writeFiles(tmp, files);
-  const integrity = await integrityOfDir(tmp);
-  const entry = storeEntryPath(source, name, integrity);
-  if (expected !== undefined && integrity !== expected) {
+  try {
+    await writeFiles(tmp, files);
+    const integrity = await integrityOfDir(tmp);
+    if (expected !== undefined && integrity !== expected) {
+      throw new IntegrityError(expected, integrity);
+    }
+    const entry = storeEntryPath(source, name, integrity);
+    return await oneAtATime(entry, () => settleEntry(tmp, entry, integrity));
+  } finally {
     await rm(tmp, { recursive: true, force: true });
-    throw new IntegrityError(expected, integrity);
   }
-  const restored = existsSync(entry) && !(await entryMatches(entry, integrity));
-  if (existsSync(entry) && !restored) {
-    await rm(tmp, { recursive: true, force: true });
-    return { integrity, entry, restored };
+};
+
+const placing = new Map<string, Promise<unknown>>();
+
+// Calls in this process that place one entry take turns, so a repair never removes another's result.
+const oneAtATime = async <T>(key: string, run: () => Promise<T>): Promise<T> => {
+  const current = (placing.get(key) ?? Promise.resolve()).then(run);
+  const settled = current.catch(() => {});
+  placing.set(key, settled);
+  try {
+    return await current;
+  } finally {
+    if (placing.get(key) === settled) placing.delete(key);
   }
+};
+
+const settleEntry = async (
+  tmp: string,
+  entry: string,
+  integrity: string,
+): Promise<Materialized> => {
+  const present = existsSync(entry);
+  const restored = present && !(await entryMatches(entry, integrity));
+  if (present && !restored) return { integrity, entry, restored };
   if (restored) await rm(entry, { recursive: true, force: true });
   await placeEntry(tmp, entry, integrity);
   return { integrity, entry, restored };
@@ -90,7 +113,6 @@ const placeEntry = async (tmp: string, entry: string, integrity: string): Promis
     if ((code !== "ENOTEMPTY" && code !== "EEXIST") || !(await entryMatches(entry, integrity))) {
       throw e;
     }
-    await rm(tmp, { recursive: true, force: true });
   }
 };
 

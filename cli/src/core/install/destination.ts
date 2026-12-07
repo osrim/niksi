@@ -216,10 +216,15 @@ export const addDestination = (
     lock: Lockfile;
     copy: boolean;
     copyPath?: string | undefined;
+    restore?: boolean;
   },
 ): Destination => {
   const { scope, agents, lock, copyPath } = dest;
   if (copyPath !== undefined) {
+    // A copy found missing is restored only if nothing took its place since.
+    if (dest.restore === true) {
+      return { kind: "path-copy", scope, lock, root: copyPath, managed: false, createOnly: true };
+    }
     const managed = entry?.copyPath === copyPath;
     return { kind: "path-copy", scope, lock, root: copyPath, managed };
   }

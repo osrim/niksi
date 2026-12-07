@@ -235,6 +235,8 @@ export interface Extension {
 interface Picked {
   skills: DiscoveredSkill[];
   extend: Extension[];
+  // Skills whose path copy was missing when picked: placing them must not replace what appeared since.
+  restore: Set<string>;
   asked: boolean;
 }
 
@@ -351,9 +353,12 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
   const skipComplete = (skill: DiscoveredSkill): void =>
     log.info(`${skillName(skill.name)}: ${alreadyIn}`);
   const split = (chosen: DiscoveredSkill[], asked: boolean): Picked => {
-    const picked: Picked = { skills: [], extend: [], asked };
+    const picked: Picked = { skills: [], extend: [], restore: new Set(), asked };
     for (const skill of chosen) {
       const missing = lacking.get(skill.path);
+      if (missing?.restore === true || changedMissing.has(skill.path)) {
+        picked.restore.add(skill.name);
+      }
       if (missing === undefined) picked.skills.push(skill);
       else if (!shortfallEmpty(missing)) picked.extend.push({ skill, agents: missing.agents });
     }

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import {
   lstat,
   mkdir,
@@ -13,8 +13,11 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  cli,
+  cliEnv,
   cliRunner,
   makeSkill,
+  spawnTerminal,
   terminalRunner,
   type RunCli,
   type RunTerminal,
@@ -90,6 +93,34 @@ test("repeating add --copy --path restores a deleted path copy", async () => {
     "name: alpha",
   );
   expect(await readFile(join(project, "niksi-lock.json"), "utf8")).toBe(lockBefore);
+});
+
+test("a path-copy restore keeps files that appear while it waits for confirmation", async () => {
+  const project = join(tmp, "restore-race-project");
+  const source = join(tmp, "restore-race-source");
+  const target = join(project, "published", "alpha");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(source, "alpha");
+  const add = ["add", source, "alpha", "--copy", "--path", "published"];
+  expect((await runCli(project, ...add, "--yes")).exitCode).toBe(0);
+  await rm(target, { recursive: true });
+
+  let answered = false;
+  const { output } = await spawnTerminal(
+    [process.execPath, cli, ...add],
+    { cwd: project, env: cliEnv(tmp) },
+    (sofar, terminal) => {
+      if (answered || !sofar.includes("Copy 1 skill?")) return;
+      answered = true;
+      mkdirSync(target, { recursive: true });
+      writeFileSync(join(target, "handwritten.txt"), "mine\n");
+      terminal.write("\r");
+    },
+  );
+
+  expect(answered).toBe(true);
+  expect(output).toContain("published/alpha exists but is");
+  expect(await readFile(join(target, "handwritten.txt"), "utf8")).toBe("mine\n");
 });
 
 test("a named add --copy --path ignores a changed copy of another skill", async () => {

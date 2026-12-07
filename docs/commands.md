@@ -278,7 +278,7 @@ nik update --check [-g|-p] [--json]
 - The review lists no files. `Read files…` shows the full diff and every file, and `--verbose` lists every file and every `info` finding of each changed skill. See [security-scan.md](security-scan.md#reading-files).
 - A plan sits above the one write confirmation: how many skills to update and the scope, the skills with warn or critical findings, and the skills not updated with the reason, as in `7 skills to update (project)` and `1 not updated: india (declined)`. The confirmation asks `Update 7 skills?`. With `--yes` there is no confirmation and no plan.
 - Candidates left unselected in the picker are reported as still having an update available. Named skills leave the others unmentioned, and when every named skill is current the run ends with `<name> is up to date.`
-- A pinned tag or branch that now resolves to a different commit is reported and never updated automatically.
+- A pinned tag, or another pinned ref that is not a branch, that now resolves to a different commit is reported as rewritten and never updated automatically. A pinned branch is never reported as rewritten.
 - A named skill fails when its source no longer has it, its source is unreachable, or its pinned ref was rewritten. `update` reports it, updates the rest, and exits `1`. With `--all` or `--source` and no names, a failed skill that is not pinned also exits `1`. When a local source no longer has the skill, the message names `nik remove`.
 - `update` reports missing dependencies but does not install them. Its
   `nik add` command carries the scope of the run. If an entry
@@ -413,7 +413,7 @@ Checked 9 skills (project). 1 up to date, 5 moved, 3 outdated.
 | `outdated` | The upstream files differ from the installed files. |
 | `moved` | The upstream revision changed, but the skill's files didn't. |
 | `pinned` | The skill is pinned, and upstream has a newer revision. Only `nik update <skill>` takes it. |
-| `rewritten` | The pinned tag or branch now resolves to a different commit. |
+| `rewritten` | The pinned tag, or another pinned ref that is not a branch, now resolves to a different commit. A pinned branch is never `rewritten`. |
 | `gone` | The source no longer has the skill at its recorded path. |
 | `unreachable` | The source can't be cloned or fetched. The skill also has an `error` field with the message. |
 

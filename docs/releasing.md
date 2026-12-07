@@ -24,7 +24,7 @@ From `cli/`, on `main`, with the `CHANGELOG.md` entry as the only change:
 bun run release X.Y.Z
 ```
 
-`bumpp` writes `cli/package.json`, commits it with `CHANGELOG.md` as `chore: release vX.Y.Z`, tags `vX.Y.Z`, and pushes. The tag push starts `release.yml`. `cli/bump.config.ts` stops the bump when `CHANGELOG.md` has no entry for the version.
+`bumpp` writes `cli/package.json`, commits it with `CHANGELOG.md` and the version examples in `docs/ci.md` and `docs/commands.md` as `chore: release vX.Y.Z`, tags `vX.Y.Z`, and pushes. The tag push starts `release.yml`. `cli/bump.config.ts` stops the bump when `CHANGELOG.md` has no entry for the version.
 
 `bumpp` is a pinned dev dependency. Do not run `bunx bumpp`. `bunx` fetches the latest version and its dependencies at release time and runs them on the machine that holds push rights. The pin, the lockfile hash, and the three-day `minimumReleaseAge` in `bunfig.toml` cover `bumpp` like any other dependency.
 

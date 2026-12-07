@@ -41,7 +41,13 @@ The version scheme and alphas are in `docs/releasing.md`.
    `Unreleased` notes. Use the heading
    `## [X.Y.Z](https://github.com/osrim/niksi/releases/tag/vX.Y.Z) (YYYY-MM-DD)`
    with today's date. Leave it uncommitted: `bun run release` commits it.
-6. Reply with the entry, the dropped commits one per line, and these steps
+6. For a stable version, set the version examples to `X.Y.Z`: every
+   `osrim/niksi@vX.Y.Z` and `# vX.Y.Z` in `docs/ci.md`, and
+   `NIKSI_VERSION=X.Y.Z` in `docs/commands.md`. Keep the versions that name
+   a minimum, such as `v0.5.0 or later`, and the `version:` input example,
+   which names another release. Leave the edits uncommitted:
+   `bun run release` commits them. An alpha leaves the examples as they are.
+7. Reply with the entry, the dropped commits one per line, and these steps
    with the version filled in:
    1. Read the entry in `git diff CHANGELOG.md`, not in this reply: the file
       is what ships as the release notes. Edit it or ask the agent to.

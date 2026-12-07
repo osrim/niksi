@@ -93,6 +93,11 @@ test("repeating add --copy --path restores a deleted path copy", async () => {
     "name: alpha",
   );
   expect(await readFile(join(project, "niksi-lock.json"), "utf8")).toBe(lockBefore);
+  const listed = await runCli(project, "list", "-p", "--json");
+  expect(listed.exitCode).toBe(0);
+  expect(JSON.parse(listed.stdout).skills).toMatchObject([
+    { name: "alpha", state: "installed", copyPath: "published" },
+  ]);
 });
 
 test("a path-copy restore keeps files that appear while it waits for confirmation", async () => {

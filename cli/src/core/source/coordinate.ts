@@ -38,6 +38,9 @@ export const repoName = (repo: string): string =>
     .pop()!
     .replace(/\.git$/u, "");
 
+const TREE_MARKERS = new Set(["tree", "blob", "blame", "raw", "src"]);
+const REF_MARKERS = new Set(["commit", "commits", "releases", "tags"]);
+
 const URL_AUTHORITY = /^[a-z][a-z\d+.-]*:\/\/[^/]*/iu;
 const PATH_REF_SEPARATOR = /(?<!\/)@/gu;
 const GIT_REF_SEPARATOR = /\.git@/gu;
@@ -52,14 +55,30 @@ const firstMatchFrom = (pattern: RegExp, input: string, from: number): number =>
   return pattern.exec(input)?.index ?? -1;
 };
 
+const isForgeMarker = (part: string, index: number): boolean =>
+  part === "-" ? index > 0 : index >= 2 && (TREE_MARKERS.has(part) || REF_MARKERS.has(part));
+
+// A .git@ past a forge marker such as /tree/ sits in the discovery path, not the repo path.
+const repoGitRefSeparator = (input: string, from: number): number => {
+  const at = firstMatchFrom(GIT_REF_SEPARATOR, input, from);
+  if (at === -1) return -1;
+  const segments = input.slice(from, at).split("/").filter(Boolean);
+  return segments.some(isForgeMarker) ? -1 : at + ".git".length;
+};
+
 // A ref can hold slashes (feature/x). A local or URL path can hold an @ too, so there a ref with
 // slashes must follow a repo path that ends in .git, as in pip's git+https://host/repo.git@ref.
 const refSeparatorOf = (input: string, scp: boolean): number => {
   if (!scp && isLocalPath(input)) return refAfterLastSlash(input);
   const authority = URL_AUTHORITY.exec(input)?.[0];
-  if (authority === undefined) return firstMatchFrom(PATH_REF_SEPARATOR, input, 0);
-  const afterGit = firstMatchFrom(GIT_REF_SEPARATOR, input, authority.length);
-  return afterGit === -1 ? refAfterLastSlash(input) : afterGit + ".git".length;
+  if (authority === undefined) {
+    const afterGit = firstMatchFrom(GIT_REF_SEPARATOR, input, 0);
+    return afterGit === -1
+      ? firstMatchFrom(PATH_REF_SEPARATOR, input, 0)
+      : afterGit + ".git".length;
+  }
+  const afterGit = repoGitRefSeparator(input, authority.length);
+  return afterGit === -1 ? refAfterLastSlash(input) : afterGit;
 };
 
 const splitRef = (input: string, scp: boolean): { base: string; ref?: string } => {
@@ -81,8 +100,6 @@ const splitRefPastAuthority = (input: string): { base: string; ref?: string; scp
   };
 };
 
-const TREE_MARKERS = new Set(["tree", "blob", "blame", "raw", "src"]);
-const REF_MARKERS = new Set(["commit", "commits", "releases", "tags"]);
 const FILE_MARKERS = new Set(["blob", "blame", "raw"]);
 const SRC_KINDS = new Set(["branch", "tag", "commit", "commits"]);
 

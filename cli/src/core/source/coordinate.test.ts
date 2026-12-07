@@ -65,6 +65,17 @@ test("an @ inside a URL path keeps its place in the path", () => {
     kind: "git",
     tree: ["main", "tool@beta", "skills"],
   });
+  expect(parseCoordinate("https://github.com/o/r/tree/main/tool.git@beta/skills")).toEqual({
+    repo: "https://github.com/o/r",
+    kind: "git",
+    tree: ["main", "tool.git@beta", "skills"],
+  });
+  expect(parseCoordinate("https://github.com/o/r/tree/main/tool.git@v1")).toEqual({
+    repo: "https://github.com/o/r",
+    kind: "git",
+    ref: "v1",
+    tree: ["main", "tool.git"],
+  });
   expect(parseCoordinate("file:///tmp/cache@2/repo.git")).toEqual({
     repo: "file:///tmp/cache@2/repo.git",
     kind: "git",
@@ -76,6 +87,19 @@ test("an @ inside a URL path keeps its place in the path", () => {
   });
   expect(parseCoordinate("file:///tmp/cache@2/repo.git@feature/x")).toEqual({
     repo: "file:///tmp/cache@2/repo.git",
+    kind: "git",
+    ref: "feature/x",
+  });
+});
+
+test("an @ inside an SCP path stays in the path before .git@", () => {
+  expect(parseCoordinate("git@example.com:/srv/cache@2/repo.git@v1")).toEqual({
+    repo: "git@example.com:/srv/cache@2/repo.git",
+    kind: "git",
+    ref: "v1",
+  });
+  expect(parseCoordinate("git@example.com:/srv/cache@2/repo.git@feature/x")).toEqual({
+    repo: "git@example.com:/srv/cache@2/repo.git",
     kind: "git",
     ref: "feature/x",
   });

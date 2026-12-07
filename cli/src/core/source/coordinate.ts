@@ -38,9 +38,24 @@ export const repoName = (repo: string): string =>
     .pop()!
     .replace(/\.git$/u, "");
 
+const URL_AUTHORITY = /^[a-z][a-z\d+.-]*:\/\/[^/]*/iu;
+const PATH_REF_SEPARATOR = /(?<!\/)@/gu;
+
+// A ref can hold slashes (feature/x), so it starts at the first @ past a URL's user info that
+// doesn't open a path segment. A local directory can hold an @, so a local path's ref must come
+// after its last slash.
+const refSeparatorOf = (input: string): number => {
+  if (isLocalPath(input)) {
+    const last = input.lastIndexOf("@");
+    return last > input.lastIndexOf("/") ? last : -1;
+  }
+  PATH_REF_SEPARATOR.lastIndex = URL_AUTHORITY.exec(input)?.[0].length ?? 0;
+  return PATH_REF_SEPARATOR.exec(input)?.index ?? -1;
+};
+
 const splitRef = (input: string): { base: string; ref?: string } => {
-  const refSeparator = input.lastIndexOf("@");
-  if (refSeparator > input.lastIndexOf("/") && refSeparator > 0) {
+  const refSeparator = refSeparatorOf(input);
+  if (refSeparator > 0) {
     return { base: input.slice(0, refSeparator), ref: input.slice(refSeparator + 1) };
   }
   return { base: input };

@@ -25,6 +25,51 @@ test("segments past the repo are the skill, and @ref pins it", () => {
   });
 });
 
+test("a ref after @ may hold slashes", () => {
+  expect(parseCoordinate("owner/repo@feature/x")).toEqual({
+    repo: "https://github.com/owner/repo",
+    kind: "git",
+    ref: "feature/x",
+  });
+  expect(parseCoordinate("owner/repo/tdd@release/1.0")).toMatchObject({
+    skill: "tdd",
+    ref: "release/1.0",
+  });
+  expect(parseCoordinate("https://github.com/o/r@feature/x")).toEqual({
+    repo: "https://github.com/o/r",
+    kind: "git",
+    ref: "feature/x",
+  });
+  expect(parseCoordinate("https://github.com/o/r/tree/main/skills@release/1.0")).toMatchObject({
+    repo: "https://github.com/o/r",
+    ref: "release/1.0",
+    tree: ["main", "skills"],
+  });
+  expect(parseCoordinate("git@github.com:o/r@feature/x")).toMatchObject({
+    repo: "git@github.com:o/r",
+    ref: "feature/x",
+  });
+  expect(parseCoordinate("ssh://git@example.com/acme/p.git@release/1.0")).toMatchObject({
+    repo: "ssh://git@example.com/acme/p.git",
+    ref: "release/1.0",
+  });
+  expect(parseCoordinate("file:///tmp/x@feature/x")).toMatchObject({
+    repo: "file:///tmp/x",
+    ref: "feature/x",
+  });
+});
+
+test("an @ in a local directory name or at the start of a path segment is not a ref", () => {
+  expect(parseCoordinate("./store/pkg@1.0.0/skill")).toEqual({
+    repo: resolve("./store/pkg@1.0.0/skill"),
+    kind: "local",
+  });
+  expect(parseCoordinate("https://example.com/@team/repo.git")).toEqual({
+    repo: "https://example.com/@team/repo.git",
+    kind: "git",
+  });
+});
+
 test("# is refused as a usage error naming the path form", () => {
   for (const raw of ["owner/repo#pdf", "owner/repo@main#pdf", "o/r#", "./skill#a@v1"]) {
     expect(() => parseCoordinate(raw)).toThrow(
@@ -200,6 +245,8 @@ test("a URL carrying credentials is refused without echoing them", () => {
     "https://alice@github.com",
     "https://alice:ghp_secret@github.com@v1%zz",
     "http://github.com:ghp_secret@v1%zz",
+    "https://alice:ghp_secret@github.com/acme/private.git@feature/x",
+    "https://alice@github.com/acme/private@release/1.0",
   ]) {
     expect(() => parseCoordinate(url)).toThrow(
       "Remove the credentials from the URL.\nUse SSH or a git credential helper.",

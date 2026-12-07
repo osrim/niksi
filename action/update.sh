@@ -54,6 +54,28 @@ push_branch() {
   git push -q --force origin "HEAD:refs/heads/$INPUT_BRANCH"
 }
 
+# Earlier steps of the job may have written other files. Stage only what nik update writes.
+recorded_paths() {
+  nik list --project --json | jq -r '
+    (.lockfile | sub("/[^/]*$"; "")) as $root
+    | .lockfile,
+      (.skills[] | select(.copy == true)
+        | if .copyPath == "." then "\($root)/\(.name)"
+          elif .copyPath then "\($root)/\(.copyPath)/\(.name)"
+          else .links[] end)'
+}
+
+stage_update() {
+  local listing path paths=()
+  listing=$(recorded_paths)
+  while IFS= read -r path; do
+    if [ -e "$path" ] || [ -n "$(GIT_LITERAL_PATHSPECS=1 git ls-files -- "$path")" ]; then
+      paths+=("$path")
+    fi
+  done <<< "$listing"
+  if [ "${#paths[@]}" -gt 0 ]; then GIT_LITERAL_PATHSPECS=1 git add -A -- "${paths[@]}"; fi
+}
+
 open_pull_request() {
   local base="${GITHUB_REF#refs/heads/}" open number url
   open=$(gh pr list --head "$INPUT_BRANCH" --base "$base" --state open --json number,url \
@@ -61,10 +83,10 @@ open_pull_request() {
   number="${open%% *}"
   url="${open#* }"
 
-  git add -A
+  stage_update
   if git diff --cached --quiet; then
     echo "Nothing to update."
-    if [ -n "$open" ]; then
+    if [ -n "$open" ] && [ "$status" -ne 3 ]; then
       gh pr close "$number" --delete-branch --comment "\`nik update\` found no update to apply, so this pull request is no longer needed. The job summary lists any skill that waits for the cooldown."
     fi
     return

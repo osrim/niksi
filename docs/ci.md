@@ -69,9 +69,9 @@ An upstream revision that changes a skill's files waits for a later run while it
 
 When `pull-request` is `true`, the default, the action then manages one pull request:
 
-1. It commits every change in the checkout to `branch` and force-pushes it. That includes files that earlier steps of the job wrote, so run update mode before steps that change files.
+1. It commits `niksi-lock.json` and the skill copies it records, made with `--copy`, to `branch` and force-pushes it. Other files that earlier steps of the job wrote stay out of the commit.
 2. It opens a pull request into the branch the workflow runs on, with `title` as the title and the report as the body. If a pull request from `branch` is already open, it updates that one.
-3. When no file changed, it opens nothing, closes the open pull request from `branch`, and prints `Nothing to update.`
+3. When none of those files changed, it opens nothing and prints `Nothing to update.` It also closes the open pull request from `branch`, unless a skill needs a person (exit `3`).
 
 GitHub limits a pull request body to 65,536 characters. When the report is longer than 60,000, the body links to the job summary instead.
 

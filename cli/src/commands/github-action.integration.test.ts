@@ -290,6 +290,25 @@ test("update mode commits the lockfile and leaves out copies in an ignored direc
   expect(await changedOnBranch(project.remote)).toEqual(["niksi-lock.json"]);
 });
 
+test("update mode commits new copy files whose paths exceed one command line", async () => {
+  const project = await gitProject("update-many", ["hello"], ["--copy", "--path", "out"]);
+  // About 2.4 MB of paths, over the argument limit of Linux (2 MB) and macOS (1 MB).
+  const deep = join(project.source, "hello", ...["a", "b", "c"].map((c) => c.repeat(150)));
+  await mkdir(deep, { recursive: true });
+  for (let i = 0; i < 5000; i++) await writeFile(join(deep, `${i}.md`), "note\n");
+  await release(project.source, "v1.1.0", "version two\n", "hello");
+  const longReport = {
+    GITHUB_SERVER_URL: "https://github.com",
+    GITHUB_REPOSITORY: "owner/repo",
+    GITHUB_RUN_ID: "1",
+  };
+
+  const result = await runAction("update.sh", project.checkout, { ...PR_RUN, ...longReport });
+
+  expect(result.exitCode).toBe(0);
+  expect((await changedOnBranch(project.remote)).length).toBe(5002);
+});
+
 test("update mode edits the open pull request instead of opening another", async () => {
   const project = await gitProject("update-edit", ["hello"]);
   await release(project.source, "v1.1.0", "version two\n", "hello");

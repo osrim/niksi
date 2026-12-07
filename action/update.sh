@@ -67,23 +67,22 @@ recorded_paths() {
 }
 
 stage_update() {
-  local recorded=() untracked=() path
+  local recorded=() path untracked="$RUNNER_TEMP/niksi-untracked-paths"
   update_paths=()
   recorded_paths > "$RUNNER_TEMP/niksi-recorded-paths"
-  while IFS= read -r -d '' path; do
-    recorded+=("$path")
-    if [ -n "$(GIT_LITERAL_PATHSPECS=1 git ls-files -- "$path")" ]; then update_paths+=("$path"); fi
-  done < "$RUNNER_TEMP/niksi-recorded-paths"
-  if [ "${#update_paths[@]}" -gt 0 ]; then GIT_LITERAL_PATHSPECS=1 git add -u -- "${update_paths[@]}"; fi
+  while IFS= read -r -d '' path; do recorded+=("$path"); done < "$RUNNER_TEMP/niksi-recorded-paths"
 
-  # Ignored files stay out, as they did when the action staged the whole tree.
-  GIT_LITERAL_PATHSPECS=1 git ls-files -z --others --exclude-standard -- "${recorded[@]}" \
-    > "$RUNNER_TEMP/niksi-untracked-paths"
-  while IFS= read -r -d '' path; do untracked+=("$path"); done < "$RUNNER_TEMP/niksi-untracked-paths"
-  if [ "${#untracked[@]}" -gt 0 ]; then
-    GIT_LITERAL_PATHSPECS=1 git add -- "${untracked[@]}"
-    update_paths+=("${untracked[@]}")
+  # Ignored files stay out, as they did when the action staged the whole tree. A copy can hold
+  # more new files than fit in one command line, so Git reads them from a file.
+  GIT_LITERAL_PATHSPECS=1 git ls-files -z --others --exclude-standard -- "${recorded[@]}" > "$untracked"
+  if [ -s "$untracked" ]; then
+    GIT_LITERAL_PATHSPECS=1 git add --pathspec-from-file="$untracked" --pathspec-file-nul
   fi
+
+  for path in "${recorded[@]}"; do
+    if [ -n "$(GIT_LITERAL_PATHSPECS=1 git ls-files -- "$path")" ]; then update_paths+=("$path"); fi
+  done
+  if [ "${#update_paths[@]}" -gt 0 ]; then GIT_LITERAL_PATHSPECS=1 git add -u -- "${update_paths[@]}"; fi
 }
 
 open_pull_request() {

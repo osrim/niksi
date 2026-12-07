@@ -1,5 +1,15 @@
 import { existsSync, type Dirent } from "node:fs";
-import { lstat, readdir, readlink, realpath, rename, rm, rmdir } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+} from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { readDirFiles, writeFiles, type SkillFile } from "../skill/files.ts";
 import { integrityHex, integrityOfDir } from "../skill/integrity.ts";
@@ -52,8 +62,8 @@ export const materialize = async (
   files: SkillFile[],
   expected?: string,
 ): Promise<Materialized> => {
-  const tmp = `${childPath(entryDir(source), name)}.tmp`;
-  await rm(tmp, { recursive: true, force: true });
+  await mkdir(entryDir(source), { recursive: true });
+  const tmp = await mkdtemp(`${childPath(entryDir(source), name)}.tmp-`);
   await writeFiles(tmp, files);
   const integrity = await integrityOfDir(tmp);
   const entry = storeEntryPath(source, name, integrity);
@@ -67,8 +77,21 @@ export const materialize = async (
     return { integrity, entry, restored };
   }
   if (restored) await rm(entry, { recursive: true, force: true });
-  await rename(tmp, entry);
+  await placeEntry(tmp, entry, integrity);
   return { integrity, entry, restored };
+};
+
+// Another process can place the same entry between the check and the rename.
+const placeEntry = async (tmp: string, entry: string, integrity: string): Promise<void> => {
+  try {
+    await rename(tmp, entry);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if ((code !== "ENOTEMPTY" && code !== "EEXIST") || !(await entryMatches(entry, integrity))) {
+      throw e;
+    }
+    await rm(tmp, { recursive: true, force: true });
+  }
 };
 
 export interface PruneCandidate {

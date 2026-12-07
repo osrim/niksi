@@ -71,9 +71,9 @@ test("plan lists unrecorded entries with their sizes and delete keeps recorded o
   expect(existsSync(oldD)).toBe(false);
 });
 
-test("a leftover .tmp directory is planned and deleted", async () => {
+test("a leftover temporary directory is planned and deleted", async () => {
   const kept = await store(SOURCE, "a", "a\n");
-  const leftover = join(storeDir(), "github.com_o_r", "a.tmp");
+  const leftover = join(storeDir(), "github.com_o_r", "a.tmp-Xb12Q9");
   await mkdir(leftover, { recursive: true });
   await writeFile(join(leftover, "SKILL.md"), "partial");
 
@@ -169,6 +169,23 @@ test("materialize stores files once and reuses a matching entry", async () => {
   const again = await materialize(SOURCE, "demo", files("v1"), first.integrity);
   expect(again).toEqual(first);
   expect((await lstat(join(again.entry, "scripts", "run.sh"))).mode & 0o111).not.toBe(0);
+});
+
+test("concurrent materialize calls for one skill each finish and leave one entry", async () => {
+  const written = await Promise.all([
+    materialize(SOURCE, "demo", files("v1")),
+    materialize(SOURCE, "demo", files("v1")),
+    materialize(SOURCE, "demo", files("v2")),
+    materialize(SOURCE, "demo", files("v2")),
+  ]);
+
+  const entries = [...new Set(written.map((stored) => stored.entry))];
+  expect(entries).toHaveLength(2);
+  for (const stored of written)
+    expect(await entryMatches(stored.entry, stored.integrity)).toBe(true);
+  expect((await readdir(join(storeDir(), "github.com_o_r"))).toSorted()).toEqual(
+    entries.map((entry) => basename(entry)).toSorted(),
+  );
 });
 
 test("materialize restores an entry whose files were edited", async () => {

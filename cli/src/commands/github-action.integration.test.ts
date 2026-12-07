@@ -164,6 +164,7 @@ const gitProject = async (
   name: string,
   skills: string[],
   placement = ["--agent", "claude"],
+  gitignore?: string,
 ): Promise<GitProject> => {
   const source = join(tmp, `${name}-source`);
   const remote = join(tmp, `${name}-remote.git`);
@@ -178,6 +179,7 @@ const gitProject = async (
   await $`git init -q --bare -b main ${remote}`.quiet();
   await mkdir(work);
   await initRepo(work);
+  if (gitignore !== undefined) await writeFile(join(work, ".gitignore"), gitignore);
   const added = await runCli(
     work,
     "add",
@@ -233,8 +235,15 @@ test("update mode opens a pull request with the review report", async () => {
   expect(result.outputs).toContain("pull-request-url=https://github.com/owner/repo/pull/8");
 });
 
+const changedOnBranch = async (remote: string): Promise<string[]> =>
+  (await $`git -C ${remote} diff -z --name-only main niksi-update`.text())
+    .split("\0")
+    .filter(Boolean)
+    .toSorted();
+
 test.each<{ placement: string[]; dir: string }>([
   { placement: ["--copy", "--path", "out"], dir: "out" },
+  { placement: ["--copy", "--path", "release\nnotes"], dir: "release\nnotes" },
   { placement: ["--copy", "--agent", "claude"], dir: ".claude/skills" },
 ])(
   "update mode commits the lockfile and the copies in $dir, not other files in the checkout",
@@ -243,20 +252,43 @@ test.each<{ placement: string[]; dir: string }>([
     const project = await gitProject(name, ["hello", "world"], placement);
     await release(project.source, "v1.1.0", "version two\n", "hello", "world");
     await writeFile(join(project.checkout, "build.log"), "written by an earlier step\n");
-    await writeFile(join(project.checkout, "README.md"), "changed by an earlier step\n");
+    await writeFile(join(project.checkout, "README.md"), "staged by an earlier step\n");
+    await $`git -C ${project.checkout} add README.md`.quiet();
 
     const result = await runAction("update.sh", project.checkout, PR_RUN);
 
     expect(result.exitCode).toBe(0);
-    const changed = await $`git -C ${project.remote} diff --name-only main niksi-update`.text();
-    expect(changed.trim().split("\n").toSorted()).toEqual(
+    expect(await changedOnBranch(project.remote)).toEqual(
       [`${dir}/hello/SKILL.md`, `${dir}/world/SKILL.md`, "niksi-lock.json"].toSorted(),
     );
     expect(await $`git -C ${project.checkout} status --porcelain`.text()).toBe(
-      "?? README.md\n?? build.log\n",
+      "A  README.md\n?? build.log\n",
     );
   },
 );
+
+test("update mode opens nothing when only a file an earlier step staged changed", async () => {
+  const project = await gitProject("update-prestaged", ["hello"]);
+  await writeFile(join(project.checkout, "README.md"), "staged by an earlier step\n");
+  await $`git -C ${project.checkout} add README.md`.quiet();
+
+  const result = await runAction("update.sh", project.checkout, PR_RUN);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("Nothing to update.");
+  expect(result.gh).not.toContain("pr create");
+});
+
+test("update mode commits the lockfile and leaves out copies in an ignored directory", async () => {
+  const placement = ["--copy", "--path", "out"];
+  const project = await gitProject("update-ignored", ["hello"], placement, "out/\n");
+  await release(project.source, "v1.1.0", "version two\n", "hello");
+
+  const result = await runAction("update.sh", project.checkout, PR_RUN);
+
+  expect(result.exitCode).toBe(0);
+  expect(await changedOnBranch(project.remote)).toEqual(["niksi-lock.json"]);
+});
 
 test("update mode edits the open pull request instead of opening another", async () => {
   const project = await gitProject("update-edit", ["hello"]);

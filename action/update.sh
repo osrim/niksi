@@ -54,26 +54,36 @@ push_branch() {
   git push -q --force origin "HEAD:refs/heads/$INPUT_BRANCH"
 }
 
-# Earlier steps of the job may have written other files. Stage only what nik update writes.
+# Earlier steps of the job may have written or staged other files. Commit only what nik update
+# writes: update_paths holds those paths, NUL-separated so that any path survives.
 recorded_paths() {
-  nik list --project --json | jq -r '
+  nik list --project --json | jq -j '
     (.lockfile | sub("/[^/]*$"; "")) as $root
-    | .lockfile,
+    | (.lockfile,
       (.skills[] | select(.copy == true)
         | if .copyPath == "." then "\($root)/\(.name)"
           elif .copyPath then "\($root)/\(.copyPath)/\(.name)"
-          else .links[] end)'
+          else .links[] end)) + "\u0000"'
 }
 
 stage_update() {
-  local listing path paths=()
-  listing=$(recorded_paths)
-  while IFS= read -r path; do
-    if [ -e "$path" ] || [ -n "$(GIT_LITERAL_PATHSPECS=1 git ls-files -- "$path")" ]; then
-      paths+=("$path")
-    fi
-  done <<< "$listing"
-  if [ "${#paths[@]}" -gt 0 ]; then GIT_LITERAL_PATHSPECS=1 git add -A -- "${paths[@]}"; fi
+  local recorded=() untracked=() path
+  update_paths=()
+  recorded_paths > "$RUNNER_TEMP/niksi-recorded-paths"
+  while IFS= read -r -d '' path; do
+    recorded+=("$path")
+    if [ -n "$(GIT_LITERAL_PATHSPECS=1 git ls-files -- "$path")" ]; then update_paths+=("$path"); fi
+  done < "$RUNNER_TEMP/niksi-recorded-paths"
+  if [ "${#update_paths[@]}" -gt 0 ]; then GIT_LITERAL_PATHSPECS=1 git add -u -- "${update_paths[@]}"; fi
+
+  # Ignored files stay out, as they did when the action staged the whole tree.
+  GIT_LITERAL_PATHSPECS=1 git ls-files -z --others --exclude-standard -- "${recorded[@]}" \
+    > "$RUNNER_TEMP/niksi-untracked-paths"
+  while IFS= read -r -d '' path; do untracked+=("$path"); done < "$RUNNER_TEMP/niksi-untracked-paths"
+  if [ "${#untracked[@]}" -gt 0 ]; then
+    GIT_LITERAL_PATHSPECS=1 git add -- "${untracked[@]}"
+    update_paths+=("${untracked[@]}")
+  fi
 }
 
 open_pull_request() {
@@ -84,7 +94,8 @@ open_pull_request() {
   url="${open#* }"
 
   stage_update
-  if git diff --cached --quiet; then
+  if [ "${#update_paths[@]}" -eq 0 ] \
+    || GIT_LITERAL_PATHSPECS=1 git diff --cached --quiet -- "${update_paths[@]}"; then
     echo "Nothing to update."
     if [ -n "$open" ] && [ "$status" -ne 3 ]; then
       gh pr close "$number" --delete-branch --comment "\`nik update\` found no update to apply, so this pull request is no longer needed. The job summary lists any skill that waits for the cooldown."
@@ -93,7 +104,8 @@ open_pull_request() {
   fi
 
   git switch -q -C "$INPUT_BRANCH"
-  git -c user.name="$bot_name" -c user.email="$bot_email" commit -q -m "$INPUT_TITLE"
+  GIT_LITERAL_PATHSPECS=1 git -c user.name="$bot_name" -c user.email="$bot_email" \
+    commit -q -m "$INPUT_TITLE" -- "${update_paths[@]}"
   push_branch
   write_body
   if [ -n "$open" ]; then

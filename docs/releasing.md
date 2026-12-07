@@ -18,7 +18,7 @@ An alpha gets its own entry. A stable version's entry covers every commit since 
 
 ## Release command
 
-From `cli/`, on `main`, with the `CHANGELOG.md` entry as the only change:
+From `cli/`, on `main`, with only the changes `/start-release` leaves: the `CHANGELOG.md` entry and, for a stable version, the version examples in `docs/ci.md` and `docs/commands.md`:
 
 ```sh
 bun run release X.Y.Z

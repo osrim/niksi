@@ -5,7 +5,7 @@
       "source": "local:.",
       "path": "skills/start-release",
       "root": "skills/start-release",
-      "integrity": "sha256-2MacUJoO9nrqcFQzGbanBkOAiX/EqJjTlFUlmo68EI4=",
+      "integrity": "sha256-uO4QawQNH5kgHZrQ8DJhkWUmMeCpZ3FCWuI+1anZY5s=",
       "track": "auto"
     }
   }

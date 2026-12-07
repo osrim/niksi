@@ -15,6 +15,7 @@ const fixtureCli = () => {
     .command("remove [...skills]", "Remove skills")
     .alias("rm")
     .option("-g, --global", "Use global scope");
+  cli.command("adopt [...skills]", "Record skills already in agent directories");
   cli.command("completion <shell>", "Print a completion script");
   cli.command("prune", "Delete store entries");
   cli.help();
@@ -41,6 +42,7 @@ test("the first positional decides what the command completes", () => {
   expect(command("remove").positional).toBe("skills");
   expect(command("completion").positional).toBe("shells");
   expect(command("prune").positional).toBe("none");
+  expect(command("adopt").positional).toBe("none");
 });
 
 test("commands keep their aliases, and the root offers help and version", () => {

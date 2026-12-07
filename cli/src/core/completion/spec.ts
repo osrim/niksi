@@ -63,14 +63,23 @@ const ARG_KINDS: Record<string, CompletionCommand["positional"]> = {
   shell: "shells",
 };
 
-const toCommand = (command: Command, helpFlags: CompletionFlag[]): CompletionCommand => {
+// The commands whose skill arguments name lockfile entries, as `offered` in skills.ts completes.
+const RECORDED_SKILL_COMMANDS = new Set(["enable", "disable", "update", "remove"]);
+
+const positionalOf = (command: Command): CompletionCommand["positional"] => {
   const first = command.args[0]?.value;
+  if (first === undefined) return "none";
+  if (first === "skills" && !RECORDED_SKILL_COMMANDS.has(command.name)) return "none";
+  return ARG_KINDS[first] ?? "files";
+};
+
+const toCommand = (command: Command, helpFlags: CompletionFlag[]): CompletionCommand => {
   return {
     name: command.name,
     aliases: command.aliasNames,
     description: command.description,
     flags: [...command.options.map(toFlag), ...helpFlags],
-    positional: first === undefined ? "none" : (ARG_KINDS[first] ?? "files"),
+    positional: positionalOf(command),
   };
 };
 

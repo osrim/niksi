@@ -255,16 +255,23 @@ interface Held {
   command: "nik remove" | "nik enable";
 }
 
-const approvedMissingAgentsByPath = async (
+interface Shortfalls {
+  approved: Map<string, Shortfall>;
+  // Path copies that are missing while their upstream content changed: they go to review.
+  changedMissing: Set<string>;
+}
+
+const shortfallsByPath = async (
   selection: AddSelection,
   held: (skill: DiscoveredSkill) => Held | undefined,
-): Promise<Map<string, Shortfall>> => {
+): Promise<Shortfalls> => {
   const { skills, lock, scope, agents, source, rev } = selection;
+  const shortfalls: Shortfalls = { approved: new Map(), changedMissing: new Set() };
   const candidates = skills.filter((skill) => {
     const entry = lock.skills[skill.name];
     return entry !== undefined && sameSkill(entry, { source: source.id, path: skill.path });
   });
-  if (candidates.length === 0) return new Map();
+  if (candidates.length === 0) return shortfalls;
   const pairs = await withSpinner(
     `Checking ${plural(candidates.length, "installed skill")} against ${source.display}`,
     () =>
@@ -276,16 +283,17 @@ const approvedMissingAgentsByPath = async (
       ),
     (checked) => `Checked ${plural(checked.length, "installed skill")}`,
   );
-  const lacking = new Map<string, Shortfall>();
   for (const [skill, integrity] of pairs) {
     if (held(skill) !== undefined) continue;
-    if (!isApproved(lock, skill.name, { source: source.id, path: skill.path, integrity })) {
-      continue;
-    }
     const entry = lock.skills[skill.name]!;
-    lacking.set(skill.path, await shortfallOf({ name: skill.name, ...entry }, scope, agents));
+    const shortfall = await shortfallOf({ name: skill.name, ...entry }, scope, agents);
+    if (isApproved(lock, skill.name, { source: source.id, path: skill.path, integrity })) {
+      shortfalls.approved.set(skill.path, shortfall);
+    } else if (shortfall.restore) {
+      shortfalls.changedMissing.add(skill.path);
+    }
   }
-  return lacking;
+  return shortfalls;
 };
 
 const extendRow = (skill: DiscoveredSkill, scope: Scope, missing: Shortfall): PickerRow => {
@@ -332,7 +340,7 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     fail(
       `${skill.name} is already ${why}.\nRun \`${command} ${skill.name}${scopeFlag(scope)}\` first.`,
     );
-  const lacking = await approvedMissingAgentsByPath(selection, held);
+  const { approved: lacking, changedMissing } = await shortfallsByPath(selection, held);
   const complete = (skill: DiscoveredSkill): boolean => {
     const missing = lacking.get(skill.path);
     return missing !== undefined && shortfallEmpty(missing);
@@ -382,6 +390,7 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     if (lock.skills[skill.name] === undefined) return offerableRow(skill, scope, agents);
     const reason = held(skill);
     if (reason) return { skill, held: true, why: `${reason.why}, use ${reason.command}` };
+    if (changedMissing.has(skill.path)) return { skill, why: "missing" };
     const missing = lacking.get(skill.path);
     if (missing === undefined || shortfallEmpty(missing)) return { skill, held: true };
     return extendRow(skill, scope, missing);

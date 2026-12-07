@@ -109,7 +109,7 @@ const placeEntry = async (tmp: string, entry: string, integrity: string): Promis
   try {
     await rename(tmp, entry);
   } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
+    const code = e instanceof Error && "code" in e ? e.code : undefined;
     if ((code !== "ENOTEMPTY" && code !== "EEXIST") || !(await entryMatches(entry, integrity))) {
       throw e;
     }

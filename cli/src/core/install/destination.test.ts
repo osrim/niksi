@@ -7,6 +7,7 @@ import { integrityOf } from "../skill/integrity.ts";
 import type { SkillFile } from "../skill/files.ts";
 import { skillsDir, type AgentId } from "./agents.ts";
 import { canonicalPath, copySkill, linkSkill, skillPath, writeCanonical } from "./link.ts";
+import { pathCopyTarget } from "./path-copy.ts";
 import { emptyLock, type LockEntry } from "./lockfile.ts";
 import {
   addDestination,
@@ -18,6 +19,7 @@ import {
   modifiedSkills,
   locationOf,
   removeInstalledSkill,
+  shortfallOf,
   updateDestination,
   type InstalledSkill,
 } from "./destination.ts";
@@ -203,6 +205,24 @@ test("lackingAgents for a copy entry trusts only the directories the entry names
       "universal",
     ]),
   ).toEqual(["universal"]);
+});
+
+test("shortfallOf asks to restore a path copy only while it is missing", async () => {
+  const project = join(tmp, "restore-project");
+  await mkdir(join(project, ".git"), { recursive: true });
+  const skill = { ...entry("demo"), copy: true as const, copyPath: "published" };
+  const previous = process.cwd();
+  process.chdir(project);
+  try {
+    expect(await shortfallOf(skill, "project", [])).toEqual({ agents: [], restore: true });
+
+    const target = await pathCopyTarget("demo", "published");
+    await mkdir(target, { recursive: true });
+    await writeFile(join(target, "SKILL.md"), "hello\n");
+    expect(await shortfallOf(skill, "project", [])).toEqual({ agents: [], restore: false });
+  } finally {
+    process.chdir(previous);
+  }
 });
 
 test("modifiedSkills names only the entries whose canonical copy drifted", async () => {

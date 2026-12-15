@@ -14,11 +14,11 @@ afterAll(async () => {
   await rm(tmp, { recursive: true, force: true });
 });
 
-test("list --global --json reports the legacy lockfile it read", async () => {
+test("list --global --json reads the lockfile in the config directory, not the data directory", async () => {
   const home = join(tmp, "home");
-  const legacy = join(tmp, "data", "niksi", "niksi-lock.json");
-  await mkdir(dirname(legacy), { recursive: true });
-  await writeFile(legacy, '{"lockfileVersion":1,"skills":{}}\n');
+  const data = join(tmp, "data", "niksi", "niksi-lock.json");
+  await mkdir(dirname(data), { recursive: true });
+  await writeFile(data, '{"lockfileVersion":1,"skills":{"tdd":{}}}\n');
 
   const child = Bun.spawn([process.execPath, cli, "list", "--global", "--json"], {
     cwd: tmp,
@@ -44,5 +44,8 @@ test("list --global --json reports the legacy lockfile it read", async () => {
 
   expect(exitCode).toBe(0);
   expect(stderr).toBe("");
-  expect(JSON.parse(stdout).lockfile).toBe(legacy);
+  expect(JSON.parse(stdout)).toMatchObject({
+    lockfile: join(tmp, "config", "niksi", "niksi-lock.json"),
+    skills: [],
+  });
 });

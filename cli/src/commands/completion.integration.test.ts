@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { bashCompleter, writeNik } from "../core/completion/test-fixture.ts";
+import { bashCompleter, stubNik, writeNik } from "../core/completion/test-fixture.ts";
 import { serializeLock } from "../core/install/lockfile.ts";
 import { cli, cliEnv, cliRunner, recordedLock, type RunCli } from "../test-cli.ts";
 
@@ -51,6 +51,23 @@ test("the bash script completes real commands and skill names from the lockfile"
   expect(await complete("adopt", "--verb")).toEqual(["--verbose"]);
   expect(await complete("audit", "--verb")).toEqual(["--verbose"]);
   expect(await complete("up", "--verb")).toEqual(["--verbose"]);
+});
+
+test("the bash script asks for skill names for disable and not for adopt", async () => {
+  const printed = await runCli(project, "completion", "bash");
+  const script = join(tmp, "nik-adopt.bash");
+  await writeFile(script, printed.stdout);
+  const stub = await stubNik(join(tmp, "adopt-stub"));
+  const complete = bashCompleter(script, {
+    cwd: project,
+    env: { ...cliEnv(tmp), PATH: `${stub.bin}:${process.env.PATH}` },
+  });
+  const helperCall = (): Promise<string> => readFile(stub.argsFile, "utf8").catch(() => "");
+
+  expect(await complete("adopt", "")).toEqual([]);
+  expect(await helperCall()).toBe("");
+  expect(await complete("disable", "")).toContain("tdd");
+  expect(await helperCall()).toStartWith("__complete-skills\ndisable\n");
 });
 
 test("the bash script offers no file names for a free-text flag value", async () => {

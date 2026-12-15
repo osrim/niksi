@@ -9,7 +9,6 @@ import {
   configDir,
   dataDir,
   envPath,
-  legacyLockPath,
   lockPath,
   projectRoot,
   storeDir,
@@ -53,7 +52,6 @@ test("each XDG variable moves its own root", () => {
 test("the store stays under the data root and the global lockfile uses config", () => {
   expect(storeDir()).toBe("/fixture/home/.local/share/niksi/store");
   expect(lockPath("global")).toBe("/fixture/home/.config/niksi/niksi-lock.json");
-  expect(legacyLockPath()).toBe("/fixture/home/.local/share/niksi/niksi-lock.json");
 });
 
 test("XDG_CONFIG_HOME moves the global lockfile without moving the store", () => {
@@ -76,7 +74,6 @@ test("NIKSI_HOME replaces the data and config roots at once", () => {
   expect(configDir()).toBe("/opt/niksi");
   expect(storeDir()).toBe("/opt/niksi/store");
   expect(lockPath("global")).toBe("/opt/niksi/niksi-lock.json");
-  expect(legacyLockPath()).toBe("/opt/niksi/niksi-lock.json");
 });
 
 test("projectRoot does not treat a ski 0.2 lockfile as a marker", async () => {

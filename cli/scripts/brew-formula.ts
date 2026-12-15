@@ -11,7 +11,7 @@ interface Flavor {
   className: string;
   desc: string;
   conflict: string;
-  caveats: string;
+  caveats?: string;
 }
 
 const FLAVORS: Record<Channel, Flavor> = {
@@ -20,8 +20,6 @@ const FLAVORS: Record<Channel, Flavor> = {
     className: "Niksi",
     desc: "Install, review, and share agent skills",
     conflict: "niksi-alpha",
-    caveats: `      ski was renamed to niksi. The command is now nik.
-      See https://github.com/osrim/niksi/releases/tag/v0.3.0`,
   },
   alpha: {
     name: "niksi-alpha",
@@ -66,6 +64,17 @@ ${source(release, os, "x64")}
     end
   end`;
 
+const caveatsBlock = (caveats: string | undefined): string =>
+  caveats === undefined
+    ? ""
+    : `
+  def caveats
+    <<~EOS
+${caveats}
+    EOS
+  end
+`;
+
 export const renderFormula = (channel: Channel, version: string, checksums: string): string => {
   const flavor = FLAVORS[channel];
   const release = { version, checksums };
@@ -87,13 +96,7 @@ ${onSystem(release, "linux")}
     bin.install "nik"
     generate_completions_from_executable(bin/"nik", "completion")
   end
-
-  def caveats
-    <<~EOS
-${flavor.caveats}
-    EOS
-  end
-
+${caveatsBlock(flavor.caveats)}
   test do
     assert_match version.to_s, shell_output("#{bin}/nik --version")
   end

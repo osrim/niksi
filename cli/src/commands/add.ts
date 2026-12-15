@@ -162,6 +162,7 @@ export const run = async (
     copyPath,
     lock: loaded.lock,
     copy,
+    restore: picked.restore,
   };
   const reviewed: ReviewResult =
     picked.skills.length > 0
@@ -477,6 +478,7 @@ interface AddContext {
   copyPath: string | undefined;
   lock: Lockfile;
   copy: boolean;
+  restore: Set<string>;
 }
 
 const addSkill = async (
@@ -493,7 +495,10 @@ const addSkill = async (
       files: () => Promise.resolve(files),
       acceptedRules,
     },
-    addDestination(context.lock.skills[skill.name], context),
+    addDestination(context.lock.skills[skill.name], {
+      ...context,
+      restore: context.restore.has(skill.name),
+    }),
   );
   return { ...applied, label: shownLabel(context.ref, context.rev) };
 };
@@ -513,7 +518,7 @@ const extendSkill = async (
       integrity: entry.integrity,
       files: () => context.source.fetchFiles(context.rev.commit, skill.path),
     },
-    addDestination(entry, { ...context, agents }),
+    addDestination(entry, { ...context, agents, restore: context.restore.has(skill.name) }),
   );
   // The recap groups skills by revision, so a local entry's integrity is no label here.
   const label = entry.pinnedAs ?? entry.tag ?? (entry.commit ?? "").slice(0, 8);

@@ -71,9 +71,9 @@ test("plan lists unrecorded entries with their sizes and delete keeps recorded o
   expect(existsSync(oldD)).toBe(false);
 });
 
-test("a leftover .tmp directory is planned and deleted", async () => {
+test("a leftover temporary directory is planned and deleted", async () => {
   const kept = await store(SOURCE, "a", "a\n");
-  const leftover = join(storeDir(), "github.com_o_r", "a.tmp");
+  const leftover = join(storeDir(), "github.com_o_r", "a.tmp-Xb12Q9");
   await mkdir(leftover, { recursive: true });
   await writeFile(join(leftover, "SKILL.md"), "partial");
 
@@ -171,6 +171,23 @@ test("materialize stores files once and reuses a matching entry", async () => {
   expect((await lstat(join(again.entry, "scripts", "run.sh"))).mode & 0o111).not.toBe(0);
 });
 
+test("concurrent materialize calls for one skill each finish and leave one entry", async () => {
+  const written = await Promise.all([
+    materialize(SOURCE, "demo", files("v1")),
+    materialize(SOURCE, "demo", files("v1")),
+    materialize(SOURCE, "demo", files("v2")),
+    materialize(SOURCE, "demo", files("v2")),
+  ]);
+
+  const entries = [...new Set(written.map((stored) => stored.entry))];
+  expect(entries).toHaveLength(2);
+  for (const stored of written)
+    expect(await entryMatches(stored.entry, stored.integrity)).toBe(true);
+  expect((await readdir(join(storeDir(), "github.com_o_r"))).toSorted()).toEqual(
+    entries.map((entry) => basename(entry)).toSorted(),
+  );
+});
+
 test("materialize restores an entry whose files were edited", async () => {
   const { entry, integrity } = await materialize(SOURCE, "demo", files("v1"));
   await writeFile(join(entry, "SKILL.md"), "edited");
@@ -180,6 +197,30 @@ test("materialize restores an entry whose files were edited", async () => {
 
   expect(restored).toEqual({ entry, integrity, restored: true });
   expect(await entryMatches(entry, integrity)).toBe(true);
+});
+
+test("concurrent materialize calls each restore an edited entry and finish", async () => {
+  const { entry, integrity } = await materialize(SOURCE, "demo", files("v1"));
+  await writeFile(join(entry, "SKILL.md"), "edited");
+
+  const written = await Promise.allSettled(
+    Array.from({ length: 16 }, () => materialize(SOURCE, "demo", files("v1"))),
+  );
+
+  expect(written.filter((result) => result.status === "rejected")).toEqual([]);
+  expect(await entryMatches(entry, integrity)).toBe(true);
+  expect(await readdir(join(storeDir(), "github.com_o_r"))).toEqual([basename(entry)]);
+});
+
+test("materialize removes its temporary directory when writing fails", async () => {
+  const clash: SkillFile[] = [
+    { path: "SKILL.md", content: Buffer.from("a"), mode: "100644" },
+    { path: "SKILL.md/inner", content: Buffer.from("b"), mode: "100644" },
+  ];
+
+  await expect(materialize(SOURCE, "demo", clash)).rejects.toThrow();
+
+  expect(await readdir(join(storeDir(), "github.com_o_r"))).toEqual([]);
 });
 
 test("materialize rejects files that do not match the expected integrity and keeps nothing", async () => {

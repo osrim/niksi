@@ -9,7 +9,7 @@ This page describes lockfile version 2. When `niksi` reads the file, it checks t
 | scope | path |
 | --- | --- |
 | project | `<project root>/niksi-lock.json` |
-| global | `~/.config/niksi/niksi-lock.json`, or a legacy path, see [Paths](configuration.md#paths) |
+| global | `~/.config/niksi/niksi-lock.json`, see [Paths](configuration.md#paths) |
 
 The file is one JSON object in UTF-8. `niksi` reads a missing file, an empty file, or a file of only whitespace as a lockfile with no skills.
 

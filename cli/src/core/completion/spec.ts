@@ -1,6 +1,7 @@
 import type { CAC, Command } from "cac";
 import { AGENT_IDS, AGENTS } from "../install/agents.ts";
 import { usageError } from "../usage.ts";
+import { completesRecordedSkills } from "./skills.ts";
 
 export const SHELLS = ["bash", "zsh", "fish"] as const;
 
@@ -63,14 +64,20 @@ const ARG_KINDS: Record<string, CompletionCommand["positional"]> = {
   shell: "shells",
 };
 
-const toCommand = (command: Command, helpFlags: CompletionFlag[]): CompletionCommand => {
+const positionalOf = (command: Command): CompletionCommand["positional"] => {
   const first = command.args[0]?.value;
+  if (first === undefined) return "none";
+  if (first === "skills" && !completesRecordedSkills(command.name)) return "none";
+  return ARG_KINDS[first] ?? "files";
+};
+
+const toCommand = (command: Command, helpFlags: CompletionFlag[]): CompletionCommand => {
   return {
     name: command.name,
     aliases: command.aliasNames,
     description: command.description,
     flags: [...command.options.map(toFlag), ...helpFlags],
-    positional: first === undefined ? "none" : (ARG_KINDS[first] ?? "files"),
+    positional: positionalOf(command),
   };
 };
 

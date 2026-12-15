@@ -79,8 +79,11 @@ export const locationOf = async (skill: InstalledSkill, scope: Scope): Promise<L
     };
   }
   const { copyPath } = placement;
-  const { missing } = await pathCopyState(skill.name, skill.integrity, copyPath);
-  return { kind: "path-copy", copyPath, present: !missing };
+  return {
+    kind: "path-copy",
+    copyPath,
+    present: existsSync(await pathCopyTarget(skill.name, copyPath)),
+  };
 };
 
 export const locationsOf = async (
@@ -96,14 +99,32 @@ export const locationsOf = async (
     ),
   );
 
+export interface Shortfall {
+  agents: AgentId[];
+  restore: boolean;
+}
+
+export const shortfallOf = async (
+  skill: InstalledSkill,
+  scope: Scope,
+  chosen: AgentId[],
+): Promise<Shortfall> => {
+  const location = await locationOf(skill, scope);
+  const agents = locationAgents(location);
+  return {
+    agents: chosen.filter((agent) => !agents.includes(agent)),
+    restore: location.kind === "path-copy" && !location.present,
+  };
+};
+
+export const shortfallEmpty = ({ agents, restore }: Shortfall): boolean =>
+  agents.length === 0 && !restore;
+
 export const lackingAgents = async (
   skill: InstalledSkill,
   scope: Scope,
   chosen: AgentId[],
-): Promise<AgentId[]> => {
-  const agents = locationAgents(await locationOf(skill, scope));
-  return chosen.filter((agent) => !agents.includes(agent));
-};
+): Promise<AgentId[]> => (await shortfallOf(skill, scope, chosen)).agents;
 
 export const modifiedSkills = async (
   skills: InstalledSkill[],
@@ -195,10 +216,15 @@ export const addDestination = (
     lock: Lockfile;
     copy: boolean;
     copyPath?: string | undefined;
+    restore?: boolean;
   },
 ): Destination => {
   const { scope, agents, lock, copyPath } = dest;
   if (copyPath !== undefined) {
+    // A copy found missing is restored only if nothing took its place since.
+    if (dest.restore === true) {
+      return { kind: "path-copy", scope, lock, root: copyPath, managed: false, createOnly: true };
+    }
     const managed = entry?.copyPath === copyPath;
     return { kind: "path-copy", scope, lock, root: copyPath, managed };
   }

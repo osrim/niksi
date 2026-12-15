@@ -142,21 +142,6 @@ A `niksi.json` that isn't a JSON object, has a value of the wrong type, or has a
 
 `NIKSI_HOME` replaces the data and config roots at once. `NIKSI_HOME=/tmp/x` puts the global skills, the global lockfile, the store, and the config under `/tmp/x`. It does not move the cache.
 
-### Moving an existing global lockfile
-
-The global lockfile is `$XDG_CONFIG_HOME/niksi/niksi-lock.json`, or `~/.config/niksi/niksi-lock.json` when `XDG_CONFIG_HOME` is unset or relative. If that file does not exist, `niksi` keeps using the legacy lockfile at `$XDG_DATA_HOME/niksi/niksi-lock.json`, which defaults to `~/.local/share/niksi/niksi-lock.json`. Reads and writes keep using the legacy file until you move it.
-
-When both files exist, `niksi` uses the config file. Confirm that the config file does not already exist, then migrate by moving the legacy file. The commands assume that each XDG variable is unset or absolute:
-
-```sh
-config_home=${XDG_CONFIG_HOME:-"$HOME/.config"}
-data_home=${XDG_DATA_HOME:-"$HOME/.local/share"}
-mkdir -p "$config_home/niksi"
-mv "$data_home/niksi/niksi-lock.json" "$config_home/niksi/niksi-lock.json"
-```
-
-Do not copy the file. Leaving both paths populated makes the legacy file inactive and lets the two files drift. `NIKSI_HOME` users do not need to migrate because both paths resolve to `$NIKSI_HOME/niksi-lock.json`.
-
 Path variables take absolute paths, and `~` is not expanded. A relative `HOME`, `NIKSI_HOME`, or `CLAUDE_HOME` stops the command with an error. A relative XDG variable counts as unset, so its default applies, as the [XDG Base Directory specification](https://specifications.freedesktop.org/basedir-spec/latest/) requires. `niksi` treats a relative `CODEX_HOME` the same way and uses `~/.codex`.
 
 The store is a download cache. A lockfile entry installs without the network when the store holds its content, and installed skills do not depend on it. `nik prune` deletes unrecorded store entries. It keeps every entry that the global lockfile or the current project's lockfile records. See [commands.md](commands.md#prune).

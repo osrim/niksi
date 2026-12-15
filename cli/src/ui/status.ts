@@ -39,7 +39,7 @@ export const emptyScopeMessage = async (scope: Scope): Promise<string> => {
 export const sourceGone = (path: string): string => `source no longer has ${path || "this skill"}`;
 
 export const removeHint = (name: string, scope: Scope): string => {
-  // From the home directory, a command without -p acts on the global scope.
+  // Removal deletes files, so its hint names the scope even where scopeFlag leaves it out.
   const flag = scope === "global" ? "-g" : "-p";
   return `Run ${dim(nikCommand("remove", [name], [flag]))} to remove it.`;
 };

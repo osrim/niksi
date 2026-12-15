@@ -28,6 +28,10 @@ export const resolveScope = (
   return null;
 };
 
-export const scopeFlag = (scope: Scope): string => (scope === "global" ? " -g" : "");
+// From the home directory, a command without -p acts on the global scope.
+export const scopeFlag = (scope: Scope): string => {
+  if (scope === "global") return " -g";
+  return isHomeCwd() ? " -p" : "";
+};
 
 export const otherScope = (scope: Scope): Scope => (scope === "global" ? "project" : "global");

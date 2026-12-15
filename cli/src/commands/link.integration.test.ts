@@ -122,6 +122,30 @@ test("list -g names the global install command for a missing skill", async () =>
   expect(result.stdout).toContain("Run `nik install -g`.");
 });
 
+test("list -p from the home directory names the project install command", async () => {
+  const home = await project("project-home", "demo");
+  const ownHome = cliRunner(home);
+  // A project in the home directory cannot use ~/.claude/skills, the global skills directory.
+  const added = await ownHome(
+    home,
+    "add",
+    "./skills",
+    "demo",
+    "-p",
+    "--copy",
+    "--path",
+    "out",
+    "-y",
+  );
+  expect(added.exitCode).toBe(0);
+  await rm(join(home, "out", "demo"), { recursive: true, force: true });
+
+  const result = await ownHome(home, "list", "-p");
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("Run `nik install -p`.");
+});
+
 const listedRow = async (root: string): Promise<Record<string, unknown>> => {
   const listed = await runCli(root, "list", "--json");
   expect(listed.exitCode).toBe(0);
@@ -302,6 +326,39 @@ test("add of a pinned @ref from a Git source records track pin", async () => {
   });
   expect(await readFile(join(root, ".claude", "skills", "demo", "SKILL.md"), "utf8")).toContain(
     "version one",
+  );
+});
+
+test("add of a ref with slashes from a Git source installs that branch", async () => {
+  const root = await project("slash-ref");
+  const repo = join(tmp, "slash-ref-source.git");
+  await makeSkill(repo, "demo", "version one\n");
+  await initRepo(repo);
+  await commitAll(repo, "version one");
+  await $`git -C ${repo} switch -q -c feature/x`.quiet();
+  await makeSkill(repo, "demo", "feature work\n");
+  const feature = await commitAll(repo, "feature work");
+  await $`git -C ${repo} switch -q main`.quiet();
+
+  const result = await runCli(
+    root,
+    "add",
+    `${pathToFileURL(repo).href}@feature/x`,
+    "demo",
+    "-p",
+    "--agent",
+    "claude",
+    "--yes",
+  );
+
+  expect(result.exitCode).toBe(0);
+  expect((await readSkills(root)).demo).toMatchObject({
+    source: pathToFileURL(repo).href,
+    commit: feature,
+    branch: "feature/x",
+  });
+  expect(await readFile(join(root, ".claude", "skills", "demo", "SKILL.md"), "utf8")).toContain(
+    "feature work",
   );
 });
 

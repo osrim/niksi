@@ -3,7 +3,7 @@ import { dirname, posix, win32 } from "node:path";
 import writeFileAtomic from "write-file-atomic";
 import { z } from "zod";
 import { AGENT_IDS, type AgentId } from "./agents.ts";
-import { effectiveLockPath, type Scope } from "../paths.ts";
+import { lockPath, type Scope } from "../paths.ts";
 import { pathCopyTarget } from "./path-copy.ts";
 import { sameSkill } from "../source/index.ts";
 import { COMMIT_HASH } from "../source/revision.ts";
@@ -381,10 +381,10 @@ const readLockFile = async (
 };
 
 export const readLock = async (scope: Scope): Promise<Lockfile> =>
-  (await readLockFile(scope, effectiveLockPath(scope))).lock;
+  (await readLockFile(scope, lockPath(scope))).lock;
 
 export const loadLock = async (scope: Scope): Promise<LoadedLockfile> => {
-  const file = effectiveLockPath(scope);
+  const file = lockPath(scope);
   return { scope, file, ...(await readLockFile(scope, file)) };
 };
 

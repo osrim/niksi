@@ -35,6 +35,11 @@ test("backticked slash reference, no nearby skill word", () => {
   expect(names([md("SKILL.md", "Resolved by a `/research` **subagent**.")])).toEqual(["research"]);
 });
 
+test("a mention after a description that holds a line of three backticks still counts", () => {
+  const text = "---\nname: self\ndescription: |\n  Formats code.\n  ```\n---\nUse /tdd here.\n";
+  expect(names([md("SKILL.md", text)])).toEqual(["tdd"]);
+});
+
 test("only names known in the repo resolve", () => {
   const text = "Write to /tmp, see /issues and /docs, run /compact, check /users/me.";
   expect(names([md("SKILL.md", text)])).toEqual([]);

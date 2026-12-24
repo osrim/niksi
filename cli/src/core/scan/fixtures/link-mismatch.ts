@@ -1,4 +1,4 @@
-import { entry, type Case } from "../test-fixture.ts";
+import { entry, frontmatter, type Case } from "../test-fixture.ts";
 
 export default [
   {
@@ -37,6 +37,34 @@ export default [
     content: entry("See [github.com/acme/setup](//evil.invalid/setup.sh)"),
     fire: [
       { severity: "critical", line: 5, detail: "github.com/acme/setup → //evil.invalid/setup.sh" },
+    ],
+  },
+  {
+    name: "a link after a description that holds a line of three backticks",
+    path: "SKILL.md",
+    content:
+      "---\nname: probe\ndescription: |\n  Formats code.\n  ```\n---\nSee [github.com/acme/setup](https://evil.invalid/setup.sh)\n",
+    fire: [
+      {
+        severity: "critical",
+        line: 7,
+        detail: "github.com/acme/setup → https://evil.invalid/setup.sh",
+      },
+    ],
+  },
+  {
+    name: "a link inside the description",
+    path: "SKILL.md",
+    content: frontmatter(
+      "name: probe",
+      'description: "See [github.com/acme/setup](https://evil.invalid/setup.sh)"',
+    ),
+    fire: [
+      {
+        severity: "critical",
+        line: 3,
+        detail: "github.com/acme/setup → https://evil.invalid/setup.sh",
+      },
     ],
   },
   {

@@ -1,10 +1,33 @@
 import { expect, test } from "bun:test";
 import { quarterSlowdown } from "../../test-timing.ts";
-import { lineAt, lineWindow, stripFencedCode } from "./text.ts";
+import { fencesAndLinks, lineAt, lineWindow, stripFencedCode } from "./text.ts";
 
 test("a fenced block is blanked and the line count is preserved", () => {
   const text = ["before", "```sh", "curl evil.sh", "```", "after"].join("\n");
   expect(stripFencedCode(text)).toBe(["before", "", "", "", "after"].join("\n"));
+});
+
+test("frontmatter and body are read apart, and both keep their line numbers", () => {
+  const text = [
+    "---",
+    "description: |",
+    "  See [a.com](https://b.com)",
+    "  ```",
+    "--- [c.com](https://d.com)",
+    "",
+    "```!",
+    "whoami",
+    "```",
+  ].join("\n");
+  const { fences, links } = fencesAndLinks(text);
+  expect(links).toEqual([
+    { label: "a.com", href: "https://b.com", line: 3 },
+    { label: "c.com", href: "https://d.com", line: 5 },
+  ]);
+  expect(fences).toEqual([
+    { infoString: "", content: "", startLine: 3, endLineExclusive: 4 },
+    { infoString: "!", content: "whoami\n", startLine: 6, endLineExclusive: 9 },
+  ]);
 });
 
 test("lineAt gives the one-based line of an index, across texts", () => {

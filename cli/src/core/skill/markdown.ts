@@ -1,5 +1,5 @@
 import MarkdownIt from "markdown-it";
-import { frontmatterBlock } from "./frontmatter.ts";
+import { frontmatterBlock, splitFrontmatter } from "./frontmatter.ts";
 import { lineOf, lineStarts } from "./text.ts";
 
 // text.ts parses without HTML. Here raw HTML must end a fence, as it does when rendered.
@@ -347,11 +347,8 @@ export const mapMarkdown = (text: string): MarkdownMap => {
     commentCloses: Array.from(text.matchAll(/-->/gu), (close) => close.index),
     bodyStart: 0,
   };
-  // The rest of the closing line is body, as it is to Claude Code, which drops the spaces before
-  // it. Blank lines in place of the frontmatter keep the line numbers.
   const first = markFrontmatter(t);
-  const rest = text.slice(t.bodyStart);
-  const body = t.bodyStart === 0 ? text : "\n".repeat(first) + rest.replace(/^[ \t]+/u, "");
+  const { body } = splitFrontmatter(text);
   const claimed = new Set<number>();
   const { headings, codeBlocks } = walk(t, markdown.parse(body, {}), claimed);
   for (let line = t.bodyStart === 0 ? 0 : first + 1; line < t.starts.length; line++) {

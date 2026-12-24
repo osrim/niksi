@@ -10,7 +10,7 @@ import {
 import { asText, parseFrontmatter } from "../skill/frontmatter.ts";
 import { isValidSkillName, slugifySkillName } from "../skill/name.ts";
 import { mapMarkdown, type Context, type MarkdownMap } from "../skill/markdown.ts";
-import { codeFences, lineAt, lineWindow } from "../skill/text.ts";
+import { fencesAndLinks, lineAt, lineWindow } from "../skill/text.ts";
 import { fileName, pathParts } from "./archive.ts";
 import { base64Exec, base64ExecMatches } from "./base64-exec.ts";
 import { bundledPaths, bundledReference } from "./bundled-reference.ts";
@@ -477,7 +477,7 @@ const loadTimeExecution: Scanner = ({ files }) => {
       findings.push(finding("load-time-exec", { severity, file: file.path, line, detail }));
     };
     const inFence = new Set<number>();
-    for (const fence of codeFences(text).filter((candidate) =>
+    for (const fence of fencesAndLinks(text).fences.filter((candidate) =>
       candidate.infoString.startsWith("!"),
     )) {
       for (let line = fence.startLine; line < fence.endLineExclusive; line += 1) inFence.add(line);

@@ -1,8 +1,11 @@
 import * as p from "@clack/prompts";
+import type { LockEntry } from "../core/install/lockfile.ts";
 import type { SkillFile } from "../core/skill/files.ts";
+import { integrityOf } from "../core/skill/integrity.ts";
 import { PROJECT_CONFIG_NAME } from "../core/project-config.ts";
 import {
   CRITICAL_EXIT,
+  criticalRules,
   deniedWarn,
   markAccepted,
   runScanners,
@@ -32,8 +35,6 @@ import {
 import { escapeControl, skillName } from "./style.ts";
 import { plural } from "../core/plural.ts";
 
-type GateOutcome = "pass" | "declined" | "blocked";
-
 export interface ReviewOptions {
   yes?: boolean;
   dangerousSkipCriticalApproval?: boolean;
@@ -43,10 +44,10 @@ export interface ReviewOptions {
 
 type Unscanned = Omit<PagedSkill, "findings">;
 
-// The copy an update replaces. With no files, there is no trusted copy and every match is new.
+// What an update replaces: the recorded entry, and the files on disk when they can be read.
 export interface InstalledCopy {
+  entry: Pick<LockEntry, "integrity" | "review">;
   files: SkillFile[] | undefined;
-  acceptedRules: readonly string[];
 }
 
 interface Reviewable extends Unscanned {
@@ -55,28 +56,42 @@ interface Reviewable extends Unscanned {
   installed?: InstalledCopy;
 }
 
-interface GateResult<T> {
-  approved: T[];
-  declined: T[];
-  blocked: T[];
-  // What the gate asked about: for an update, only matches the installed copy did not have.
-  findings: Map<string, Finding[]>;
-  unchanged: Map<string, Finding[]>;
-}
-
 interface Scan {
+  // What the gate asks about: for an update, only matches the installed copy did not have.
   findings: Finding[];
   unchanged: Finding[];
 }
 
+export interface ApprovedReview<T> extends Scan {
+  item: T;
+  outcome: "approved";
+  // The rules that the lockfile entry records as accepted for this content.
+  acceptedRules: string[];
+}
+
+interface StoppedReview<T> extends Scan {
+  item: T;
+  outcome: "declined" | "blocked";
+}
+
+type SkillReview<T> = ApprovedReview<T> | StoppedReview<T>;
+
+// Only the content the lockfile records passed the gate, so an edited or missing copy is no baseline.
+const baselineOf = ({ entry, files }: InstalledCopy): SkillFile[] | undefined =>
+  files && integrityOf(files) === entry.integrity ? files : undefined;
+
 const scanEntry = ({ name, files, installed }: Reviewable): Scan => {
   if (!installed) return { findings: runScanners({ name, files }), unchanged: [] };
-  const compared = newFindings(installed.files, { name, files });
+  const compared = newFindings(baselineOf(installed), { name, files });
   return {
     findings: compared.findings,
-    unchanged: markAccepted(compared.unchanged, installed.acceptedRules),
+    unchanged: markAccepted(compared.unchanged, installed.entry.review?.acceptedRules ?? []),
   };
 };
+
+// An accepted rule carries over while all its matches are unchanged. A new match was asked about again.
+const acceptedRulesOf = ({ findings, unchanged }: Scan): string[] =>
+  criticalRules([...findings, ...unchanged.filter(({ accepted }) => accepted)]);
 
 const renderNote = (files: SkillFile[]): string => {
   const frontmatter = renderFrontmatter(files);
@@ -99,38 +114,30 @@ const RANK: Record<Severity, number> = { info: 0, warn: 1, critical: 2 };
 const worst = (findings: Finding[], denyWarn: boolean | undefined): number =>
   findings.reduce((most, finding) => Math.max(most, RANK[gatesAs(finding, denyWarn)]), 0);
 
+// The reviews come back in the order the person saw them, the worst skill last.
 export const reviewSkills = async <T extends Reviewable>(
   selection: T[],
   options: ReviewOptions,
   decisions: Decisions,
-): Promise<GateResult<T>> => {
-  const result: GateResult<T> = {
-    approved: [],
-    declined: [],
-    blocked: [],
-    findings: new Map(),
-    unchanged: new Map(),
-  };
-  const scanned = selection.map((entry) => ({ entry, scan: scanEntry(entry) }));
+): Promise<SkillReview<T>[]> => {
+  const scanned = selection.map((item) => ({ item, scan: scanEntry(item) }));
   // Array.prototype.toSorted is stable, so skills of one rank keep their source order.
   const reviewed = scanned.toSorted(
     (a, b) => worst(a.scan.findings, options.denyWarn) - worst(b.scan.findings, options.denyWarn),
   );
-  for (const { entry, scan } of reviewed) {
-    const { findings } = scan;
-    result.findings.set(entry.name, findings);
-    result.unchanged.set(entry.name, scan.unchanged);
-    showSkill(entry, scan, options.verbose);
-    const outcome = await reviewSkill(entry, findings, options, decisions);
-    if (outcome === "pass") {
-      result.approved.push(entry);
+  const reviews: SkillReview<T>[] = [];
+  for (const { item, scan } of reviewed) {
+    showSkill(item, scan, options.verbose);
+    const outcome = await reviewSkill(item, scan.findings, options, decisions);
+    if (outcome === "approved") {
+      reviews.push({ item, outcome, ...scan, acceptedRules: acceptedRulesOf(scan) });
     } else {
-      result[outcome].push(entry);
+      reviews.push({ item, outcome, ...scan });
       const write = outcome === "blocked" ? reviewWarn : log.info;
-      write(`${skillName(entry.name)}: ${outcome}`);
+      write(`${skillName(item.name)}: ${outcome}`);
     }
   }
-  return result;
+  return reviews;
 };
 
 type Stop = Exclude<Severity, "info">;
@@ -155,18 +162,20 @@ const reviewSkill = async (
   findings: Finding[],
   options: ReviewOptions,
   decisions: Decisions,
-): Promise<GateOutcome> => {
+): Promise<SkillReview<Unscanned>["outcome"]> => {
   const stop = stopsOn(findings, options);
-  if (!stop) return "pass";
+  if (!stop) return "approved";
   // One question approves the whole skill, so it counts every warn and critical finding.
   const stopping = findings.filter((finding) => finding.severity !== "info");
   if (!isInteractive()) {
-    if (stop === "warn") return "pass";
+    if (stop === "warn") return "approved";
     logError(blockedMessage(entry.name, stopping));
     process.exitCode = CRITICAL_EXIT;
     return "blocked";
   }
-  return (await decisions.approve({ ...entry, findings }, stop, stopping)) ? "pass" : "declined";
+  return (await decisions.approve({ ...entry, findings }, stop, stopping))
+    ? "approved"
+    : "declined";
 };
 
 // Collisions and the cooldown inform the write, so they print even when --yes skips the plan.

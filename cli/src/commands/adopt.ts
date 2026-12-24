@@ -15,7 +15,7 @@ import {
   readProjectConfig,
   type ProjectPolicy,
 } from "../core/project-config.ts";
-import type { RunReport } from "../core/run-report.ts";
+import type { RunReport, SkillOutcome } from "../core/run-report.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import { parseSource } from "../core/source/coordinate.ts";
 import { GitSource } from "../core/source/git-source.ts";
@@ -33,7 +33,7 @@ import { land } from "../ui/flow.ts";
 import { reviewDecisions } from "../ui/decisions.ts";
 import { confirmWrite, reviewSkills, type ApprovedReview, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { fail, intro, outro, requireTTY, unwrap, noteInFrame, withSpinner } from "../ui/prompt.ts";
+import { fail, intro, requireTTY, unwrap, noteInFrame, withSpinner } from "../ui/prompt.ts";
 import { findingsOf } from "../ui/plan.ts";
 import { finishRun, printRecap } from "../ui/recap.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
@@ -93,18 +93,22 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
   intro("nik adopt");
   refuseSource(from, policy);
   const { skills, skipped } = await findUnmanaged(scope, loaded.lock);
-  reportSkipped(skipped, names);
+  const report: RunReport = {
+    verb: "Adopted",
+    scope,
+    skills: reportSkipped(skipped, names),
+    lockfileChanged: false,
+  };
   const { selected, asked } = await selectSkills(
     names,
     { skills, skipped, lock: loaded.lock },
     options,
   );
   if (selected.length === 0) {
-    outro(asked ? "Nothing selected." : "Nothing to adopt.");
+    finishRun(report, asked ? "Nothing selected." : "Nothing to adopt.");
     return;
   }
 
-  const report: RunReport = { verb: "Adopted", scope, skills: [], lockfileChanged: false };
   const resolved = await resolveAll(selected, { scope, from, policy }, report);
   if (resolved.length === 0) {
     printRecap(report);
@@ -146,6 +150,7 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
       leftOut: stopped.map(({ item: { name }, outcome }) => ({ name, reason: outcome })),
       notDone: "not adopted",
     },
+    report,
   });
   if (!proceed) {
     finishRun(report, "Nothing adopted.");
@@ -231,20 +236,24 @@ const shown = (path: string): string => {
   return escapeControl(rel.startsWith("..") ? tildify(path) : rel);
 };
 
-const reportSkipped = (skipped: SkippedSkill[], names: string[]): void => {
+// A skill the user named counts as failed. The others only get their warning.
+const reportSkipped = (skipped: SkippedSkill[], names: string[]): SkillOutcome[] => {
+  const outcomes: SkillOutcome[] = [];
   for (const { name, reason, paths, target } of skipped) {
     if (names.length > 0 && !names.includes(name)) continue;
+    const error = reason === "differ" ? "copies differ" : `links to ${shown(target!)}`;
     if (reason === "differ") {
       logWarn(
-        `${skillName(name)}: copies differ: ${paths.map(shown).join(", ")}\nKeep one copy, then run \`nik adopt\` again.`,
+        `${skillName(name)}: ${error}: ${paths.map(shown).join(", ")}\nKeep one copy, then run \`nik adopt\` again.`,
       );
     } else {
       logWarn(
-        `${skillName(name)}: ${shown(paths[0]!)} links to ${shown(target!)}\nTo record it, delete the link and run \`nik add ${shown(target!)}\`.`,
+        `${skillName(name)}: ${shown(paths[0]!)} ${error}\nTo record it, delete the link and run \`nik add ${shown(target!)}\`.`,
       );
     }
-    if (names.includes(name)) process.exitCode = 1;
+    if (names.includes(name)) outcomes.push({ kind: "failed", name, error });
   }
+  return outcomes;
 };
 
 interface Found {
@@ -378,7 +387,6 @@ const resolveAll = async (
     logSkillError(name, error);
     report.skills.push({ kind: "failed", name, error: errorText(error) });
   }
-  if (failed.length > 0) process.exitCode = 1;
   return resolved;
 };
 

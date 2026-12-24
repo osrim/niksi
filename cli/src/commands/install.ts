@@ -15,15 +15,7 @@ import { shortId } from "../core/source/revision.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { land, reportRestoreError, restoreErrorText, restoreSkill } from "../ui/flow.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import {
-  fail,
-  intro,
-  isInteractive,
-  markFailed,
-  outro,
-  unwrap,
-  noteInFrame,
-} from "../ui/prompt.ts";
+import { fail, intro, isInteractive, outro, unwrap, noteInFrame } from "../ui/prompt.ts";
 import { printRecap } from "../ui/recap.ts";
 import { refuseViolations, reportDisabled, reportModified } from "../ui/status.ts";
 import { skillName, tildify } from "../ui/style.ts";
@@ -84,7 +76,6 @@ export const run = async (options: InstallOptions): Promise<void> => {
       agents,
     )),
   );
-  if (kept.length > 0) markFailed();
   printRecap({
     verb: "Installed",
     scope,

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { chmod, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +15,7 @@ import { GitSource } from "../core/source/git-source.ts";
 import type { InstalledSkill } from "../core/install/destination.ts";
 import type { Scope } from "../core/paths.ts";
 import { IntegrityError, materialize } from "../core/install/store.ts";
-import { fetchSkillFiles, land, reportRestoreError, restoreSkill } from "./flow.ts";
+import { fetchSkillFiles, land, landAndClose, reportRestoreError, restoreSkill } from "./flow.ts";
 import { captureEnv } from "../test-env.ts";
 import { captureOutput } from "../test-output.ts";
 
@@ -34,7 +34,6 @@ beforeAll(async () => {
 afterAll(async () => {
   process.chdir(cwd);
   restoreEnv();
-  process.exitCode = 0;
   await rm(tmp, { recursive: true, force: true });
 });
 
@@ -49,7 +48,7 @@ test("lands later items after a failure, writes the lock, and hides links", asyn
   await linkSkill("works", "project", "claude");
 
   const loaded = await loadLock("project");
-  await land({
+  const landed = await land({
     items: ["fails", "works"],
     name: (item) => item,
     apply: (item) => {
@@ -66,12 +65,35 @@ test("lands later items after a failure, writes the lock, and hides links", asyn
     lock: loaded,
   });
 
-  expect(process.exitCode).toBe(1);
+  expect(landed).toEqual({ applied: 1, failed: 1, lockfileChanged: true });
   expect((await readLock("project")).skills).toEqual(loaded.lock.skills);
   expect(await readFile(join(root, ".git", "info", "exclude"), "utf8")).toContain(
     ".claude/skills/works",
   );
+});
+
+test.each([
+  ["fails", 1, "0 landed, 1 failed"],
+  ["works", 0, "1 landed, 0 failed"],
+])("a command without a report whose item %s exits %i", async (item, code, line) => {
   process.exitCode = 0;
+  const output = captureOutput();
+  try {
+    await landAndClose({
+      items: [item],
+      name: (name) => name,
+      apply: (name) => (name === "fails" ? Promise.reject(new Error("nope")) : Promise.resolve({})),
+      scope: "global",
+      lock: null,
+      outro: ({ applied, failed }) => `${applied} landed, ${failed} failed`,
+    });
+
+    expect(process.exitCode).toBe(code);
+    expect(output.text()).toContain(line);
+  } finally {
+    output.restore();
+    process.exitCode = 0;
+  }
 });
 
 test("a rewrite of a version 1 lockfile counts as a change even when every write fails", async () => {
@@ -99,15 +121,12 @@ test("a rewrite of a version 1 lockfile counts as a change even when every write
       apply: () => Promise.reject(new Error("nope")),
       scope: "project",
       lock: await loadLock("project"),
-      outro: () => "Added 0 of 1 skill (project).",
     });
 
     expect(landed.lockfileChanged).toBe(true);
     expect(await readFile(join(root, "niksi-lock.json"), "utf8")).toContain('"lockfileVersion": 2');
-    expect(output.text()).toContain("Commit niksi-lock.json.");
   } finally {
     output.restore();
-    process.exitCode = 0;
   }
 });
 
@@ -164,10 +183,11 @@ const version = (text: string): SkillFile[] => [
 const landCopies = async (
   items: { name: string; text: string; agents: AgentId[]; managed: AgentId[] }[],
   loaded: LoadedLockfile,
-): Promise<string> => {
+): Promise<{ printed: string; failed: number }> => {
   const output = captureOutput();
+  let failed: number;
   try {
-    await land({
+    ({ failed } = await land({
       items,
       name: (item) => item.name,
       apply: async ({ name, text, agents, managed }) => ({
@@ -191,11 +211,11 @@ const landCopies = async (
       }),
       scope: "project",
       lock: loaded,
-    });
+    }));
   } finally {
     output.restore();
   }
-  return output.text();
+  return { printed: output.text(), failed };
 };
 
 // Restores write access first so a failed assertion cannot block the temporary directory cleanup.
@@ -216,10 +236,6 @@ describe.skipIf(process.getuid?.() === 0)("land after filesystem changes", () =>
     process.chdir(root);
   });
 
-  afterEach(() => {
-    process.exitCode = 0;
-  });
-
   test("a failure after an earlier placement changed keeps the old entry and lands later items", async () => {
     const loaded = await loadLock("project");
     const both: AgentId[] = ["claude", "universal"];
@@ -228,7 +244,7 @@ describe.skipIf(process.getuid?.() === 0)("land after filesystem changes", () =>
     const universal = join(root, ".agents", "skills");
     await chmod(universal, 0o555);
 
-    const printed = await landCopies(
+    const { printed, failed } = await landCopies(
       [
         { name: "broken", text: "v2\n", agents: both, managed: both },
         { name: "fine", text: "v1\n", agents: ["claude"], managed: [] },
@@ -236,7 +252,7 @@ describe.skipIf(process.getuid?.() === 0)("land after filesystem changes", () =>
       loaded,
     ).finally(() => chmod(universal, 0o755));
 
-    expect(process.exitCode).toBe(1);
+    expect(failed).toBe(1);
     expect(printed).toContain("broken: ");
     const skills = (await readLock("project")).skills;
     expect(skills["broken"]).toEqual(before!);
@@ -262,14 +278,14 @@ describe.skipIf(process.getuid?.() === 0)("land after filesystem changes", () =>
     const universal = join(root, ".agents", "skills");
     await chmod(universal, 0o555);
 
-    const printed = await landCopies(
+    const { printed, failed } = await landCopies(
       [{ name: "doubled", text: "v2\n", agents: both, managed: both }],
       loaded,
     ).finally(() => chmod(universal, 0o755));
 
     const leftover = await unlockLeftover(parent, "doubled");
 
-    expect(process.exitCode).toBe(1);
+    expect(failed).toBe(1);
     expect(leftover).toBeDefined();
     expect(printed).toContain(leftover!);
   });
@@ -281,13 +297,13 @@ describe.skipIf(process.getuid?.() === 0)("land after filesystem changes", () =>
     await writeFile(join(locked, "notes.md"), "mine\n");
     await chmod(locked, 0o555);
 
-    const printed = await landCopies(
+    const { printed, failed } = await landCopies(
       [{ name: "fine", text: "v2\n", agents: ["claude"], managed: ["claude"] }],
       loaded,
     );
     const leftover = await unlockLeftover(join(root, ".claude", "skills"), "fine");
 
-    expect(process.exitCode).toBe(0);
+    expect(failed).toBe(0);
     expect((await readLock("project")).skills["fine"]!.integrity).toBe(
       integrityOf(version("v2\n")),
     );
@@ -321,10 +337,6 @@ describe("restoring a recorded skill", () => {
     root = join(tmp, "restore");
     await mkdir(join(root, ".git"), { recursive: true });
     process.chdir(root);
-  });
-
-  afterEach(() => {
-    process.exitCode = 0;
   });
 
   const localEntry = async (name: string, stored: boolean): Promise<InstalledSkill> => {

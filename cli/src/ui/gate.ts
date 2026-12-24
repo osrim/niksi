@@ -4,7 +4,6 @@ import type { SkillFile } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
 import { PROJECT_CONFIG_NAME } from "../core/project-config.ts";
 import {
-  CRITICAL_EXIT,
   criticalRules,
   deniedWarn,
   markAccepted,
@@ -34,6 +33,7 @@ import {
 } from "./skill-review.ts";
 import { escapeControl, skillName } from "./style.ts";
 import { plural } from "../core/plural.ts";
+import type { RunReport } from "../core/run-report.ts";
 
 export interface ReviewOptions {
   yes?: boolean;
@@ -170,7 +170,6 @@ const reviewSkill = async (
   if (!isInteractive()) {
     if (stop === "warn") return "approved";
     logError(blockedMessage(entry.name, stopping));
-    process.exitCode = CRITICAL_EXIT;
     return "blocked";
   }
   return (await decisions.approve({ ...entry, findings }, stop, stopping))
@@ -188,10 +187,10 @@ const printPlan = (plan: Plan, yes: boolean | undefined): void => {
 export const confirmWrite = (
   message: string,
   reviewed: PagedSkill[],
-  options: { yes?: boolean | undefined; command: string; plan?: Plan },
+  options: { yes?: boolean | undefined; command: string; plan?: Plan; report: RunReport },
 ): Promise<boolean> => {
   if (options.plan) printPlan(options.plan, options.yes);
   if (options.yes) return Promise.resolve(true);
-  requireTTY(`nik ${options.command} needs confirmation`, "Pass -y to proceed.");
+  requireTTY(`nik ${options.command} needs confirmation`, "Pass -y to proceed.", options.report);
   return ask(message, true, reviewed);
 };

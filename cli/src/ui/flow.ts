@@ -15,14 +15,7 @@ import {
 import { IntegrityError } from "../core/install/store.ts";
 import type { Scope } from "../core/paths.ts";
 import { scopeFlag } from "../core/install/scope.ts";
-import {
-  failNoTTY,
-  isInteractive,
-  markFailed,
-  outro as closeFrame,
-  unwrap,
-  withSpinner,
-} from "./prompt.ts";
+import { outro as closeFrame, requireTTY, unwrap, withSpinner } from "./prompt.ts";
 import { logError, logSkillError } from "./report.ts";
 import { removeHint, sourceGone, warnLeftover, warnRestored } from "./status.ts";
 import { dim, skillName } from "./style.ts";
@@ -120,16 +113,9 @@ interface ConfirmOptions {
 
 export const confirm = async (message: string, options: ConfirmOptions): Promise<boolean> => {
   if (options.yes) return true;
-  if (!isInteractive()) {
-    failNoTTY(`nik ${options.command} needs confirmation`, "Pass -y to proceed.");
-  }
+  requireTTY(`nik ${options.command} needs confirmation`, "Pass -y to proceed.");
   return unwrap(await p.confirm({ message, initialValue: options.initialValue ?? true }));
 };
-
-interface LandingSummary {
-  applied: number;
-  failed: number;
-}
 
 interface Landing<T> {
   items: T[];
@@ -139,8 +125,6 @@ interface Landing<T> {
   spinner?: (item: T) => string | null;
   scope: Scope;
   lock: LoadedLockfile | null;
-  // Without it, the command prints its own last line. The commit hint joins the line when it applies.
-  outro?: (summary: LandingSummary) => string;
   quiet?: boolean;
 }
 
@@ -153,6 +137,7 @@ interface LandingResult {
 
 export interface Landed {
   applied: number;
+  failed: number;
   lockfileChanged: boolean;
 }
 
@@ -187,17 +172,26 @@ const landOne = async <T>(
 };
 
 export const land = async <T>(landing: Landing<T>): Promise<Landed> => {
-  const { items, scope, lock, outro } = landing;
+  const { items, scope, lock } = landing;
   const before = lock === null ? null : await lockfileText(lock);
   let applied = 0;
   for (const item of items) {
     if (await landOne(item, landing)) applied++;
   }
-  const failed = items.length - applied;
-  if (failed > 0) markFailed();
   const lockfileChanged = lock !== null && serializeLock(lock.lock) !== before;
   if (lock) await writeLock(lock);
   await hideLinksFromGit(scope);
-  if (outro) closeFrame(withCommitHint(outro({ applied, failed }), scope, lockfileChanged));
-  return { applied, lockfileChanged };
+  return { applied, failed: items.length - applied, lockfileChanged };
+};
+
+interface ClosingLanding<T> extends Landing<T> {
+  // The last line. The commit hint joins it when it applies.
+  outro: (landed: Landed) => string;
+}
+
+// For a command without a run report: it also prints the last line and exits 1 when an item failed.
+export const landAndClose = async <T>({ outro, ...landing }: ClosingLanding<T>): Promise<void> => {
+  const landed = await land(landing);
+  if (landed.failed > 0) process.exitCode = 1;
+  closeFrame(withCommitHint(outro(landed), landing.scope, landed.lockfileChanged));
 };

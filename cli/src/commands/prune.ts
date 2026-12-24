@@ -10,7 +10,7 @@ import {
   type PruneCandidate,
 } from "../core/install/store.ts";
 import { storeDir, type Scope } from "../core/paths.ts";
-import { confirm, land } from "../ui/flow.ts";
+import { confirm, landAndClose } from "../ui/flow.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { intro, outro } from "../ui/prompt.ts";
 import { logError } from "../ui/report.ts";
@@ -80,7 +80,7 @@ const printPlan = (plan: PruneCandidate[], sources: Map<string, string>): void =
 
 const deleteAll = async (plan: PruneCandidate[], sources: Map<string, string>): Promise<void> => {
   let freed = 0;
-  await land({
+  await landAndClose({
     items: plan,
     name: ({ path }) => entryLabel(path),
     apply: async (candidate) => {

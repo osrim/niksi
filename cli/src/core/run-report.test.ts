@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import {
+  exitCodeOf,
   groupOf,
   hasRecap,
   inGroup,
+  noTerminalExitCode,
   outcomesOf,
   type RunReport,
   type SkillOutcome,
@@ -75,4 +77,73 @@ test("inGroup and outcomesOf keep report order, and only counted skills make a r
   expect(outcomesOf(report(skills), "gone").map(({ name }) => name)).toEqual(["c", "d"]);
   expect(hasRecap(report(skills))).toBe(true);
   expect(hasRecap(report([{ kind: "up-to-date", name: "a" }, skills[2]!]))).toBe(false);
+});
+
+const LANDED: SkillOutcome = { kind: "landed", name: "a", label: "", findings: [] };
+const DECLINED: SkillOutcome = { kind: "declined", name: "b", findings: [] };
+const WAITING: SkillOutcome = { kind: "waiting", name: "c", to: REVISION, age: 60 };
+const KEPT: SkillOutcome = { kind: "kept", name: "d" };
+const FAILED: SkillOutcome = { kind: "failed", name: "e", error: "nope" };
+const BLOCKED: SkillOutcome = { kind: "blocked", name: "f", findings: [], retry: "nik update f" };
+const REFUSED: SkillOutcome = {
+  kind: "blocked",
+  name: "g",
+  reason: "source not allowed",
+  remedy: "Remove it.",
+  source: "https://github.com/evil/skills",
+};
+const unreachable = (requested: boolean): SkillOutcome => ({
+  kind: "unreachable",
+  name: "h",
+  error: "offline",
+  requested,
+});
+const gone = (requested: boolean): SkillOutcome => ({ kind: "gone", name: "i", requested });
+const rewritten = (requested: boolean): SkillOutcome => ({
+  kind: "rewritten",
+  name: "j",
+  pinnedAs: "v1",
+  expected: REVISION,
+  actual: REVISION,
+  requested,
+});
+
+test.each<[number, SkillOutcome[]]>([
+  [0, []],
+  [0, [LANDED]],
+  [0, [DECLINED]],
+  [0, [WAITING]],
+  [1, [KEPT]],
+  [1, [FAILED]],
+  [3, [BLOCKED]],
+  [3, [REFUSED]],
+  [1, [unreachable(true)]],
+  [0, [unreachable(false)]],
+  [1, [gone(true)]],
+  [0, [gone(false)]],
+  [1, [rewritten(true)]],
+  [0, [rewritten(false)]],
+  [0, [{ kind: "up-to-date", name: "k" }]],
+  [0, [{ kind: "pinned", name: "k", from: REVISION, to: REVISION }]],
+  [0, [{ kind: "disabled", name: "k" }]],
+  [0, [{ kind: "not-selected", name: "k" }]],
+  [0, [{ kind: "not-confirmed", name: "k" }]],
+  [0, [LANDED, DECLINED, WAITING, gone(false)]],
+  [1, [FAILED, LANDED, DECLINED]],
+  [1, [LANDED, KEPT, WAITING]],
+  [3, [BLOCKED, FAILED, KEPT, LANDED]],
+  [3, [gone(true), LANDED, REFUSED]],
+])("a run exits %i for %o", (code, skills) => {
+  expect(exitCodeOf(report(skills))).toBe(code);
+});
+
+test("an unwritten report file exits 1, and a blocked skill still exits 3", () => {
+  expect(exitCodeOf({ ...report([LANDED]), reportFileFailed: true })).toBe(1);
+  expect(exitCodeOf({ ...report([BLOCKED]), reportFileFailed: true })).toBe(3);
+});
+
+test("a prompt without a terminal exits 3 only after a blocked skill", () => {
+  expect(noTerminalExitCode()).toBe(2);
+  expect(noTerminalExitCode(report([FAILED, DECLINED]))).toBe(2);
+  expect(noTerminalExitCode(report([FAILED, REFUSED]))).toBe(3);
 });

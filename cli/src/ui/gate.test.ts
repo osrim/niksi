@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { Finding } from "../core/scan/index.ts";
 import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
@@ -140,11 +140,6 @@ const scriptedSkill = (name: string) => ({
 });
 
 describe("reviewSkills", () => {
-  const savedExitCode = process.exitCode;
-  afterEach(() => {
-    process.exitCode = savedExitCode;
-  });
-
   test("returns one record per skill, with the caller's item, its outcome, and its findings", async () => {
     const output = captureOutput();
     const restoreTty = setInteractive(false);
@@ -464,7 +459,6 @@ describe("reviewSkills", () => {
       const [review] = await reviewSkills([script], { yes: true, denyWarn: true }, ADD);
 
       expect(review!.outcome).toBe("blocked");
-      expect(process.exitCode).toBe(3);
       expect(output.text()).toContain(
         "script: review warn findings in a terminal. niksi.json sets policy.denyWarn.",
       );
@@ -520,11 +514,6 @@ const RESET = "git reset --hard origin/main\n";
 const HOOKS = { "hooks.json": "{}\n" };
 
 describe("reviewSkills against the installed copy", () => {
-  const savedExitCode = process.exitCode;
-  afterEach(() => {
-    process.exitCode = savedExitCode;
-  });
-
   test("a line added to a file that already matched asks about that line only", async () => {
     const output = captureOutput();
     const restoreTty = setInteractive(true);
@@ -607,7 +596,6 @@ describe("reviewSkills against the installed copy", () => {
         ["kept", "approved"],
         ["moved", "blocked"],
       ]);
-      expect(process.exitCode).toBe(3);
     } finally {
       restoreTty();
       output.restore();
@@ -677,11 +665,6 @@ const acceptedRulesOf = async (
 };
 
 describe("the accepted rules to record", () => {
-  const savedExitCode = process.exitCode;
-  afterEach(() => {
-    process.exitCode = savedExitCode;
-  });
-
   const REWORDED = { ...HOOKS, "notes.md": "more\n" };
 
   test("a new skill records the critical rules that the dangerous flag skipped, and no warn rule", async () => {

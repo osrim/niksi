@@ -1,14 +1,13 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import * as p from "@clack/prompts";
+import type { RunReport, SkillOutcome } from "../core/run-report.ts";
 import { spawnTerminal } from "../test-cli.ts";
 import { captureEnv } from "../test-env.ts";
 import { captureOutput, setInteractive, type CapturedOutput } from "../test-output.ts";
 import {
   fail,
-  failNoTTY,
   intro,
   isInteractive,
-  markFailed,
   noteInFrame,
   outro,
   requireTTY,
@@ -79,22 +78,6 @@ describe("isInteractive", () => {
     expect(isInteractive()).toBe(false);
     process.stdout.isTTY = true;
     expect(isInteractive()).toBe(true);
-  });
-});
-
-describe("markFailed", () => {
-  test("sets exit 1 and keeps an earlier exit 3", () => {
-    const saved = process.exitCode;
-    try {
-      process.exitCode = 0;
-      markFailed();
-      expect(process.exitCode).toBe(1);
-      process.exitCode = 3;
-      markFailed();
-      expect(process.exitCode).toBe(3);
-    } finally {
-      process.exitCode = saved ?? 0;
-    }
   });
 });
 
@@ -185,21 +168,20 @@ describe("requireTTY", () => {
     expect(exits).toEqual([]);
   });
 
-  test("failNoTTY exits 2 whether or not a terminal exists", () => {
-    setInteractive(true);
-    expect(() => failNoTTY("nik remove needs to know which skills", "Pass names.")).toThrow("exit");
-    expect(exits).toEqual([2]);
-  });
-
-  test("failNoTTY keeps a pending exit 3", () => {
-    const saved = process.exitCode;
-    process.exitCode = 3;
-    try {
-      expect(() => failNoTTY("nik add needs confirmation", "Pass -y to proceed.")).toThrow("exit");
-    } finally {
-      process.exitCode = saved;
-    }
-    expect(exits).toEqual([3]);
+  test.each<[SkillOutcome, number]>([
+    [{ kind: "blocked", name: "a", findings: [], retry: "nik add a -p" }, 3],
+    [{ kind: "failed", name: "a", error: "nope" }, 2],
+  ])("without a terminal, a run that recorded %o exits %i", (skill, code) => {
+    const report: RunReport = {
+      verb: "Added",
+      scope: "project",
+      skills: [skill],
+      lockfileChanged: false,
+    };
+    expect(() => requireTTY("nik add needs confirmation", "Pass -y to proceed.", report)).toThrow(
+      "exit",
+    );
+    expect(exits).toEqual([code]);
   });
 });
 

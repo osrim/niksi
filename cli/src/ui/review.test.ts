@@ -11,7 +11,6 @@ import {
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CRITICAL_EXIT } from "../core/scan/index.ts";
 import { emptyLock, type Lockfile } from "../core/install/lockfile.ts";
 import { otherScope } from "../core/install/scope.ts";
 import type { AgentId } from "../core/install/agents.ts";
@@ -86,7 +85,6 @@ afterEach(() => {
   restoreEnv();
   output.restore();
   restoreTty();
-  process.exitCode = 0;
 });
 
 interface Script {
@@ -379,7 +377,6 @@ describe("reviewNewSkills", () => {
       asked: [],
       offered: [],
     });
-    expect(process.exitCode).toBe(CRITICAL_EXIT);
     expect(output.text()).toContain(`Add them: nik add ${tmp} helper other`);
   });
 

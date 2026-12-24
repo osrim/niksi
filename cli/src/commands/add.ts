@@ -166,8 +166,9 @@ export const run = async (
   const { approved } = reviewed;
   const retry = retryCommand({ coordinate, parsed, listing, scope, agents, options });
   const stopped = stoppedOutcomes(reviewed, retry);
+  const report = addReport(scope, stopped, false);
   if (approved.length === 0 && picked.extend.length === 0) {
-    printRecap(addReport(scope, stopped, false));
+    printRecap(report);
     return;
   }
 
@@ -179,10 +180,11 @@ export const run = async (
       yes: options.yes,
       command: "add",
       plan: addPlan({ landing, approved, stopped, context, cooldown }),
+      report,
     },
   );
   if (!proceed) {
-    finishRun(addReport(scope, stopped, false), "Nothing added.");
+    finishRun(report, "Nothing added.");
     return;
   }
 

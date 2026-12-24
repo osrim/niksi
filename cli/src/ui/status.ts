@@ -13,7 +13,7 @@ import {
   type UpdatableVerdict,
   type UpdateVerdict,
 } from "../core/source/upstream.ts";
-import { fail, markFailed } from "./prompt.ts";
+import { fail } from "./prompt.ts";
 import { logError, logWarn } from "./report.ts";
 import { bold, dim, escapeLine, pad, skillName, tildify } from "./style.ts";
 import { plural } from "../core/plural.ts";
@@ -38,11 +38,12 @@ export const emptyScopeMessage = async (scope: Scope): Promise<string> => {
 
 export const sourceGone = (path: string): string => `source no longer has ${path || "this skill"}`;
 
-export const removeHint = (name: string, scope: Scope): string => {
-  // Removal deletes files, so its hint names the scope even where scopeFlag leaves it out.
-  const flag = scope === "global" ? "-g" : "-p";
-  return `Run ${dim(nikCommand("remove", [name], [flag]))} to remove it.`;
-};
+// Removal deletes files, so its command names the scope even where scopeFlag leaves it out.
+export const removeCommand = (name: string, scope: Scope): string =>
+  nikCommand("remove", [name], [scope === "global" ? "-g" : "-p"]);
+
+export const removeHint = (name: string, scope: Scope): string =>
+  `Run ${dim(removeCommand(name, scope))} to remove it.`;
 
 export const reportModified = (names: string[], remedy: string): void => {
   logWarn(
@@ -68,9 +69,9 @@ export const refuseViolations = (violations: PolicyViolation[], outcome: string)
   );
 };
 
-export const logSourceBlocked = ({ name, reason }: PolicyViolation): void => {
+export const logSourceBlocked = ({ name, reason }: PolicyViolation, scope: Scope): void => {
   logError(
-    `${skillName(name)}: ${reason}\nRemove it with \`${nikCommand("remove", [name])}\`, or allow its source in ${PROJECT_CONFIG_NAME}.`,
+    `${skillName(name)}: ${reason}\nRemove it with \`${removeCommand(name, scope)}\`, or allow its source in ${PROJECT_CONFIG_NAME}.`,
   );
 };
 
@@ -89,7 +90,6 @@ const goneMessage = ({ skill, source }: GoneVerdict, scope: Scope): string => {
 
 export const reportVerdicts = (
   verdicts: UpdateVerdict[],
-  requested: string[],
   scope: Scope,
 ): { moved: MovedVerdict[]; outdated: OutdatedVerdict[]; upToDate: string[] } => {
   const moved: MovedVerdict[] = [];
@@ -97,19 +97,15 @@ export const reportVerdicts = (
   const upToDate: string[] = [];
   for (const verdict of verdicts) {
     const { skill } = verdict;
-    const failed = (message: string): void => {
-      logError(message);
-      if (requested.includes(skill.name)) markFailed();
-    };
     switch (verdict.kind) {
       case "unreachable":
-        failed(`${skillName(skill.name)}: no upstream. ${verdict.error}`);
+        logError(`${skillName(skill.name)}: no upstream. ${verdict.error}`);
         break;
       case "gone":
-        failed(goneMessage(verdict, scope));
+        logError(goneMessage(verdict, scope));
         break;
       case "rewritten":
-        failed(
+        logError(
           `${skillName(skill.name)}: pinned ref "${verdict.pinnedAs}" was rewritten. ${shortId({ commit: verdict.expected })} → ${shortId({ commit: verdict.actual })}.\nReinstall to accept it.`,
         );
         break;

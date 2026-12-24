@@ -100,6 +100,7 @@ describe("skillOption", () => {
       expect(Bun.stripANSI(option.label)).toStartWith("tdd  lib/a/t^Idd");
     }
     expect(Bun.stripANSI(skillOption({ skill: skill() }).label)).toBe("tdd");
+    expect(skillOption({ skill: skill({ name: "t\tdd" }), held: true }).label).toStartWith("t^Idd");
   });
 });
 

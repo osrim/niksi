@@ -90,7 +90,7 @@ export const skillOption = (
 ): { value: string; label: string; hint?: string; disabled?: boolean } => {
   const hint =
     row.why ?? row.mark ?? (row.held === true ? undefined : summarize(row.skill.description));
-  const name = row.held === true ? row.skill.name : skillName(row.skill.name);
+  const name = row.held === true ? escapeLine(row.skill.name) : skillName(row.skill.name);
   const glyph =
     row.held === true
       ? unstruck(`  ${green(HELD_GLYPH)}`)

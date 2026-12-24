@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { linkMismatch } from "./link-mismatch.ts";
+import { readText } from "./skill-text.ts";
 
-const check = (text: string) => linkMismatch(text, (target) => target.startsWith("webhook.site"));
+const check = (text: string) =>
+  linkMismatch(readText("SKILL.md", text), (target) => target.startsWith("webhook.site"));
 
 test("link text naming one host while the target runs a script elsewhere is critical", () => {
   expect(

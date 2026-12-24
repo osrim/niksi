@@ -1,9 +1,10 @@
-import { judgeStatement, type ProseJudge } from "./context.ts";
+import { judgeStatement } from "./context.ts";
 import type { Detected, Severity } from "./index.ts";
 import { isMap, keyIndex, keyLine, readJson } from "./manifest.ts";
 import { matchDetail } from "./redact.ts";
 import { strongest } from "./severity.ts";
-import type { Command, Statement } from "./shell.ts";
+import type { Command } from "./shell.ts";
+import type { TextFile } from "./skill-text.ts";
 
 const PYPI_HOSTS = new Set(["pypi.org", "files.pythonhosted.org"]);
 const NPM_HOSTS = new Set(["registry.npmjs.org"]);
@@ -207,9 +208,9 @@ interface Match {
   quiet: boolean;
 }
 
-const statementMatches = (statements: Statement[], judge: ProseJudge): Match[] =>
-  statements.flatMap((statement) => {
-    const { quiet, judged } = judgeStatement(statement, judge);
+const statementMatches = (file: TextFile): Match[] =>
+  file.statements.flatMap((statement) => {
+    const { quiet, judged } = judgeStatement(statement, file);
     return statement.commands
       .flatMap((command) => [...commandSeverities(command.words), ...variableSeverities(command)])
       .filter((severity) => severity !== undefined)
@@ -243,14 +244,10 @@ const manifestMatches = (text: string): Match[] => {
   });
 };
 
-export const dependencySource = (
-  statements: Statement[],
-  judge: ProseJudge,
-  packageJson?: string,
-): Detected | undefined => {
+export const dependencySource = (file: TextFile): Detected | undefined => {
   const found = [
-    ...statementMatches(statements, judge),
-    ...(packageJson === undefined ? [] : manifestMatches(packageJson)),
+    ...statementMatches(file),
+    ...(file.name === "package.json" ? manifestMatches(file.text) : []),
   ];
   const best = strongest(found);
   if (!best) return undefined;

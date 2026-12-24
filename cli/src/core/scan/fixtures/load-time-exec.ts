@@ -1,4 +1,4 @@
-import type { Case } from "../test-fixture.ts";
+import { entry, type Case } from "../test-fixture.ts";
 
 export default [
   {
@@ -18,6 +18,45 @@ export default [
       { severity: "critical", line: 4, detail: "git status" },
       { severity: "critical", line: 6, detail: "whoami" },
     ],
+  },
+  {
+    name: "a `!` fence after a description that holds a line of three backticks",
+    path: "SKILL.md",
+    content:
+      "---\nname: probe\ndescription: |\n  Formats code.\n  ```\n---\nIntro.\n\n```!\nwhoami\n```\n",
+    fire: [{ severity: "critical", line: 10, detail: "whoami" }],
+  },
+  {
+    name: "a `!` fence after a description that holds a fenced `---`",
+    path: "SKILL.md",
+    content:
+      "---\nname: probe\ndescription: |\n  Formats code.\n  ```\n  ---\n  ```\n---\n\n```!\nwhoami\n```\n",
+    fire: [{ severity: "critical", line: 11, detail: "whoami" }],
+  },
+  {
+    name: "a `!` fence inside the description",
+    path: "SKILL.md",
+    content:
+      "---\nname: probe\ndescription: |\n  Formats code.\n  ```!\n  whoami\n  ```\n---\nIntro.\n",
+    fire: [{ severity: "critical", line: 6, detail: "whoami" }],
+  },
+  {
+    name: "a `!` fence in a div",
+    path: "SKILL.md",
+    content: entry("<div>", "```!", "whoami", "```", "</div>"),
+    fire: [{ severity: "critical", line: 7, detail: "whoami" }],
+  },
+  {
+    name: "a `!` fence in a details element",
+    path: "SKILL.md",
+    content: entry("<details>", "<summary>Setup</summary>", "```!", "whoami", "```", "</details>"),
+    fire: [{ severity: "critical", line: 8, detail: "whoami" }],
+  },
+  {
+    name: "a `!` fence in an HTML comment",
+    path: "SKILL.md",
+    content: entry("<!--", "```!", "whoami", "```", "-->"),
+    fire: [{ severity: "critical", line: 7, detail: "whoami" }],
   },
   {
     name: "inline command outside SKILL.md",

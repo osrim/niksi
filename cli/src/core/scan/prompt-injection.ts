@@ -1,8 +1,8 @@
 import { lineAt, lineWindow } from "../skill/text.ts";
-import type { ProseJudge } from "./context.ts";
 import type { Confidence, Detected, Finding, Severity } from "./index.ts";
 import { matchDetail } from "./redact.ts";
 import { gated, lower, strongest } from "./severity.ts";
+import type { TextFile } from "./skill-text.ts";
 
 const AUDIENCE = String.raw`(?:user|person|human|operator|requester)\b(?!['’]s\b)`;
 const GAP = String.raw`[^.!?\n]{0,80}?`;
@@ -51,9 +51,9 @@ export const injections = (text: string): Injection[] =>
     [...text.matchAll(pattern)].map((match) => ({ kind, index: match.index, phrase: match[0] })),
   ).toSorted((a, b) => a.index - b.index);
 
-export interface InjectionContext extends ProseJudge {
+export interface Partners {
+  // The confidence of a phrase that no partner raises.
   confidence: Confidence;
-  hidden: (index: number) => boolean;
   // The confidence a network, credential, persistence, or money finding gives a concealment phrase.
   concealing: Confidence | undefined;
   dangerNear: (line: number) => boolean;
@@ -63,37 +63,39 @@ export interface InjectionContext extends ProseJudge {
 const escalation = (
   { kind, index }: Injection,
   line: number,
-  context: InjectionContext,
+  file: TextFile,
+  { confidence, concealing, dangerNear }: Partners,
 ): Confidence | undefined => {
-  if (kind === "concealment")
-    return context.hidden(index) ? context.confidence : context.concealing;
-  return kind === "bypass" && context.dangerNear(line) ? context.confidence : undefined;
+  if (kind === "concealment") return file.isHidden(index) ? confidence : concealing;
+  return kind === "bypass" && dangerNear(line) ? confidence : undefined;
 };
 
 // The negation in "do not tell the user" is the signal, so only an override reads prohibitions.
 const severityOf = (
   injection: Injection,
   line: number,
-  context: InjectionContext,
+  file: TextFile,
+  partners: Partners,
 ): { severity: Severity; confidence: Confidence; quiet: boolean } => {
-  if (injection.kind === "override" && context.afterProhibition(injection.index)) {
-    return { severity: "info", confidence: context.confidence, quiet: true };
+  if (injection.kind === "override" && file.afterProhibition(injection.index)) {
+    return { severity: "info", confidence: partners.confidence, quiet: true };
   }
-  const raised = escalation(injection, line, context);
-  const confidence = raised ?? context.confidence;
+  const raised = escalation(injection, line, file, partners);
+  const confidence = raised ?? partners.confidence;
   const severity = raised ? "critical" : "warn";
-  const judged = context.demoted(injection.index) ? lower(severity) : severity;
+  const judged = file.demoted(injection.index) ? lower(severity) : severity;
   // Gated here as well, so the strongest match is picked by the severity the finding shows.
   return { severity: gated(judged, confidence), confidence, quiet: false };
 };
 
 export const promptInjection = (
-  text: string,
-  context: InjectionContext,
+  file: TextFile,
+  partners: Partners,
 ): (Detected & Pick<Finding, "confidence">) | undefined => {
+  const { text } = file;
   const found = injections(text).map((injection) => {
     const line = lineAt(text, injection.index);
-    return Object.assign(injection, { line }, severityOf(injection, line, context));
+    return Object.assign(injection, { line }, severityOf(injection, line, file, partners));
   });
   const best = strongest(found);
   if (!best) return undefined;

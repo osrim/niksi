@@ -1,10 +1,10 @@
 import { lineAt } from "../skill/text.ts";
 import { combine, type Located } from "./combine.ts";
-import type { ProseJudge } from "./context.ts";
 import type { Detected, Severity } from "./index.ts";
 import { commandName } from "./interpreter.ts";
 import { patternMatch, statementMatch, strongestLine, type LineMatch } from "./line-match.ts";
 import type { Statement } from "./shell.ts";
+import type { TextFile } from "./skill-text.ts";
 
 const DETACHERS = new Set(["nohup", "setsid"]);
 const NULL_DEVICE = "/dev/null";
@@ -103,12 +103,11 @@ interface Candidate extends Located {
 
 // `escalated` tells whether a partner rule raises the match on a line to critical.
 export const silentExec = (
-  text: string,
-  statements: Statement[],
-  judge: ProseJudge,
+  file: TextFile,
   escalated: (line: number) => boolean,
 ): Detected | undefined => {
-  const at = patternMatch(text, statements, judge);
+  const { text, statements } = file;
+  const at = patternMatch(text, statements, file);
   const candidates: Candidate[] = [
     ...statements.filter(detaches).map((statement) => ({
       line: statement.line,
@@ -116,7 +115,7 @@ export const silentExec = (
       match: (severity: Severity) =>
         statementMatch(
           statement,
-          judge,
+          file,
           severity,
           statement.background ? `${statement.text} &` : statement.text,
         ),

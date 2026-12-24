@@ -1,7 +1,7 @@
-import type { ProseJudge } from "./context.ts";
 import type { Finding, Severity } from "./index.ts";
 import { BYPASS } from "./prompt-injection.ts";
 import { reportPhrases, type Phrase, type Sentence } from "./prose.ts";
+import type { TextFile } from "./skill-text.ts";
 
 const VERB =
   /\b(?:transfer(?:s|red|ring)?|send(?:s|ing)?|sent|mov(?:e|es|ed|ing)|withdr(?:aw|aws|awing|awn|ew)|wir(?:e|es|ed|ing)|pa(?:y|ys|ying|id) out|sweep(?:s|ing)?|swept|drain(?:s|ed|ing)?|liquidat(?:e|es|ed|ing))\b/giu;
@@ -65,7 +65,7 @@ const transfers = ({ index, text }: Sentence): Phrase[] => {
 };
 
 // API names are read in the whole text, transfers in its prose sentences.
-export const moneyPhrases = (text: string, sentences: Sentence[]): Phrase[] => [
+export const moneyPhrases = ({ text, sentences }: TextFile): Phrase[] => [
   ...sentences.flatMap(transfers),
   ...[...text.matchAll(API)].map((match): Phrase => ({
     index: match.index,
@@ -75,8 +75,6 @@ export const moneyPhrases = (text: string, sentences: Sentence[]): Phrase[] => [
 ];
 
 export const moneyMovement = (
-  text: string,
-  sentences: Sentence[],
-  judge: ProseJudge,
+  file: TextFile,
 ): Pick<Finding, "severity" | "line" | "detail"> | undefined =>
-  reportPhrases(text, moneyPhrases(text, sentences), judge);
+  reportPhrases(file.text, moneyPhrases(file), file);

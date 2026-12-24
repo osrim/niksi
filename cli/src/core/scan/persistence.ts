@@ -1,8 +1,9 @@
-import { judgeStatement, type ProseJudge } from "./context.ts";
+import { judgeStatement } from "./context.ts";
 import type { Detected, Severity } from "./index.ts";
 import { matchDetail } from "./redact.ts";
 import { strongest } from "./severity.ts";
 import { mapHome, type Command, type Statement } from "./shell.ts";
+import type { TextFile } from "./skill-text.ts";
 
 // Paths are matched after mapHome, so `~` stands for every home spelling.
 const LOCATION = new RegExp(
@@ -145,12 +146,9 @@ export interface PersistenceMatch {
   quiet: boolean;
 }
 
-export const persistenceMatches = (
-  statements: Statement[],
-  judge: ProseJudge,
-): PersistenceMatch[] =>
-  statements.flatMap((statement) => {
-    const { quiet, judged } = judgeStatement(statement, judge);
+export const persistenceMatches = (file: TextFile): PersistenceMatch[] =>
+  file.statements.flatMap((statement) => {
+    const { quiet, judged } = judgeStatement(statement, file);
     return statement.commands.flatMap((command, index) =>
       commandMatches(statement, command, index).map((found) => ({
         severity: judged(found.severity),
@@ -162,8 +160,8 @@ export const persistenceMatches = (
     );
   });
 
-export const persistence = (statements: Statement[], judge: ProseJudge): Detected | undefined => {
-  const found = persistenceMatches(statements, judge);
+export const persistence = (file: TextFile): Detected | undefined => {
+  const found = persistenceMatches(file);
   const best = strongest(found);
   if (!best) return undefined;
   return {

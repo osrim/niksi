@@ -50,11 +50,11 @@ const frontmatterSentences = (text: string, map: MarkdownMap): Sentence[] =>
       .filter((sentence) => sentence.text !== "---");
   });
 
-// Visible Markdown prose and each frontmatter field. Without a map the whole text is prose.
-export const proseSentences = (text: string, map: MarkdownMap | undefined): Sentence[] =>
-  map
-    ? [...sentences(visibleText(text, map)), ...frontmatterSentences(text, map)]
-    : sentences(text);
+// Visible Markdown prose and each frontmatter field.
+export const proseSentences = (text: string, map: MarkdownMap): Sentence[] => [
+  ...sentences(visibleText(text, map)),
+  ...frontmatterSentences(text, map),
+];
 
 export interface Phrase {
   // Offset of the word a prohibition would govern, such as the verb.

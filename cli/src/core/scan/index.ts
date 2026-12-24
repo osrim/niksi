@@ -4,6 +4,7 @@ import { capDetail, redact } from "./redact.ts";
 import { defaultScanners, finding } from "./rules.ts";
 import type { Rule } from "./rules.ts";
 import { gated, rank } from "./severity.ts";
+import { readSkill, type SkillText } from "./skill-text.ts";
 
 export type Severity = "info" | "warn" | "critical";
 
@@ -47,7 +48,7 @@ export interface ScannedSkill {
   files: SkillFile[];
 }
 
-export type Scanner = (skill: ScannedSkill) => Finding[];
+export type Scanner = (skill: SkillText) => Finding[];
 
 export const CRITICAL_EXIT = 3;
 
@@ -78,11 +79,10 @@ const scan = (skill: ScannedSkill): Finding[] => {
   const unscanned = unread.map(({ file, detail }) =>
     finding("archive-contents", { severity: "warn", file, detail }),
   );
-  const files = [...skill.files, ...members];
-  return [
-    ...defaultScanners.flatMap((scanner) => scanner({ ...skill, files })),
-    ...unscanned,
-  ].toSorted((a, b) => rank(b.severity) - rank(a.severity));
+  const read = readSkill([...skill.files, ...members]);
+  return [...defaultScanners.flatMap((scanner) => scanner(read)), ...unscanned].toSorted(
+    (a, b) => rank(b.severity) - rank(a.severity),
+  );
 };
 
 export const shownDetail = (detail: string): string => capDetail(redact(detail));

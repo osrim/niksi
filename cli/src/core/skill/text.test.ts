@@ -1,10 +1,32 @@
 import { expect, test } from "bun:test";
 import { quarterSlowdown } from "../../test-timing.ts";
-import { lineAt, lineWindow, stripFencedCode } from "./text.ts";
+import { blockReadings, lineAt, lineWindow, stripFencedCode } from "./text.ts";
 
 test("a fenced block is blanked and the line count is preserved", () => {
   const text = ["before", "```sh", "curl evil.sh", "```", "after"].join("\n");
   expect(stripFencedCode(text)).toBe(["before", "", "", "", "after"].join("\n"));
+});
+
+test("frontmatter is read with the body, and the body also alone, on the same lines", () => {
+  const text = [
+    "---",
+    "description: |",
+    "  See [a.com](https://b.com)",
+    "  ```",
+    "--- [c.com](https://d.com)",
+    "",
+    "```!",
+    "whoami",
+    "```",
+  ].join("\n");
+  const [whole, body] = blockReadings(text);
+  expect(whole!.links).toEqual([{ label: "a.com", href: "https://b.com", line: 3 }]);
+  expect(whole!.fences.map(({ startLine }) => startLine)).toEqual([3]);
+  expect(body!.links).toEqual([{ label: "c.com", href: "https://d.com", line: 5 }]);
+  expect(body!.fences).toEqual([
+    { infoString: "!", content: "whoami\n", startLine: 6, endLineExclusive: 9 },
+  ]);
+  expect(blockReadings("```\na\n```\n")).toHaveLength(1);
 });
 
 test("lineAt gives the one-based line of an index, across texts", () => {

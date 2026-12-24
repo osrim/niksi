@@ -1,51 +1,14 @@
-import MarkdownIt from "markdown-it";
+import type { TextLink } from "../skill/text.ts";
 import type { Detected, Severity } from "./index.ts";
 import { findLinks } from "./linkify.ts";
 import { matchDetail } from "./redact.ts";
 import { strongest } from "./severity.ts";
-
-const markdown = new MarkdownIt();
-
-type Token = ReturnType<typeof markdown.parse>[number];
+import type { TextFile } from "./skill-text.ts";
 
 // Without a scheme or a path, these name a file that shares its extension with a country domain.
 const FILE_NAME = /^[^/]+\.(?:md|sh|py|pl|pm|rs|ps|mk|ml|tf|so|cc|in)$/iu;
 
 const RUNS_SCRIPT = /\.(?:sh|py|ps1)$/iu;
-
-interface Link {
-  label: string;
-  href: string;
-  line: number;
-}
-
-const BREAKS = new Set(["softbreak", "hardbreak"]);
-const LABEL_PARTS = new Set(["text", "code_inline"]);
-
-const inlineLinks = (children: Token[], firstLine: number): Link[] => {
-  const links: Link[] = [];
-  let line = firstLine;
-  let open: Link | undefined;
-  for (const child of children) {
-    if (BREAKS.has(child.type)) line++;
-    if (child.type === "link_open" && child.markup !== "autolink") {
-      open = { label: "", href: String(child.attrGet("href") ?? ""), line };
-    } else if (child.type === "link_close" && open) {
-      links.push(open);
-      open = undefined;
-    } else if (open && LABEL_PARTS.has(child.type)) {
-      open.label += child.content;
-    }
-  }
-  return links;
-};
-
-const markdownLinks = (tokens: Token[]): Link[] =>
-  tokens.flatMap((token) =>
-    token.type === "inline" && token.map && token.children
-      ? inlineLinks(token.children, token.map[0] + 1)
-      : [],
-  );
 
 const parse = (url: string): URL | undefined => {
   try {
@@ -72,18 +35,18 @@ const labelHost = (label: string): string | undefined => {
 const related = (a: string, b: string): boolean =>
   a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
 
-const linkText = ({ label, href }: Link): string => `${label.trim()} → ${href}`;
+const linkText = ({ label, href }: TextLink): string => `${label.trim()} → ${href}`;
 
-interface Mismatch extends Link {
+interface Mismatch extends TextLink {
   severity: Severity;
 }
 
 export const linkMismatch = (
-  text: string,
+  { links }: TextFile,
   // Gets the target's host and path, such as `hooks.slack.com/services/T0`.
   isExfil: (hostAndPath: string) => boolean,
 ): Detected | undefined => {
-  const found = markdownLinks(markdown.parse(text, {})).flatMap((link): Mismatch[] => {
+  const found = links.flatMap((link): Mismatch[] => {
     const shown = labelHost(link.label);
     const url = parse(link.href);
     const target = hostOf(url);

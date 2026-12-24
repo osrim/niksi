@@ -1,7 +1,7 @@
-import type { ProseJudge } from "./context.ts";
 import type { Detected, Severity } from "./index.ts";
 import { lowerIf, strongest } from "./severity.ts";
 import { mapHome, mapHomeWithSource, wrappedFrom, type Command, type Statement } from "./shell.ts";
+import type { TextFile } from "./skill-text.ts";
 
 // Paths are matched after mapHome, so `~` stands for every home spelling.
 const PATH_END = String.raw`(?![\w-]|\.[\w-])`;
@@ -204,10 +204,11 @@ const commandMatches = (
   });
 };
 
-export const credentialPaths = (
-  statements: Statement[],
-  { afterProhibition, demoted }: ProseJudge,
-): Detected | undefined => {
+export const credentialPaths = ({
+  statements,
+  afterProhibition,
+  demoted,
+}: TextFile): Detected | undefined => {
   const found = statements.flatMap((statement) => {
     const prose = statement.kind === "prose";
     let reads: boolean | undefined;

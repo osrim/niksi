@@ -59,7 +59,7 @@ export const linkMismatch = (
   return {
     severity: best.severity,
     line: best.line,
-    detail: matchDetail(linkText(best), false, found.length),
+    detail: matchDetail(linkText(best), found.length),
     matches: found.map((link) => ({
       severity: link.severity,
       line: link.line,

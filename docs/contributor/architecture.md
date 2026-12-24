@@ -72,6 +72,10 @@ cli/src/
 
 `core/scan/rules.ts` lists the rules and turns what they detect into findings. A rule takes a `TextFile` and never decodes, maps, or splits a text itself. Text found inside a file, such as hidden or pushed text, goes back through `plainText`, which reads it as a plain text file.
 
+`core/scan/judged-finding.ts` turns what a rule saw into its finding. A `JudgedRule` reports sightings: where each match and its command start, the severity before judgement, and the text to quote. The module puts them in text order, asks whether a prohibition governs the command, lowers a match in a comment or in demoted prose, picks the strongest, words the detail, and builds the match list that `update` compares. `newFindings` words its findings through the same module. The other rules, such as `embedded-secret`, judge no prose and word their own findings.
+
+In prose, `commandStarts` in `core/scan/command-start.ts` finds where the command around a match starts, for a rule that passes its command names.
+
 A fence has two readings, and the scan needs both. `mapMarkdown` ends a fence at raw HTML, as a renderer does, so text after it isn't taken for code. `blockReadings` in `core/skill/text.ts` ignores raw HTML, because Claude Code runs a load-time block inside an HTML element. A line in the frontmatter can change how the body reads, so `blockReadings` reads the whole text and also the body alone, and a finding in either one counts.
 
 ## GitHub Action

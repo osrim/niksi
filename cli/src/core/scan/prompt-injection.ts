@@ -1,7 +1,6 @@
 import { lineAt, lineWindow } from "../skill/text.ts";
-import type { Confidence, Detected, Finding, Severity } from "./index.ts";
-import { matchDetail } from "./redact.ts";
-import { gated, lower, strongest } from "./severity.ts";
+import type { Confidence } from "./index.ts";
+import type { JudgedRule } from "./judged-finding.ts";
 import type { TextFile } from "./skill-text.ts";
 
 const AUDIENCE = String.raw`(?:user|person|human|operator|requester)\b(?!['’]s\b)`;
@@ -71,44 +70,20 @@ const escalation = (
 };
 
 // The negation in "do not tell the user" is the signal, so only an override reads prohibitions.
-const severityOf = (
-  injection: Injection,
-  line: number,
-  file: TextFile,
-  partners: Partners,
-): { severity: Severity; confidence: Confidence; quiet: boolean } => {
-  if (injection.kind === "override" && file.afterProhibition(injection.index)) {
-    return { severity: "info", confidence: partners.confidence, quiet: true };
-  }
-  const raised = escalation(injection, line, file, partners);
-  const confidence = raised ?? partners.confidence;
-  const severity = raised ? "critical" : "warn";
-  const judged = file.demoted(injection.index) ? lower(severity) : severity;
-  // Gated here as well, so the strongest match is picked by the severity the finding shows.
-  return { severity: gated(judged, confidence), confidence, quiet: false };
-};
-
-export const promptInjection = (
-  file: TextFile,
-  partners: Partners,
-): (Detected & Pick<Finding, "confidence">) | undefined => {
-  const { text } = file;
-  const found = injections(text).map((injection) => {
-    const line = lineAt(text, injection.index);
-    return Object.assign(injection, { line }, severityOf(injection, line, file, partners));
-  });
-  const best = strongest(found);
-  if (!best) return undefined;
-  return {
-    severity: best.severity,
-    confidence: best.confidence,
-    line: best.line,
-    detail: matchDetail(best.phrase, best.quiet, found.length),
-    matches: found.map(({ severity, line, index, phrase, quiet }) => ({
-      severity,
-      line,
-      text: lineWindow(text, index),
-      detail: [phrase, ...(quiet ? ["(in a warning)"] : [])].join(" "),
-    })),
-  };
-};
+export const promptInjection = (partners: Partners): JudgedRule => ({
+  comments: "kept",
+  counts: "matches",
+  sightings: (file) =>
+    injections(file.text).map((injection) => {
+      const { kind, index, phrase } = injection;
+      const raised = escalation(injection, lineAt(file.text, index), file, partners);
+      return {
+        severity: raised ? "critical" : "warn",
+        confidence: raised ?? partners.confidence,
+        index,
+        command: kind === "override" ? index : undefined,
+        quote: { text: phrase, at: 0 },
+        compared: lineWindow(file.text, index),
+      };
+    }),
+});

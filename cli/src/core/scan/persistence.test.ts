@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import { persistence } from "./persistence.ts";
+import { judgedFinding } from "./judged-finding.ts";
 import { readText } from "./skill-text.ts";
 
-const inScript = (...lines: string[]) => persistence(readText("run.sh", lines.join("\n")));
+const inScript = (...lines: string[]) =>
+  judgedFinding(persistence, readText("run.sh", lines.join("\n")));
 
-const inMarkdown = (text: string) => persistence(readText("SKILL.md", text));
+const inMarkdown = (text: string) => judgedFinding(persistence, readText("SKILL.md", text));
 
 test("the strongest match is reported with the match count", () => {
   expect(inScript("crontab -l", "crontab -l | cat - jobs.cron | crontab -")).toMatchObject({

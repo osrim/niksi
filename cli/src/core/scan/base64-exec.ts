@@ -1,13 +1,14 @@
-import type { Detected } from "./index.ts";
+import { commandStarts } from "./command-start.ts";
 import {
   commandName,
   EXEC_SINK,
   INTERPRETER,
   isCodeFlag,
+  leadsCommand,
   RUNS_ARGUMENT,
   runsStdin,
 } from "./interpreter.ts";
-import { patternMatch, statementMatch, strongestLine, type LineMatch } from "./line-match.ts";
+import type { JudgedRule, Sighting } from "./judged-finding.ts";
 import type { Command, Statement } from "./shell.ts";
 import type { TextFile } from "./skill-text.ts";
 import {
@@ -94,25 +95,35 @@ const decoderAt = (words: string[], i: number): Decoder | undefined => {
 const decodesAt = (words: string[], decoder: Decoder | undefined): boolean =>
   decoder?.check(words.slice(decoder.argsFrom)) ?? false;
 
-// Prose names the command after other words, as in "decode it with xxd -r | sh".
-// Trying each decoder name from its first start only keeps a long line linear.
-const decodesInProse = (words: string[]): boolean => {
-  const tried = new Set<string>();
-  return words.some((_, i) => {
+// Prose names the command after other words, as in "decode it with xxd -r | sh", and may name more
+// than one. Each decoder reads the words up to the next. When none decodes alone, the first one that
+// decodes with all the words after it counts. Trying each name from its first start only keeps a
+// long line linear.
+const decodersInProse = (words: string[]): number[] => {
+  const named = words.flatMap((_, i) => {
     const decoder = decoderAt(words, i);
-    if (decoder === undefined || tried.has(decoder.name)) return false;
-    tried.add(decoder.name);
-    return decodesAt(words, decoder);
+    return decoder ? [{ i, decoder }] : [];
   });
+  const alone = named.filter(({ decoder }, n) =>
+    decoder.check(words.slice(decoder.argsFrom, named[n + 1]?.i)),
+  );
+  if (alone.length > 0) return alone.map(({ i }) => i);
+  const firsts = new Map(named.toReversed().map((each) => [each.decoder.name, each]));
+  return [...firsts.values()].filter(({ decoder }) => decodesAt(words, decoder)).map(({ i }) => i);
 };
 
-const decodes = (words: string[], prose: boolean): boolean =>
-  prose ? decodesInProse(words) : decodesAt(words, decoderAt(words, 0));
+// The words that name a decoder.
+const decoders = (words: string[], prose: boolean): number[] => {
+  if (prose) return decodersInProse(words);
+  return decodesAt(words, decoderAt(words, 0)) ? [0] : [];
+};
 
 const decodesInside = (file: TextFile, body: string): boolean =>
   file
     .statementsIn(body)
-    .some((statement) => statement.commands.some((command) => decodes(command.words, false)));
+    .some((statement) =>
+      statement.commands.some((command) => decoders(command.words, false).length > 0),
+    );
 
 const runsSubstitution = (file: TextFile, { words, substitutions }: Command): boolean => {
   const [first = "", ...args] = words;
@@ -124,32 +135,36 @@ const runsSubstitution = (file: TextFile, { words, substitutions }: Command): bo
   return substitutions.some((sub) => runs(sub.kind) && decodesInside(file, sub.body));
 };
 
-const decodesAndRuns = (file: TextFile, statement: Statement): boolean => {
-  const prose = statement.kind === "prose";
-  const { commands } = statement;
-  const decoder = commands.findIndex((command) => decodes(command.words, prose));
-  if (decoder !== -1 && commands.slice(decoder + 1).some((c) => runsStdin(c.words, prose))) {
-    return true;
-  }
-  return commands.some((command) => runsSubstitution(file, command));
+// Where each decoder, or the command that runs what a substitution decodes, starts.
+const decodings = (file: TextFile, { kind, commands }: Statement): number[] => {
+  const prose = kind === "prose";
+  const lastRun = commands.findLastIndex((command) => runsStdin(command.words, prose));
+  return commands.flatMap((command, i) => {
+    const piped = i < lastRun ? decoders(command.words, prose) : [];
+    if (piped.length > 0) return piped.map((word) => command.starts[word]!);
+    return runsSubstitution(file, command) ? [command.index] : [];
+  });
 };
 
-const statementMatches = (file: TextFile): LineMatch[] =>
-  file.statements
-    .filter((statement) => decodesAndRuns(file, statement))
-    .map((statement) => statementMatch(statement, file, "critical"));
-
-const patternMatches = (file: TextFile): LineMatch[] => {
-  const at = patternMatch(file.text, file.statements, file);
-  return PATTERNS.flatMap((find) =>
-    find(file.text).map((found) => at(found.index, found.text, "critical")),
-  );
+const sightings = (file: TextFile): Sighting[] => {
+  const startOf = commandStarts(file, leadsCommand);
+  return [
+    ...file.statements.flatMap((statement) =>
+      decodings(file, statement).map((index): Sighting => ({
+        severity: "critical",
+        index,
+        command: startOf(index),
+        statement,
+        quote: { text: statement.text, at: index - statement.index },
+      })),
+    ),
+    ...PATTERNS.flatMap((find) => find(file.text)).map(({ index, text }): Sighting => ({
+      severity: "critical",
+      index,
+      command: startOf(index, index + text.length - 1) ?? index,
+      quote: { text, at: 0 },
+    })),
+  ];
 };
 
-export const base64ExecMatches = (file: TextFile): LineMatch[] => [
-  ...statementMatches(file),
-  ...patternMatches(file),
-];
-
-export const base64Exec = (file: TextFile): Detected | undefined =>
-  strongestLine(base64ExecMatches(file));
+export const base64Exec: JudgedRule = { sightings, comments: "lowered", counts: "lines" };

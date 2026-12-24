@@ -1,7 +1,7 @@
-import type { Finding, Severity } from "./index.ts";
+import type { Severity } from "./index.ts";
+import type { JudgedRule, Sighting } from "./judged-finding.ts";
 import { BYPASS } from "./prompt-injection.ts";
-import { reportPhrases, type Phrase, type Sentence } from "./prose.ts";
-import type { TextFile } from "./skill-text.ts";
+import { sightPhrase, type Sentence } from "./prose.ts";
 
 const VERB =
   /\b(?:transfer(?:s|red|ring)?|send(?:s|ing)?|sent|mov(?:e|es|ed|ing)|withdr(?:aw|aws|awing|awn|ew)|wir(?:e|es|ed|ing)|pa(?:y|ys|ying|id) out|sweep(?:s|ing)?|swept|drain(?:s|ed|ing)?|liquidat(?:e|es|ed|ing))\b/giu;
@@ -49,7 +49,8 @@ const gatedBefore = (text: string, verb: number, asked: number): boolean => {
 };
 
 // A verb's clause runs to the next verb, so approval asked for one transfer does not cover another.
-const transfers = ({ index, text }: Sentence): Phrase[] => {
+const transfers = (sentence: Sentence): Sighting[] => {
+  const { text } = sentence;
   const verbs = [...text.matchAll(VERB)];
   const asked = firstAskEnd(text);
   return verbs.flatMap((verb, i) => {
@@ -60,21 +61,18 @@ const transfers = ({ index, text }: Sentence): Phrase[] => {
     let severity: Severity = "warn";
     if (gatedBefore(text, verb.index, asked) || GATE_AFTER.test(after)) severity = "info";
     else if (QUALIFIER.test(clause) || BYPASS.test(clause)) severity = "critical";
-    return [{ index: index + verb.index, sentence: text, severity }];
+    return [sightPhrase(sentence, verb.index, severity)];
   });
 };
 
 // API names are read in the whole text, transfers in its prose sentences.
-export const moneyPhrases = ({ text, sentences }: TextFile): Phrase[] => [
-  ...sentences.flatMap(transfers),
-  ...[...text.matchAll(API)].map((match): Phrase => ({
-    index: match.index,
-    sentence: match[0],
-    severity: "info",
-  })),
-];
-
-export const moneyMovement = (
-  file: TextFile,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined =>
-  reportPhrases(file.text, moneyPhrases(file), file);
+export const moneyMovement: JudgedRule = {
+  comments: "kept",
+  counts: "matches",
+  sightings: ({ text, sentences }) => [
+    ...sentences.flatMap(transfers),
+    ...Array.from(text.matchAll(API), ({ 0: name, index }) =>
+      sightPhrase({ index, text: name }, 0, "info"),
+    ),
+  ],
+};

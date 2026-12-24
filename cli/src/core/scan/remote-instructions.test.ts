@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { remoteInstructions } from "./remote-instructions.ts";
+import { judgedFinding } from "./judged-finding.ts";
 import { readText } from "./skill-text.ts";
 
-const scan = (path: string, text: string) => remoteInstructions(readText(path, text));
+const scan = (path: string, text: string) =>
+  judgedFinding(remoteInstructions, readText(path, text));
 
 test("the fetch, URL, and obey parts must share one sentence", () => {
   expect(

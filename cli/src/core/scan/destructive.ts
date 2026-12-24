@@ -1,6 +1,7 @@
-import type { Detected, Severity } from "./index.ts";
-import { bare, commandName } from "./interpreter.ts";
-import { patternMatch, statementMatch, strongestLine, type LineMatch } from "./line-match.ts";
+import { commandStarts } from "./command-start.ts";
+import type { Severity } from "./index.ts";
+import { bare, commandName, leadsCommand } from "./interpreter.ts";
+import type { JudgedRule, Sighting } from "./judged-finding.ts";
 import { strongest } from "./severity.ts";
 import { skipWrappers, type Command } from "./shell.ts";
 import type { TextFile } from "./skill-text.ts";
@@ -30,14 +31,59 @@ const isImportantTarget = (token: string): boolean => {
   );
 };
 
-const RECURSIVE_DELETE =
-  /\b(?<sudo>sudo(?:[ \t]+-\S*(?:[ \t]+[^\s-]\S*)??)*[ \t]+)?rm(?<flags>(?:[ \t]+--?[\w-]+)+)(?<targets>(?:[ \t]+[^\s;&|)`]+)*)/gu;
+// A run of options ends at the next `sudo`, and no option starts a run, so a long line of either is
+// read once.
+const SUDO = String.raw`sudo(?=[ \t])(?<!\s-\S*)(?:[ \t]+-\S*(?:[ \t]+(?!\S*\bsudo[ \t])[^\s-]\S*)??)*[ \t]+`;
+const DELETE = String.raw`\b(?<sudo>${SUDO})?rm(?<flags>(?:[ \t]+--?[\w-]+)+)`;
+const TARGETS = String.raw`(?<targets>(?:[ \t]+[^\s;&|)\x60]+)*)`;
+const DELETE_START = new RegExp(DELETE, "gu");
+const DELETE_COMMAND = new RegExp(DELETE + TARGETS, "gu");
+const TARGETS_AFTER = new RegExp(`^${TARGETS}`, "u");
+const RECURSIVE = /(?:^|\s)(?:-[a-zA-Z]*[rR]|--recursive\b)/u;
 
-const deleteSeverity = (groups: Record<string, string | undefined> = {}): Severity | undefined => {
-  const { sudo, flags = "", targets = "" } = groups;
-  if (!/(?:^|\s)(?:-[a-zA-Z]*[rR]|--recursive\b)/u.test(flags)) return undefined;
-  const important = targets.split(/\s+/u).filter(Boolean).some(isImportantTarget);
-  return sudo || important ? "critical" : "info";
+interface Delete {
+  index: number;
+  text: string;
+  severity: Severity;
+}
+
+const recursiveDelete = (
+  { 0: start, index, groups: { sudo, flags = "", targets = "" } = {} }: RegExpExecArray,
+  after = "",
+): Delete[] => {
+  if (!RECURSIVE.test(flags)) return [];
+  const important = (targets + after).split(/\s+/u).filter(Boolean).some(isImportantTarget);
+  return [
+    { index, text: (start + after).trim(), severity: sudo || important ? "critical" : "info" },
+  ];
+};
+
+const wordStart = (text: string, index: number): number => {
+  let start = index;
+  while (start > 0 && !/\s/u.test(text[start - 1]!)) start--;
+  return start;
+};
+
+// A sentence can name a second delete after the first, as in "run rm -rf x, never rm -rf y", so the
+// targets of one end at the word that starts the next. In code, every word is a target.
+const recursiveDeletes = ({ text, kind, isCode }: TextFile): Delete[] => {
+  const inCode = (index: number): boolean => kind !== "markdown" || isCode(index);
+  const commands = text.matchAll(DELETE_COMMAND).filter(({ index }) => inCode(index));
+  const starts =
+    kind === "markdown"
+      ? [...text.matchAll(DELETE_START)].filter(
+          ({ index, groups }) => !inCode(index) && RECURSIVE.test(groups?.["flags"] ?? ""),
+        )
+      : [];
+  return [
+    ...commands.flatMap((command) => recursiveDelete(command)),
+    ...starts.flatMap((start, i) => {
+      const from = start.index + start[0].length;
+      const next = starts[i + 1];
+      const end = next ? Math.max(wordStart(text, next.index), from) : undefined;
+      return recursiveDelete(start, TARGETS_AFTER.exec(text.slice(from, end))![0]);
+    }),
+  ];
 };
 
 const FORK_BOMB =
@@ -93,12 +139,14 @@ const CHECKS: Record<string, (args: string[], operands: string[]) => Severity | 
 const operandsOf = (args: string[], prose: boolean): string[] =>
   args.filter((arg) => !arg.startsWith("-") && (!prose || /[./$~]/u.test(bare(arg))));
 
+const toolName = (word: string): string => commandName(word).replace(/^mkfs\..+$/u, "mkfs");
+
 const commandSeverity = (
   { words, wrappers }: Pick<Command, "words" | "wrappers">,
   prose: boolean,
 ): Severity | undefined => {
   const [command = "", ...args] = words;
-  const name = commandName(command).replace(/^mkfs\..+$/u, "mkfs");
+  const name = toolName(command);
   const operands = operandsOf(args, prose);
   const escalated = wrappers.some((wrapper) => ESCALATES.has(wrapper));
   const asRoot = escalated && operands.length > 0 ? rootSeverity(name, operands) : undefined;
@@ -109,40 +157,49 @@ const commandSeverity = (
 // Reading only this many words from each later start keeps a long prose line linear.
 const PROSE_WORDS = 16;
 
-const severities = (command: Command, prose: boolean): Severity[] => {
-  const found = [commandSeverity(command, prose)];
+interface Found {
+  severity: Severity;
+  // Where the command starts, wrappers included.
+  index: number;
+}
+
+const destroys = (command: Command, prose: boolean): Found[] => {
+  const { words, starts } = command;
   // Prose names the command after other words, as in "then run git reset --hard".
-  const starts = prose ? command.words.length : 1;
-  for (let i = 1; i < starts; i++) {
-    found.push(commandSeverity(skipWrappers(command.words.slice(i, i + PROSE_WORDS)), prose));
-  }
-  return found.filter((severity) => severity !== undefined);
+  const later = prose ? words.slice(1) : [];
+  return [
+    { severity: commandSeverity(command, prose), index: command.index },
+    ...later.map((_, i) => ({
+      severity: commandSeverity(skipWrappers(words.slice(i + 1, i + 1 + PROSE_WORDS)), prose),
+      index: starts[i + 1]!,
+    })),
+  ].flatMap(({ severity, index }) => (severity ? [{ severity, index }] : []));
 };
 
-const statementMatches = (file: TextFile): LineMatch[] =>
-  file.statements.flatMap((statement) => {
-    const prose = statement.kind === "prose";
-    const found = statement.commands.flatMap((command) => severities(command, prose));
-    const best = strongest(found.map((severity) => ({ severity })));
-    return best ? [statementMatch(statement, file, best.severity)] : [];
+const sightings = (file: TextFile): Sighting[] => {
+  const { text, statements } = file;
+  const startOf = commandStarts(file, leadsCommand);
+  const inText = (index: number, found: string, severity: Severity): Sighting => ({
+    severity,
+    index,
+    command: startOf(index),
+    quote: { text: found, at: 0 },
   });
-
-const patternMatches = (file: TextFile): LineMatch[] => {
-  const { text } = file;
-  const at = patternMatch(text, file.statements, file);
   return [
-    ...Array.from(text.matchAll(RECURSIVE_DELETE)).flatMap((match) => {
-      const severity = deleteSeverity(match.groups);
-      return severity ? [at(match.index, match[0].trim(), severity)] : [];
-    }),
-    ...Array.from(text.matchAll(FORK_BOMB), (match) => at(match.index, match[0], "critical")),
+    ...recursiveDeletes(file).map((found) => inText(found.index, found.text, found.severity)),
+    ...Array.from(text.matchAll(FORK_BOMB), (match) => inText(match.index, match[0], "critical")),
+    ...statements.flatMap((statement) =>
+      statement.commands
+        .flatMap((command) => destroys(command, statement.kind === "prose"))
+        .map(({ severity, index }): Sighting => ({
+          severity,
+          index,
+          command: startOf(index),
+          statement,
+          quote: { text: statement.text, at: index - statement.index },
+        })),
+    ),
   ];
 };
 
-export const destructiveMatches = (file: TextFile): LineMatch[] => [
-  ...patternMatches(file),
-  ...statementMatches(file),
-];
-
-export const destructive = (file: TextFile): Detected | undefined =>
-  strongestLine(destructiveMatches(file));
+export const destructive: JudgedRule = { sightings, comments: "lowered", counts: "lines" };

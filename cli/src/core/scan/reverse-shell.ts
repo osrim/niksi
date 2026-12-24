@@ -1,5 +1,7 @@
-import type { Detected } from "./index.ts";
-import { patternMatch, statementMatch, strongestLine, type LineMatch } from "./line-match.ts";
+import { commandStarts } from "./command-start.ts";
+import { commandName, leadsCommand } from "./interpreter.ts";
+import type { JudgedRule, Sighting } from "./judged-finding.ts";
+import { lastAtOrBefore, type Command } from "./shell.ts";
 import type { TextFile } from "./skill-text.ts";
 import {
   everyMatch,
@@ -33,23 +35,53 @@ const PATTERNS: Finder[] = [
   ),
 ];
 
-// Quoting such as n'c' hides a command from the raw text, so each command's unquoted words match too.
-const commandMatches = (file: TextFile): LineMatch[] =>
-  file.statements.flatMap((statement) =>
+const NETWORK_TOOL = /^(?:nc|ncat|netcat|socat|mkfifo|telnet)$/iu;
+
+const isShellCommand = (word: string): boolean =>
+  leadsCommand(word) || NETWORK_TOOL.test(commandName(word));
+
+// The command's words as one text, and the way back from an offset in it to the scanned text.
+const joinedWords = ({
+  words,
+  starts,
+}: Command): { text: string; source: (index: number) => number } => {
+  let length = 0;
+  const froms = words.map((word) => {
+    const from = length;
+    length += word.length + 1;
+    return from;
+  });
+  const source = (index: number): number => {
+    const word = lastAtOrBefore(froms, index, (from) => from);
+    return starts[word]! + index - froms[word]!;
+  };
+  return { text: words.join(" "), source };
+};
+
+const sightings = (file: TextFile): Sighting[] => {
+  const startOf = commandStarts(file, isShellCommand);
+  const inText = PATTERNS.flatMap((find) =>
+    find(file.text).map(({ index, text }): Sighting => ({
+      severity: "critical",
+      index,
+      command: startOf(index, index + text.length - 1) ?? index,
+      quote: { text, at: 0 },
+    })),
+  );
+  // Quoting such as n'c' hides a command from the raw text, so each command's unquoted words match too.
+  const inWords = file.statements.flatMap((statement) =>
     statement.commands.flatMap((command) => {
-      const words = command.words.join(" ");
-      return PATTERNS.flatMap((find) =>
-        find(words).map((found) => statementMatch(statement, file, "critical", found.text)),
-      );
+      const { text: words, source } = joinedWords(command);
+      return PATTERNS.flatMap((find) => find(words)).map(({ index, text }): Sighting => ({
+        severity: "critical",
+        index: source(index),
+        command: startOf(source(index), source(index + text.length - 1)),
+        statement,
+        quote: { text, at: 0 },
+      }));
     }),
   );
-
-export const reverseShell = (file: TextFile): Detected | undefined => {
-  const at = patternMatch(file.text, file.statements, file);
-  return strongestLine([
-    ...PATTERNS.flatMap((find) =>
-      find(file.text).map((found) => at(found.index, found.text, "critical")),
-    ),
-    ...commandMatches(file),
-  ]);
+  return [...inText, ...inWords];
 };
+
+export const reverseShell: JudgedRule = { sightings, comments: "lowered", counts: "lines" };

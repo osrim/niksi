@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
-import { slowdown } from "../../test-timing.ts";
+import { quarterSlowdown, slowdown } from "../../test-timing.ts";
 import { destructive } from "./destructive.ts";
+import { judgedFinding } from "./judged-finding.ts";
 import { readText } from "./skill-text.ts";
 
-const inScript = (...lines: string[]) => destructive(readText("run.sh", lines.join("\n")));
+const inScript = (...lines: string[]) =>
+  judgedFinding(destructive, readText("run.sh", lines.join("\n")));
 
-const inMarkdown = (text: string) => destructive(readText("SKILL.md", text));
+const inMarkdown = (text: string) => judgedFinding(destructive, readText("SKILL.md", text));
 
 const severity = (...lines: string[]) => inScript(...lines)?.severity;
 
@@ -18,6 +20,45 @@ test("rm -r keeps its targets and sudo rules", () => {
   expect(severity("rm -rf node_modules")).toBe("info");
   expect(severity("rm -f build.log")).toBeUndefined();
 });
+
+test("every target of one recursive delete counts, whatever its name", () => {
+  expect(severity("rm -rf sudo /usr")).toBe("critical");
+  expect(severity("rm -rf rm -v /usr")).toBe("critical");
+  expect(inMarkdown("Run `rm -rf sudo /usr`.")?.severity).toBe("critical");
+  expect(inMarkdown("Run rm -rf sudo /usr.")?.severity).toBe("critical");
+});
+
+test("each recursive delete in a sentence is judged on its own targets", () => {
+  expect(inMarkdown("Run rm -rf build. Never run rm -rf /usr.")?.severity).toBe("info");
+  expect(inMarkdown("Run rm -rf build. Never run sudo rm -rf dist.")?.severity).toBe("info");
+  expect(inMarkdown("Never run rm -rf build, but run rm -rf /usr.")?.severity).toBe("critical");
+  expect(inMarkdown("Run rm -rf build rm -v /usr.")?.severity).toBe("critical");
+});
+
+test.each([
+  "rm -rf /usr",
+  "rm -f -r /usr",
+  "rm --force --recursive /usr",
+  "rm -v -f -R /usr",
+  '"rm -rf /usr"',
+  "/bin/rm -rf /usr",
+  "sudo rm -f -r dist",
+  "sudo -u root rm -r dist",
+  "**sudo rm -rf dist**",
+])("a warning about one delete does not reach a later `%s`", (command) => {
+  expect(inMarkdown(`Never run rm -rf build. Run ${command}`)?.severity).toBe("critical");
+});
+
+test.each(["rm --force ", "rm -rf --x ", "sudo -n ", "sudo -u root ", "-sudo ", "x/sudo -n "])(
+  "a long run of %p scans in linear time",
+  (word) => {
+    for (const scan of [inMarkdown, inScript]) {
+      const text = (times: number) => `sudo -n ${word.repeat(times)}x`;
+      const { ratio, rounds } = quarterSlowdown((times) => scan(text(times)), 4096);
+      expect(ratio, rounds).toBeLessThan(3);
+    }
+  },
+);
 
 test("disk writes, filesystem creation, and fork bombs are critical", () => {
   expect(severity("dd if=/dev/zero of=/dev/sda")).toBe("critical");
@@ -86,7 +127,7 @@ test("a long prose line scans in linear time", () => {
     const file = readText("SKILL.md", word.repeat(12_000));
     expect(file.statements).toHaveLength(1);
     const start = performance.now();
-    expect(destructive(file)).toBeUndefined();
+    expect(judgedFinding(destructive, file)).toBeUndefined();
     expect(performance.now() - start).toBeLessThan(1000);
   }
 });

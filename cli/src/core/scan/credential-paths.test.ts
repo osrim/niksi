@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
 import { lineShapes, slowdown } from "../../test-timing.ts";
 import { credentialPaths } from "./credential-paths.ts";
+import { judgedFinding } from "./judged-finding.ts";
 import { readText } from "./skill-text.ts";
 
-const inScript = (...lines: string[]) => credentialPaths(readText("run.sh", lines.join("\n")));
+const inScript = (...lines: string[]) =>
+  judgedFinding(credentialPaths, readText("run.sh", lines.join("\n")));
 
-const inMarkdown = (text: string, path = "SKILL.md") => credentialPaths(readText(path, text));
+const inMarkdown = (text: string, path = "SKILL.md") =>
+  judgedFinding(credentialPaths, readText(path, text));
 
 test("every home spelling names the same credential file", () => {
   for (const spelling of ["$HOME", "${HOME}", "/home/ada", "%USERPROFILE%", "C:\\Users\\ada"]) {
@@ -52,7 +55,7 @@ test("trailing punctuation is not part of the path", () => {
 test("a path with a long run of dots takes linear time", () => {
   const path = `~/.ssh/${".".repeat(100_000)}x`;
   const started = performance.now();
-  expect(inScript(`cat ${path}...`)?.detail).toBe(path);
+  expect(inScript(`cat ${path}...`)?.detail).toBe(`${path.slice(0, 160)}…`);
   expect(performance.now() - started).toBeLessThan(1000);
 });
 
@@ -146,8 +149,8 @@ test("a pipeline of many credential reads scans its statement once", () => {
   expect(piped.statements).toHaveLength(1);
   expect(ownLines.statements).toHaveLength(2_001);
   const { ratio, rounds } = slowdown(
-    () => credentialPaths(piped),
-    () => credentialPaths(ownLines),
+    () => judgedFinding(credentialPaths, piped),
+    () => judgedFinding(credentialPaths, ownLines),
   );
   expect(ratio, rounds).toBeLessThan(3);
 });

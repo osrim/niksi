@@ -1,9 +1,13 @@
 import { expect, test } from "bun:test";
+import { judgedFinding } from "./judged-finding.ts";
 import { silentExec } from "./silent-exec.ts";
 import { readText } from "./skill-text.ts";
 
 const scan = (lines: string[], escalated = false) =>
-  silentExec(readText("run.sh", lines.join("\n")), () => escalated);
+  judgedFinding(
+    silentExec(() => escalated),
+    readText("run.sh", lines.join("\n")),
+  );
 
 const severity = (...lines: string[]) => scan(lines)?.severity;
 

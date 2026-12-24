@@ -94,12 +94,12 @@ export const confusableHost = ({ text, isCode, isBundled }: TextFile): Detected 
   return {
     severity: best.severity,
     line: lineAt(text, best.index),
-    detail: matchDetail(best.detail, false, found.length),
+    detail: matchDetail(best.detail, found.length),
     matches: found.map(({ index, severity, detail, text: matched }) => ({
       severity,
       line: lineAt(text, index),
       text: matched,
-      detail: matchDetail(detail, false, 1),
+      detail: matchDetail(detail, 1),
     })),
   };
 };

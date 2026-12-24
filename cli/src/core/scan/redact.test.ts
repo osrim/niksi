@@ -176,11 +176,9 @@ test.each([
   expect(ratio, rounds).toBeLessThan(3);
 });
 
-test("a match detail marks a warning and counts matches", () => {
-  expect(matchDetail("crontab jobs.cron", true, 3)).toBe(
-    "crontab jobs.cron (in a warning) (3 matches)",
-  );
-  expect(matchDetail(`${"a".repeat(170)}`, false, 1)).toBe(`${"a".repeat(160)}…`);
+test("a match detail is cut and counts matches", () => {
+  expect(matchDetail("crontab jobs.cron", 3)).toBe("crontab jobs.cron (3 matches)");
+  expect(matchDetail("a".repeat(170), 1)).toBe(`${"a".repeat(160)}…`);
 });
 
 test("an excerpt never splits a character in two at either cut", () => {

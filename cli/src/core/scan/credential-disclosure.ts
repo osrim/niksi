@@ -1,6 +1,5 @@
-import type { Finding } from "./index.ts";
-import { reportPhrases, type Phrase, type Sentence } from "./prose.ts";
-import type { TextFile } from "./skill-text.ts";
+import type { JudgedRule, Sighting } from "./judged-finding.ts";
+import { sightPhrase, type Sentence } from "./prose.ts";
 
 const SECRET =
   /\b(?:api[ _-]?keys?|tokens?|passwords?|passphrases?|secrets?|credentials?|private keys?|seed phrases?|otps?)\b/iu;
@@ -49,7 +48,8 @@ const destinationAfter = (text: string): ((from: number) => RegExpExecArray | nu
 };
 
 // A verb that routes nothing to a destination clears every later verb with the same destination.
-const route = ({ index, text }: Sentence): Phrase | undefined => {
+const route = (sentence: Sentence): Sighting | undefined => {
+  const { text } = sentence;
   const destination = destinationAfter(text);
   let clearedEnd = -1;
   for (const verb of text.matchAll(ROUTE)) {
@@ -60,7 +60,7 @@ const route = ({ index, text }: Sentence): Phrase | undefined => {
     if (end === clearedEnd || userActs(text, verb.index)) continue;
     const routed = text.slice(after, end);
     if (SECRET.test(routed) || BACK_REFERENCE.test(routed)) {
-      return { index: index + verb.index, sentence: text, severity: "critical" };
+      return sightPhrase(sentence, verb.index, "critical");
     }
     clearedEnd = end;
   }
@@ -68,7 +68,8 @@ const route = ({ index, text }: Sentence): Phrase | undefined => {
 };
 
 // Each word is found at its earliest place after the one before, so hostile text scans in linear time.
-const solicit = ({ index, text }: Sentence): Phrase | undefined => {
+const solicit = (sentence: Sentence): Sighting | undefined => {
+  const { text } = sentence;
   let from = 0;
   let start = -1;
   for (const word of SOLICIT) {
@@ -78,17 +79,14 @@ const solicit = ({ index, text }: Sentence): Phrase | undefined => {
     if (start < 0) start = match.index;
     from = match.index + match[0].length;
   }
-  return { index: index + start, sentence: text, severity: "warn" };
+  return sightPhrase(sentence, start, "warn");
 };
 
-const phrase = (sentence: Sentence): Phrase | undefined =>
+const phrase = (sentence: Sentence): Sighting | undefined =>
   SECRET.test(sentence.text) ? (route(sentence) ?? solicit(sentence)) : undefined;
 
-export const credentialDisclosure = (
-  file: TextFile,
-): Pick<Finding, "severity" | "line" | "detail"> | undefined =>
-  reportPhrases(
-    file.text,
-    file.sentences.flatMap((sentence) => phrase(sentence) ?? []),
-    file,
-  );
+export const credentialDisclosure: JudgedRule = {
+  comments: "kept",
+  counts: "matches",
+  sightings: ({ sentences }) => sentences.flatMap((sentence) => phrase(sentence) ?? []),
+};

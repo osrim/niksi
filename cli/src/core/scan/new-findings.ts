@@ -1,6 +1,6 @@
 import type { SkillFile } from "../skill/files.ts";
 import { scanMatches, shownDetail, type Finding, type Match, type ScannedSkill } from "./index.ts";
-import { DETAIL_LENGTH, excerpt, matchDetail } from "./redact.ts";
+import { describe } from "./judged-finding.ts";
 import { rank, strongest } from "./severity.ts";
 
 export interface ComparedScan {
@@ -63,25 +63,6 @@ const unchangedOf = (baseline: Baseline, found: Finding, stops: Match[]): Set<Ma
       .filter((match) => takeInstalled(baseline, found, match)),
   );
 
-// Past the excerpt and its masking margin, so many matches in one long text each cost the same.
-const QUOTE_REACH = 4096;
-
-const quoted = (match: Match, count: number): string => {
-  const { text, quiet = false, at = 0, evidence, evidenceLine } = match;
-  const from = Math.max(0, at - QUOTE_REACH);
-  const near = text.slice(from, at + QUOTE_REACH);
-  if (evidence === undefined || evidenceLine === undefined) {
-    return matchDetail(near, quiet, count, at - from);
-  }
-  const half = DETAIL_LENGTH / 2;
-  return [
-    `${excerpt(near, half, at - from)} → ${excerpt(evidence.slice(0, QUOTE_REACH), half)}`,
-    `(line ${evidenceLine})`,
-    ...(quiet ? ["(in a warning)"] : []),
-    ...(count > 1 ? [`(${count} matches)`] : []),
-  ].join(" ");
-};
-
 // Every match picked is the finding as the rule reported it, so a rule with no match list keeps its detail.
 const fromMatches = (found: Scanned, picked: Match[]): Finding => {
   const { matches, line, ...rest } = found;
@@ -91,11 +72,7 @@ const fromMatches = (found: Scanned, picked: Match[]): Finding => {
     ...rest,
     severity: best.severity,
     ...(best.line === undefined ? {} : { line: best.line }),
-    detail: shownDetail(
-      best.detail === undefined
-        ? quoted(best, picked.length)
-        : [best.detail, ...(picked.length > 1 ? [`(${picked.length} matches)`] : [])].join(" "),
-    ),
+    detail: shownDetail(describe(best, picked.length)),
   };
 };
 

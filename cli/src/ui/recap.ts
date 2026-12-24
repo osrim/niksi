@@ -1,5 +1,6 @@
 import type { Scope } from "../core/paths.ts";
 import {
+  exitCodeOf,
   hasRecap,
   inGroup,
   LEFT_OUT,
@@ -171,6 +172,12 @@ const lastLine = (report: RunReport): string =>
     report.lockfileChanged,
   );
 
+// The one place that sets the exit code of a run with a report.
+const endRun = (report: RunReport, line: string): void => {
+  process.exitCode = exitCodeOf(report);
+  outro(line);
+};
+
 export const printRecap = (report: RunReport): void => {
   for (const kind of LEFT_OUT) {
     const { title, log: write } = HEADINGS[kind];
@@ -183,11 +190,11 @@ export const printRecap = (report: RunReport): void => {
   );
   if (report.fold === "counts") printCounts(report);
   else printLanded(report);
-  outro(lastLine(report));
+  endRun(report, lastLine(report));
 };
 
 // A run that tried to land no skill ends with its no-op message instead.
 export const finishRun = (report: RunReport, noop: string): void => {
   if (hasRecap(report)) printRecap(report);
-  else outro(noop);
+  else endRun(report, noop);
 };

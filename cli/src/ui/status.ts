@@ -13,7 +13,7 @@ import {
   type UpdatableVerdict,
   type UpdateVerdict,
 } from "../core/source/upstream.ts";
-import { fail, markFailed } from "./prompt.ts";
+import { fail } from "./prompt.ts";
 import { logError, logWarn } from "./report.ts";
 import { bold, dim, escapeLine, pad, skillName, tildify } from "./style.ts";
 import { plural } from "../core/plural.ts";
@@ -90,7 +90,6 @@ const goneMessage = ({ skill, source }: GoneVerdict, scope: Scope): string => {
 
 export const reportVerdicts = (
   verdicts: UpdateVerdict[],
-  requested: string[],
   scope: Scope,
 ): { moved: MovedVerdict[]; outdated: OutdatedVerdict[]; upToDate: string[] } => {
   const moved: MovedVerdict[] = [];
@@ -98,19 +97,15 @@ export const reportVerdicts = (
   const upToDate: string[] = [];
   for (const verdict of verdicts) {
     const { skill } = verdict;
-    const failed = (message: string): void => {
-      logError(message);
-      if (requested.includes(skill.name)) markFailed();
-    };
     switch (verdict.kind) {
       case "unreachable":
-        failed(`${skillName(skill.name)}: no upstream. ${verdict.error}`);
+        logError(`${skillName(skill.name)}: no upstream. ${verdict.error}`);
         break;
       case "gone":
-        failed(goneMessage(verdict, scope));
+        logError(goneMessage(verdict, scope));
         break;
       case "rewritten":
-        failed(
+        logError(
           `${skillName(skill.name)}: pinned ref "${verdict.pinnedAs}" was rewritten. ${shortId({ commit: verdict.expected })} → ${shortId({ commit: verdict.actual })}.\nReinstall to accept it.`,
         );
         break;

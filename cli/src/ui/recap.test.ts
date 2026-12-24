@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { RunReport, SkillOutcome } from "../core/run-report.ts";
 import type { Finding } from "../core/scan/index.ts";
 import { captureOutput, type CapturedOutput } from "../test-output.ts";
-import { countLine, printRecap, withCommitHint } from "./recap.ts";
+import { countLine, finishRun, printRecap, withCommitHint } from "./recap.ts";
 
 let output: CapturedOutput;
 
@@ -12,6 +12,7 @@ beforeEach(() => {
 
 afterEach(() => {
   output.restore();
+  process.exitCode = 0;
 });
 
 const finding = (over: Partial<Finding> & Pick<Finding, "severity" | "rule">): Finding =>
@@ -31,6 +32,14 @@ const report = (skills: SkillOutcome[], over: Partial<RunReport> = {}): RunRepor
   lockfileChanged: true,
   ...over,
 });
+
+const failed: SkillOutcome = { kind: "failed", name: "golf", error: "nope" };
+const blocked: SkillOutcome = {
+  kind: "blocked",
+  name: "india",
+  findings: [],
+  retry: "nik add acme/multi india -p",
+};
 
 const lines = (): string[] => output.text().trimEnd().split("\n");
 
@@ -381,4 +390,35 @@ test("an install recap where nothing landed prints no counts line", () => {
 
   expect(output.text()).not.toContain("in place");
   expect(lines().at(-1)).toContain("Nothing installed. 1 kept your edits.");
+});
+
+test.each<[string, Partial<RunReport>, number, string]>([
+  ["a blocked skill", { skills: [blocked, failed, landed("alpha")] }, 3, "1 failed, 1 blocked."],
+  ["a failed skill", { skills: [failed, landed("alpha")] }, 1, "Added 1 of 2 skills (project)."],
+  ["no skill to count", { skills: [{ kind: "up-to-date", name: "a" }] }, 0, "Nothing to add."],
+  ["an unwritten report file", { skills: [], reportFileFailed: true }, 1, "Nothing to add."],
+])("a run with %s ends with the exit code of its report", (_state, over, code, line) => {
+  finishRun(report([], over), "Nothing to add.");
+
+  expect(process.exitCode).toBe(code);
+  expect(lines().at(-1)).toContain(line);
+});
+
+test("for every mix of outcomes, the last line names the reason for the exit code", () => {
+  const outcomes: SkillOutcome[] = [
+    landed("alpha"),
+    { kind: "declined", name: "bravo", findings: [] },
+    { kind: "waiting", name: "charlie", to: { tag: "v2.0.0" }, age: 60 },
+    { kind: "kept", name: "delta" },
+    { kind: "gone", name: "echo", requested: true },
+    failed,
+    blocked,
+  ];
+  for (let mix = 1; mix < 2 ** outcomes.length; mix++) {
+    printRecap(report(outcomes.filter((_, index) => (mix >> index) % 2 === 1)));
+
+    const line = lines().at(-1)!;
+    const expected = line.includes("blocked") ? 3 : /failed|kept your edits/u.test(line) ? 1 : 0;
+    expect([line, process.exitCode]).toEqual([line, expected]);
+  }
 });

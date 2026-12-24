@@ -3,7 +3,7 @@ import { emitKeypressEvents, type Key } from "node:readline";
 import { ReadStream } from "node:tty";
 import { isAccessible } from "@clack/core";
 import * as p from "@clack/prompts";
-import { CRITICAL_EXIT } from "../core/scan/index.ts";
+import { noTerminalExitCode, type RunReport } from "../core/run-report.ts";
 import { logError, logInfo } from "./report.ts";
 import { closingText, log, withGutter } from "./log.ts";
 import { dim, green, magenta, red } from "./style.ts";
@@ -39,10 +39,6 @@ export const unwrap = <T>(value: T | typeof p.CANCEL_SYMBOL): T => {
   return value as T;
 };
 
-export const markFailed = (): void => {
-  process.exitCode = process.exitCode === CRITICAL_EXIT ? CRITICAL_EXIT : 1;
-};
-
 export const exitWithError = (message: string, exitCode: number): never => {
   if (frameOpen) {
     logError(message);
@@ -56,14 +52,13 @@ export const exitWithError = (message: string, exitCode: number): never => {
 
 export const fail = (message: string): never => exitWithError(message, 1);
 
-export const failNoTTY = (question: string, remedy: string): never =>
+// A command that can block a skill before it asks passes its run report.
+export const requireTTY = (question: string, remedy: string, report?: RunReport): void => {
+  if (isInteractive()) return;
   exitWithError(
     `${question}, and there is no terminal to ask.\n${remedy}`,
-    process.exitCode === CRITICAL_EXIT ? CRITICAL_EXIT : 2,
+    noTerminalExitCode(report),
   );
-
-export const requireTTY = (question: string, remedy: string): void => {
-  if (!isInteractive()) failNoTTY(question, remedy);
 };
 
 type Spinner = Pick<p.SpinnerResult, "start" | "stop" | "error" | "clear">;

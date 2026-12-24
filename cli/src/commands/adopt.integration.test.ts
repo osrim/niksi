@@ -327,6 +327,36 @@ test("copies that differ are skipped, and naming one exits 1", async () => {
   expect(existsSync(join(dir, "niksi-lock.json"))).toBe(false);
   expect(await readFile(join(dir, ".claude", "skills", "drift", "SKILL.md"), "utf8")).toBe(V1);
   expect(await listJson(dir)).toEqual([]);
+  expect(adopted.stdout).toContain("Failed (1)");
+  expect(adopted.stdout).toContain("drift: copies differ");
+  expect(lastLine(adopted.stdout)).toBe("└  Nothing adopted. 1 failed.");
+});
+
+test("a skipped skill counts as failed only when it is named, and the others are adopted", async () => {
+  const dir = await project("differ-batch");
+  await writeSkillMd(join(dir, ".claude", "skills", "drift"), V1);
+  await writeSkillMd(join(dir, ".agents", "skills", "drift"), V2);
+  await makeSkill(join(dir, ".claude", "skills"), "good");
+  await makeSkill(join(dir, ".claude", "skills"), "other");
+
+  const named = await runCli(dir, "adopt", "drift", "good", "-y", "-p");
+  expect(named.exitCode).toBe(1);
+  expect(named.stdout).toContain("Failed (1)");
+  expect(named.stdout).toContain("drift: copies differ");
+  expect(lastLine(named.stdout)).toBe(
+    "└  Adopted 1 of 2 skills (project). 1 failed. Commit niksi-lock.json.",
+  );
+  expect(Object.keys(await readLockJson(dir))).toEqual(["good"]);
+
+  const unnamed = await runCli(dir, "adopt", "--all", "-y", "-p");
+  expect(unnamed.exitCode).toBe(0);
+  expect(unnamed.stderr).toContain("drift: copies differ");
+  expect(unnamed.stdout).not.toContain("Failed");
+  expect(lastLine(unnamed.stdout)).toBe("└  Adopted 1 skill (project). Commit niksi-lock.json.");
+
+  const nothing = await runCli(dir, "adopt", "--all", "-y", "-p");
+  expect(nothing.exitCode).toBe(0);
+  expect(lastLine(nothing.stdout)).toBe("└  Nothing to adopt.");
 });
 
 test("a skipped link names its target with control characters escaped", async () => {
@@ -340,6 +370,9 @@ test("a skipped link names its target with control characters escaped", async ()
   expect(adopted.exitCode).toBe(1);
   expect(adopted.stderr).not.toContain("\u001B[2J");
   expect(adopted.stderr).toContain("escaped-link-^[[2J-target");
+  expect(adopted.stdout).not.toContain("\u001B[2J");
+  expect(adopted.stdout).toContain("pdf: links to ~/escaped-link-^[[2J-target");
+  expect(lastLine(adopted.stdout)).toBe("└  Nothing adopted. 1 failed.");
   expect(existsSync(join(dir, "niksi-lock.json"))).toBe(false);
 });
 

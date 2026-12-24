@@ -1,5 +1,5 @@
 import type { Scope } from "./paths.ts";
-import type { Finding } from "./scan/index.ts";
+import { CRITICAL_EXIT, type Finding } from "./scan/index.ts";
 import type { Labelled } from "./source/revision.ts";
 
 // What an update wrote: no stat means the revision moved without file changes.
@@ -68,6 +68,8 @@ export interface RunReport {
   lockfileChanged: boolean;
   // How plain successes print: a line of names per revision, or one line of counts.
   fold?: "names" | "counts";
+  // Set when `update` could not write its --report file. It fails the run, and no skill counts for it.
+  reportFileFailed?: boolean;
 }
 
 export type RecapGroup = "landed" | "declined" | "waiting" | "kept" | "failed" | "blocked";
@@ -111,3 +113,25 @@ export const outcomesOf = <K extends OutcomeKind>(
 // The recap counts only the skills the run tried to land.
 export const hasRecap = (report: RunReport): boolean =>
   report.skills.some((skill) => groupOf(skill) !== null);
+
+const GROUP_EXIT: Record<RecapGroup, number> = {
+  landed: 0,
+  declined: 0,
+  waiting: 0,
+  kept: 1,
+  failed: 1,
+  blocked: CRITICAL_EXIT,
+};
+
+export const exitCodeOf = (report: RunReport): number =>
+  report.skills.reduce(
+    (worst, skill) => {
+      const group = groupOf(skill);
+      return group === null ? worst : Math.max(worst, GROUP_EXIT[group]);
+    },
+    report.reportFileFailed ? 1 : 0,
+  );
+
+// The code of a run that stops at a prompt with no terminal to ask in.
+export const noTerminalExitCode = (report?: RunReport): number =>
+  report && exitCodeOf(report) === CRITICAL_EXIT ? CRITICAL_EXIT : 2;

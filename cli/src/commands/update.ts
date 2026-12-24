@@ -16,7 +16,7 @@ import {
   type InstalledSkill,
 } from "../core/install/destination.ts";
 import { tildify, type Scope } from "../core/paths.ts";
-import { CRITICAL_EXIT, type Finding } from "../core/scan/index.ts";
+import type { Finding } from "../core/scan/index.ts";
 import { readDirFiles } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
 import { IntegrityError } from "../core/install/store.ts";
@@ -140,7 +140,7 @@ const writeReport = async (path: string, report: RunReport): Promise<void> => {
     log.info(`Wrote ${tildify(path)}`);
   } catch (cause) {
     logError(`Could not write the report: ${(cause as Error).message}`);
-    if (!process.exitCode) process.exitCode = 1;
+    report.reportFileFailed = true;
   }
 };
 
@@ -210,7 +210,7 @@ const updateScope = async (
   );
   const requested = requestedNames(skills, names, all) ?? [];
   recordVerdicts(report, requested, verdicts);
-  const { moved, outdated, upToDate } = reportVerdicts(verdicts, requested, scope);
+  const { moved, outdated, upToDate } = reportVerdicts(verdicts, scope);
   if (names.length > 0 && names.every((name) => upToDate.includes(name))) {
     return `${names.map(skillName).join(", ")} ${names.length === 1 ? "is" : "are"} up to date.`;
   }
@@ -254,7 +254,6 @@ const blockSources = (
   const violations = policyViolations(policy, skills);
   if (violations.length === 0) return skills;
   for (const violation of violations) logSourceBlocked(violation, report.scope);
-  process.exitCode = CRITICAL_EXIT;
   for (const { name, reason } of violations) {
     report.skills.push({
       kind: "blocked",
@@ -298,7 +297,7 @@ const chooseUpdates = async (
 
   let selected = selection.selected;
   if (selection.needsPrompt) {
-    const picked = await pickUpdates(candidates);
+    const picked = await pickUpdates(candidates, report);
     selected = selectUpdates(candidates, picked, false).selected;
   }
   const selectedNames = new Set(selected.map((verdict) => verdict.skill.name));
@@ -360,6 +359,7 @@ const writeUpdates = async (
       ),
       notDone: "not updated",
     },
+    report,
   });
   if (!proceed) {
     report.skills.push(
@@ -660,7 +660,7 @@ const runCheck = async (names: string[], options: UpdateOptions): Promise<void> 
 };
 
 const reportCheck = (verdicts: UpdateVerdict[], scope: Scope): void => {
-  const { moved, outdated } = reportVerdicts(verdicts, [], scope);
+  const { moved, outdated } = reportVerdicts(verdicts, scope);
   reportOutdated([...outdated, ...moved]);
   if (moved.length + outdated.length > 0) {
     log.info(`Run ${dim(`nik update${scopeFlag(scope)}`)} to choose which updates to install.`);

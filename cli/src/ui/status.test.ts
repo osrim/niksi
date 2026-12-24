@@ -339,12 +339,10 @@ describe("reportVerdicts", () => {
 
   beforeEach(() => {
     output = captureOutput();
-    process.exitCode = 0;
   });
 
   afterEach(() => {
     output.restore();
-    process.exitCode = 0;
   });
 
   test("moved, outdated, and up-to-date verdicts are returned and print nothing", () => {
@@ -352,7 +350,7 @@ describe("reportVerdicts", () => {
     const outdated: UpdateVerdict = { kind: "outdated", ...base("o") };
     const upToDate: UpdateVerdict = { kind: "up-to-date", ...base("u") };
 
-    expect(reportVerdicts([moved, outdated, upToDate], [], "project")).toEqual({
+    expect(reportVerdicts([moved, outdated, upToDate], "project")).toEqual({
       moved: [moved],
       outdated: [outdated],
       upToDate: ["u"],
@@ -361,60 +359,46 @@ describe("reportVerdicts", () => {
   });
 
   test("a gone skill from a local source names the project scope explicitly", () => {
-    reportVerdicts([{ kind: "gone", ...base(), source: sourceFor("local:/src") }], [], "project");
+    reportVerdicts([{ kind: "gone", ...base(), source: sourceFor("local:/src") }], "project");
     expect(output.text()).toContain("Run nik remove tdd -p to remove it.");
   });
 
   test("a gone skill from a Git source does not suggest remove", () => {
-    reportVerdicts([{ kind: "gone", ...base() }], ["tdd"], "global");
+    reportVerdicts([{ kind: "gone", ...base() }], "global");
     expect(output.text()).not.toContain("nik remove");
   });
 
-  test.each<{ verdict: UpdateVerdict; message: string; named: number; unnamed: number }>([
+  test.each<{ verdict: UpdateVerdict; message: string }>([
     {
       verdict: { kind: "unreachable", error: "cannot reach r", ...base() },
       message: "tdd: no upstream. cannot reach r",
-      named: 1,
-      unnamed: 0,
     },
     {
       verdict: { kind: "gone", ...base() },
       message: "tdd: source no longer has skills/tdd.",
-      named: 1,
-      unnamed: 0,
     },
     {
       verdict: { kind: "gone", ...base(), source: sourceFor("local:/src") },
       message: "tdd: source no longer has skills/tdd.\n│  Run nik remove tdd -g to remove it.",
-      named: 1,
-      unnamed: 0,
     },
     {
       verdict: { kind: "rewritten", pinnedAs: "v1", expected: OLD, actual: NEW, ...base() },
       message:
         'tdd: pinned ref "v1" was rewritten. aaaaaaaa → bbbbbbbb.\n│  Reinstall to accept it.',
-      named: 1,
-      unnamed: 0,
     },
     {
       verdict: { kind: "pinned", ...base("tdd", { pinnedAs: "v1" }, { tag: "v2" }) },
       message: "tdd: pinned at v1. Latest: v2.\n│  Run nik update tdd -g to update.",
-      named: 0,
-      unnamed: 0,
     },
   ])(
-    "$verdict.kind prints its message and sets the exit code",
-    ({ verdict: reported, message, named, unnamed }) => {
-      expect(reportVerdicts([reported], [], "global")).toEqual({
+    "$verdict.kind prints its message and is not a candidate",
+    ({ verdict: reported, message }) => {
+      expect(reportVerdicts([reported], "global")).toEqual({
         moved: [],
         outdated: [],
         upToDate: [],
       });
       expect(output.text()).toContain(message);
-      expect(process.exitCode).toBe(unnamed);
-
-      reportVerdicts([reported], ["tdd"], "global");
-      expect(process.exitCode).toBe(named);
     },
   );
 });

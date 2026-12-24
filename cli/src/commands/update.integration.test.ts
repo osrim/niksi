@@ -1136,7 +1136,41 @@ test("an empty picker after a refused source exits 3 and ends with Nothing updat
 
   expect(result.exitCode).toBe(3);
   expect(lastLine(result.stdout)).toBe("└  Nothing updated. 1 blocked.");
+
+  const noTerminal = await runCli(fixture.project, "update");
+
+  expect(noTerminal.exitCode).toBe(3);
+  expect(noTerminal.stderr).toContain("nik update needs to know which skills");
 });
+
+test.skipIf(process.getuid?.() === 0)(
+  "a report file that cannot be written exits 1, or 3 when a skill is blocked",
+  async () => {
+    const fixture = await setupUpdate("report-write", ["clean", "dangerous"], ["clean"]);
+    const report = join(fixture.project, "locked.md");
+    await writeFile(report, "old\n");
+    await chmod(report, 0o444);
+    const update = (): ReturnType<RunCli> =>
+      runCli(fixture.project, "update", "--all", "--yes", "--report", "locked.md");
+
+    const updated = await update();
+    expect(updated.exitCode).toBe(1);
+    expect(updated.stderr).toContain("Could not write the report");
+    expect(lastLine(updated.stdout)).toBe("└  Updated 2 skills (project). Commit niksi-lock.json.");
+
+    const nothing = await update();
+    expect(nothing.exitCode).toBe(1);
+    expect(lastLine(nothing.stdout)).toBe("└  Nothing to update.");
+
+    await writeFile(join(fixture.repo, "dangerous", "hooks.json"), "{}\n");
+    await commitAll(fixture.repo, "add hooks");
+    await tagHead(fixture.repo, "v1.2.0");
+    const blocked = await update();
+    expect(blocked.exitCode).toBe(3);
+    expect(blocked.stderr).toContain("Could not write the report");
+    expect(await readFile(report, "utf8")).toBe("old\n");
+  },
+);
 
 test("update skips a skill whose source niksi.json does not allow, updates the rest, and exits 3 when another skill fails", async () => {
   const fixture = await setupUpdate("policy-source", ["allowed", "dropped"], ["allowed"]);

@@ -9,7 +9,7 @@ import {
 } from "../core/install/destination.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { noteReferrers } from "../ui/deps.ts";
-import { confirm, land } from "../ui/flow.ts";
+import { confirm, landAndClose } from "../ui/flow.ts";
 import { countLine } from "../ui/recap.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { pickRecorded } from "../ui/pick.ts";
@@ -81,7 +81,7 @@ export const run = async (args: string[], options: RemoveOptions): Promise<void>
     return;
   }
 
-  await land({
+  await landAndClose({
     items: selection,
     name: (name) => name,
     apply: async (name) => {

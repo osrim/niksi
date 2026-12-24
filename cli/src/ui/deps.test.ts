@@ -64,7 +64,6 @@ afterEach(() => {
   restoreEnv();
   mock.restore();
   restoreTty();
-  process.exitCode = 0;
 });
 
 const printed = (): string => output.text();

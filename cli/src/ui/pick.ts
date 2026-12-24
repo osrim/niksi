@@ -11,6 +11,7 @@ import {
   type Location,
   type Shortfall,
 } from "../core/install/destination.ts";
+import type { RunReport } from "../core/run-report.ts";
 import { isApproved, type LockEntry, type Lockfile } from "../core/install/lockfile.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
 import type { Scope } from "../core/paths.ts";
@@ -311,8 +312,11 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
   return split(await pickFrom("Select skills to add", source.id, rows), true);
 };
 
-export const pickUpdates = async (updatable: UpdatableVerdict[]): Promise<string[]> => {
-  requireTTY("nik update needs to know which skills", SELECTION_REMEDY);
+export const pickUpdates = async (
+  updatable: UpdatableVerdict[],
+  report: RunReport,
+): Promise<string[]> => {
+  requireTTY("nik update needs to know which skills", SELECTION_REMEDY, report);
   const groups = groupOptionsBySource(
     updatable,
     (verdict) => verdict.skill.source,

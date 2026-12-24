@@ -96,19 +96,20 @@ export const blockReadings = (text: string): Blocks[] => {
   return frontmatter ? [blocksOf(text), blocksOf(body)] : [blocksOf(text)];
 };
 
-const fencedLines = (text: string): Set<number> => {
+const fencedLines = ({ fences }: Blocks): Set<number> => {
   const lines = new Set<number>();
-  const { frontmatter, body } = splitFrontmatter(text);
-  for (const fence of [frontmatter, body].flatMap((part) => blocksOf(part).fences)) {
+  for (const fence of fences) {
     for (let line = fence.startLine; line < fence.endLineExclusive; line += 1) lines.add(line);
   }
   return lines;
 };
 
+// Where the two readings of a body line disagree, the line stays.
 export const stripFencedCode = (text: string): string => {
-  const fenced = fencedLines(text);
+  const [whole, body = whole!] = blockReadings(text).map(fencedLines);
+  const bodyLine = lineStarts(splitFrontmatter(text).frontmatter).length - 1;
   return text
     .split("\n")
-    .map((line, index) => (fenced.has(index) ? "" : line))
+    .map((line, i) => (whole!.has(i) && (i < bodyLine || body.has(i)) ? "" : line))
     .join("\n");
 };

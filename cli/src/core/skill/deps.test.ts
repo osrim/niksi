@@ -40,6 +40,18 @@ test("a mention after a description that holds a line of three backticks still c
   expect(names([md("SKILL.md", text)])).toEqual(["tdd"]);
 });
 
+test("a mention after a description that holds a fenced `---` still counts", () => {
+  const text =
+    "---\nname: self\ndescription: |\n  Formats code.\n  ```\n  ---\n  ```\n---\nUse /tdd here.\n\n```\n/research\n```\n";
+  expect(names([md("SKILL.md", text)])).toContain("tdd");
+});
+
+test("a mention in a fence is an example, in the description and in the body", () => {
+  const text =
+    "---\nname: self\ndescription: |\n  Formats code.\n  ```\n  /tdd\n  ```\n---\nBody.\n\n```\n/research\n```\n";
+  expect(names([md("SKILL.md", text)])).toEqual([]);
+});
+
 test("only names known in the repo resolve", () => {
   const text = "Write to /tmp, see /issues and /docs, run /compact, check /users/me.";
   expect(names([md("SKILL.md", text)])).toEqual([]);

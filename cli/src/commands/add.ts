@@ -124,7 +124,7 @@ export const run = async (
   refuseSource(sourceViolation(policy, source.id));
   const fetched = await resolveSource(source, parsed);
   if (!fetched) return;
-  const { rev } = fetched;
+  const { rev, ref } = fetched;
   if (!(await confirmOutsideProject(parsed, coordinate, scope, options))) {
     outro("Nothing added.");
     return;
@@ -155,7 +155,7 @@ export const run = async (
   const context: AddContext = {
     source: listing.source,
     rev,
-    ref: parsed.ref,
+    ref,
     root: listing.root,
     scope,
     agents,
@@ -439,6 +439,7 @@ const cooldownLine = async (
 
 interface Fetched {
   rev: Revision;
+  ref: string | undefined;
   skills: DiscoveredSkill[];
   root: string;
 }
@@ -460,12 +461,12 @@ const resolveSource = async (source: Source, coordinate: Coordinate): Promise<Fe
     spinner.error(coordinate.kind === "local" ? "Cannot read that directory" : "Fetch failed");
     return fail((e as Error).message);
   }
-  const { rev, skills, dir } = found;
+  const { rev, ref, skills, dir } = found;
   if (skills.length === 0) {
     outro(dir ? `No SKILL.md found under ${dir}/.` : "No SKILL.md found.");
     return null;
   }
-  return { rev, skills, root: dir };
+  return { rev, ref, skills, root: dir };
 };
 
 interface AddContext {

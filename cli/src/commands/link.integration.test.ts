@@ -832,6 +832,35 @@ test("add of a raw GitHub URL installs the branch or tag that its full ref names
   }
 });
 
+test("a branch in a forge URL and after @ shows on the fetch line and in the recap", async () => {
+  const forge = "https://github.com/o/branch-label";
+  const repo = join(tmp, "branch-label");
+  await makeSkill(join(repo, "skills"), "demo");
+  await initRepo(repo);
+  await commitAll(repo, "init");
+  await $`git -C ${repo} branch feature/x`.quiet();
+  const restore = captureEnv("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0");
+  process.env.GIT_CONFIG_COUNT = "1";
+  process.env.GIT_CONFIG_KEY_0 = `url.${pathToFileURL(repo).href}.insteadOf`;
+  process.env.GIT_CONFIG_VALUE_0 = forge;
+  try {
+    for (const [name, coordinate] of [
+      ["branch-label-url", `${forge}/tree/feature/x`],
+      ["branch-label-at", "o/branch-label@feature/x"],
+    ] as const) {
+      const root = await project(name);
+      const added = await runCli(root, "add", coordinate, "demo", "-p", "--agent", "claude", "-y");
+      expect(added.exitCode).toBe(0);
+      expect(added.stdout).toContain("o/branch-label @ feature/x: 1 skill");
+      expect(added.stdout).toContain("Added @ feature/x: demo");
+      expect((await readSkills(root))["demo"]).toMatchObject({ branch: "feature/x", track: "pin" });
+      expect(await listedRow(root)).toMatchObject({ name: "demo", state: "installed" });
+    }
+  } finally {
+    restore();
+  }
+});
+
 test("add of owner/repo/<path> that discovery skips installs that skill rooted at the path", async () => {
   const forge = "https://github.com/o/hidden-skills";
   const repo = join(tmp, "hidden-skills");

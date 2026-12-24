@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { quarterSlowdown } from "../../test-timing.ts";
 import { MODE_FILE, MODE_SYMLINK, type SkillFile } from "../skill/files.ts";
 import * as files from "../skill/files.ts";
 import * as markdown from "../skill/markdown.ts";
@@ -105,6 +106,15 @@ test("a link counts once when both readings find it, and once more for each copy
   const link = "[a.com](https://b.com)";
   const found = readText("SKILL.md", `---\ndescription: ${link}\n---\n${link} ${link}\n`).links;
   expect(found.map(({ line }) => line)).toEqual([2, 4, 4]);
+});
+
+test("many links that share one long target merge without a copy of it for each", () => {
+  const { ratio, rounds } = quarterSlowdown((times) => {
+    const target = `https://b.com/${"a".repeat(times * 10)}`;
+    const body = `${"[a.com][r]\n".repeat(times)}\n[r]: ${target}\n`;
+    expect(readText("SKILL.md", `---\nname: x\n---\n${body}`).links).toHaveLength(times);
+  }, 16_000);
+  expect(ratio, rounds).toBeLessThan(3);
 });
 
 test("a hidden sentence keeps its offset in the file", () => {

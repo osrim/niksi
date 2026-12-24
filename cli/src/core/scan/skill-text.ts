@@ -87,12 +87,22 @@ interface Reading {
 
 type Readings = (text: string) => Reading;
 
-const linkKey = ({ line, label, href }: TextLink): string => JSON.stringify([line, label, href]);
+const placeOf = ({ line, label }: TextLink): string => `${line}\0${label}`;
 
+// The target is a map key of its own, never joined, because many links can share one long target.
 const linksOf = ([whole, body]: Blocks[]): TextLink[] => {
   if (!body) return whole!.links;
-  const known = Map.groupBy(whole!.links, linkKey);
-  const added = body.links.filter((link) => !known.get(linkKey(link))?.pop());
+  const known = new Map<string, Map<string, number>>();
+  for (const link of whole!.links) {
+    const places = known.get(link.href) ?? new Map<string, number>();
+    known.set(link.href, places.set(placeOf(link), (places.get(placeOf(link)) ?? 0) + 1));
+  }
+  const added = body.links.filter((link) => {
+    const places = known.get(link.href);
+    const count = places?.get(placeOf(link)) ?? 0;
+    if (count > 0) places!.set(placeOf(link), count - 1);
+    return count === 0;
+  });
   return [...whole!.links, ...added].toSorted((a, b) => a.line - b.line);
 };
 

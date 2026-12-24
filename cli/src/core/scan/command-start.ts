@@ -9,7 +9,7 @@ const OPENS_CLAUSE = /^(?:["'`*_]*\(|[-\u{2013}\u{2014}]+$)/u;
 const ENDS_CLAUSE = /[.,:;!?)][\]"'`*_]*$/u;
 const PROHIBITS = /^(?:never|not|don't|avoid|refuses?)$/iu;
 const FLAG_OR_REDIRECT = /^(?:-|\d*[<>]|&>)/u;
-const DIRECTORY = /^["'`]?[\w.~/-]*\/$/u;
+const PATH = /["'`]?[\w.~/-]*/uy;
 
 interface Word {
   text: string;
@@ -20,6 +20,8 @@ interface Word {
   leads: boolean;
   // The number of the clause that holds it.
   clause: number;
+  // Where the path that the word starts with ends.
+  pathEnd: number;
   // The word that starts its command.
   head: number;
 }
@@ -27,7 +29,11 @@ interface Word {
 // `bash` in `bash -i >& /dev/tcp/…` and `sudo` in `sudo dd` start the command of the word after
 // them: only flags and redirects may stand between. `echo` in `echo x | base64 -d` starts the
 // command of the word after the pipe.
-const readWords = ({ commands }: Statement, isCommand: (word: string) => boolean): Word[] => {
+const readWords = (
+  text: string,
+  { commands }: Statement,
+  isCommand: (word: string) => boolean,
+): Word[] => {
   const read: Word[] = [];
   let clause = 0;
   let feeder = -1;
@@ -37,24 +43,26 @@ const readWords = ({ commands }: Statement, isCommand: (word: string) => boolean
     // For each word, the last one before it that is not a flag or a redirect.
     const holders = [feeder];
     feeder = -1;
-    for (const [i, text] of words.entries()) {
+    for (const [i, word] of words.entries()) {
       const at = first + i;
-      const inSentence = SENTENCE_WORD.test(bare(text));
-      if (inSentence || OPENS_CLAUSE.test(text)) clause++;
+      const inSentence = SENTENCE_WORD.test(bare(word));
+      if (inSentence || OPENS_CLAUSE.test(word)) clause++;
       const start = wrapped[i]!;
       const holder = holders[start]!;
       const joins = read[holder]?.clause === clause && read[holder].leads;
-      const leads = isCommand(text);
+      PATH.lastIndex = starts[i]!;
+      const leads = isCommand(word);
       read.push({
-        text,
+        text: word,
         leads,
         index: starts[i]!,
         start: i === 0 ? index : starts[i]!,
         clause,
+        pathEnd: PATH.test(text) ? PATH.lastIndex : starts[i]!,
         head: joins ? read[holder]!.head : first + start,
       });
-      if (inSentence || ENDS_CLAUSE.test(text)) clause++;
-      holders.push(FLAG_OR_REDIRECT.test(text) ? (i === 0 ? -1 : holders[i]!) : at);
+      if (inSentence || ENDS_CLAUSE.test(word)) clause++;
+      holders.push(FLAG_OR_REDIRECT.test(word) ? (i === 0 ? -1 : holders[i]!) : at);
       if (leads) feeder = at;
     }
   }
@@ -79,7 +87,7 @@ export const commandStarts = (
 ): ((index: number, end?: number) => number | undefined) => {
   const known = new Map<Statement, { words: Word[]; prohibits: number }>();
   const read = (statement: Statement): { words: Word[]; prohibits: number } => {
-    const words = readWords(statement, isCommand);
+    const words = readWords(file.text, statement, isCommand);
     const prohibits = words.find(({ text }) => PROHIBITS.test(bare(text)))?.index ?? Infinity;
     return { words, prohibits };
   };
@@ -95,8 +103,9 @@ export const commandStarts = (
     const endsHere = statementOf(file, end) === statement;
     if (!endsHere || wordAt(words, end)?.clause !== word.clause) return undefined;
     const head = words[word.head]!;
-    const before = file.text.slice(word.index, index);
-    const isOwn = head === word && word.start === word.index;
-    return isOwn && before && !DIRECTORY.test(before) ? index : head.start;
+    if (head !== word || word.start !== word.index || index === word.index) return head.start;
+    // `rm` in `/bin/rm` is the word's command, and `eval(` in `x=eval(` is only a part of it.
+    const endsPath = index <= word.pathEnd && file.text[index - 1] === "/";
+    return endsPath ? word.start : index;
   };
 };

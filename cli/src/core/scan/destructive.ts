@@ -39,8 +39,11 @@ const deletes = (target: string): RegExp =>
 
 const TARGET = String.raw`[^\s;&|)\x60]+`;
 const RECURSIVE_DELETE = deletes(TARGET);
-// A sentence can name a second delete after the first, as in "never rm -rf x, run rm -rf y".
-const NEXT_DELETE = deletes(String.raw`(?!sudo[ \t]|(?:\S*\/)?rm[ \t]+-)${TARGET}`);
+// A sentence can name a second delete after the first, as in "run rm -rf x, never rm -rf y", so the
+// targets of one end where the next begins.
+const SENTENCE_DELETE = deletes(
+  String.raw`(?!(?:sudo[ \t]+(?:-\S*[ \t]+)*)?(?:\S*\/)?rm[ \t]+-(?:[a-zA-Z]*[rR]|-recursive\b))${TARGET}`,
+);
 
 const deleteSeverity = (groups: Record<string, string | undefined> = {}): Severity | undefined => {
   const { sudo, flags = "", targets = "" } = groups;
@@ -140,8 +143,11 @@ const destroys = (command: Command, prose: boolean): Found[] => {
 };
 
 const recursiveDeletes = ({ text, kind, isCode }: TextFile): RegExpExecArray[] => {
-  const next = kind === "markdown" ? [...text.matchAll(NEXT_DELETE)] : [];
-  return [...text.matchAll(RECURSIVE_DELETE), ...next.filter(({ index }) => !isCode(index))];
+  const inSentences = kind === "markdown" ? [...text.matchAll(SENTENCE_DELETE)] : [];
+  return [
+    ...text.matchAll(RECURSIVE_DELETE).filter(({ index }) => kind !== "markdown" || isCode(index)),
+    ...inSentences.filter(({ index }) => !isCode(index)),
+  ];
 };
 
 const sightings = (file: TextFile): Sighting[] => {

@@ -48,6 +48,20 @@ test("a word that many flags follow is classified once", () => {
   expect(asked.filter((word) => word === "bash")).toHaveLength(1);
 });
 
+const findDirectories = (separator: string): void => {
+  const text = `Never run ${`dir${separator}`.repeat(20_000)}x`;
+  const startOf = commandStarts(readText("notes.md", text), leadsCommand);
+  for (const { index } of text.matchAll(/dir/gu)) startOf(index);
+};
+
+test("many matches inside one path find their command in linear time", () => {
+  const { ratio, rounds } = slowdown(
+    () => findDirectories("/"),
+    () => findDirectories(" "),
+  );
+  expect(ratio, rounds).toBeLessThan(3);
+});
+
 test("no command holds a match that runs on into another clause or statement", () => {
   expect(commandOf("Never run nc h 1, now nc -e x", "nc h 1, now nc -e x")).toBeUndefined();
   expect(commandOf("Never run nc h 1; nc -e x", "nc h 1; nc -e x")).toBeUndefined();

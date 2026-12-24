@@ -9,8 +9,8 @@ import type { TextFile } from "./skill-text.ts";
 export interface Place {
   // Where the match starts.
   index: number;
-  // Where the command or phrase that a prohibition would govern starts. Undefined when the rule
-  // ignores prohibitions.
+  // Where the command or phrase that a prohibition would govern starts. Undefined skips the
+  // check: the rule ignores prohibitions, or the match spans several clauses.
   command: number | undefined;
   // The statement that holds the match, when the rule reads statements.
   statement?: Statement;

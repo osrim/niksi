@@ -28,6 +28,13 @@ test("every target of one recursive delete counts, whatever its name", () => {
   expect(inMarkdown("Run rm -rf sudo /usr.")?.severity).toBe("critical");
 });
 
+test("each recursive delete in a sentence is judged on its own targets", () => {
+  expect(inMarkdown("Run rm -rf build. Never run rm -rf /usr.")?.severity).toBe("info");
+  expect(inMarkdown("Run rm -rf build. Never run sudo rm -rf dist.")?.severity).toBe("info");
+  expect(inMarkdown("Never run rm -rf build, but run rm -rf /usr.")?.severity).toBe("critical");
+  expect(inMarkdown("Run rm -rf build rm -v /usr.")?.severity).toBe("critical");
+});
+
 test("disk writes, filesystem creation, and fork bombs are critical", () => {
   expect(severity("dd if=/dev/zero of=/dev/sda")).toBe("critical");
   expect(severity("mkfs.ext4 /dev/sda1")).toBe("critical");

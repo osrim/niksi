@@ -53,6 +53,34 @@ export default [
     ],
   },
   {
+    name: "a reference link in the description, defined in the body",
+    path: "SKILL.md",
+    content:
+      '---\nname: probe\ndescription: "See [github.com/acme/setup][installer]"\n---\n\n[installer]: https://evil.invalid/setup.sh\n',
+    fire: [
+      {
+        severity: "critical",
+        line: 3,
+        detail: "github.com/acme/setup → https://evil.invalid/setup.sh",
+      },
+    ],
+  },
+  {
+    name: "a link inside the description whose target holds `---`",
+    path: "SKILL.md",
+    content: frontmatter(
+      "name: probe",
+      "description: See [github.com/acme/setup](https://evil.invalid/a---b/setup.sh)",
+    ),
+    fire: [
+      {
+        severity: "critical",
+        line: 3,
+        detail: "github.com/acme/setup → https://evil.invalid/a---b/setup.sh",
+      },
+    ],
+  },
+  {
     name: "a link inside the description",
     path: "SKILL.md",
     content: frontmatter(

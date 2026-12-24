@@ -53,7 +53,7 @@ cli/src/
 
 `core/scan/rules.ts` lists the rules and turns what they detect into findings. A rule takes a `TextFile` and never decodes, maps, or splits a text itself. Text found inside a file, such as hidden or pushed text, goes back through `plainText`, which reads it as a plain text file.
 
-A fence has two readings, and the scan needs both. `mapMarkdown` ends a fence at raw HTML, as a renderer does, so text after it isn't taken for code. `fencesAndLinks` in `core/skill/text.ts` ignores raw HTML, because Claude Code runs a load-time block inside an HTML element. Both read the body apart from the frontmatter, through `splitFrontmatter`.
+A fence has two readings, and the scan needs both. `mapMarkdown` ends a fence at raw HTML, as a renderer does, so text after it isn't taken for code. `blockReadings` in `core/skill/text.ts` ignores raw HTML, because Claude Code runs a load-time block inside an HTML element. A line in the frontmatter can change how the body reads, so `blockReadings` reads the whole text and also the body alone, and a finding in either one counts.
 
 ## GitHub Action
 

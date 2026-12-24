@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { MODE_FILE, MODE_SYMLINK, type SkillFile } from "../skill/files.ts";
 import * as files from "../skill/files.ts";
 import * as markdown from "../skill/markdown.ts";
+import * as prose from "./prose.ts";
 import * as text from "../skill/text.ts";
 import type { Member } from "./archive.ts";
 import { runScanners } from "./index.ts";
@@ -100,12 +101,28 @@ test("an archive member is named, demoted, and linked by its path inside the arc
   expect(guide?.isBundled({ schema: "", text: "App.app/Other.plist", index: 5 })).toBe(false);
 });
 
+test("a link counts once when both readings find it, and once more for each copy on its line", () => {
+  const link = "[a.com](https://b.com)";
+  const found = readText("SKILL.md", `---\ndescription: ${link}\n---\n${link} ${link}\n`).links;
+  expect(found.map(({ line }) => line)).toEqual([2, 4, 4]);
+});
+
+test("a hidden sentence keeps its offset in the file", () => {
+  const source = "Intro.\n\n<!-- \n One. Two. -->\n";
+  expect(readText("SKILL.md", source).hiddenSentences).toEqual([
+    { index: source.indexOf("One."), text: "One." },
+    { index: source.indexOf("Two."), text: "Two." },
+  ]);
+});
+
 test("one scan decodes, maps, and splits each text once per reading mode", () => {
   const spies = {
     decode: spyOn(files, "decodeText"),
     map: spyOn(markdown, "mapMarkdown"),
     split: spyOn(shell, "shellStatements"),
-    fences: spyOn(text, "fencesAndLinks"),
+    blocks: spyOn(text, "blockReadings"),
+    markdownSentences: spyOn(prose, "proseSentences"),
+    plainSentences: spyOn(prose, "sentences"),
   };
   // silent-exec and prompt-injection ask their partner rules, and the substitution, the comments,
   // the pushed text, and the copy are texts of their own.
@@ -125,7 +142,9 @@ test("one scan decodes, maps, and splits each text once per reading mode", () =>
     decode: spies.decode.mock.calls.map(([read]) => read.path),
     map: spies.map.mock.calls.map(([read]) => read),
     split: spies.split.mock.calls.map(([read, map]) => `${map ? "markdown" : "code"} ${read}`),
-    fences: spies.fences.mock.calls.map(([read]) => read),
+    blocks: spies.blocks.mock.calls.map(([read]) => read),
+    markdownSentences: spies.markdownSentences.mock.calls.map(([read]) => read),
+    plainSentences: spies.plainSentences.mock.calls.map(([read]) => read),
   };
   for (const spy of Object.values(spies)) spy.mockRestore();
   for (const [work, texts] of Object.entries(calls)) {

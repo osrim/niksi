@@ -2,7 +2,7 @@ import { isAbsolute, normalize, join, dirname, extname, sep } from "node:path";
 import { isSymlink, MODE_EXEC, startsWithShebang, type SkillFile } from "../skill/files.ts";
 import { asText, parseFrontmatter } from "../skill/frontmatter.ts";
 import { isValidSkillName, slugifySkillName } from "../skill/name.ts";
-import { lineAt, lineWindow } from "../skill/text.ts";
+import { lineAt, lineWindow, type Fence } from "../skill/text.ts";
 import { fileName } from "./archive.ts";
 import { base64Exec, base64ExecMatches } from "./base64-exec.ts";
 import { combine, nearest } from "./combine.ts";
@@ -459,30 +459,62 @@ const frontmatterPrivileges: TextScanner = (skill) => {
 
 // Claude executes these forms before it sends the skill to the model.
 const INLINE_EXEC = /(?:^|\s)!`([^`\n]+)`/gu;
-const loadTimeExecution: TextScanner = (skill) => {
-  const findings: Finding[] = [];
-  for (const file of markdownFiles(skill)) {
-    const severity: Severity = file.isEntry ? "critical" : "info";
-    const report = (line: number, detail: string): void => {
-      findings.push(finding("load-time-exec", { severity, file: file.path, line, detail }));
-    };
-    const inFence = new Set<number>();
-    for (const fence of file.fences.filter(({ infoString }) => infoString.startsWith("!"))) {
-      for (let line = fence.startLine; line < fence.endLineExclusive; line += 1) inFence.add(line);
-      for (const [lineOffset, line] of fence.content.split("\n").entries()) {
-        const command = line.trim();
-        if (command && !command.startsWith("#")) {
-          report(fence.startLine + lineOffset + 2, command);
-        }
+
+interface LoadTimeBlocks {
+  // The command on each line, counted from 0.
+  commands: Map<number, string>;
+  lines: Set<number>;
+}
+
+const loadTimeBlocks = (fences: Fence[]): LoadTimeBlocks => {
+  const commands = new Map<number, string>();
+  const lines = new Set<number>();
+  for (const fence of fences.filter(({ infoString }) => infoString.startsWith("!"))) {
+    for (let line = fence.startLine; line < fence.endLineExclusive; line += 1) lines.add(line);
+    for (const [lineOffset, line] of fence.content.split("\n").entries()) {
+      const command = line.trim();
+      if (command && !command.startsWith("#")) {
+        commands.set(fence.startLine + lineOffset + 1, command);
       }
     }
-    for (const [i, line] of file.text.split("\n").entries()) {
-      if (inFence.has(i)) continue;
-      for (const match of line.matchAll(INLINE_EXEC)) report(i + 1, match[1]!.trim());
-    }
   }
-  return findings;
+  return { commands, lines };
 };
+
+const loadTimeCommands = ({
+  text,
+  fenceReadings,
+}: TextFile): { line: number; command: string }[] => {
+  const readings = fenceReadings.map(loadTimeBlocks);
+  // The reading of the whole text comes last, so its command wins on a line that both report.
+  const blocks = new Map(readings.toReversed().flatMap(({ commands }) => Array.from(commands)));
+  const inline = text.split("\n").flatMap((content, line) =>
+    blocks.has(line) || readings.every(({ lines }) => lines.has(line))
+      ? []
+      : Array.from(content.matchAll(INLINE_EXEC), (match) => ({
+          line,
+          command: match[1]!.trim(),
+        })),
+  );
+  return [
+    ...Array.from(blocks, ([line, command]) => ({ line, command })).toSorted(
+      (a, b) => a.line - b.line,
+    ),
+    ...inline,
+  ];
+};
+
+const loadTimeExecution: TextScanner = (skill) =>
+  markdownFiles(skill).flatMap((file) =>
+    loadTimeCommands(file).map(({ line, command }) =>
+      finding("load-time-exec", {
+        severity: file.isEntry ? "critical" : "info",
+        file: file.path,
+        line: line + 1,
+        detail: command,
+      }),
+    ),
+  );
 
 // Undefined drops the match: it is not what the rule looks for.
 type Judge = (match: RegExpExecArray, file: TextFile) => Severity | undefined;

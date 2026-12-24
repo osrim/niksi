@@ -1,6 +1,6 @@
 import { lineAt } from "../skill/text.ts";
 import type { Detected, Severity } from "./index.ts";
-import { sentences, type Sentence } from "./prose.ts";
+import type { Sentence } from "./prose.ts";
 import { excerpt } from "./redact.ts";
 import { lower, stronger } from "./severity.ts";
 import type { TextFile } from "./skill-text.ts";
@@ -33,10 +33,7 @@ export const remoteInstructions = (file: TextFile): Detected | undefined => {
     ...matches(file.sentences, false).map((match) =>
       file.demoted(match.index) ? Object.assign(match, { severity: lower(match.severity) }) : match,
     ),
-    ...matches(
-      file.hidden.flatMap(({ start, end }) => sentences(text.slice(start, end), start)),
-      true,
-    ),
+    ...matches(file.hiddenSentences, true),
   ];
   const best = found.reduce<Match | undefined>(
     (a, b) =>

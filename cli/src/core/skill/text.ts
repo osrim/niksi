@@ -79,17 +79,27 @@ const linksOf = ({ type, map, children }: Token): TextLink[] => {
   return links;
 };
 
-// Fences and links as if raw HTML were text, so a fence inside an HTML block still counts. The
-// frontmatter is read on its own, so nothing it holds changes how the body reads.
-export const fencesAndLinks = (text: string): { fences: Fence[]; links: TextLink[] } => {
-  const { frontmatter, body } = splitFrontmatter(text);
-  const tokens = [...markdown.parse(frontmatter, {}), ...markdown.parse(body, {})];
+export interface Blocks {
+  fences: Fence[];
+  links: TextLink[];
+}
+
+const blocksOf = (text: string): Blocks => {
+  const tokens = markdown.parse(text, {});
   return { fences: tokens.flatMap(fenceOf), links: tokens.flatMap(linksOf) };
+};
+
+// Fences and links as if raw HTML were text, so a fence inside an HTML block still counts. A line
+// in the frontmatter can change how the body reads, so the body is also read alone.
+export const blockReadings = (text: string): Blocks[] => {
+  const { frontmatter, body } = splitFrontmatter(text);
+  return frontmatter ? [blocksOf(text), blocksOf(body)] : [blocksOf(text)];
 };
 
 const fencedLines = (text: string): Set<number> => {
   const lines = new Set<number>();
-  for (const fence of fencesAndLinks(text).fences) {
+  const { frontmatter, body } = splitFrontmatter(text);
+  for (const fence of [frontmatter, body].flatMap((part) => blocksOf(part).fences)) {
     for (let line = fence.startLine; line < fence.endLineExclusive; line += 1) lines.add(line);
   }
   return lines;

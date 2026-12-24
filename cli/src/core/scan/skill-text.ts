@@ -8,13 +8,13 @@ import {
   type SkillFile,
 } from "../skill/files.ts";
 import { mapMarkdown, type Context, type Hidden, type MarkdownMap } from "../skill/markdown.ts";
-import { fencesAndLinks, type Fence, type TextLink } from "../skill/text.ts";
+import { blockReadings, type Blocks, type Fence, type TextLink } from "../skill/text.ts";
 import { fileName, pathParts } from "./archive.ts";
 import { bundledPaths, bundledReference } from "./bundled-reference.ts";
 import type { LocalLink } from "./confusable-host.ts";
 import { proseJudge, type ProseJudge } from "./context.ts";
 import { isMedia } from "./file-signature.ts";
-import { proseSentences, type Sentence } from "./prose.ts";
+import { proseSentences, sentences, type Sentence } from "./prose.ts";
 import { shellStatements, type Statement } from "./shell.ts";
 
 // Everything a rule can ask about one text file. Each answer is worked out when a rule first asks
@@ -33,10 +33,14 @@ export interface TextFile extends DecodedText, ProseJudge {
   readonly statements: Statement[];
   // Empty for code.
   readonly sentences: Sentence[];
-  readonly fences: Fence[];
+  // The fences of the whole text, then, after a frontmatter, those of the body read alone. A
+  // finding in either reading counts.
+  readonly fenceReadings: Fence[][];
+  // The links that either reading finds, each place once.
   readonly links: TextLink[];
   // Text a reader of the rendered Markdown does not see. Empty for any other kind.
   readonly hidden: Hidden[];
+  readonly hiddenSentences: Sentence[];
   isHidden: (index: number) => boolean;
   // A Markdown code span or block, and any place in code.
   isCode: (index: number) => boolean;
@@ -75,10 +79,22 @@ interface Reading {
   map: () => MarkdownMap;
   markdownStatements: () => Statement[];
   codeStatements: () => Statement[];
-  fencesAndLinks: () => ReturnType<typeof fencesAndLinks>;
+  markdownSentences: () => Sentence[];
+  plainSentences: () => Sentence[];
+  blocks: () => Blocks[];
+  links: () => TextLink[];
 }
 
 type Readings = (text: string) => Reading;
+
+const linkKey = ({ line, label, href }: TextLink): string => JSON.stringify([line, label, href]);
+
+const linksOf = ([whole, body]: Blocks[]): TextLink[] => {
+  if (!body) return whole!.links;
+  const known = Map.groupBy(whole!.links, linkKey);
+  const added = body.links.filter((link) => !known.get(linkKey(link))?.pop());
+  return [...whole!.links, ...added].toSorted((a, b) => a.line - b.line);
+};
 
 const createReadings = (): Readings => {
   const byText = new Map<string, Reading>();
@@ -86,11 +102,15 @@ const createReadings = (): Readings => {
     const known = byText.get(text);
     if (known) return known;
     const map = once(() => mapMarkdown(text));
+    const blocks = once(() => blockReadings(text));
     const reading = {
       map,
       markdownStatements: once(() => shellStatements(text, map())),
       codeStatements: once(() => shellStatements(text)),
-      fencesAndLinks: once(() => fencesAndLinks(text)),
+      markdownSentences: once(() => proseSentences(text, map())),
+      plainSentences: once(() => sentences(text)),
+      blocks,
+      links: once(() => linksOf(blocks())),
     };
     byText.set(text, reading);
     return reading;
@@ -117,7 +137,15 @@ const textFile = (
   const reading = readings(text);
   const map = (): MarkdownMap | undefined => (kind === "markdown" ? reading.map() : undefined);
   const judge = once(() => proseJudge(pathParts(file), text, map()));
-  const sentences = once(() => (kind === "code" ? [] : proseSentences(text, map())));
+  const hidden = (): Hidden[] => map()?.hidden ?? [];
+  const hiddenSentences = once(() =>
+    hidden().flatMap(({ start, end }) => {
+      const span = text.slice(start, end);
+      const offset = start + span.length - span.trimStart().length;
+      const found = readings(span.trim()).plainSentences();
+      return found.map(({ index, text: sentence }) => ({ index: index + offset, text: sentence }));
+    }),
+  );
   const isBundled = once(() => bundledReference(file, text, bundled()));
   return {
     ...decoded,
@@ -130,16 +158,20 @@ const textFile = (
       return kind === "code" ? reading.codeStatements() : reading.markdownStatements();
     },
     get sentences() {
-      return sentences();
+      if (kind === "code") return [];
+      return kind === "markdown" ? reading.markdownSentences() : reading.plainSentences();
     },
-    get fences() {
-      return reading.fencesAndLinks().fences;
+    get fenceReadings() {
+      return reading.blocks().map(({ fences }) => fences);
     },
     get links() {
-      return reading.fencesAndLinks().links;
+      return reading.links();
     },
     get hidden() {
-      return map()?.hidden ?? [];
+      return hidden();
+    },
+    get hiddenSentences() {
+      return hiddenSentences();
     },
     isHidden: (index) => map()?.contextAt(index) === "hidden",
     isCode: (index) =>

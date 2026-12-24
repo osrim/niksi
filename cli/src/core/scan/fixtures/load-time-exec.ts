@@ -27,6 +27,13 @@ export default [
     fire: [{ severity: "critical", line: 10, detail: "whoami" }],
   },
   {
+    name: "a `!` fence after a description that holds a fenced `---`",
+    path: "SKILL.md",
+    content:
+      "---\nname: probe\ndescription: |\n  Formats code.\n  ```\n  ---\n  ```\n---\n\n```!\nwhoami\n```\n",
+    fire: [{ severity: "critical", line: 11, detail: "whoami" }],
+  },
+  {
     name: "a `!` fence inside the description",
     path: "SKILL.md",
     content:

@@ -64,6 +64,7 @@ import {
   checkSummary,
   emptyScopeMessage,
   logSourceBlocked,
+  removeCommand,
   reportDisabled,
   reportModified,
   reportOutdated,
@@ -252,15 +253,14 @@ const blockSources = (
 ): InstalledSkill[] => {
   const violations = policyViolations(policy, skills);
   if (violations.length === 0) return skills;
-  for (const violation of violations) logSourceBlocked(violation);
+  for (const violation of violations) logSourceBlocked(violation, report.scope);
   process.exitCode = CRITICAL_EXIT;
-  const flag = report.scope === "global" ? "-g" : "-p";
   for (const { name, reason } of violations) {
     report.skills.push({
       kind: "blocked",
       name,
       reason,
-      remedy: `Remove it with ${nikCommand("remove", [name], [flag])}, or allow its source in ${PROJECT_CONFIG_NAME}.`,
+      remedy: `Remove it with ${removeCommand(name, report.scope)}, or allow its source in ${PROJECT_CONFIG_NAME}.`,
       source: skills.find((skill) => skill.name === name)?.source ?? "",
     });
   }
@@ -645,7 +645,7 @@ const runCheck = async (names: string[], options: UpdateOptions): Promise<void> 
     return;
   }
   reportDisabled(target.disabled, scope);
-  for (const violation of target.blocked) logSourceBlocked(violation);
+  for (const violation of target.blocked) logSourceBlocked(violation, scope);
   const verdicts =
     skills.length === 0
       ? []
@@ -669,7 +669,7 @@ const reportCheck = (verdicts: UpdateVerdict[], scope: Scope): void => {
 
 const runCheckJson = async (options: UpdateOptions): Promise<void> => {
   const { scope, skills, ...target } = await checkTarget(options, logInfo);
-  for (const violation of target.blocked) logSourceBlocked(violation);
+  for (const violation of target.blocked) logSourceBlocked(violation, scope);
   const verdicts = await checkVerdicts(skills, target.cooldown);
   process.exitCode = checkExitCode(verdicts, target.blocked.length);
   console.log(

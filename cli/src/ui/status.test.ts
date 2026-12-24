@@ -477,20 +477,26 @@ describe("refuseViolations", () => {
 });
 
 describe("logSourceBlocked", () => {
-  test("names the skill, the rule, and the remedy, and keeps the batch going", () => {
+  test.each([
+    ["project", "nik remove evil -p"],
+    ["global", "nik remove evil -g"],
+  ] as const)("in %s scope it names the skill, the rule, and `%s`", (scope, command) => {
     const output = captureOutput();
     try {
-      logSourceBlocked({
-        name: "evil",
-        reason:
-          "source https://github.com/evil/skills is not allowed by policy.sources in niksi.json",
-      });
+      logSourceBlocked(
+        {
+          name: "evil",
+          reason:
+            "source https://github.com/evil/skills is not allowed by policy.sources in niksi.json",
+        },
+        scope,
+      );
     } finally {
       output.restore();
     }
 
     expect(output.text()).toContain(
-      "evil: source https://github.com/evil/skills is not allowed by policy.sources in niksi.json\n│  Remove it with `nik remove evil`, or allow its source in niksi.json.",
+      `evil: source https://github.com/evil/skills is not allowed by policy.sources in niksi.json\n│  Remove it with \`${command}\`, or allow its source in niksi.json.`,
     );
   });
 });

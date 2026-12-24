@@ -38,11 +38,12 @@ export const emptyScopeMessage = async (scope: Scope): Promise<string> => {
 
 export const sourceGone = (path: string): string => `source no longer has ${path || "this skill"}`;
 
-export const removeHint = (name: string, scope: Scope): string => {
-  // Removal deletes files, so its hint names the scope even where scopeFlag leaves it out.
-  const flag = scope === "global" ? "-g" : "-p";
-  return `Run ${dim(nikCommand("remove", [name], [flag]))} to remove it.`;
-};
+// Removal deletes files, so its command names the scope even where scopeFlag leaves it out.
+export const removeCommand = (name: string, scope: Scope): string =>
+  nikCommand("remove", [name], [scope === "global" ? "-g" : "-p"]);
+
+export const removeHint = (name: string, scope: Scope): string =>
+  `Run ${dim(removeCommand(name, scope))} to remove it.`;
 
 export const reportModified = (names: string[], remedy: string): void => {
   logWarn(
@@ -68,9 +69,9 @@ export const refuseViolations = (violations: PolicyViolation[], outcome: string)
   );
 };
 
-export const logSourceBlocked = ({ name, reason }: PolicyViolation): void => {
+export const logSourceBlocked = ({ name, reason }: PolicyViolation, scope: Scope): void => {
   logError(
-    `${skillName(name)}: ${reason}\nRemove it with \`${nikCommand("remove", [name])}\`, or allow its source in ${PROJECT_CONFIG_NAME}.`,
+    `${skillName(name)}: ${reason}\nRemove it with \`${removeCommand(name, scope)}\`, or allow its source in ${PROJECT_CONFIG_NAME}.`,
   );
 };
 

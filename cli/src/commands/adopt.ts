@@ -16,7 +16,6 @@ import {
   type ProjectPolicy,
 } from "../core/project-config.ts";
 import type { RunReport } from "../core/run-report.ts";
-import { criticalRules, type Finding } from "../core/scan/index.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import { parseSource } from "../core/source/coordinate.ts";
 import { GitSource } from "../core/source/git-source.ts";
@@ -32,7 +31,7 @@ import { displayLabel, type Revision } from "../core/source/revision.ts";
 import { usageError, USAGE_ERROR } from "../core/usage.ts";
 import { land } from "../ui/flow.ts";
 import { reviewDecisions } from "../ui/decisions.ts";
-import { confirmWrite, reviewSkills, type ReviewOptions } from "../ui/gate.ts";
+import { confirmWrite, reviewSkills, type ApprovedReview, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { fail, intro, outro, requireTTY, unwrap, noteInFrame, withSpinner } from "../ui/prompt.ts";
 import { findingsOf } from "../ui/plan.ts";
@@ -112,23 +111,30 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     return;
   }
   preview(resolved, loaded.file);
-  const review = await reviewSkills(
-    resolved.map((item) => ({ name: item.skill.name, files: item.files, item })),
+  const reviews = await reviewSkills(
+    resolved.map((item) => Object.assign({ name: item.skill.name }, item)),
     { ...options, denyWarn: policy?.denyWarn },
     reviewDecisions("Record"),
   );
-  recordStopped(review, report, retryCommand(scope, options.source));
-  if (review.approved.length === 0) {
+  const approved = reviews.filter((review) => review.outcome === "approved");
+  const stopped = reviews.filter((review) => review.outcome !== "approved");
+  const retry = retryCommand(scope, options.source);
+  for (const { item, outcome, findings } of stopped) {
+    const { name } = item;
+    report.skills.push(
+      outcome === "blocked"
+        ? { kind: "blocked", name, findings, retry: retry(name) }
+        : { kind: "declined", name, findings },
+    );
+  }
+  if (approved.length === 0) {
     printRecap(report);
     return;
   }
-  const approved = review.approved.map(({ item, name }) =>
-    Object.assign({ findings: review.findings.get(name) ?? [] }, item),
-  );
-  const reviewed = approved.map((item) => ({
-    name: item.skill.name,
-    files: item.files,
-    findings: item.findings,
+  const reviewed = approved.map(({ item: { name, files }, findings }) => ({
+    name,
+    files,
+    findings,
   }));
   const proceed = await confirmWrite(`Adopt ${plural(approved.length, "skill")}?`, reviewed, {
     yes: options.yes,
@@ -137,10 +143,7 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
       count: approved.length,
       where: `to record in ${shown(loaded.file)}`,
       ...findingsOf(reviewed),
-      leftOut: [
-        ...review.declined.map(({ name }) => ({ name, reason: "declined" as const })),
-        ...review.blocked.map(({ name }) => ({ name, reason: "blocked" as const })),
-      ],
+      leftOut: stopped.map(({ item: { name }, outcome }) => ({ name, reason: outcome })),
       notDone: "not adopted",
     },
   });
@@ -152,27 +155,26 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
   printRecap(report);
 };
 
-type Approved = Resolved & { findings: Finding[] };
-
 const landAdopted = async (
-  approved: Approved[],
+  approved: ApprovedReview<Resolved>[],
   loaded: LoadedLockfile,
   report: RunReport,
 ): Promise<void> => {
   const { lockfileChanged } = await land({
     items: approved,
-    name: (item) => item.skill.name,
-    apply: async (item) => {
-      await adoptSkill(planOf(item), loaded.lock);
+    name: ({ item }) => item.skill.name,
+    apply: async (review) => {
+      const { item, findings } = review;
+      await adoptSkill(planOf(review), loaded.lock);
       report.skills.push({
         kind: "landed",
         name: item.skill.name,
         label: item.matched ? displayLabel(item.revision) : "",
-        findings: item.findings,
+        findings,
       });
       return {};
     },
-    onError: (item, error) => {
+    onError: ({ item }, error) => {
       logSkillError(item.skill.name, error);
       report.skills.push({ kind: "failed", name: item.skill.name, error: errorText(error) });
     },
@@ -198,24 +200,6 @@ const retryCommand =
       ],
     );
 
-const recordStopped = (
-  review: {
-    declined: { name: string }[];
-    blocked: { name: string }[];
-    findings: Map<string, Finding[]>;
-  },
-  report: RunReport,
-  retry: (name: string) => string,
-): void => {
-  const findingsFor = (name: string): Finding[] => review.findings.get(name) ?? [];
-  for (const { name } of review.declined) {
-    report.skills.push({ kind: "declined", name, findings: findingsFor(name) });
-  }
-  for (const { name } of review.blocked) {
-    report.skills.push({ kind: "blocked", name, findings: findingsFor(name), retry: retry(name) });
-  }
-};
-
 const refuseSource = (from: Source | undefined, policy: ProjectPolicy | undefined): void => {
   const reason = from && sourceViolation(policy, from.id);
   if (reason === undefined) return;
@@ -228,7 +212,7 @@ const upstreamSkillMd = (item: Resolved): { skillMd?: Buffer } => {
   return item.matched && skillMd ? { skillMd: skillMd.content } : {};
 };
 
-const planOf = (item: Approved): AdoptPlan => ({
+const planOf = ({ item, acceptedRules }: ApprovedReview<Resolved>): AdoptPlan => ({
   name: item.skill.name,
   source: item.source,
   path: item.path,
@@ -239,7 +223,7 @@ const planOf = (item: Approved): AdoptPlan => ({
   dirs: item.skill.dirs,
   scannedIntegrity: item.skill.integrity,
   ...upstreamSkillMd(item),
-  acceptedRules: criticalRules(item.findings),
+  acceptedRules,
 });
 
 const shown = (path: string): string => {

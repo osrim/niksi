@@ -1,5 +1,5 @@
 import type { Lockfile } from "../core/install/lockfile.ts";
-import { criticalRules, type Finding } from "../core/scan/index.ts";
+import type { Finding } from "../core/scan/index.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
 import type { Dependency, ListedSkill, Listing } from "../core/source/listing.ts";
@@ -53,7 +53,7 @@ const reviewBatch = async (
   result: ReviewResult,
 ): Promise<number> => {
   const fetched = await fetchSkillFiles(request.listing, batch);
-  const review = await reviewSkills(
+  const reviews = await reviewSkills(
     fetched.map(({ skill, files }) => ({
       name: skill.name,
       files,
@@ -63,20 +63,14 @@ const reviewBatch = async (
     request.options,
     decisions,
   );
-  const findingsOf = (name: string): Finding[] => review.findings.get(name) ?? [];
-  result.approved.push(
-    ...review.approved.map(({ name, skill, files }) => {
-      const findings = findingsOf(name);
-      return { skill, files, acceptedRules: criticalRules(findings), findings };
-    }),
-  );
-  result.declined.push(
-    ...review.declined.map(({ name, skill }) => ({ skill, findings: findingsOf(name) })),
-  );
-  result.blocked.push(
-    ...review.blocked.map(({ name, skill }) => ({ skill, findings: findingsOf(name) })),
-  );
-  return review.approved.length;
+  for (const review of reviews) {
+    const { findings } = review;
+    const { skill, files } = review.item;
+    if (review.outcome === "approved") {
+      result.approved.push({ skill, files, acceptedRules: review.acceptedRules, findings });
+    } else result[review.outcome].push({ skill, findings });
+  }
+  return reviews.filter(({ outcome }) => outcome === "approved").length;
 };
 
 // A copy that the listing does not offer changes the discovery root, so only its own command adds it.

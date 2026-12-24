@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Finding } from "../core/scan/index.ts";
 import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
+import { integrityOf } from "../core/skill/integrity.ts";
 import { captureOutput, setInteractive } from "../test-output.ts";
 import { reviewDecisions } from "./decisions.ts";
-import { reviewSkills, stopsOn } from "./gate.ts";
+import { reviewSkills, stopsOn, type ReviewOptions } from "./gate.ts";
 
 const finding = (severity: Finding["severity"], rule: Finding["rule"]): Finding => ({
   severity,
@@ -144,7 +145,7 @@ describe("reviewSkills", () => {
     process.exitCode = savedExitCode;
   });
 
-  test("returns the findings of every reviewed skill, blocked or approved", async () => {
+  test("returns one record per skill, with the caller's item, its outcome, and its findings", async () => {
     const output = captureOutput();
     const restoreTty = setInteractive(false);
     try {
@@ -160,12 +161,18 @@ describe("reviewSkills", () => {
         ],
       };
 
-      const result = await reviewSkills([clean, hooked], { yes: true }, ADD);
+      const reviews = await reviewSkills([hooked, clean], { yes: true }, ADD);
 
-      expect(result.approved).toEqual([clean]);
-      expect(result.blocked).toEqual([hooked]);
-      expect(result.findings.get("clean")).toEqual([]);
-      expect(result.findings.get("hooked")?.map(({ severity }) => severity)).toContain("critical");
+      expect(reviews).toEqual([
+        { item: clean, outcome: "approved", findings: [], unchanged: [], acceptedRules: [] },
+        {
+          item: hooked,
+          outcome: "blocked",
+          findings: [expect.objectContaining({ severity: "critical", rule: "agent-config" })],
+          unchanged: [],
+        },
+      ]);
+      expect(reviews[0]!.item).toBe(clean);
       expect(output.text()).toContain("▲  hooked: blocked");
       expect(output.text()).not.toContain("skipped");
     } finally {
@@ -399,7 +406,7 @@ describe("reviewSkills", () => {
       const asked: { stop: string; rules: string[] }[] = [];
       try {
         const script = scriptedSkill("script");
-        const result = await reviewSkills(
+        const [review] = await reviewSkills(
           [script],
           { yes: true, denyWarn: true },
           {
@@ -412,7 +419,7 @@ describe("reviewSkills", () => {
         );
 
         expect(asked).toEqual([{ stop: "critical", rules: ["executable"] }]);
-        expect(result[outcome]).toEqual([script]);
+        expect(review!.outcome).toBe(outcome);
         if (outcome === "declined") expect(output.text()).toContain("●  script: declined");
       } finally {
         restoreTty();
@@ -454,9 +461,9 @@ describe("reviewSkills", () => {
     try {
       const script = scriptedSkill("script");
 
-      const result = await reviewSkills([script], { yes: true, denyWarn: true }, ADD);
+      const [review] = await reviewSkills([script], { yes: true, denyWarn: true }, ADD);
 
-      expect(result.blocked).toEqual([script]);
+      expect(review!.outcome).toBe("blocked");
       expect(process.exitCode).toBe(3);
       expect(output.text()).toContain(
         "script: review warn findings in a terminal. niksi.json sets policy.denyWarn.",
@@ -479,16 +486,19 @@ const withFiles = (name: string, files: Record<string, string>): SkillFile[] => 
 
 const update = (
   name: string,
-  installed: Record<string, string> | undefined,
+  installed: Record<string, string>,
   upstream: Record<string, string>,
-  acceptedRules: string[] = [],
+  acceptedRules?: string[],
 ) => ({
   name,
   files: withFiles(name, upstream),
   change: { range: "v1.0.0 → v1.1.0", stat: "" },
   installed: {
-    files: installed && withFiles(name, installed),
-    acceptedRules,
+    entry: {
+      integrity: integrityOf(withFiles(name, installed)),
+      ...(acceptedRules ? { review: { acceptedRules } } : {}),
+    },
+    files: withFiles(name, installed) as SkillFile[] | undefined,
   },
 });
 
@@ -507,6 +517,7 @@ const recording = (answer: boolean) => {
 };
 
 const RESET = "git reset --hard origin/main\n";
+const HOOKS = { "hooks.json": "{}\n" };
 
 describe("reviewSkills against the installed copy", () => {
   const savedExitCode = process.exitCode;
@@ -525,18 +536,17 @@ describe("reviewSkills against the installed copy", () => {
         { "reset.sh": `${RESET}git clean -fdx\n` },
       );
 
-      const result = await reviewSkills([skill], {}, decisions);
+      const [review] = await reviewSkills([skill], {}, decisions);
 
       expect(asked.map(({ stop, findings }) => [stop, findings.map((f) => f.detail)])).toEqual([
         ["warn", ["git clean -fdx"]],
       ]);
-      expect(result.approved).toEqual([skill]);
+      expect(review!.outcome).toBe("approved");
       expect(output.text()).toContain("reset.sh:2  git clean -fdx");
       expect(output.text()).not.toContain("git reset --hard origin/main");
       expect(output.text()).toContain("1 finding unchanged since install");
-      expect(result.unchanged.get("golf")?.map((f) => f.detail)).toEqual([
-        "git reset --hard origin/main",
-      ]);
+      expect(review!.findings.map((f) => f.detail)).toEqual(["git clean -fdx"]);
+      expect(review!.unchanged.map((f) => f.detail)).toEqual(["git reset --hard origin/main"]);
     } finally {
       restoreTty();
       output.restore();
@@ -554,11 +564,11 @@ describe("reviewSkills against the installed copy", () => {
         { "reset.sh": `echo first\n${RESET}`, "notes.md": "two\n" },
       );
 
-      const result = await reviewSkills([skill], {}, decisions);
+      const [review] = await reviewSkills([skill], {}, decisions);
 
       expect(asked).toEqual([]);
-      expect(result.approved).toEqual([skill]);
-      expect(result.findings.get("delta")).toEqual([]);
+      expect(review!.outcome).toBe("approved");
+      expect(review!.findings).toEqual([]);
       expect(output.text()).toContain(
         "delta: v1.0.0 → v1.1.0, no new findings, 1 finding unchanged since install",
       );
@@ -588,39 +598,46 @@ describe("reviewSkills against the installed copy", () => {
     const output = captureOutput();
     const restoreTty = setInteractive(false);
     try {
-      const hooks = { "hooks.json": "{}\n" };
-      const kept = update("kept", hooks, { ...hooks, "notes.md": "more\n" }, ["agent-config"]);
-      const moved = update("moved", hooks, { "sub/hooks.json": "{}\n" }, ["agent-config"]);
+      const kept = update("kept", HOOKS, { ...HOOKS, "notes.md": "more\n" }, ["agent-config"]);
+      const moved = update("moved", HOOKS, { "sub/hooks.json": "{}\n" }, ["agent-config"]);
 
-      const result = await reviewSkills([kept, moved], { yes: true }, ADD);
+      const reviews = await reviewSkills([kept, moved], { yes: true }, ADD);
 
-      expect(result.approved).toEqual([kept]);
-      expect(result.blocked).toEqual([moved]);
+      expect(reviews.map(({ item, outcome }) => [item.name, outcome])).toEqual([
+        ["kept", "approved"],
+        ["moved", "blocked"],
+      ]);
       expect(process.exitCode).toBe(3);
-      expect(result.unchanged.get("kept")?.map(({ rule, accepted }) => [rule, accepted])).toEqual([
-        ["agent-config", true],
-      ]);
     } finally {
       restoreTty();
       output.restore();
     }
   });
 
-  test("a skill with no trusted installed copy has every match new", async () => {
-    const output = captureOutput();
-    const restoreTty = setInteractive(true);
-    const { asked, decisions } = recording(true);
-    try {
-      await reviewSkills([update("gone", undefined, { "reset.sh": RESET })], {}, decisions);
+  test.each([
+    ["matches the recorded integrity", HOOKS, "approved", [], ["agent-config"]],
+    ["was edited", { ...HOOKS, "notes.md": "edited\n" }, "blocked", ["agent-config"], []],
+    ["is missing or unreadable", undefined, "blocked", ["agent-config"], []],
+  ] as const)(
+    "an installed copy that %s decides which matches are new",
+    async (_state, onDisk, outcome, findings, unchanged) => {
+      const output = captureOutput();
+      const restoreTty = setInteractive(false);
+      try {
+        const skill = update("golf", HOOKS, { ...HOOKS, "notes.md": "new\n" }, ["agent-config"]);
+        skill.installed.files = onDisk && withFiles("golf", onDisk);
 
-      expect(asked.map(({ findings }) => findings.map((f) => f.detail))).toEqual([
-        ["git reset --hard origin/main"],
-      ]);
-    } finally {
-      restoreTty();
-      output.restore();
-    }
-  });
+        const [review] = await reviewSkills([skill], { yes: true }, ADD);
+
+        expect(review!.outcome).toBe(outcome);
+        expect(review!.findings.map(({ rule }) => rule)).toEqual([...findings]);
+        expect(review!.unchanged.map(({ rule }) => rule)).toEqual([...unchanged]);
+      } finally {
+        restoreTty();
+        output.restore();
+      }
+    },
+  );
 
   test("under denyWarn a new warn match gets the critical question, an unchanged one asks nothing", async () => {
     const output = captureOutput();
@@ -637,6 +654,80 @@ describe("reviewSkills against the installed copy", () => {
       );
 
       expect(asked.map(({ name, stop }) => [name, stop])).toEqual([["fresh", "critical"]]);
+    } finally {
+      restoreTty();
+      output.restore();
+    }
+  });
+});
+
+const acceptedRulesOf = async (
+  skill: Parameters<typeof reviewSkills>[0][number],
+  options: ReviewOptions,
+): Promise<string[] | undefined> => {
+  const output = captureOutput();
+  const restoreTty = setInteractive(false);
+  try {
+    const [review] = await reviewSkills([skill], options, ADD);
+    return review!.outcome === "approved" ? review!.acceptedRules : undefined;
+  } finally {
+    restoreTty();
+    output.restore();
+  }
+};
+
+describe("the accepted rules to record", () => {
+  const savedExitCode = process.exitCode;
+  afterEach(() => {
+    process.exitCode = savedExitCode;
+  });
+
+  const REWORDED = { ...HOOKS, "notes.md": "more\n" };
+
+  test("a new skill records the critical rules that the dangerous flag skipped, and no warn rule", async () => {
+    const skill = scriptedSkill("fresh");
+    skill.files.push({ path: "hooks.json", content: Buffer.from("{}\n"), mode: MODE_FILE });
+
+    expect(
+      await acceptedRulesOf(skill, { yes: true, dangerousSkipCriticalApproval: true }),
+    ).toEqual(["agent-config"]);
+  });
+
+  test("an accepted rule carries over while its matches are unchanged", async () => {
+    const skill = update("kept", HOOKS, REWORDED, ["agent-config"]);
+
+    expect(await acceptedRulesOf(skill, { yes: true })).toEqual(["agent-config"]);
+  });
+
+  test.each<{ acceptedRules?: string[] }>([{}, { acceptedRules: ["reverse-shell"] }])(
+    "an unchanged critical finding is not recorded when the entry's review is %j",
+    async ({ acceptedRules }) => {
+      const skill = update("unasked", HOOKS, REWORDED, acceptedRules);
+
+      expect(await acceptedRulesOf(skill, { yes: true })).toEqual([]);
+    },
+  );
+
+  test("an accepted rule with no match left is dropped", async () => {
+    const skill = update("cleaned", HOOKS, { "notes.md": "more\n" }, ["agent-config"]);
+
+    expect(await acceptedRulesOf(skill, { yes: true })).toEqual([]);
+  });
+
+  test("a new match of an accepted rule asks again, and approving it records the rule once", async () => {
+    const output = captureOutput();
+    const restoreTty = setInteractive(true);
+    const { asked, decisions } = recording(true);
+    try {
+      const upstream = { ...HOOKS, "sub/hooks.json": "{}\n" };
+      const skill = update("again", HOOKS, upstream, ["agent-config"]);
+
+      const [review] = await reviewSkills([skill], {}, decisions);
+
+      expect(
+        asked.map(({ stop, findings }) => [stop, findings.map(({ rule, file }) => [rule, file])]),
+      ).toEqual([["critical", [["agent-config", "sub/hooks.json"]]]]);
+      expect(review).toMatchObject({ outcome: "approved", acceptedRules: ["agent-config"] });
     } finally {
       restoreTty();
       output.restore();

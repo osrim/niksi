@@ -10,21 +10,13 @@ export interface DiscoveredSkill {
   path: string;
   description?: string;
   warnings?: string[];
-  ambiguous?: boolean;
-  shadowed?: boolean;
 }
-
-export const pathInRoot = (root: string | undefined, path: string): string =>
-  root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
-
-export const selector = (skill: DiscoveredSkill): string =>
-  skill.ambiguous ? skill.path : skill.name;
 
 const MAX_DEPTH = 5;
 
-const CONVENTIONAL_LAYOUT = new Glob("skills/*/SKILL.md");
+export const CONVENTIONAL_LAYOUT = new Glob("skills/*/SKILL.md");
 
-const PLUGIN_LAYOUT = new Glob("plugins/*/skills/*/SKILL.md");
+export const PLUGIN_LAYOUT = new Glob("plugins/*/skills/*/SKILL.md");
 
 const MAX_DESCRIPTION = 1024;
 
@@ -111,23 +103,7 @@ export const discoverIn = async (
     return skill;
   });
 
-  markShadowedPluginSkills(skills, dirs);
-  const listed = skills.filter((skill) => skill.shadowed !== true);
-  const countByName = new Map<string, number>();
-  for (const skill of listed) countByName.set(skill.name, (countByName.get(skill.name) ?? 0) + 1);
-  for (const skill of listed) if (countByName.get(skill.name)! > 1) skill.ambiguous = true;
-
   return skills.toSorted((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
-};
-
-const markShadowedPluginSkills = (skills: DiscoveredSkill[], dirs: string[]): void => {
-  const inLayout = (glob: Glob, index: number): boolean => glob.match(`${dirs[index]}/SKILL.md`);
-  const conventional = new Set(
-    skills.filter((_, index) => inLayout(CONVENTIONAL_LAYOUT, index)).map((skill) => skill.name),
-  );
-  for (const [index, skill] of skills.entries()) {
-    if (inLayout(PLUGIN_LAYOUT, index) && conventional.has(skill.name)) skill.shadowed = true;
-  }
 };
 
 export const discoverSkills = async (

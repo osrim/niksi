@@ -1,7 +1,6 @@
 import { applySkill, type Applied } from "../core/install/apply.ts";
 import { addDestination } from "../core/install/destination.ts";
 import { normalizeCopyPath } from "../core/install/path-copy.ts";
-import { pathInRoot, type DiscoveredSkill } from "../core/source/discover.ts";
 import { loadLock, type LoadedLockfile, type Lockfile } from "../core/install/lockfile.ts";
 import { shortSkillsDir, type AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
@@ -12,12 +11,7 @@ import {
   type ProjectConfig,
 } from "../core/project-config.ts";
 import type { RunReport, SkillOutcome } from "../core/run-report.ts";
-import {
-  COMMIT_HASH,
-  displayLabel,
-  type Labelled,
-  type Revision,
-} from "../core/source/revision.ts";
+import { COMMIT_HASH, displayLabel, type Labelled } from "../core/source/revision.ts";
 import { checkScopeFlags, type ScopeOptions } from "../core/install/scope.ts";
 import {
   describeAge,
@@ -25,23 +19,23 @@ import {
   unixNow,
   waitsForCooldown,
 } from "../core/source/release-age.ts";
+import { insideProject, sourceForCoordinate, type Source } from "../core/source/index.ts";
 import {
-  insideProject,
-  resolveCoordinate,
-  scopeCoordinate,
-  sourceForCoordinate,
-  type ResolvedCoordinate,
-  type Source,
-} from "../core/source/index.ts";
+  openCoordinate,
+  type ListedSkill,
+  type Listing,
+  type OpenedCoordinate,
+} from "../core/source/listing.ts";
 import { parseCoordinate, type Coordinate } from "../core/source/coordinate.ts";
 import { usageError, USAGE_ERROR } from "../core/usage.ts";
 import { readOtherScopeLock } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
 import { confirmWrite, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { listSkills, pickSkillsToAdd, type Extension } from "../ui/pick.ts";
+import { pickSkillsToAdd, type Extension } from "../ui/pick.ts";
 import { createSpinner, fail, intro, outro } from "../ui/prompt.ts";
 import { finishRun, printRecap } from "../ui/recap.ts";
+import { selectTyped } from "../ui/refusal.ts";
 import { findingsOf, joinAnd, type Plan } from "../ui/plan.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { reviewNewSkills, type ReviewedSkill, type ReviewResult } from "../ui/review.ts";
@@ -122,9 +116,8 @@ export const run = async (
   const scope = await chooseAddScope(options, mode.where);
   const { minimumReleaseAge, policy } = early.config ?? (await readProjectConfig(scope));
   refuseSource(sourceViolation(policy, source.id));
-  const fetched = await resolveSource(source, parsed);
-  if (!fetched) return;
-  const { rev } = fetched;
+  const opened = await openSource(source, parsed, scope);
+  if (!opened) return;
   if (!(await confirmOutsideProject(parsed, coordinate, scope, options))) {
     outro("Nothing added.");
     return;
@@ -132,19 +125,18 @@ export const run = async (
 
   const { agents, copyPath } = await chooseDestination(options, early.copyPath, scope, mode.verb);
   const cooldown = await cooldownLine(
-    source,
-    rev,
+    opened.listing,
     minReleaseAge(options.minReleaseAge, minimumReleaseAge),
   );
-  const listing = listSkills(names, scopeCoordinate(source, scope, fetched));
+  const { listing, skills: requested } = selectTyped(opened.listing, names);
 
   const loaded = early.loaded ?? (await loadLock(scope));
   const picked = await pickSkillsToAdd({
-    ...listing,
+    listing,
+    requested,
     lock: loaded.lock,
     scope,
     agents,
-    rev,
     options: { all: options.all, copy, copyPath },
   });
   if (picked.skills.length === 0 && picked.extend.length === 0) {
@@ -153,10 +145,8 @@ export const run = async (
   }
 
   const context: AddContext = {
-    source: listing.source,
-    rev,
-    ref: parsed.ref,
-    root: listing.root,
+    listing,
+    ref: opened.ref,
     scope,
     agents,
     copyPath,
@@ -168,14 +158,13 @@ export const run = async (
     picked.skills.length > 0
       ? await reviewNewSkills({
           ...context,
-          skills: listing.known,
           selected: picked.skills,
           other: await readOtherScopeLock(scope),
           options: { ...options, denyWarn: policy?.denyWarn },
         })
       : { approved: [], declined: [], blocked: [] };
   const { approved } = reviewed;
-  const retry = retryCommand({ coordinate, parsed, root: listing.root, scope, agents, options });
+  const retry = retryCommand({ coordinate, parsed, listing, scope, agents, options });
   const stopped = stoppedOutcomes(reviewed, retry);
   if (approved.length === 0 && picked.extend.length === 0) {
     printRecap(addReport(scope, stopped, false));
@@ -276,34 +265,33 @@ const landSkills = async (
 interface RetryContext {
   coordinate: string;
   parsed: Coordinate;
-  root: string;
+  listing: Listing;
   scope: Scope;
   agents: AgentId[];
   options: AddOptions;
 }
 
+const selects = (listing: Listing, typed: string, skill: ListedSkill): boolean => {
+  const selection = listing.select([typed]);
+  return selection.kind === "selected" && selection.skills.includes(skill);
+};
+
 // The command a person pastes into a terminal to review one blocked skill with this run's flags.
 const retryCommand =
-  ({ coordinate, parsed, root, scope, agents, options }: RetryContext) =>
-  (skill: DiscoveredSkill): string => {
-    const selected = pathInRoot(root, skill.path);
-    const named =
-      parsed.skill !== undefined && [skill.name, skill.path, selected].includes(parsed.skill);
-    return nikCommand(
-      `add ${shellWord(coordinate)}`,
-      named ? [] : [skill.ambiguous ? selected : skill.name],
-      [
-        scope === "global" ? "-g" : "-p",
-        ...(options.agent === undefined ? [] : ["--agent", agents.join(",")]),
-        ...(options.copy ? ["--copy"] : []),
-        ...(options.path === undefined ? [] : ["--path", shellWord(options.path)]),
-      ],
-    );
+  ({ coordinate, parsed, listing, scope, agents, options }: RetryContext) =>
+  (skill: ListedSkill): string => {
+    const named = parsed.skill !== undefined && selects(listing, parsed.skill, skill);
+    return nikCommand(`add ${shellWord(coordinate)}`, named ? [] : [skill.selector], [
+      scope === "global" ? "-g" : "-p",
+      ...(options.agent === undefined ? [] : ["--agent", agents.join(",")]),
+      ...(options.copy ? ["--copy"] : []),
+      ...(options.path === undefined ? [] : ["--path", shellWord(options.path)]),
+    ]);
   };
 
 const stoppedOutcomes = (
   { declined, blocked }: ReviewResult,
-  retry: (skill: DiscoveredSkill) => string,
+  retry: (skill: ListedSkill) => string,
 ): SkillOutcome[] => [
   ...declined.map(({ skill, findings }) => ({
     kind: "declined" as const,
@@ -425,8 +413,7 @@ const shownLabel = (userRef: string | undefined, entry: Labelled): string =>
   userRef && !COMMIT_HASH.test(userRef) ? userRef : displayLabel(entry);
 
 const cooldownLine = async (
-  source: Source,
-  rev: Revision,
+  { source, rev }: Listing,
   days: number,
 ): Promise<string | undefined> => {
   if (rev.track !== "auto") return undefined;
@@ -437,42 +424,38 @@ const cooldownLine = async (
   return `${displayLabel(rev)} is ${describeAge(age)}, inside the ${days}-day cooldown.`;
 };
 
-interface Fetched {
-  rev: Revision;
-  skills: DiscoveredSkill[];
-  root: string;
-}
-
-const resolveSource = async (source: Source, coordinate: Coordinate): Promise<Fetched | null> => {
+const openSource = async (
+  source: Source,
+  coordinate: Coordinate,
+  scope: Scope,
+): Promise<OpenedCoordinate | null> => {
+  const local = coordinate.kind === "local";
   const spinner = createSpinner();
-  spinner.start(
-    coordinate.kind === "local" ? `Reading ${source.display}` : `Fetching ${source.display}`,
-  );
-  let found: ResolvedCoordinate;
+  spinner.start(`${local ? "Reading" : "Fetching"} ${source.display}`);
+  let opened: OpenedCoordinate;
   try {
-    found = await resolveCoordinate(source, coordinate);
-    const where = found.dir ? ` ${found.dir}/` : "";
-    const label = shownLabel(found.ref, found.rev);
-    const at = label ? ` @ ${label}` : "";
-    const listed = found.skills.filter((skill) => skill.shadowed !== true).length;
-    spinner.stop(`${source.display}${where}${at}: ${plural(listed, "skill")}`);
+    opened = await openCoordinate(source, coordinate, scope);
   } catch (e) {
-    spinner.error(coordinate.kind === "local" ? "Cannot read that directory" : "Fetch failed");
+    spinner.error(local ? "Cannot read that directory" : "Fetch failed");
     return fail((e as Error).message);
   }
-  const { rev, skills, dir } = found;
-  if (skills.length === 0) {
+  const { listing, ref } = opened;
+  // A local source names its directory already.
+  const dir = local ? "" : listing.root;
+  const label = shownLabel(ref, listing.rev);
+  spinner.stop(
+    `${source.display}${dir ? ` ${dir}/` : ""}${label ? ` @ ${label}` : ""}: ${plural(listing.offered.length, "skill")}`,
+  );
+  if (listing.offered.length === 0) {
     outro(dir ? `No SKILL.md found under ${dir}/.` : "No SKILL.md found.");
     return null;
   }
-  return { rev, skills, root: dir };
+  return opened;
 };
 
 interface AddContext {
-  source: Source;
-  rev: Revision;
+  listing: Listing;
   ref: string | undefined;
-  root: string;
   scope: Scope;
   agents: AgentId[];
   copyPath: string | undefined;
@@ -485,13 +468,14 @@ const addSkill = async (
   { skill, files, acceptedRules }: ReviewedSkill,
   context: AddContext,
 ): Promise<Applied & { label: string }> => {
+  const { source, root, rev } = context.listing;
   const applied = await applySkill(
     {
       name: skill.name,
-      source: context.source.id,
+      source: source.id,
       path: skill.path,
-      root: context.root,
-      revision: context.rev,
+      root,
+      revision: rev,
       files: () => Promise.resolve(files),
       acceptedRules,
     },
@@ -500,13 +484,14 @@ const addSkill = async (
       restore: context.restore.has(skill.name),
     }),
   );
-  return { ...applied, label: shownLabel(context.ref, context.rev) };
+  return { ...applied, label: shownLabel(context.ref, rev) };
 };
 
 const extendSkill = async (
   { skill, agents }: Extension,
   context: AddContext,
 ): Promise<Applied & { label: string }> => {
+  const { source, rev } = context.listing;
   const entry = context.lock.skills[skill.name]!;
   const applied = await applySkill(
     {
@@ -516,7 +501,7 @@ const extendSkill = async (
       root: entry.root,
       revision: entry,
       integrity: entry.integrity,
-      files: () => context.source.fetchFiles(context.rev.commit, skill.path),
+      files: () => source.fetchFiles(rev.commit, skill.path),
     },
     addDestination(entry, { ...context, agents, restore: context.restore.has(skill.name) }),
   );

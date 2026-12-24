@@ -45,7 +45,7 @@ const describeBlocked = (skill: Blocked): string[] => {
   if ("retry" in skill) {
     return [
       `${name}: ${describeFindings(skill.findings)}`,
-      `${INDENT}Run in a terminal: ${dim(skill.retry)}`,
+      `${INDENT}Run in a terminal: ${dim(escapeLine(skill.retry))}`,
     ];
   }
   return [`${name}: ${firstLine(skill.reason)}`, `${INDENT}${skill.remedy}`];

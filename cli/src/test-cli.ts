@@ -2,6 +2,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { emptyLock, type Lockfile } from "./core/install/lockfile.ts";
+import type { DiscoveredSkill } from "./core/source/discover.ts";
+import type { Source } from "./core/source/index.ts";
+import { openRevision, type Listing } from "./core/source/listing.ts";
+import { LocalSource } from "./core/source/local-source.ts";
 
 export const cli = join(import.meta.dir, "index.ts");
 
@@ -115,6 +119,18 @@ export const makeSkill = async (
   const dir = join(root, name);
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: test\n---\n${body}`);
+};
+
+// The listing of a source in which discovery finds exactly these skills.
+export const listingWith = (
+  skills: DiscoveredSkill[],
+  root = "",
+  source: Source = new LocalSource("/source"),
+): Promise<Listing> => {
+  const found: Source = Object.create(source, {
+    discover: { value: () => Promise.resolve(skills) },
+  });
+  return openRevision(found, { track: "auto" }, root);
 };
 
 export const recordedLock = (source: string, ...names: string[]): Lockfile => {

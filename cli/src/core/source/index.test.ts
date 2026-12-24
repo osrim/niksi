@@ -7,9 +7,7 @@ import {
   discoveryCoordinate,
   insideProject,
   LOCAL_PREFIX,
-  resolveCoordinate,
   sameSkill,
-  scopeCoordinate,
   sourceFor,
   sourceForCoordinate,
   sourceMatches,
@@ -19,9 +17,7 @@ import { integrityOf } from "../skill/integrity.ts";
 import { materialize } from "../install/store.ts";
 import type { InstalledSkill } from "../install/destination.ts";
 import { parseCoordinate } from "./coordinate.ts";
-import { GitSource } from "./git-source.ts";
 import { captureEnv } from "../../test-env.ts";
-import { commitAll, initRepo, makeSkill } from "../../test-cli.ts";
 
 let tmp: string;
 let dir: string;
@@ -171,63 +167,6 @@ const inProject = async <T>(run: () => Promise<T> | T): Promise<T> => {
   }
 };
 
-const scoped = async (typed: string, scope: "project" | "global") => {
-  const source = sourceForCoordinate({ repo: typed, kind: "local" });
-  const found = await resolveCoordinate(source, { repo: typed, kind: "local" });
-  return scopeCoordinate(source, scope, { root: found.dir, skills: found.skills });
-};
-
-test("both coordinates for one project skill scope to one source id and path", async () => {
-  const [skillDir, parentDir] = await inProject(() =>
-    Promise.all([
-      scoped(join(dir, "skills", "alpha"), "project"),
-      scoped(join(dir, "skills"), "project"),
-    ]),
-  );
-
-  expect(skillDir.source.id).toBe(`${LOCAL_PREFIX}.`);
-  expect(skillDir.root).toBe("skills/alpha");
-  expect(skillDir.skills.map(({ name, path }) => ({ name, path }))).toEqual([
-    { name: "alpha", path: "skills/alpha" },
-  ]);
-  expect(parentDir.source.id).toBe(`${LOCAL_PREFIX}.`);
-  expect(parentDir.root).toBe("skills");
-  expect(parentDir.skills.map(({ name, path }) => ({ name, path }))).toEqual([
-    { name: "alpha", path: "skills/alpha" },
-    { name: "beta", path: "skills/beta" },
-  ]);
-  expect(await parentDir.source.fetchFiles(undefined, "skills/alpha")).toEqual(
-    await readDirFiles(join(dir, "skills", "alpha")),
-  );
-});
-
-test("the project root itself scopes to an empty discovery root", async () => {
-  const result = await inProject(() => scoped(dir, "project"));
-
-  expect(result.source.id).toBe(`${LOCAL_PREFIX}.`);
-  expect(result.root).toBe("");
-  expect(result.skills.map((skill) => skill.path)).toEqual(["skills/alpha", "skills/beta"]);
-});
-
-test("global scope and directories outside the project anchor at the filesystem root", async () => {
-  const absolute = join(dir, "skills").slice(1);
-  for (const result of [
-    await inProject(() => scoped(join(dir, "skills", "alpha"), "global")),
-    await scoped(join(dir, "skills", "alpha"), "project"),
-  ]) {
-    expect(result.source.id).toBe(`${LOCAL_PREFIX}/`);
-    expect(result.root).toBe(`${absolute}/alpha`);
-    expect(result.skills.map((skill) => skill.path)).toEqual([`${absolute}/alpha`]);
-  }
-  const parent = await inProject(() => scoped(join(dir, "skills"), "global"));
-  expect(parent.source.id).toBe(`${LOCAL_PREFIX}/`);
-  expect(parent.root).toBe(absolute);
-  expect(parent.skills.map((skill) => skill.path)).toEqual([
-    `${absolute}/alpha`,
-    `${absolute}/beta`,
-  ]);
-});
-
 test("sameSkill compares local skills by directory and remote skills by source and path", async () => {
   await inProject(() => {
     const anchored = { source: `${LOCAL_PREFIX}.`, path: "skills/alpha" };
@@ -326,31 +265,4 @@ test("discoveryCoordinate joins the discovery root onto a local source directory
     "/elsewhere/repo/plugins/x",
   );
   expect(discoveryCoordinate({ source: `${LOCAL_PREFIX}/elsewhere/repo` })).toBe("/elsewhere/repo");
-});
-
-test("a coordinate path that discovery misses becomes the discovery root when it holds SKILL.md", async () => {
-  const repo = join(tmp, "hidden-repo");
-  await makeSkill(join(repo, "cursor/skills"), "x");
-  await makeSkill(join(repo, "plugin/skills"), "x");
-  await makeSkill(join(repo, ".hidden/skills"), "x");
-  await makeSkill(join(repo, "tools"), "pdf");
-  await mkdir(join(repo, "docs"), { recursive: true });
-  await writeFile(join(repo, "docs/README.md"), "docs\n");
-  await initRepo(repo);
-  await commitAll(repo, "init");
-  const source = new GitSource(repo);
-  const resolved = async (skill: string): Promise<{ dir: string; paths: string[] }> => {
-    const found = await resolveCoordinate(source, { repo, kind: "git", skill });
-    return { dir: found.dir, paths: found.skills.map((s) => s.path) };
-  };
-  const everything = ["tools/pdf", "cursor/skills/x", "plugin/skills/x"];
-
-  expect(await resolved(".hidden/skills/x")).toEqual({
-    dir: ".hidden/skills/x",
-    paths: [".hidden/skills/x"],
-  });
-  expect(await resolved("tools/pdf")).toEqual({ dir: "", paths: everything });
-  expect(await resolved("pdf")).toEqual({ dir: "", paths: everything });
-  expect(await resolved("docs")).toEqual({ dir: "", paths: everything });
-  expect(await resolved(".hidden/skills")).toEqual({ dir: "", paths: everything });
 });

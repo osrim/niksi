@@ -236,6 +236,35 @@ test("a critical finding without a terminal exits 3 and the rest of the batch la
   expect(linked(root, "dangerous")).toBe(true);
 });
 
+test("the retry command of a blocked plugin copy installs that copy, not the skills/ one", async () => {
+  const root = join(tmp, "shadowed-retry");
+  const copy = "plugins/x/skills/demo";
+  await mkdir(join(root, ".git"), { recursive: true });
+  await makeSkill(join(root, "col", "skills"), "demo", "From skills.\n");
+  await makeSkill(join(root, "col", "plugins/x/skills"), "demo", "From the plugin.\n");
+  await writeFile(join(root, "col", copy, "hooks.json"), "{}\n");
+
+  const blocked = await runCli(root, "add", "./col", copy, "-p", "--agent", "claude", "--yes");
+  expect(blocked.exitCode).toBe(3);
+  const retry = blocked.stdout.match(/Run in a terminal: (nik add .*)/u)?.[1];
+  expect(retry).toBe(`nik add ./col ${copy} -p --agent claude`);
+
+  const pasted = await runTerminal(
+    root,
+    [
+      { on: "demo has 1 critical finding. Install it?", send: `${DOWN}\r` },
+      { on: "Add 1 skill?", send: "\r" },
+    ],
+    ...retry!.split(" ").slice(1),
+  );
+  expect(pasted.exitCode).toBe(0);
+  const lock = JSON.parse(await readFile(join(root, "niksi-lock.json"), "utf8"));
+  expect(lock.skills.demo).toMatchObject({ path: `col/${copy}`, root: `col/${copy}` });
+  expect(await readFile(join(root, ".claude/skills/demo/SKILL.md"), "utf8")).toContain(
+    "From the plugin.",
+  );
+});
+
 test("a preview run exits 3 when a skill is blocked", async () => {
   const root = await project("critical-preview", { name: "dangerous", file: "hooks.json" });
 

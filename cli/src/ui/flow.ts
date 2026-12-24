@@ -3,8 +3,8 @@ import { nikCommand } from "../core/shell-word.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import { applySkill, PlacementError, type Applied } from "../core/install/apply.ts";
 import { installDestination, type InstalledSkill } from "../core/install/destination.ts";
-import type { DiscoveredSkill } from "../core/source/discover.ts";
-import { sourceFor, type Source } from "../core/source/index.ts";
+import { sourceFor } from "../core/source/index.ts";
+import type { ListedSkill, Listing } from "../core/source/listing.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import {
   lockfileText,
@@ -32,21 +32,20 @@ import { log } from "./log.ts";
 import { withCommitHint } from "./recap.ts";
 
 export interface SkillFiles {
-  skill: DiscoveredSkill;
+  skill: ListedSkill;
   files: SkillFile[];
 }
 
 export const fetchSkillFiles = (
-  source: Source,
-  rev: string | undefined,
-  skills: DiscoveredSkill[],
+  { source, rev }: Pick<Listing, "source" | "rev">,
+  skills: ListedSkill[],
 ): Promise<SkillFiles[]> =>
   withSpinner(
     `Fetching ${plural(skills.length, "skill")} from ${source.display}`,
     async () => {
       const fetched: SkillFiles[] = [];
       for (const skill of skills) {
-        fetched.push({ skill, files: await source.fetchFiles(rev, skill.path) });
+        fetched.push({ skill, files: await source.fetchFiles(rev.commit, skill.path) });
       }
       return fetched;
     },

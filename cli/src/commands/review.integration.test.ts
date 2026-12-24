@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { $ } from "bun";
 import curlPipeShell from "../core/scan/fixtures/curl-pipe-shell.ts";
 import {
   cliRunner,
@@ -20,6 +21,7 @@ let tmp: string;
 let runCli: RunCli;
 let runTerminal: RunTerminal;
 let pagerRan: string;
+const DOWN = "\u001b[B";
 const restoreEnv = captureEnv("HOME", "NIKSI_HOME", "PAGER");
 
 beforeAll(async () => {
@@ -362,6 +364,142 @@ test("add and update report an other-scope dependency installed only for a diffe
   expect(JSON.parse(listed.stdout).skills.map((skill: { name: string }) => skill.name)).toEqual([
     "primary",
   ]);
+});
+
+const twinSource = async (name: string): Promise<{ project: string; source: string }> => {
+  const project = join(tmp, `${name}-project`);
+  const source = join(project, "vendor");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(source, "primary", "Use /twin.\n");
+  await makeSkill(join(source, "a"), "twin", "Twin of a.\n");
+  await makeSkill(join(source, "b"), "twin", "Twin of b.\n");
+  return { project, source };
+};
+
+test("a mention of a name that two skills share prints one command per path, and each one pastes", async () => {
+  const { project, source } = await twinSource("twin-hint");
+
+  const added = await runCli(project, "add", source, "primary", "-p", "--agent", "claude", "--yes");
+  expect(added.exitCode).toBe(0);
+  expect(added.stdout).toContain("2 skills are named twin. Add the one you need:");
+  const commands = [...added.stdout.matchAll(/nik (add \S.*)$/gmu)].map((match) => match[1]!);
+  expect(commands).toEqual([
+    `add ${source} a/twin --agent claude -p`,
+    `add ${source} b/twin --agent claude -p`,
+  ]);
+
+  for (const [index, body] of ["Twin of a.", "Twin of b."].entries()) {
+    const fresh = join(tmp, `twin-paste-${index}`);
+    await mkdir(join(fresh, ".git"), { recursive: true });
+    const pasted = await runCli(fresh, ...commands[index]!.split(" "), "--yes");
+    expect(pasted.exitCode).toBe(0);
+    expect(await readFile(join(fresh, ".claude/skills/twin/SKILL.md"), "utf8")).toContain(body);
+  }
+});
+
+test("the hints of a pinned add paste at the pinned revision", async () => {
+  const project = join(tmp, "pinned-hint-project");
+  const repo = join(tmp, "pinned-hint-source");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(join(repo, "skills"), "unrelated");
+  await initRepo(repo);
+  await commitAll(repo, "main");
+  await $`git -C ${repo} checkout -q -b feature/x`.quiet();
+  await makeSkill(join(repo, "skills"), "primary", "Use /only-here.\n");
+  await makeSkill(join(repo, "skills"), "only-here", "On the branch.\n");
+  const commit = await commitAll(repo, "branch");
+  await $`git -C ${repo} branch plain`.quiet();
+  await $`git -C ${repo} checkout -q main`.quiet();
+  const forge = "https://github.com/o/pinned-hint";
+  const flags = ["-p", "--agent", "claude", "--yes"];
+  const restore = captureEnv("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0");
+  process.env.GIT_CONFIG_COUNT = "1";
+  process.env.GIT_CONFIG_KEY_0 = `url.${pathToFileURL(repo).href}.insteadOf`;
+  process.env.GIT_CONFIG_VALUE_0 = forge;
+  try {
+    for (const [index, [coordinate, hinted]] of [
+      ["o/pinned-hint@plain", `${forge}@plain`],
+      ["o/pinned-hint@feature/x", `${forge}@${commit}`],
+      [`o/pinned-hint@${commit}`, `${forge}@${commit}`],
+      [`${forge}/tree/feature/x/skills`, `${forge}/tree/feature/x/skills`],
+      [`${forge}/tree/${commit}/skills`, `${forge}/tree/${commit}/skills`],
+    ].entries()) {
+      const fresh = join(project, `run-${index}`);
+      await mkdir(join(fresh, ".git"), { recursive: true });
+      const added = await runCli(fresh, "add", coordinate!, "primary", ...flags);
+      expect(added.exitCode).toBe(0);
+      const hint = /Add it: nik add (\S+) (\S+) /mu.exec(added.stdout);
+      expect(hint?.slice(1)).toEqual([hinted!, "only-here"]);
+      const pasted = await runCli(fresh, "add", hint![1]!, hint![2]!, ...flags);
+      expect(pasted.exitCode).toBe(0);
+      const lock = JSON.parse(await readFile(join(fresh, "niksi-lock.json"), "utf8"));
+      expect(lock.skills["only-here"]).toMatchObject({ commit, track: "pin" });
+    }
+  } finally {
+    restore();
+  }
+});
+
+test("a hint for a source in a directory with a space pastes into a shell", async () => {
+  const project = join(tmp, "My Project");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(join(project, "col"), "primary", "Use /mate.\n");
+  await makeSkill(join(project, "col"), "mate");
+  const flags = ["-p", "--agent", "claude", "--yes"];
+
+  const added = await runCli(project, "add", "./col", "primary", ...flags);
+  const hint = /Add it: nik (add .+)$/mu.exec(added.stdout)?.[1];
+  const words = (await $`sh -c ${`printf '%s\\n' ${hint}`}`.text()).trimEnd().split("\n");
+  expect(words).toEqual(["add", join(project, "col"), "mate", "--agent", "claude", "-p"]);
+  expect((await runCli(project, ...words, "--yes")).exitCode).toBe(0);
+  expect(existsSync(join(project, ".claude/skills/mate/SKILL.md"))).toBe(true);
+});
+
+test("an interactive add offers each skill of a shared name by its path, and adds the picked one", async () => {
+  const { project, source } = await twinSource("twin-pick");
+
+  const added = await runTerminal(
+    project,
+    [
+      { on: "Add these dependencies?", send: `${DOWN} \r` },
+      { on: "Add 2 skills?", send: "\r" },
+    ],
+    "add",
+    source,
+    "primary",
+    "-p",
+    "--agent",
+    "claude",
+  );
+
+  expect(added.exitCode).toBe(0);
+  expect(added.stdout).toContain("twin  a/twin");
+  expect(added.stdout).toContain("twin  b/twin");
+  expect(added.stdout).toContain("Added 2 skills (project).");
+  const lock = JSON.parse(await readFile(join(project, "niksi-lock.json"), "utf8"));
+  expect(Object.keys(lock.skills)).toEqual(["primary", "twin"]);
+  expect(await readFile(join(project, ".claude/skills/twin/SKILL.md"), "utf8")).toContain(
+    "Twin of b.",
+  );
+});
+
+test("picking both skills of a shared name as dependencies exits 1 and adds nothing", async () => {
+  const { project, source } = await twinSource("twin-both");
+
+  const added = await runTerminal(
+    project,
+    [{ on: "Add these dependencies?", send: ` ${DOWN} \r` }],
+    "add",
+    source,
+    "primary",
+    "-p",
+    "--agent",
+    "claude",
+  );
+
+  expect(added.exitCode).toBe(1);
+  expect(existsSync(join(project, "niksi-lock.json"))).toBe(false);
+  expect(existsSync(join(project, ".claude"))).toBe(false);
 });
 
 test("an interactive add offers a skill that a relative Markdown link names, and adds it", async () => {

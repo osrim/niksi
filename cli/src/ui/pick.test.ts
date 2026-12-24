@@ -7,17 +7,19 @@ import { applySkill } from "../core/install/apply.ts";
 import { emptyLock, type Lockfile } from "../core/install/lockfile.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
 import type { SkillFile } from "../core/skill/files.ts";
-import type { DiscoveredSkill } from "../core/source/discover.ts";
 import { GitSource } from "../core/source/git-source.ts";
 import type { Source } from "../core/source/index.ts";
+import type { ListedSkill, Listing } from "../core/source/listing.ts";
 import { LocalSource } from "../core/source/local-source.ts";
-import { groupOptionsBySource, listSkills, pickSkillsToAdd, skillOption } from "./pick.ts";
+import { groupOptionsBySource, pickSkillsToAdd, skillOption } from "./pick.ts";
+import { listingWith } from "../test-cli.ts";
 import { captureEnv } from "../test-env.ts";
 import { captureOutput, setInteractive } from "../test-output.ts";
 
-const skill = (over: Partial<DiscoveredSkill> = {}): DiscoveredSkill => ({
+const skill = (over: Partial<ListedSkill> = {}): ListedSkill => ({
   name: "tdd",
   path: "skills/tdd",
+  selector: over.name ?? "tdd",
   ...over,
 });
 
@@ -90,10 +92,15 @@ describe("skillOption", () => {
     expect(option.hint).toBe("existing directory in claude");
   });
 
-  test("an ambiguous skill keeps its path in both the value and the label", () => {
-    const option = skillOption({ skill: skill({ ambiguous: true }) });
-    expect(option.value).toBe("skills/tdd");
-    expect(option.label).toContain("skills/tdd");
+  test("a skill that its name does not select shows its path, and its selector is the value", () => {
+    const shared = skill({ path: "lib/a/t\tdd", selector: "a/t\tdd" });
+    for (const held of [false, true]) {
+      const option = skillOption({ skill: shared, held });
+      expect(option.value).toBe("a/t\tdd");
+      expect(Bun.stripANSI(option.label)).toStartWith("tdd  lib/a/t^Idd");
+    }
+    expect(Bun.stripANSI(skillOption({ skill: skill() }).label)).toBe("tdd");
+    expect(skillOption({ skill: skill({ name: "t\tdd" }), held: true }).label).toStartWith("t^Idd");
   });
 });
 
@@ -105,6 +112,16 @@ describe("pickSkillsToAdd", () => {
   const sourceId = "https://github.com/o/r";
   const rev = { track: "auto" as const };
   const only = skill({ name: "adhd", path: "adhd" });
+
+  const listed = async (
+    skills: ListedSkill[],
+    names: string[] = [],
+    source: Source = upstream,
+  ): Promise<{ listing: Listing; requested: ListedSkill[] }> => {
+    const listing = await listingWith(skills, "", source);
+    const requested = listing.offered.filter(({ name }) => names.includes(name));
+    return { listing, requested };
+  };
 
   beforeAll(async () => {
     tmp = await mkdtemp(join(tmpdir(), "niksi-pick-test-"));
@@ -127,38 +144,28 @@ describe("pickSkillsToAdd", () => {
     await rm(tmp, { recursive: true, force: true });
   });
 
-  test("asking for both of one shared name stops the run and names both paths", async () => {
+  test("--all with two skills of one name stops the run and names both paths", async () => {
     const exit = spyOn(process, "exit").mockImplementation(() => {
       throw new Error("exit");
     });
-    const written: string[] = [];
-    const stderr = spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => {
-      written.push(String(chunk));
-      return true;
-    }) as typeof process.stderr.write);
-    const shared = {
-      skills: [
-        skill({ name: "auto", path: "a/auto", ambiguous: true }),
-        skill({ name: "auto", path: "b/auto", ambiguous: true }),
-      ],
-      lock: emptyLock(),
-      scope: "global" as const,
-      agents: ["claude" as const],
-      source: upstream,
-      root: "",
-      rev,
-    };
+    const output = captureOutput();
     try {
       await expect(
-        pickSkillsToAdd({ ...shared, names: ["a/auto", "b/auto"], options: { copy: false } }),
+        pickSkillsToAdd({
+          ...(await listed([
+            skill({ name: "auto", path: "a/auto" }),
+            skill({ name: "auto", path: "b/auto" }),
+          ])),
+          lock: emptyLock(),
+          scope: "global",
+          agents: ["claude"],
+          options: { all: true, copy: false },
+        }),
       ).rejects.toThrow("exit");
-      await expect(
-        pickSkillsToAdd({ ...shared, names: [], options: { all: true, copy: false } }),
-      ).rejects.toThrow("exit");
-      expect(written.join("")).toInclude("Cannot install two skills named auto: a/auto and b/auto");
+      expect(output.text()).toInclude("Cannot install two skills named auto: a/auto and b/auto");
     } finally {
       exit.mockRestore();
-      stderr.mockRestore();
+      output.restore();
     }
   });
 
@@ -175,14 +182,10 @@ describe("pickSkillsToAdd", () => {
       { kind: "link", scope: "global", agents: ["claude"], lock },
     );
     const both = await pickSkillsToAdd({
-      skills: [only],
-      names: [],
+      ...(await listed([only])),
       lock,
       scope: "global",
       agents: ["claude", "universal"],
-      source: upstream,
-      root: "",
-      rev,
       options: { copy: false },
     });
     expect(both).toEqual({
@@ -193,112 +196,13 @@ describe("pickSkillsToAdd", () => {
     });
 
     const same = await pickSkillsToAdd({
-      skills: [only],
-      names: ["adhd"],
+      ...(await listed([only], ["adhd"])),
       lock,
       scope: "global",
       agents: ["claude"],
-      source: upstream,
-      root: "",
-      rev,
       options: { copy: false },
     });
     expect(same).toEqual({ skills: [], extend: [], restore: new Set(), asked: false });
-  });
-
-  test("a skill path resolves by its last segment when no path matches", async () => {
-    const picked = await pickSkillsToAdd({
-      skills: [only],
-      names: ["skills/adhd"],
-      lock: emptyLock(),
-      scope: "global",
-      agents: ["claude"],
-      source: upstream,
-      root: "",
-      rev,
-      options: { copy: false },
-    });
-    expect(picked).toEqual({ skills: [only], extend: [], restore: new Set(), asked: false });
-  });
-
-  test("an exact path wins over another skill whose name is the last segment", async () => {
-    const renamed = skill({ name: "docs", path: "skills/tdd" });
-    const picked = await pickSkillsToAdd({
-      skills: [renamed, skill({ name: "tdd", path: "other/tdd" })],
-      names: ["skills/tdd"],
-      lock: emptyLock(),
-      scope: "global",
-      agents: ["claude"],
-      source: upstream,
-      root: "",
-      rev,
-      options: { copy: false },
-    });
-    expect(picked).toEqual({ skills: [renamed], extend: [], restore: new Set(), asked: false });
-  });
-
-  test("a path relative to the discovery root selects one of two skills sharing a name", async () => {
-    const first = skill({ name: "tdd", path: "skills/a/tdd", ambiguous: true });
-    const second = skill({ name: "tdd", path: "skills/b/tdd", ambiguous: true });
-    const picked = await pickSkillsToAdd({
-      skills: [first, second],
-      names: ["b/tdd"],
-      lock: emptyLock(),
-      scope: "global",
-      agents: ["claude"],
-      source: upstream,
-      root: "skills",
-      rev,
-      options: { copy: false },
-    });
-    expect(picked).toEqual({ skills: [second], extend: [], restore: new Set(), asked: false });
-  });
-
-  test("a path relative to the discovery root wins over the same path from the source root", async () => {
-    const outer = skill({ name: "outer", path: "lib/demo" });
-    const inner = skill({ name: "inner", path: "lib/lib/demo" });
-    const picked = await pickSkillsToAdd({
-      skills: [outer, inner],
-      names: ["lib/demo"],
-      lock: emptyLock(),
-      scope: "global",
-      agents: ["claude"],
-      source: upstream,
-      root: "lib",
-      rev,
-      options: { copy: false },
-    });
-    expect(picked).toEqual({ skills: [inner], extend: [], restore: new Set(), asked: false });
-  });
-
-  test("a path matching neither a path nor a last-segment name stops the run", async () => {
-    const exit = spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("exit");
-    });
-    const written: string[] = [];
-    const stderr = spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => {
-      written.push(String(chunk));
-      return true;
-    }) as typeof process.stderr.write);
-    try {
-      await expect(
-        pickSkillsToAdd({
-          skills: [only],
-          names: ["skills/nope"],
-          lock: emptyLock(),
-          scope: "global",
-          agents: ["claude"],
-          source: upstream,
-          root: "",
-          rev,
-          options: { copy: false },
-        }),
-      ).rejects.toThrow("exit");
-      expect(written.join("")).toInclude("has no skill called skills/nope");
-    } finally {
-      exit.mockRestore();
-      stderr.mockRestore();
-    }
   });
 
   test("changed upstream bytes return an installed skill for review", async () => {
@@ -316,14 +220,10 @@ describe("pickSkillsToAdd", () => {
     );
 
     const picked = await pickSkillsToAdd({
-      skills: [changed],
-      names: ["changed"],
+      ...(await listed([changed], ["changed"])),
       lock,
       scope: "global",
       agents: ["claude", "universal"],
-      source: upstream,
-      root: "",
-      rev,
       options: { copy: false },
     });
 
@@ -344,14 +244,10 @@ describe("pickSkillsToAdd", () => {
       { kind: "agent-copy", scope: "global", agents: ["claude"], lock, managed: [] },
     );
     const picked = await pickSkillsToAdd({
-      skills: [copied],
-      names: [],
+      ...(await listed([copied])),
       lock,
       scope: "global",
       agents: ["claude", "opencode"],
-      source: upstream,
-      root: "",
-      rev,
       options: { all: true, copy: true },
     });
     expect(picked).toEqual({
@@ -391,16 +287,12 @@ describe("pickSkillsToAdd", () => {
 
   test("a named approved path copy that is missing on disk comes back as a restore", async () => {
     const copied = skill({ name: "copied", path: "copied" });
-    const picked = await inProject(() =>
+    const picked = await inProject(async () =>
       pickSkillsToAdd({
-        skills: [copied],
-        names: ["copied"],
+        ...(await listed([copied], ["copied"])),
         lock: pathCopyLock("copied"),
         scope: "project",
         agents: [],
-        source: upstream,
-        root: "",
-        rev,
         options: { copy: true, copyPath: "published" },
       }),
     );
@@ -418,16 +310,12 @@ describe("pickSkillsToAdd", () => {
     const restoreTTY = setInteractive(true);
     const multiselect = spyOn(p, "multiselect").mockResolvedValue(["changed"]);
     try {
-      const picked = await inProject(() =>
+      const picked = await inProject(async () =>
         pickSkillsToAdd({
-          skills: [copied, changed],
-          names: [],
+          ...(await listed([copied, changed])),
           lock: pathCopyLock("copied", "changed"),
           scope: "project",
           agents: [],
-          source: upstream,
-          root: "",
-          rev,
           options: { copy: true, copyPath: "published" },
         }),
       );
@@ -461,14 +349,10 @@ describe("pickSkillsToAdd", () => {
     try {
       await expect(
         pickSkillsToAdd({
-          skills: [skill({ path: "plugins/b/skills/tdd" })],
-          names: ["tdd"],
+          ...(await listed([skill({ path: "plugins/b/skills/tdd" })], ["tdd"], source)),
           lock,
           scope: "global",
           agents: ["claude"],
-          source,
-          root: "",
-          rev,
           options: { copy: false },
         }),
       ).rejects.toThrow("exit");
@@ -503,59 +387,5 @@ describe("pickSkillsToAdd", () => {
   test("the recorded location escapes a control character in its path", async () => {
     const written = await refusal(upstream, { source: "local:/", path: "else\u202Ewhere/tdd" });
     expect(written).toInclude("tdd is already installed from /else<U+202E>where/tdd.");
-  });
-});
-
-describe("listSkills", () => {
-  const copy = skill({ name: "demo", path: "src/plugins/t\tx/skills/demo", shadowed: true });
-  const found = {
-    root: "src",
-    skills: [
-      copy,
-      skill({ name: "demo", path: "src/skills/demo" }),
-      skill({ path: "src/skills/tdd" }),
-    ],
-  };
-
-  test("a shadowed plugin copy is left out unless its path is the only name", () => {
-    expect(listSkills(["demo"], found)).toEqual({
-      skills: found.skills.slice(1),
-      known: found.skills,
-      root: "src",
-      names: ["demo"],
-    });
-    const { shadowed: _, ...alone } = copy;
-    for (const names of [
-      ["plugins/t\tx/skills/demo"],
-      ["plugins/t\tx/skills/demo/"],
-      ["./plugins/t\tx/skills/demo", copy.path],
-    ]) {
-      expect(listSkills(names, found)).toEqual({
-        skills: [alone],
-        known: [alone],
-        root: copy.path,
-        names: [copy.path],
-      });
-    }
-  });
-
-  test("a shadowed plugin copy beside another name exits 1 and escapes its path", () => {
-    const exit = spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("exit");
-    });
-    const output = captureOutput();
-    try {
-      for (const path of ["plugins/t\tx/skills/demo", "plugins/t\tx/skills/demo/"]) {
-        expect(() => listSkills([path, "tdd"], found)).toThrow("exit");
-      }
-      expect(exit).toHaveBeenCalledTimes(2);
-      expect(exit).toHaveBeenCalledWith(1);
-      expect(output.text()).toInclude(
-        "src/plugins/t^Ix/skills/demo must be added on its own, as the only skill in `nik add`.",
-      );
-    } finally {
-      exit.mockRestore();
-      output.restore();
-    }
   });
 });

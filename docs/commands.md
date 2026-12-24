@@ -52,6 +52,8 @@ Segments after `owner/repo` name one skill. `add` resolves them in this order:
 
 When a skill in `plugins/<plugin>/skills/` has the same name as one in `skills/`, `add` lists only the one in `skills/`. To install the plugin's copy, name its path as the only skill, as in `nik add owner/repo plugins/x/skills/pdf`, or search the plugin's directory with its forge URL. With other skill names, `add` exits `1`. As a dependency, the name means the copy in `skills/`. A Markdown link to the plugin's copy gets a `nik add` command of its own, and `add` does not offer that copy in its dependency prompt.
 
+When a skill mentions a name that several skills in the source share, the dependency prompt lists each of them with its path. Pick one: with two of the same name, `add` exits `1` and adds nothing. Without the prompt, `add` prints one `nik add` command per path. A Markdown link means the skill it links to.
+
 `niksi` rejects plain `http://` URLs, URLs that carry a username or password, and any coordinate that contains `#`.
 
 - Without skill names, `add` opens a picker. A source with one skill skips the picker.
@@ -82,7 +84,9 @@ When a skill in `plugins/<plugin>/skills/` has the same name as one in `skills/`
 - `add` offers to review missing dependencies mentioned by approved skills. With
   `--yes` or without a terminal, it prints a `nik add` command instead. This
   command uses the same discovery root and carries the scope, `--agent`,
-  `--copy`, and `--path` of the run, so it installs the dependency the same way. When the discovery root is in an SSH or
+  `--copy`, and `--path` of the run, so it installs the dependency the same way. When
+  the run names a ref, the command names it too, or the commit when the ref can't
+  follow `@`, as in `feature/x`. When the discovery root is in an SSH or
   `file://` source, `add` prints a note instead of the command.
 - `add` skips a mentioned skill that the current scope records. An enabled skill
   in the other scope counts only when a link or agent copy is present in every
@@ -282,7 +286,8 @@ nik update --check [-g|-p] [--json]
 - A pinned tag, or another pinned ref that is not a branch, that now resolves to a different commit is reported as rewritten and never updated automatically. A pinned branch is never reported as rewritten.
 - A named skill fails when its source no longer has it, its source is unreachable, or its pinned ref was rewritten. `update` reports it, updates the rest, and exits `1`. With `--all` or `--source` and no names, a failed skill that is not pinned also exits `1`. When a local source no longer has the skill, the message names `nik remove`.
 - `update` reports missing dependencies but does not install them. Its
-  `nik add` command carries the scope of the run. If an entry
+  `nik add` command carries the scope of the run. A name that several skills in
+  the source share gets one command per path, as in `add`. If an entry
   has a `root`, both the check and the `nik add` command use that directory.
   `https://github.com/o/r/tree/main/plugins/x` searches `plugins/x`.
   For an `https://` source, the forge URL names a ref: the recorded branch for

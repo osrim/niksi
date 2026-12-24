@@ -1,7 +1,7 @@
 import * as p from "@clack/prompts";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import type { AgentId } from "../core/install/agents.ts";
-import { pathInRoot, selector, type DiscoveredSkill } from "../core/source/discover.ts";
+import type { ListedSkill, Listing } from "../core/source/listing.ts";
 import { occupiedAgents } from "../core/install/link.ts";
 import {
   locationDisplayPath,
@@ -11,7 +11,6 @@ import {
   type Location,
   type Shortfall,
 } from "../core/install/destination.ts";
-import { nearest } from "../core/suggest.ts";
 import { isApproved, type LockEntry, type Lockfile } from "../core/install/lockfile.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
 import type { Scope } from "../core/paths.ts";
@@ -24,11 +23,12 @@ import {
   sourceMatches,
   type Source,
 } from "../core/source/index.ts";
-import { displayLabel, type Revision } from "../core/source/revision.ts";
+import { displayLabel } from "../core/source/revision.ts";
 import type { UpdatableVerdict } from "../core/source/upstream.ts";
 import { USAGE_ERROR } from "../core/usage.ts";
 import { fail, requireTTY, unwrap, withSpinner } from "./prompt.ts";
 import { groupPicker, type PickerOption } from "./group-picker.ts";
+import { requireDistinct } from "./refusal.ts";
 import { describeCandidate, friendlySource, groupLabel } from "./status.ts";
 import {
   escapeControl,
@@ -60,98 +60,8 @@ export const groupOptionsBySource = <T>(
   return groups;
 };
 
-const givenPaths = (given: string, root: string): string[] => {
-  const path = given.replace(/\/+$/u, "");
-  return [join(root, path), path];
-};
-
-const matching = (skills: DiscoveredSkill[], given: string, root: string): DiscoveredSkill[] => {
-  for (const path of givenPaths(given, root)) {
-    const byPath = skills.filter((skill) => skill.path === path);
-    if (byPath.length > 0) return byPath;
-  }
-  const name = basename(given);
-  return skills.filter((skill) => !skill.ambiguous && skill.name === name);
-};
-
-interface Found {
-  skills: DiscoveredSkill[];
-  root: string;
-}
-
-export type Listing<T extends Found> = T & { known: DiscoveredSkill[]; names: string[] };
-
-// A shadowed plugin copy named by path alone becomes the discovery root, as a coordinate path does.
-export const listSkills = <T extends Found>(names: string[], found: T): Listing<T> => {
-  const { skills, root } = found;
-  const named = (skill: DiscoveredSkill): boolean =>
-    names.some((name) => givenPaths(name, root).includes(skill.path));
-  const shadowed = skills.filter((skill) => skill.shadowed === true && named(skill));
-  if (shadowed.length === 0) {
-    const listed = skills.filter((skill) => skill.shadowed !== true);
-    return { ...found, skills: listed, known: skills, names };
-  }
-  const { shadowed: _, ...alone } = shadowed[0]!;
-  const onlyIt = names.every((name) => givenPaths(name, root).includes(alone.path));
-  if (shadowed.length > 1 || !onlyIt) {
-    fail(
-      `${shadowed.map((skill) => escapeLine(skill.path)).join(", ")} must be added on its own, ` +
-        "as the only skill in `nik add`.",
-    );
-  }
-  return { ...found, skills: [alone], known: [alone], root: alone.path, names: [alone.path] };
-};
-
-const requireKnown = (
-  source: string,
-  names: string[],
-  { skills, root }: Pick<AddSelection, "skills" | "root">,
-): void => {
-  const unknown = names.filter((name) => matching(skills, name, root).length === 0);
-  if (unknown.length === 0) return;
-
-  const shared = [
-    ...new Set(
-      unknown
-        .map((name) => basename(name))
-        .filter((name) => skills.some((skill) => skill.ambiguous && skill.name === name)),
-    ),
-  ];
-  if (shared.length > 0) {
-    const paths = skills
-      .filter((skill) => skill.ambiguous && shared.includes(skill.name))
-      .map((skill) => pathInRoot(root, skill.path));
-    fail(
-      `${shared.join(", ")} has more than one match. Pass a path:\n${paths.map((path) => `  ${path}`).join("\n")}`,
-    );
-  }
-
-  const selectors = skills.map(selector);
-  const guesses = [
-    ...new Set(
-      unknown.map((name) => nearest(name, selectors)).filter((guess) => guess !== undefined),
-    ),
-  ];
-  fail(
-    `${friendlySource(source)} has no skill${unknown.length === 1 ? "" : "s"} called ${unknown.join(", ")}.\n` +
-      (guesses.length > 0
-        ? `Did you mean ${guesses.map(skillName).join(", ")}?`
-        : `Skills: ${selectors.map(skillName).join(", ")}`),
-  );
-};
-
-const requireDistinct = (picked: DiscoveredSkill[]): void => {
-  for (const [name, group] of Map.groupBy(picked, (skill) => skill.name)) {
-    if (group.length > 1) {
-      fail(
-        `Cannot install two skills named ${name}: ${group.map((skill) => skill.path).join(" and ")}.\nPick one.`,
-      );
-    }
-  }
-};
-
 export interface PickerRow {
-  skill: DiscoveredSkill;
+  skill: ListedSkill;
   held?: boolean;
   why?: string;
   mark?: string;
@@ -159,22 +69,16 @@ export interface PickerRow {
 
 const HELD_GLYPH = p.unicodeOr("✓", "*");
 
-const plainName = (skill: DiscoveredSkill): string =>
-  skill.ambiguous ? `${skill.name}  ${skill.path}` : skill.name;
+// A skill that its name does not select shows its path.
+const pathLabel = (skill: ListedSkill): string =>
+  skill.selector === skill.name ? "" : `  ${escapeLine(skill.path)}`;
 
-const coloredName = (skill: DiscoveredSkill): string =>
-  skill.ambiguous ? `${skillName(skill.name)}  ${skill.path}` : skillName(skill.name);
-
-const unmanagedMark = (
-  skill: DiscoveredSkill,
-  scope: Scope,
-  agents: AgentId[],
-): string | undefined => {
+const unmanagedMark = (skill: ListedSkill, scope: Scope, agents: AgentId[]): string | undefined => {
   const where = occupiedAgents(skill.name, scope).filter((agent) => agents.includes(agent));
   return where.length === 0 ? undefined : `unmanaged in ${where.join(", ")}`;
 };
 
-const offerableRow = (skill: DiscoveredSkill, scope: Scope, agents: AgentId[]): PickerRow => {
+const offerableRow = (skill: ListedSkill, scope: Scope, agents: AgentId[]): PickerRow => {
   const row: PickerRow = { skill };
   const mark = unmanagedMark(skill, scope, agents);
   if (mark !== undefined) row.mark = mark;
@@ -186,7 +90,7 @@ export const skillOption = (
 ): { value: string; label: string; hint?: string; disabled?: boolean } => {
   const hint =
     row.why ?? row.mark ?? (row.held === true ? undefined : summarize(row.skill.description));
-  const name = row.held === true ? plainName(row.skill) : coloredName(row.skill);
+  const name = row.held === true ? escapeLine(row.skill.name) : skillName(row.skill.name);
   const glyph =
     row.held === true
       ? unstruck(`  ${green(HELD_GLYPH)}`)
@@ -194,8 +98,8 @@ export const skillOption = (
         ? ""
         : `  ${softOrange(p.S_WARN)}`;
   return {
-    value: selector(row.skill),
-    label: `${name}${glyph}`,
+    value: row.skill.selector,
+    label: `${name}${pathLabel(row.skill)}${glyph}`,
     ...(hint !== undefined ? { hint } : {}),
     ...(row.held === true ? { disabled: true } : {}),
   };
@@ -205,7 +109,7 @@ const pickFrom = async (
   message: string,
   source: string,
   offered: PickerRow[],
-): Promise<DiscoveredSkill[]> => {
+): Promise<ListedSkill[]> => {
   requireTTY("nik add needs to know which skills", COORDINATE_REMEDY);
   const picked = new Set(
     unwrap(
@@ -216,8 +120,8 @@ const pickFrom = async (
       }),
     ),
   );
-  const chosen = offered.filter((row) => picked.has(selector(row.skill))).map((row) => row.skill);
-  requireDistinct(chosen);
+  const chosen = offered.filter((row) => picked.has(row.skill.selector)).map((row) => row.skill);
+  requireDistinct(chosen, source);
   return chosen;
 };
 
@@ -228,12 +132,12 @@ const listHeld = (held: PickerRow[], skipped: (row: PickerRow) => string): void 
 };
 
 export interface Extension {
-  skill: DiscoveredSkill;
+  skill: ListedSkill;
   agents: AgentId[];
 }
 
 interface Picked {
-  skills: DiscoveredSkill[];
+  skills: ListedSkill[];
   extend: Extension[];
   // Skills whose path copy was missing when picked: placing them must not replace what appeared since.
   restore: Set<string>;
@@ -241,14 +145,12 @@ interface Picked {
 }
 
 interface AddSelection {
-  skills: DiscoveredSkill[];
-  root: string;
-  names: string[];
+  listing: Listing;
+  // The skills that the command names. None: `add` offers the listing.
+  requested: ListedSkill[];
   lock: Lockfile;
   scope: Scope;
   agents: AgentId[];
-  source: Source;
-  rev: Revision;
   options: { all?: boolean | undefined; copy: boolean; copyPath?: string | undefined };
 }
 
@@ -265,9 +167,10 @@ interface Shortfalls {
 
 const shortfallsByPath = async (
   selection: AddSelection,
-  held: (skill: DiscoveredSkill) => Held | undefined,
+  held: (skill: ListedSkill) => Held | undefined,
 ): Promise<Shortfalls> => {
-  const { skills, lock, scope, agents, source, rev } = selection;
+  const { listing, lock, scope, agents } = selection;
+  const { offered: skills, source, rev } = listing;
   const shortfalls: Shortfalls = { approved: new Map(), changedMissing: new Set() };
   const candidates = skills.filter((skill) => {
     const entry = lock.skills[skill.name];
@@ -278,7 +181,7 @@ const shortfallsByPath = async (
     `Checking ${plural(candidates.length, "installed skill")} against ${source.display}`,
     () =>
       Promise.all(
-        candidates.map(async (skill): Promise<[DiscoveredSkill, string]> => [
+        candidates.map(async (skill): Promise<[ListedSkill, string]> => [
           skill,
           integrityOf(await source.fetchFiles(rev.commit, skill.path)),
         ]),
@@ -298,7 +201,7 @@ const shortfallsByPath = async (
   return shortfalls;
 };
 
-const extendRow = (skill: DiscoveredSkill, scope: Scope, missing: Shortfall): PickerRow => {
+const extendRow = (skill: ListedSkill, scope: Scope, missing: Shortfall): PickerRow => {
   if (missing.restore) return { skill, why: "missing" };
   const mark = unmanagedMark(skill, scope, missing.agents);
   return mark === undefined
@@ -317,8 +220,9 @@ const installedElsewhere = (entry: LockEntry, source: Source, path: string): str
   sameSkill(entry, { source: source.id, path }) ? undefined : recordedLocation(entry);
 
 export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> => {
-  const { skills, names, lock, scope, agents, source, options } = selection;
-  const held = (skill: DiscoveredSkill): Held | undefined => {
+  const { listing, requested, lock, scope, agents, options } = selection;
+  const { offered: skills, source } = listing;
+  const held = (skill: ListedSkill): Held | undefined => {
     const entry = lock.skills[skill.name];
     if (entry === undefined) return undefined;
     const command = "nik remove";
@@ -338,21 +242,21 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     }
     return undefined;
   };
-  const failHeld = (skill: DiscoveredSkill, { why, command }: Held): never =>
+  const failHeld = (skill: ListedSkill, { why, command }: Held): never =>
     fail(
       `${skill.name} is already ${why}.\nRun \`${command} ${skill.name}${scopeFlag(scope)}\` first.`,
     );
   const { approved: lacking, changedMissing } = await shortfallsByPath(selection, held);
-  const complete = (skill: DiscoveredSkill): boolean => {
+  const complete = (skill: ListedSkill): boolean => {
     const missing = lacking.get(skill.path);
     return missing !== undefined && shortfallEmpty(missing);
   };
   const alreadyIn = options.copyPath
     ? `already at ${options.copyPath}, skipped`
     : `already in ${agents.join(", ")}, skipped`;
-  const skipComplete = (skill: DiscoveredSkill): void =>
+  const skipComplete = (skill: ListedSkill): void =>
     log.info(`${skillName(skill.name)}: ${alreadyIn}`);
-  const split = (chosen: DiscoveredSkill[], asked: boolean): Picked => {
+  const split = (chosen: ListedSkill[], asked: boolean): Picked => {
     const picked: Picked = { skills: [], extend: [], restore: new Set(), asked };
     for (const skill of chosen) {
       const missing = lacking.get(skill.path);
@@ -365,10 +269,7 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     return picked;
   };
 
-  if (names.length > 0) {
-    requireKnown(source.id, names, selection);
-    const requested = [...new Set(names.flatMap((name) => matching(skills, name, selection.root)))];
-    requireDistinct(requested);
+  if (requested.length > 0) {
     for (const skill of requested) {
       const why = held(skill);
       if (why) failHeld(skill, why);
@@ -379,7 +280,7 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
 
   if (options.all) {
     const offered = skills.filter((skill) => held(skill) === undefined);
-    requireDistinct(offered);
+    requireDistinct(offered, source.id);
     return split(offered, false);
   }
 

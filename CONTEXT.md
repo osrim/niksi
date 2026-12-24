@@ -42,6 +42,8 @@ Use these terms in code, docs, and output.
 | --- | --- | --- |
 | skill | Directory with `SKILL.md` at its root. | package, plugin, module |
 | discovered skill | Skill found before installation. | remote skill, candidate |
+| listing | What opening a source at one revision gives: its discovery root and every discovered skill. | catalog, index |
+| selector | Name or path that a person types after a coordinate to select one skill of the listing: the name, or the path below the discovery root when the name does not select that skill. | identifier, key |
 | ambiguous | Two discovered skills in one source share a name, and neither is shadowed. Each is selected by its path. | duplicate, conflict |
 | shadowed | A discovered skill in `plugins/<plugin>/skills/` whose name a skill in `skills/` already has. `add` lists only the `skills/` one; the shadowed one is selected by its path alone. | hidden, duplicate |
 | dependency | Another skill needed from the same source. | requirement, peer |

@@ -147,17 +147,20 @@ describe("reviewDecisions", () => {
     });
   });
 
-  test("dependency offers return the picked names", async () => {
+  test("dependency offers show their labels and return the picked selectors", async () => {
     const multiselect = spyOn(p, "multiselect").mockResolvedValue(["helper"]);
 
     const picked = await reviewDecisions("Install").pickDependencies([
-      { name: "helper", hint: "helps" },
-      { name: "other", hint: "mentioned by demo" },
+      { selector: "helper", label: "helper", hint: "helps" },
+      { selector: "b/twin", label: "twin  b/twin", hint: "mentioned by demo" },
     ]);
 
     expect(picked).toEqual(["helper"]);
     const [{ options, required }] = multiselect.mock.calls[0]!;
-    expect(options.map((option) => option.value)).toEqual(["helper", "other"]);
+    expect(options.map(({ value, label }) => [value, label])).toEqual([
+      ["helper", "helper"],
+      ["b/twin", "twin  b/twin"],
+    ]);
     expect(required).toBe(false);
   });
 
@@ -169,7 +172,9 @@ describe("reviewDecisions", () => {
     }) as typeof process.exit);
 
     await expect(
-      reviewDecisions("Install").pickDependencies([{ name: "helper", hint: "" }]),
+      reviewDecisions("Install").pickDependencies([
+        { selector: "helper", label: "helper", hint: "" },
+      ]),
     ).rejects.toThrow("exited");
     output.restore();
 
@@ -181,7 +186,7 @@ describe("reviewDecisions", () => {
 
     expect(
       await reviewDecisions("Install").pickDependencies([
-        { name: "evil\u001B[2J", hint: "a hint" },
+        { selector: "evil\u001B[2J", label: "evil\u001B[2J", hint: "a hint" },
       ]),
     ).toEqual(["evil\u001B[2J"]);
 

@@ -64,57 +64,6 @@ export const sourceFor = (id: string, base?: string, clone?: CloneOptions): Sour
 export const sourceForCoordinate = (coordinate: Coordinate): Source =>
   coordinate.kind === "local" ? new LocalSource(coordinate.repo) : new GitSource(coordinate.repo);
 
-export interface ResolvedCoordinate {
-  rev: Revision;
-  skills: DiscoveredSkill[];
-  dir: string;
-  ref: string | undefined;
-}
-
-export const resolveCoordinate = async (
-  source: Source,
-  coordinate: Coordinate,
-): Promise<ResolvedCoordinate> => {
-  let dir = "";
-  let ref = coordinate.ref;
-  if (coordinate.tree) {
-    const split = await source.splitTree(coordinate.tree, coordinate.refNamespace);
-    dir = split.dir;
-    ref ??= split.ref;
-  }
-  const rev = await source.resolve(ref);
-  const skills = await source.discover(rev.commit, dir);
-  const named = coordinate.skill;
-  if (named !== undefined && !holdsSkillAt(skills, named)) {
-    const rooted = await source.discover(rev.commit, named);
-    if (holdsSkillAt(rooted, named)) return { rev, skills: rooted, dir: named, ref };
-  }
-  return { rev, skills, dir, ref };
-};
-
-const holdsSkillAt = (skills: DiscoveredSkill[], path: string): boolean =>
-  skills.some((skill) => skill.path === path);
-
-export interface ScopedCoordinate {
-  source: Source;
-  root: string;
-  skills: DiscoveredSkill[];
-}
-
-export const scopeCoordinate = (
-  source: Source,
-  scope: Scope,
-  found: { root: string; skills: DiscoveredSkill[] },
-): ScopedCoordinate => {
-  const anchored = source.forScope(scope);
-  const inAnchor = (path: string): string => [anchored.root, path].filter(Boolean).join("/");
-  return {
-    source: anchored.source,
-    root: inAnchor(found.root),
-    skills: found.skills.map((skill) => ({ ...skill, path: inAnchor(skill.path) })),
-  };
-};
-
 const realOrGiven = (path: string): string => {
   try {
     return realpathSync(path);

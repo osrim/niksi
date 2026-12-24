@@ -4,9 +4,8 @@ import { lineAt, stripFencedCode } from "./text.ts";
 
 interface SkillMention {
   name: string;
-  // Set when a Markdown link names an ambiguous or shadowed skill.
+  // Set when a Markdown link names the skill.
   path?: string;
-  shadowed?: boolean;
   file: string;
   line: number;
 }
@@ -14,8 +13,6 @@ interface SkillMention {
 interface SkillRef {
   name: string;
   path: string;
-  ambiguous?: boolean;
-  shadowed?: boolean;
 }
 
 // A known skill without a path is mentioned by name only.
@@ -102,7 +99,6 @@ const markdownLinks = (text: string): { links: MarkdownLink[]; hrefs: Span[] } =
 interface Candidate {
   name: string;
   path?: string;
-  shadowed?: boolean;
   index: number;
 }
 
@@ -126,20 +122,10 @@ const linkedCandidates = (
   links.flatMap(({ href, index }) => {
     const path = targetSkillPath(from, href);
     const skill = path === undefined ? undefined : byPath.get(path);
-    if (path === undefined || skill === undefined) return [];
-    if (skill.shadowed) return [{ name: skill.name, path, shadowed: true, index }];
-    return [skill.ambiguous ? { name: skill.name, path, index } : { name: skill.name, index }];
+    return path === undefined || skill === undefined ? [] : [{ name: skill.name, path, index }];
   });
 
-// The first mention is cited, but a later Markdown link still pins an ambiguous skill.
-const pinPath = (first: SkillMention, path: string | undefined): void => {
-  if (first.path === undefined && path !== undefined) first.path = path;
-};
-
-// A name means the listed skill, so each shadowed copy is its own dependency.
-export const mentionKey = ({ name, path, shadowed }: Omit<Candidate, "index">): string =>
-  shadowed ? path! : name;
-
+// The first mention of each name, and the first link to each path.
 export const findMentions = (
   files: SkillFile[],
   self: SkillRef,
@@ -161,41 +147,17 @@ export const findMentions = (
     ].toSorted((a, b) => a.index - b.index);
     for (const { index, ...mention } of inOrder) {
       if (mention.name === self.name) continue;
-      const key = mentionKey(mention);
-      const first = found.get(key);
-      if (first) pinPath(first, mention.path);
-      else found.set(key, { ...mention, file: file.path, line: lineAt(text, index) });
+      const key = JSON.stringify([mention.name, mention.path]);
+      if (found.has(key)) continue;
+      found.set(key, { ...mention, file: file.path, line: lineAt(text, index) });
     }
   }
   return [...found.values()].toSorted((a, b) => a.name.localeCompare(b.name));
 };
 
-export interface MissingDep extends SkillMention {
-  from: string;
-}
-
 export interface BatchSkill extends SkillRef {
   files: SkillFile[];
 }
-
-export const missingDeps = (
-  batch: BatchSkill[],
-  known: readonly SkillRef[],
-  alreadyHere: (name: string) => boolean,
-): MissingDep[] => {
-  const inBatch = new Set(batch.map((skill) => skill.name));
-  const missing = new Map<string, MissingDep>();
-  for (const skill of batch) {
-    for (const mention of findMentions(skill.files, skill, known)) {
-      const key = mentionKey(mention);
-      const first = missing.get(key);
-      if (first) pinPath(first, mention.path);
-      else if (!inBatch.has(mention.name) && !alreadyHere(mention.name))
-        missing.set(key, { ...mention, from: skill.name });
-    }
-  }
-  return [...missing.values()];
-};
 
 export interface Survivor extends BatchSkill {
   source: string;
@@ -214,8 +176,9 @@ export const referrersTo = (survivors: Survivor[], targets: Target[]): Map<strin
     const known = targets.map((target) =>
       target.source === survivor.source ? target : { name: target.name },
     );
-    for (const mention of findMentions(survivor.files, survivor, known)) {
-      referrers.set(mention.name, [...(referrers.get(mention.name) ?? []), survivor.name]);
+    const mentions = findMentions(survivor.files, survivor, known);
+    for (const name of new Set(mentions.map((mention) => mention.name))) {
+      referrers.set(name, [...(referrers.get(name) ?? []), survivor.name]);
     }
   }
   return new Map(

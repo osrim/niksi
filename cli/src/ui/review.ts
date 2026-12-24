@@ -2,13 +2,10 @@ import type { Lockfile } from "../core/install/lockfile.ts";
 import { criticalRules, type Finding } from "../core/scan/index.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
-import { missingDeps, type MissingDep } from "../core/skill/deps.ts";
-import type { DiscoveredSkill } from "../core/source/discover.ts";
-import type { Source } from "../core/source/index.ts";
-import type { Revision } from "../core/source/revision.ts";
+import type { Dependency, ListedSkill, Listing } from "../core/source/listing.ts";
 import { reviewDecisions, type Decisions, type DependencyOffer } from "./decisions.ts";
 import {
-  reportNotInstalled,
+  reportNotAdded,
   reportRecordedElsewhere,
   noteMentions,
   type OtherScopeLock,
@@ -16,14 +13,14 @@ import {
 import { fetchSkillFiles, type SkillFiles } from "./flow.ts";
 import { reviewSkills, type ReviewOptions } from "./gate.ts";
 import { isInteractive } from "./prompt.ts";
+import { requireDistinct } from "./refusal.ts";
 import { escapeLine, summarize } from "./style.ts";
 
 export interface ReviewRequest {
-  source: Source;
-  rev: Revision;
-  root: string;
-  skills: DiscoveredSkill[];
-  selected: DiscoveredSkill[];
+  listing: Listing;
+  // The ref that the coordinate names.
+  ref?: string | undefined;
+  selected: ListedSkill[];
   lock: Lockfile;
   other: OtherScopeLock;
   scope: Scope;
@@ -39,7 +36,7 @@ export interface ReviewedSkill extends SkillFiles {
 }
 
 export interface StoppedSkill {
-  skill: DiscoveredSkill;
+  skill: ListedSkill;
   findings: Finding[];
 }
 
@@ -51,11 +48,11 @@ export interface ReviewResult {
 
 const reviewBatch = async (
   request: ReviewRequest,
-  batch: DiscoveredSkill[],
+  batch: ListedSkill[],
   decisions: Decisions,
   result: ReviewResult,
 ): Promise<number> => {
-  const fetched = await fetchSkillFiles(request.source, request.rev.commit, batch);
+  const fetched = await fetchSkillFiles(request.listing, batch);
   const review = await reviewSkills(
     fetched.map(({ skill, files }) => ({
       name: skill.name,
@@ -82,55 +79,47 @@ const reviewBatch = async (
   return review.approved.length;
 };
 
-const refersTo = (dep: MissingDep, skill: DiscoveredSkill): boolean =>
-  dep.path === undefined ? skill.name === dep.name && !skill.shadowed : skill.path === dep.path;
+// A copy that the listing does not offer changes the discovery root, so only its own command adds it.
+const isOffered = (listing: Listing, { skills }: Dependency): boolean =>
+  skills.every((skill) => listing.offered.includes(skill));
 
-const offerFor = (request: ReviewRequest, dep: MissingDep): DependencyOffer => {
-  const skill = request.skills.find((candidate) => refersTo(dep, candidate))!;
-  return {
-    name: dep.name,
-    hint: summarize(skill.description) ?? `mentioned by ${escapeLine(dep.from)}`,
-  };
-};
+const offersFor = ({ name, skills, from }: Dependency): DependencyOffer[] =>
+  skills.map(({ selector, description }) => ({
+    selector,
+    label: skills.length === 1 ? name : `${name}  ${selector}`,
+    hint: summarize(description) ?? `mentioned by ${escapeLine(from)}`,
+  }));
 
 const expandDependencies = async (
   request: ReviewRequest,
   decisions: Decisions,
   result: ReviewResult,
 ): Promise<void> => {
+  const { listing } = request;
   const interactive = !request.options.yes && isInteractive();
   const offered = new Set<string>();
 
   for (;;) {
-    const mentioned = missingDeps(
+    const mentioned = listing.missing(
       result.approved.map(({ skill, files }) => ({ ...skill, files })),
-      request.skills,
       (name) => offered.has(name) || request.lock.skills[name] !== undefined,
     );
     for (const dep of mentioned) offered.add(dep.name);
     const missing = await reportRecordedElsewhere(mentioned, request.other, request.agents);
     if (missing.length === 0) return;
 
-    // A shadowed copy shares its name with the listed skill, so only its own command adds it.
-    const offerable = interactive ? missing.filter((dep) => !dep.shadowed) : [];
+    const offerable = interactive ? missing.filter((dep) => isOffered(listing, dep)) : [];
     const printed = missing.filter((dep) => !offerable.includes(dep));
     if (printed.length > 0) {
-      reportNotInstalled(
-        printed,
-        { source: request.source.id, root: request.root, ...request.rev },
-        request,
-      );
+      reportNotAdded(printed, listing, request.ref, request);
     }
     if (offerable.length === 0) return;
     noteMentions(offerable, "Not installed");
 
-    const picked = new Set(
-      await decisions.pickDependencies(offerable.map((dep) => offerFor(request, dep))),
-    );
+    const picked = new Set(await decisions.pickDependencies(offerable.flatMap(offersFor)));
     if (picked.size === 0) return;
-    const batch = request.skills.filter((skill) =>
-      offerable.some((dep) => picked.has(dep.name) && refersTo(dep, skill)),
-    );
+    const batch = listing.offered.filter(({ selector }) => picked.has(selector));
+    requireDistinct(batch, listing.source.id);
     await reviewBatch(request, batch, decisions, result);
   }
 };

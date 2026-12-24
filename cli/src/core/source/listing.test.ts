@@ -172,6 +172,17 @@ describe("selecting what a person typed", () => {
     }
   });
 
+  test("a plugin copy whose directory has another name keeps its selector in its own listing", async () => {
+    const listing = await listingWith(
+      [at("col/skills/demo"), at("col/plugins/x/skills/pdf-tools", "demo")],
+      "col",
+    );
+    const selection = listing.select(["plugins/x/skills/pdf-tools"]);
+    if (selection.kind !== "selected") throw new Error(selection.kind);
+    const [copy] = selection.skills;
+    expect(selected(selection.listing, copy!.selector)).toEqual([copy!.path]);
+  });
+
   test("a plugin copy beside any other word is refused with its path", async () => {
     const listing = await shadowing();
     const alone = { kind: "alone" as const, paths: ["src/plugins/x/skills/demo"] };
@@ -237,6 +248,22 @@ describe("the selector of a skill", () => {
       expect(selected(selection.listing, selector)).toEqual([path]);
     }
   });
+});
+
+const readsPerSkill = async (count: number): Promise<number> => {
+  let reads = 0;
+  const skills = Array.from({ length: count }, (_, index) => {
+    const skill = at(`skills/s${index}`);
+    const { path } = skill;
+    Object.defineProperty(skill, "path", { enumerable: true, get: () => (reads++, path) });
+    return skill;
+  });
+  await listingWith(skills);
+  return reads / count;
+};
+
+test("opening a listing reads each skill a fixed number of times", async () => {
+  expect(await readsPerSkill(800)).toBe(await readsPerSkill(400));
 });
 
 describe("the commands that add skills", () => {

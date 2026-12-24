@@ -96,23 +96,29 @@ export const mergeDependencies = (dependencies: Dependency[]): Dependency[] => {
   return [...merged.values()];
 };
 
+interface Index<T> {
+  byPath: Map<string, T>;
+  // Without the shadowed skills, which no name selects.
+  byName: Map<string, T[]>;
+}
+
+const indexOf = <T extends DiscoveredSkill>(skills: T[], shadowed: Set<string>): Index<T> => {
+  const paths = skills.map((skill) => [skill.path, skill] as const);
+  const named = paths.filter(([path]) => !shadowed.has(path)).map(([, skill]) => skill);
+  return { byPath: new Map(paths), byName: Map.groupBy(named, (skill) => skill.name) };
+};
+
 // The order of docs/commands.md: a path in the discovery root, a path in the source, then a name.
 const typedSkill = <T extends DiscoveredSkill>(
-  skills: T[],
-  shadowed: Set<string>,
+  { byPath, byName }: Index<T>,
   root: string,
   typed: string,
 ): T | undefined => {
-  const fromSource = typed.replace(/\/+$/u, "");
-  const fromRoot = join(root, fromSource);
-  const byPath =
-    skills.find((skill) => skill.path === fromRoot) ??
-    skills.find((skill) => skill.path === fromSource);
-  if (byPath !== undefined) return byPath;
-  const named = skills.filter(
-    (skill) => skill.name === basename(typed) && !shadowed.has(skill.path),
-  );
-  return named.length === 1 ? named[0] : undefined;
+  const path = typed.replace(/\/+$/u, "");
+  const found = byPath.get(join(root, path)) ?? byPath.get(path);
+  if (found !== undefined) return found;
+  const [named, ...others] = byName.get(basename(typed)) ?? [];
+  return others.length === 0 ? named : undefined;
 };
 
 const refuseUnknown = (typed: string[], offered: ListedSkill[]): Refusal => {
@@ -132,14 +138,19 @@ const refuseUnknown = (typed: string[], offered: ListedSkill[]): Refusal => {
 const listingOf = (opened: Opened, skills: ListedSkill[], shadowed: Set<string>): Listing => {
   const isShadowed = (skill: ListedSkill): boolean => shadowed.has(skill.path);
   const offered = skills.filter((skill) => !isShadowed(skill));
+  const index = indexOf(skills, shadowed);
+  const bySelector = new Map(skills.map((skill) => [skill.selector, skill]));
 
-  const meantBy = (name: string, path: string | undefined): ListedSkill[] =>
-    path === undefined
-      ? offered.filter((skill) => skill.name === name)
-      : skills.filter((skill) => skill.path === path);
+  const meantBy = (name: string, path: string | undefined): ListedSkill[] => {
+    if (path === undefined) return index.byName.get(name) ?? [];
+    const linked = index.byPath.get(path);
+    return linked === undefined ? [] : [linked];
+  };
 
   const select = (typed: string[]): Selected | Refusal => {
-    const found = typed.map((given) => typedSkill(skills, shadowed, opened.root, given));
+    const found = typed.map(
+      (given) => typedSkill(index, opened.root, given) ?? bySelector.get(given),
+    );
     const selected = [...new Set(found.filter((skill) => skill !== undefined))];
     const copies = selected.filter(isShadowed);
     const [copy] = copies;
@@ -150,7 +161,7 @@ const listingOf = (opened: Opened, skills: ListedSkill[], shadowed: Set<string>)
       const alone = listingOf({ ...opened, root: copy.path }, [copy], new Set());
       return { kind: "selected", listing: alone, skills: [copy] };
     }
-    const unknown = typed.filter((_, index) => found[index] === undefined);
+    const unknown = typed.filter((_, at) => found[at] === undefined);
     if (unknown.length > 0) return refuseUnknown(unknown, offered);
     return sameNameRefusal(selected) ?? { kind: "selected", listing, skills: selected };
   };
@@ -185,8 +196,9 @@ const listingOf = (opened: Opened, skills: ListedSkill[], shadowed: Set<string>)
 const listDiscovered = (opened: Opened, discovered: DiscoveredSkill[]): Listing => {
   const { root } = opened;
   const shadowed = shadowedIn(discovered, root);
+  const index = indexOf(discovered, shadowed);
   const skills = discovered.map((skill): ListedSkill => {
-    const byName = typedSkill(discovered, shadowed, root, skill.name) === skill;
+    const byName = typedSkill(index, root, skill.name) === skill;
     return { ...skill, selector: byName ? skill.name : pathInRoot(root, skill.path) };
   });
   return listingOf(opened, skills, shadowed);

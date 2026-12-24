@@ -3,7 +3,7 @@ import type { Finding } from "../core/scan/index.ts";
 import { plural } from "../core/plural.ts";
 import { renderFindings } from "./report.ts";
 import { infoSummary } from "./skill-review.ts";
-import { escapeLine } from "./style.ts";
+import { joinText, type SafeText } from "./style.ts";
 
 export interface AuditedSkill {
   name: string;
@@ -35,12 +35,15 @@ export const groupAudited = <T extends AuditedSkill>(skills: T[]): AuditGroups<T
 const named = (label: string, skills: AuditedSkill[]): string[] =>
   skills.length === 0
     ? []
-    : [`${skills.length} ${label}: ${skills.map(({ name }) => escapeLine(name)).join(", ")}.`];
+    : [`${skills.length} ${label}: ${String(joinText(skills.map(({ name }) => name)))}.`];
 
-export const renderAuditBlock = ({ name, findings }: AuditedSkill): string => {
+export const renderAuditBlock = ({ name, findings }: AuditedSkill): SafeText => {
   const summary = infoSummary(findings.filter(({ severity }) => severity === "info"));
   const stops = findings.filter(({ severity }) => severity !== "info");
-  return [renderFindings(name, stops), ...(summary === undefined ? [] : [summary])].join("\n\n");
+  return joinText(
+    [renderFindings(name, stops), ...(summary === undefined ? [] : [summary])],
+    "\n\n",
+  );
 };
 
 export const cleanCountLine = ({ clean }: AuditGroups): string | undefined =>

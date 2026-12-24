@@ -100,3 +100,30 @@ test("a long skill name is cut so the row keeps its age and cooldown mark", () =
   expect(row).toEndWith(", less than an hour old, waits for cooldown");
   expect(Bun.stringWidth(row!)).toBeLessThanOrEqual(SCREEN.columns);
 });
+
+test("the picker escapes a raw string in each text it shows", () => {
+  const hostile = "a\u001B[2J\u001B[8mb\u009Bc\rd\u202Ee";
+  const shown = "a^[[2J^[[8mb<U+009B>c^Md<U+202E>e";
+  const picker: GroupPickerConfig = {
+    message: hostile,
+    groups: { [hostile]: [{ value: "x", label: hostile, detail: hostile, hint: hostile }] },
+    noun: "skill",
+    echo: () => hostile,
+  };
+  const screen = { columns: 200, rows: 24 };
+  const view = { cursor: 0, value: [], error: hostile };
+
+  const active = renderPicker(picker, { state: "active", ...view }, screen);
+  const failed = renderPicker(picker, { state: "error", ...view }, screen);
+  const submitted = renderPicker(picker, { state: "submit", ...view }, screen);
+
+  // The message, the group, and the label, detail, and hint of the option.
+  expect(active.split(shown)).toHaveLength(6);
+  expect(failed.split(shown)).toHaveLength(7);
+  expect(submitted.split(shown)).toHaveLength(3);
+  for (const text of [active, failed, submitted]) {
+    for (const code of ["\u001B[2J", "\u001B[8m", "\u009B", "\rd", "\u202E"]) {
+      expect(text).not.toContain(code);
+    }
+  }
+});

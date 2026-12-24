@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import { nikCommand } from "../core/shell-word.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import { applySkill, PlacementError, type Applied } from "../core/install/apply.ts";
@@ -15,10 +14,10 @@ import {
 import { IntegrityError } from "../core/install/store.ts";
 import type { Scope } from "../core/paths.ts";
 import { scopeFlag } from "../core/install/scope.ts";
-import { outro as closeFrame, requireTTY, unwrap, withSpinner } from "./prompt.ts";
+import { askConfirm, outro as closeFrame, requireTTY, withSpinner } from "./prompt.ts";
 import { logError, logSkillError } from "./report.ts";
 import { removeHint, sourceGone, warnLeftover, warnRestored } from "./status.ts";
-import { dim, skillName } from "./style.ts";
+import { block, dim, safe, skillName, type Printable, type SafeText } from "./style.ts";
 import { hideLinksFromGit } from "./destination.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "./log.ts";
@@ -34,7 +33,7 @@ export const fetchSkillFiles = (
   skills: ListedSkill[],
 ): Promise<SkillFiles[]> =>
   withSpinner(
-    `Fetching ${plural(skills.length, "skill")} from ${source.display}`,
+    safe`Fetching ${plural(skills.length, "skill")} from ${source.display}`,
     async () => {
       const fetched: SkillFiles[] = [];
       for (const skill of skills) {
@@ -42,7 +41,7 @@ export const fetchSkillFiles = (
       }
       return fetched;
     },
-    (fetched) => `Fetched ${plural(fetched.length, "skill")} from ${source.display}`,
+    (fetched) => safe`Fetched ${plural(fetched.length, "skill")} from ${source.display}`,
   );
 
 type LocalSourceState = "changed" | "gone";
@@ -53,15 +52,26 @@ class LocalSourceError extends Error {
   }
 }
 
-const updateHint = (name: string, scope: Scope): string =>
-  `Run ${dim(nikCommand("update", [name], [scopeFlag(scope).trim()]))} to review the new content.`;
+const updateHint = (name: string, scope: Scope): SafeText =>
+  safe`Run ${dim(nikCommand("update", [name], [scopeFlag(scope).trim()]))} to review the new content.`;
 
-const LOCAL_SOURCE_REPORT: Record<
+interface RestoreFailure {
+  reason: string;
+  remedy?: SafeText;
+}
+
+const LOCAL_SOURCE_FAILURE: Record<
   LocalSourceState,
-  (entry: InstalledSkill, scope: Scope) => string
+  (entry: InstalledSkill, scope: Scope) => RestoreFailure
 > = {
-  changed: ({ name }, scope) => `source changed since niksi-lock.json\n${updateHint(name, scope)}`,
-  gone: ({ name, path }, scope) => `${sourceGone(path)}.\n${removeHint(name, scope)}`,
+  changed: ({ name }, scope) => ({
+    reason: "source changed since niksi-lock.json",
+    remedy: updateHint(name, scope),
+  }),
+  gone: ({ name, path }, scope) => ({
+    reason: String(safe`${sourceGone(path)}.`),
+    remedy: removeHint(name, scope),
+  }),
 };
 
 export const restoreSkill = async (
@@ -88,21 +98,32 @@ export const restoreSkill = async (
   return applySkill(plan, destination);
 };
 
+const restoreFailure = (entry: InstalledSkill, scope: Scope, error: unknown): RestoreFailure => {
+  if (error instanceof LocalSourceError) return LOCAL_SOURCE_FAILURE[error.state](entry, scope);
+  if (!(error instanceof IntegrityError)) return { reason: (error as Error).message };
+  return {
+    reason: [
+      "source files do not match niksi-lock.json",
+      `  expected  ${error.expected}`,
+      `  actual    ${error.actual}`,
+    ].join("\n"),
+    remedy:
+      sourceFor(entry.source).kind === "local"
+        ? updateHint(entry.name, scope)
+        : safe`Run \`nik add\` to re-review the content.`,
+  };
+};
+
+// The text for a run report. Its readers escape an error message themselves.
 export const restoreErrorText = (entry: InstalledSkill, scope: Scope, error: unknown): string => {
-  if (error instanceof LocalSourceError) return LOCAL_SOURCE_REPORT[error.state](entry, scope);
-  if (!(error instanceof IntegrityError)) return (error as Error).message;
-  return [
-    "source files do not match niksi-lock.json",
-    `  expected  ${error.expected}`,
-    `  actual    ${error.actual}`,
-    sourceFor(entry.source).kind === "local"
-      ? updateHint(entry.name, scope)
-      : "Run `nik add` to re-review the content.",
-  ].join("\n");
+  const { reason, remedy } = restoreFailure(entry, scope, error);
+  return remedy === undefined ? reason : `${reason}\n${String(remedy)}`;
 };
 
 export const reportRestoreError = (entry: InstalledSkill, scope: Scope, error: unknown): void => {
-  logError(`${skillName(entry.name)}: ${restoreErrorText(entry, scope, error)}`);
+  const { reason, remedy } = restoreFailure(entry, scope, error);
+  const message = safe`${skillName(entry.name)}: ${block(reason)}`;
+  logError(remedy === undefined ? message : safe`${message}\n${remedy}`);
 };
 
 interface ConfirmOptions {
@@ -111,10 +132,10 @@ interface ConfirmOptions {
   initialValue?: boolean;
 }
 
-export const confirm = async (message: string, options: ConfirmOptions): Promise<boolean> => {
-  if (options.yes) return true;
+export const confirm = (message: Printable, options: ConfirmOptions): Promise<boolean> => {
+  if (options.yes) return Promise.resolve(true);
   requireTTY(`nik ${options.command} needs confirmation`, "Pass -y to proceed.");
-  return unwrap(await p.confirm({ message, initialValue: options.initialValue ?? true }));
+  return askConfirm({ message, initialValue: options.initialValue ?? true });
 };
 
 interface Landing<T> {
@@ -122,7 +143,7 @@ interface Landing<T> {
   name: (item: T) => string;
   apply: (item: T) => Promise<LandingResult>;
   onError?: (item: T, error: unknown) => void;
-  spinner?: (item: T) => string | null;
+  spinner?: (item: T) => Printable | null;
   scope: Scope;
   lock: LoadedLockfile | null;
   quiet?: boolean;
@@ -130,7 +151,7 @@ interface Landing<T> {
 
 interface LandingResult {
   // Without it, the skill gets no result line, because the command prints a recap instead.
-  success?: string;
+  success?: Printable;
   restored?: boolean;
   leftovers?: string[];
 }
@@ -152,13 +173,15 @@ const landOne = async <T>(
           message,
           () => apply(item),
           (outcome) =>
-            outcome.success === undefined ? null : `${skillName(name(item))}: ${outcome.success}`,
+            outcome.success === undefined
+              ? null
+              : safe`${skillName(name(item))}: ${outcome.success}`,
         )
       : await apply(item);
     if (result.restored) warnRestored(name(item));
     for (const leftover of result.leftovers ?? []) warnLeftover(name(item), leftover);
     if (!message && !quiet && result.success !== undefined) {
-      log.success(`${skillName(name(item))}: ${result.success}`);
+      log.success(safe`${skillName(name(item))}: ${result.success}`);
     }
     return true;
   } catch (e) {

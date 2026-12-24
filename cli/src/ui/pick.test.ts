@@ -97,10 +97,12 @@ describe("skillOption", () => {
     for (const held of [false, true]) {
       const option = skillOption({ skill: shared, held });
       expect(option.value).toBe("a/t\tdd");
-      expect(Bun.stripANSI(option.label)).toStartWith("tdd  lib/a/t^Idd");
+      expect(String(option.label)).toStartWith("tdd  lib/a/t^Idd");
     }
-    expect(Bun.stripANSI(skillOption({ skill: skill() }).label)).toBe("tdd");
-    expect(skillOption({ skill: skill({ name: "t\tdd" }), held: true }).label).toStartWith("t^Idd");
+    expect(String(skillOption({ skill: skill() }).label)).toBe("tdd");
+    expect(String(skillOption({ skill: skill({ name: "t\tdd" }), held: true }).label)).toStartWith(
+      "t^Idd",
+    );
   });
 });
 
@@ -382,10 +384,5 @@ describe("pickSkillsToAdd", () => {
   test("a skill recorded from a local directory names that directory", async () => {
     const written = await refusal(upstream, { source: "local:/", path: "elsewhere/skills/tdd" });
     expect(written).toInclude("tdd is already installed from /elsewhere/skills/tdd.");
-  });
-
-  test("the recorded location escapes a control character in its path", async () => {
-    const written = await refusal(upstream, { source: "local:/", path: "else\u202Ewhere/tdd" });
-    expect(written).toInclude("tdd is already installed from /else<U+202E>where/tdd.");
   });
 });

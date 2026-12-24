@@ -19,9 +19,7 @@ import {
   type AgentRow,
 } from "./destination.ts";
 
-const SGR = new RegExp(`${"\\u001B"}\\[[\\d;]*m`, "gu");
-const plain = (text: string): string => text.replace(SGR, "");
-const labels = (rows: AgentRow[]): string[] => rows.map((row) => plain(row.label));
+const labels = (rows: AgentRow[]): string[] => rows.map((row) => String(row.label));
 const values = (rows: AgentRow[]): string[] => rows.map((row) => row.value);
 
 const restoreEnv = captureEnv("HOME", "CLAUDE_HOME", "XDG_CONFIG_HOME");

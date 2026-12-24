@@ -1,6 +1,24 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { probe, probeTerminal } from "../test-color.ts";
-import { escapeControl, escapeLine, skillName, summarize } from "./style.ts";
+import {
+  block,
+  bold,
+  escapeControl,
+  escapeLine,
+  headline,
+  joinText,
+  pad,
+  printError,
+  red,
+  render,
+  safe,
+  skillName,
+  summarize,
+  truncate,
+  widthOf,
+  wrapItems,
+  type Printable,
+} from "./style.ts";
 
 const ESC = "\u001B";
 
@@ -19,7 +37,7 @@ const BUFFER = `
 
 const PAINT = `
   const { red } = await import(DIR + "/style.ts");
-  process.stdout.write(red("hello"));
+  process.stdout.write(red("hello").painted);
 `;
 
 const TWICE = `
@@ -84,16 +102,97 @@ describe("escapeControl", () => {
 });
 
 test("skillName escapes control characters in the name", () => {
-  expect(Bun.stripANSI(skillName(`evil${ESC}[2J\u202Eab`))).toBe("evil^[[2J<U+202E>ab");
+  expect(String(skillName(`evil${ESC}[2J\u202Eab`))).toBe("evil^[[2J<U+202E>ab");
 });
 
 test("escapeLine also marks tabs and newlines, so a name stays on one line", () => {
   expect(escapeLine(`a\tb\nc${ESC}`)).toBe("a^Ib^Jc^[");
-  expect(Bun.stripANSI(skillName("two\nlines"))).toBe("two^Jlines");
+  expect(String(skillName("two\nlines"))).toBe("two^Jlines");
 });
 
 test("summarize escapes control characters before it truncates", () => {
   const hint = summarize(`Clears${ESC}[2J the screen\u202E and more`, 20)!;
   expect(hint).not.toContain(ESC);
   expect(hint.startsWith("Clears^[[2J the")).toBe(true);
+});
+
+describe("safe text", () => {
+  const HOSTILE = `a${ESC}[2J${ESC}[8mb\u009Bc\rd\u202Ee`;
+  const SHOWN = "a^[[2J^[[8mb<U+009B>c^Md<U+202E>e";
+
+  test.each<[string, (value: string) => Printable]>([
+    ["safe", (value) => safe`${value}`],
+    ["block", block],
+    ["joinText", (value) => joinText([value])],
+    ["a paint", bold],
+    ["skillName", skillName],
+    ["headline", headline(red)],
+    ["pad", (value) => pad(value, 1)],
+    ["truncate", (value) => truncate(value, 99)],
+    ["the head of wrapItems", (value) => wrapItems(value, [], 99)],
+    ["a plain string", (value) => value],
+  ])("%s escapes a raw string", (_name, make) => {
+    expect(render(make(HOSTILE))).toBe(SHOWN);
+  });
+
+  test("a value with no type is escaped too", () => {
+    const untyped = { toString: () => HOSTILE, painted: HOSTILE } as unknown as string;
+    expect(render(untyped)).toBe(SHOWN);
+    expect(render(safe`${untyped}`)).toBe(SHOWN);
+  });
+
+  test("a value in a template stays on one row, and a block keeps its lines", () => {
+    expect(render(safe`from ${"a\tb\nc"}.\nNext line.`)).toBe("from a^Ib^Jc.\nNext line.");
+    expect(render(safe`from ${block("a\tb\nc")}`)).toBe("from a\tb\nc");
+  });
+
+  test("safe text inside safe text is not escaped twice", () => {
+    expect(render(safe`${safe`${`x${ESC}`}`} and ${joinText([block("y\nz")])}`)).toBe(
+      "x^[ and y\nz",
+    );
+  });
+
+  test("width and padding measure what is shown", () => {
+    expect(widthOf(`a${ESC}`)).toBe(3);
+    expect(render(pad(`a${ESC}`, 5))).toBe("a^[  ");
+    expect(render(wrapItems("Added:", [`a${ESC}`, "b"], 11))).toBe("Added: a^[,\n  b");
+  });
+
+  test("printError escapes a raw message", () => {
+    const print = spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      printError(HOSTILE);
+      expect(print.mock.calls).toEqual([[SHOWN]]);
+    } finally {
+      print.mockRestore();
+    }
+  });
+});
+
+const COLORED = `
+  const { block, headline, red, recolored, render, safe, skillName } = await import(DIR + "/style.ts");
+  const name = skillName("x\\u001B[8my");
+  process.stdout.write(JSON.stringify({
+    name: name.painted,
+    text: String(name),
+    kept: render(safe\`\${name}: \${"\\u001B[8m"}\`),
+    forgotten: render(\`\${name}: \${"\\u001B[8m"}\`),
+    asString: render(name.painted),
+    headline: render(headline(red)(safe\`\${"bad"}\\n\${name}\`)),
+    recolored: render(recolored("\\u001B[31mred\\u001B[39m \\u001B[2J")),
+  }));
+`;
+
+test("with color on, only niksi's own color codes reach the terminal", async () => {
+  const out = JSON.parse((await probe({ FORCE_COLOR: "3" }, COLORED)).join("\n"));
+  const name = `${ESC}[36mx^[[8my${ESC}[39m`;
+  expect(out).toEqual({
+    name,
+    text: "x^[[8my",
+    kept: `${name}: ^[[8m`,
+    forgotten: "x^[[8my: ^[[8m",
+    asString: "^[[36mx^[[8my^[[39m",
+    headline: `${ESC}[31mbad${ESC}[39m\n${name}`,
+    recolored: `${ESC}[31mred${ESC}[39m ^[[2J`,
+  });
 });

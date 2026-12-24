@@ -12,11 +12,11 @@ import {
 } from "../core/skill/files.ts";
 import { colorStat } from "./pager.ts";
 import { fileLabel, renderFindings, renderFindingSections } from "./report.ts";
-import { escapeControl, escapeLine, skillName } from "./style.ts";
+import { block, joinText, safe, skillName, type SafeText } from "./style.ts";
 
 const FRONTMATTER_KEYS = ["description", "allowed-tools"];
 
-export const renderFrontmatter = (files: SkillFile[]): string[] => {
+export const renderFrontmatter = (files: SkillFile[]): SafeText[] => {
   const skill = files.find((file) => file.path === "SKILL.md");
   if (!skill) return [];
   let fields: Record<string, unknown>;
@@ -28,7 +28,7 @@ export const renderFrontmatter = (files: SkillFile[]): string[] => {
   return FRONTMATTER_KEYS.flatMap((key) => {
     const value = fields[key];
     const text = Array.isArray(value) ? value.map(asText).join(", ") : asText(value);
-    return text === "" ? [] : [`${key}: ${escapeControl(text)}`];
+    return text === "" ? [] : [block(`${key}: ${text}`)];
   });
 };
 
@@ -84,7 +84,7 @@ const hostOf = (url: string): string => {
 };
 
 const linkSummary = (links: Finding[]): string => {
-  const hosts = [...new Set(links.map((link) => escapeLine(hostOf(link.detail))))];
+  const hosts = [...new Set(links.map((link) => hostOf(link.detail)))];
   return `${plural(links.length, "link", "links")} to ${plural(hosts.length, "host", "hosts")}: ${hosts.join(", ")}`;
 };
 
@@ -105,21 +105,24 @@ const renderFlagged = (
   skill: { name: string; files: SkillFile[] },
   stops: Finding[],
   summary: string | undefined,
-): string => {
+): SafeText => {
   const flaggedPaths = new Set(stops.flatMap((finding) => finding.file ?? []));
   const notable = skill.files.filter((file) => isNotable(file, flaggedPaths));
   const left = skill.files.length - notable.length;
   const frontmatter = renderFrontmatter(skill.files);
-  return [
-    renderFindings(skill.name, stops),
-    ...(summary === undefined ? [] : ["", summary]),
-    ...(frontmatter.length === 0 ? [] : ["", ...frontmatter]),
-    "",
-    ...notable.map(fileLabel),
-    ...(left === 0
-      ? []
-      : [`and ${plural(left, "more file", "more files")} (list them with --verbose)`]),
-  ].join("\n");
+  return joinText(
+    [
+      renderFindings(skill.name, stops),
+      ...(summary === undefined ? [] : ["", summary]),
+      ...(frontmatter.length === 0 ? [] : ["", ...frontmatter]),
+      "",
+      ...notable.map(fileLabel),
+      ...(left === 0
+        ? []
+        : [`and ${plural(left, "more file", "more files")} (list them with --verbose)`]),
+    ],
+    "\n",
+  );
 };
 
 // What an update changes: the revision range and the git diff stat.
@@ -128,8 +131,7 @@ export interface SkillChange {
   stat: string;
 }
 
-const renderStat = (stat: string): string[] =>
-  stat === "" ? [] : [colorStat(escapeControl(stat))];
+const renderStat = (stat: string): SafeText[] => (stat === "" ? [] : [colorStat(stat)]);
 
 export const unchangedLine = (count: number): string =>
   `${plural(count, "finding")} unchanged since install`;
@@ -146,20 +148,23 @@ const renderChange = (
   name: string,
   change: SkillChange,
   { stops, summary, unchanged, listUnchanged }: ChangeParts,
-): string => {
-  const head = `${skillName(name)}: ${escapeLine(change.range)}`;
+): SafeText => {
+  const head = safe`${skillName(name)}: ${change.range}`;
   const fold = unchanged.length === 0 ? undefined : unchangedLine(unchanged.length);
   if (stops.length === 0 && (fold === undefined || !listUnchanged)) {
     const facts = [summary ?? (fold ? "no new findings" : "no findings"), ...(fold ? [fold] : [])];
-    return [`${head}, ${facts.join(", ")}`, ...renderStat(change.stat)].join("\n");
+    return joinText([safe`${head}, ${facts.join(", ")}`, ...renderStat(change.stat)], "\n");
   }
-  return [
-    [head, ...renderStat(change.stat)].join("\n"),
-    ...renderFindingSections(stops),
-    ...(summary === undefined ? [] : [summary]),
-    ...(fold === undefined ? [] : [fold]),
-    ...(listUnchanged ? renderFindingSections(unchanged) : []),
-  ].join("\n\n");
+  return joinText(
+    [
+      joinText([head, ...renderStat(change.stat)], "\n"),
+      ...renderFindingSections(stops),
+      ...(summary === undefined ? [] : [summary]),
+      ...(fold === undefined ? [] : [fold]),
+      ...(listUnchanged ? renderFindingSections(unchanged) : []),
+    ],
+    "\n\n",
+  );
 };
 
 export const renderSkillChange = (
@@ -167,7 +172,7 @@ export const renderSkillChange = (
   change: SkillChange,
   findings: Finding[],
   { verbose = false, unchanged = [] as Finding[] } = {},
-): string => {
+): SafeText => {
   if (verbose) {
     const parts = { stops: findings, summary: undefined, unchanged, listUnchanged: true };
     return renderChange(name, change, parts);
@@ -180,9 +185,9 @@ export const renderSkillChange = (
 export const renderSkillReview = (
   skill: { name: string; files: SkillFile[] },
   findings: Finding[],
-): string => {
+): SafeText => {
   const summary = infoSummary(findings.filter((finding) => finding.severity === "info"));
   const stops = findings.filter((finding) => finding.severity !== "info");
   if (stops.length > 0) return renderFlagged(skill, stops, summary);
-  return `${skillName(skill.name)}: ${summary ?? "no findings"} (${fileCounts(skill.files)})`;
+  return safe`${skillName(skill.name)}: ${summary ?? "no findings"} (${fileCounts(skill.files)})`;
 };

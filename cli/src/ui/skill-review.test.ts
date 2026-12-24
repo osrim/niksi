@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { runScanners } from "../core/scan/index.ts";
 import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
-import { renderFrontmatter, renderSkillChange, renderSkillReview } from "./skill-review.ts";
+import {
+  renderFrontmatter as frontmatter,
+  renderSkillChange,
+  renderSkillReview,
+} from "./skill-review.ts";
 
 const file = (path: string, text = "plain words\n", mode = MODE_FILE): SkillFile => ({
   path,
@@ -13,7 +17,7 @@ const notes = (count: number): SkillFile[] =>
   Array.from({ length: count }, (_, i) => file(`references/note-${i + 1}.md`));
 
 const review = (name: string, files: SkillFile[]): string =>
-  Bun.stripANSI(renderSkillReview({ name, files }, runScanners({ name, files })));
+  String(renderSkillReview({ name, files }, runScanners({ name, files })));
 
 test("a skill with 63 files and no findings is one line", () => {
   const files = [file("SKILL.md", "---\nname: alpha\n---\n"), ...notes(62)];
@@ -128,7 +132,7 @@ const STAT = [
 ].join("\n");
 
 const changed = (name: string, files: SkillFile[]): string =>
-  Bun.stripANSI(
+  String(
     renderSkillChange(name, { range: "v1.0.0 → v1.1.0", stat: STAT }, runScanners({ name, files })),
   );
 
@@ -161,6 +165,8 @@ test("a flagged changed skill shows its range, its diff stat, then its findings,
     expect(lines.join("\n")).not.toContain(left);
   }
 });
+
+const renderFrontmatter = (files: SkillFile[]): string[] => frontmatter(files).map(String);
 
 const skillMd = (text: string): SkillFile => file("SKILL.md", text);
 

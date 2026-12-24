@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import type { LockEntry } from "../core/install/lockfile.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
@@ -16,7 +15,7 @@ import { ask, type Decisions } from "./decisions.ts";
 import type { PagedSkill } from "./pager.ts";
 import { renderPlan, type Plan } from "./plan.ts";
 import { isInteractive, requireTTY } from "./prompt.ts";
-import { log } from "./log.ts";
+import { log, note } from "./log.ts";
 import {
   logBySeverity,
   logError,
@@ -31,7 +30,7 @@ import {
   renderSkillReview,
   type SkillChange,
 } from "./skill-review.ts";
-import { escapeControl, skillName } from "./style.ts";
+import { joinText, safe, skillName, type Printable, type SafeText } from "./style.ts";
 import { plural } from "../core/plural.ts";
 import type { RunReport } from "../core/run-report.ts";
 
@@ -93,16 +92,19 @@ const scanEntry = ({ name, files, installed }: Reviewable): Scan => {
 const acceptedRulesOf = ({ findings, unchanged }: Scan): string[] =>
   criticalRules([...findings, ...unchanged.filter(({ accepted }) => accepted)]);
 
-const renderNote = (files: SkillFile[]): string => {
+const renderNote = (files: SkillFile[]): SafeText => {
   const frontmatter = renderFrontmatter(files);
-  return [...frontmatter, ...(frontmatter.length > 0 ? [""] : []), renderFiles(files)].join("\n");
+  return joinText(
+    [...frontmatter, ...(frontmatter.length > 0 ? [""] : []), renderFiles(files)],
+    "\n",
+  );
 };
 
 const showSkill = (entry: Reviewable, scan: Scan, verbose: boolean | undefined): void => {
   const { name, files, change } = entry;
   const { findings, unchanged } = scan;
-  if (verbose) p.note(renderNote(files), `${skillName(name)}: ${plural(files.length, "file")}`);
-  for (const warning of entry.warnings ?? []) logWarn(escapeControl(warning));
+  if (verbose) note(renderNote(files), safe`${skillName(name)}: ${plural(files.length, "file")}`);
+  for (const warning of entry.warnings ?? []) logWarn(safe`${warning}`);
   if (change) {
     logBySeverity(renderSkillChange(name, change, findings, { verbose, unchanged }), findings);
   } else if (verbose) logFindings(name, findings);
@@ -134,7 +136,7 @@ export const reviewSkills = async <T extends Reviewable>(
     } else {
       reviews.push({ item, outcome, ...scan });
       const write = outcome === "blocked" ? reviewWarn : log.info;
-      write(`${skillName(item.name)}: ${outcome}`);
+      write(safe`${skillName(item.name)}: ${outcome}`);
     }
   }
   return reviews;
@@ -152,10 +154,10 @@ export const stopsOn = (findings: Finding[], options: ReviewOptions): Stop | nul
   return null;
 };
 
-const blockedMessage = (name: string, stopping: Finding[]): string =>
+const blockedMessage = (name: string, stopping: Finding[]): SafeText =>
   stopping.some((finding) => finding.severity === "critical")
-    ? `${skillName(name)}: review critical findings in a terminal.`
-    : `${skillName(name)}: review warn findings in a terminal. ${PROJECT_CONFIG_NAME} sets policy.denyWarn.`;
+    ? safe`${skillName(name)}: review critical findings in a terminal.`
+    : safe`${skillName(name)}: review warn findings in a terminal. ${PROJECT_CONFIG_NAME} sets policy.denyWarn.`;
 
 const reviewSkill = async (
   entry: Unscanned,
@@ -185,7 +187,7 @@ const printPlan = (plan: Plan, yes: boolean | undefined): void => {
 };
 
 export const confirmWrite = (
-  message: string,
+  message: Printable,
   reviewed: PagedSkill[],
   options: { yes?: boolean | undefined; command: string; plan?: Plan; report: RunReport },
 ): Promise<boolean> => {

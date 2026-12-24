@@ -11,7 +11,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { selectRecorded } from "../ui/pick.ts";
 import { intro, outro, noteInFrame } from "../ui/prompt.ts";
 import { emptyScopeMessage, refuseViolations } from "../ui/status.ts";
-import { skillName } from "../ui/style.ts";
+import { safe, skillName } from "../ui/style.ts";
 
 export const help: CommandHelp = {
   description:
@@ -69,7 +69,7 @@ export const run = async (args: string[], options: EnableOptions): Promise<void>
       return { ...applied, success: `enabled @ ${displayLabel(entry)}` };
     },
     onError: (entry, error) => reportRestoreError(entry, scope, error),
-    spinner: (entry) => `Enabling ${skillName(entry.name)}`,
+    spinner: (entry) => safe`Enabling ${skillName(entry.name)}`,
     scope,
     lock: loaded,
     outro: ({ applied, failed }) =>

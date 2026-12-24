@@ -31,6 +31,14 @@ test("a lockfile entry error shortens the path and names a remedy for the entry"
   });
 });
 
+test("a tab or newline in an entry name or a path stays on the first row", () => {
+  const error = new LockfileError("/srv/a\nb/niksi-lock.json", "de\tmo\nx", "missing integrity");
+
+  expect(describeError(error, UPDATE).message).toBe(
+    "/srv/a^Jb/niksi-lock.json: de^Imo^Jx: missing integrity\nFix the entry by hand, or delete it and add the skill again.",
+  );
+});
+
 test("a lockfile error about the whole file names a remedy for the file", () => {
   const error = new LockfileError("/srv/niksi-lock.json", undefined, "missing lockfileVersion");
 

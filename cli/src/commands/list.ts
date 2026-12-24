@@ -1,4 +1,4 @@
-import * as p from "@clack/prompts";
+import { S_WARN } from "@clack/prompts";
 import { skillPath } from "../core/install/link.ts";
 import { loadLock, type LockEntry, type Lockfile } from "../core/install/lockfile.ts";
 import {
@@ -17,7 +17,19 @@ import type { CommandHelp } from "../ui/help.ts";
 import { intro, outro, noteInFrame } from "../ui/prompt.ts";
 import { logInfo } from "../ui/report.ts";
 import { emptyScopeMessage, friendlySource, reportModified } from "../ui/status.ts";
-import { bold, dim, pad, skillName, softOrange, tildify } from "../ui/style.ts";
+import {
+  bold,
+  dim,
+  joinText,
+  pad,
+  safe,
+  skillName,
+  softOrange,
+  tildify,
+  widthOf,
+  type Printable,
+  type SafeText,
+} from "../ui/style.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "../ui/log.ts";
 
@@ -25,8 +37,6 @@ export const help: CommandHelp = {
   description: "Show revisions, agents, missing installs, and modified files.",
   examples: ["$ nik list", "$ nik list -g", "$ nik ls --json"],
 };
-
-const MODIFIED_GLYPH = p.S_WARN;
 
 interface ListOptions extends ScopeOptions {
   json?: boolean;
@@ -63,7 +73,7 @@ export const run = async (options: ListOptions): Promise<void> => {
 
   const rows = await buildRows(lock, scope);
 
-  log.step(`Installed skills (${tildify(file)})`);
+  log.step(safe`Installed skills (${tildify(file)})`);
   printRows(rows);
   reportMissing(rows, scope);
   reportModifiedRows(rows, scope);
@@ -83,23 +93,23 @@ const buildRows = async (lock: Lockfile, scope: Scope): Promise<ListRow[]> => {
   }));
 };
 
-const locationText = (row: ListRow): string => {
+const locationText = (row: ListRow): Printable => {
   if (row.disabled) return dim("disabled");
   const where = locationDisplayPath(row.name, row.location);
   if (!locationPresent(row.location)) {
     return row.location.kind === "path-copy"
-      ? `${where} ${dim("copy")} ${dim("(missing)")}`
+      ? safe`${where} ${dim("copy")} ${dim("(missing)")}`
       : dim("missing");
   }
-  return row.location.kind === "link" ? where : `${where} ${dim("copy")}`;
+  return row.location.kind === "link" ? where : safe`${where} ${dim("copy")}`;
 };
 
-const nameLabel = (row: ListRow): string =>
-  row.modified ? `${skillName(row.name)} ${softOrange(MODIFIED_GLYPH)}` : skillName(row.name);
+const nameLabel = (row: ListRow): SafeText =>
+  row.modified ? safe`${skillName(row.name)} ${softOrange(S_WARN)}` : skillName(row.name);
 
 const printRows = (rows: ListRow[]): void => {
-  const nameWidth = Math.max(...rows.map((row) => Bun.stringWidth(nameLabel(row))));
-  const revWidth = Math.max(...rows.map((row) => Bun.stringWidth(displayLabel(row.entry))));
+  const nameWidth = Math.max(...rows.map((row) => widthOf(nameLabel(row))));
+  const revWidth = Math.max(...rows.map((row) => widthOf(displayLabel(row.entry))));
 
   for (const [source, items] of Map.groupBy(rows, (row) => row.entry.source)) {
     log.message([
@@ -110,7 +120,7 @@ const printRows = (rows: ListRow[]): void => {
           pad(displayLabel(row.entry), revWidth),
           locationText(row),
         ];
-        return `  ${cells.join("  ")}`;
+        return safe`  ${joinText(cells, "  ")}`;
       }),
     ]);
   }
@@ -120,7 +130,7 @@ const reportMissing = (rows: ListRow[], scope: Scope): void => {
   const missing = rows.filter(isMissing);
   if (missing.length === 0) return;
   log.info(
-    `${missing.length} missing: ${missing.map((row) => skillName(row.name)).join(", ")}\nRun \`nik install${scopeFlag(scope)}\`.`,
+    safe`${missing.length} missing: ${joinText(missing.map((row) => skillName(row.name)))}\nRun \`nik install${scopeFlag(scope)}\`.`,
   );
 };
 
@@ -129,7 +139,7 @@ const reportModifiedRows = (rows: ListRow[], scope: Scope): void => {
   if (modified.length === 0) return;
   reportModified(
     modified.map((row) => row.name),
-    `Run ${dim(`nik install${scopeFlag(scope)}`)} to restore them.`,
+    safe`Run ${dim(`nik install${scopeFlag(scope)}`)} to restore them.`,
   );
 };
 

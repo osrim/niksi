@@ -4,7 +4,21 @@ import { byPath, decodeText, isSymlink, type SkillFile } from "../core/skill/fil
 import type { Finding } from "../core/scan/index.ts";
 import type { Changes } from "../core/source/index.ts";
 import { fileLabel, renderFindingSections } from "./report.ts";
-import { blue, bold, colorOn, dim, escapeControl, escapeLine, green, red } from "./style.ts";
+import {
+  block,
+  blue,
+  bold,
+  colorOn,
+  dim,
+  escapeControl,
+  escapeLine,
+  green,
+  joinText,
+  recolored,
+  red,
+  safe,
+  type SafeText,
+} from "./style.ts";
 import { log } from "./log.ts";
 
 export interface PagedSkill {
@@ -22,36 +36,37 @@ export const numberLines: Highlight = (_path, text) =>
     : text
         .replace(/\n$/u, "")
         .split("\n")
-        .map((line, index) => `${dim(String(index + 1).padStart(4))} ${line}`)
+        .map((line, index) => `${dim(String(index + 1).padStart(4)).painted} ${line}`)
         .join("\n");
 
-const paintLine = (line: string): string =>
-  line.startsWith("@@")
-    ? blue(line)
-    : line.startsWith("+")
-      ? green(line)
-      : line.startsWith("-")
-        ? red(line)
-        : line;
+const paintLine = (line: string): SafeText => {
+  const text = block(line);
+  if (line.startsWith("@@")) return blue(text);
+  if (line.startsWith("+")) return green(text);
+  return line.startsWith("-") ? red(text) : text;
+};
 
-export const colorDiff = (patch: string): string => patch.split("\n").map(paintLine).join("\n");
+export const colorDiff = (patch: string): SafeText =>
+  joinText(patch.split("\n").map(paintLine), "\n");
 
-export const colorStat = (stat: string): string =>
-  stat.replace(
-    /^(.*\| *\d+ )(\+*)(-*)$/gmu,
-    (_line, head: string, added: string, removed: string) =>
-      `${head}${added && green(added)}${removed && red(removed)}`,
-  );
+const paintStatLine = (line: string): SafeText => {
+  const [, head, added = "", removed = ""] = /^(.*\| *\d+ )(\+*)(-*)$/u.exec(line) ?? [];
+  if (head === undefined) return block(line);
+  return safe`${block(head)}${added && green(added)}${removed && red(removed)}`;
+};
+
+export const colorStat = (stat: string): SafeText =>
+  joinText(stat.split("\n").map(paintStatLine), "\n");
 
 const renderFile = (file: SkillFile, highlight: Highlight): string => {
   const path = escapeLine(file.path);
-  const header = bold(fileLabel(file));
+  const header = bold(fileLabel(file)).painted;
   const text = decodeText(file)?.text;
   const body = isSymlink(file.mode)
-    ? dim(`→ ${escapeControl(file.content.toString("utf8"))}`)
+    ? dim(safe`→ ${block(file.content.toString("utf8"))}`).painted
     : text !== undefined
       ? highlight(path, escapeControl(text))
-      : dim(`binary, ${prettyBytes(file.content.length)}`);
+      : dim(`binary, ${prettyBytes(file.content.length)}`).painted;
   return body === "" ? header : `${header}\n${body}`;
 };
 
@@ -60,9 +75,9 @@ const skillFirst = (a: SkillFile, b: SkillFile): number =>
 
 const renderSkill = ({ name, files, findings, diff }: PagedSkill, highlight: Highlight): string =>
   [
-    bold(`==> ${escapeLine(name)}`),
-    ...renderFindingSections(findings),
-    ...(diff?.patch ? [colorDiff(escapeControl(diff.patch.trimEnd()))] : []),
+    bold(`==> ${name}`).painted,
+    ...renderFindingSections(findings).map((section) => section.painted),
+    ...(diff?.patch ? [colorDiff(diff.patch.trimEnd()).painted] : []),
     ...files.toSorted(skillFirst).map((file) => renderFile(file, highlight)),
   ].join("\n\n");
 
@@ -111,5 +126,5 @@ const page = async (text: string): Promise<boolean> => {
 
 export const pageSkills = async (skills: PagedSkill[]): Promise<void> => {
   const session = renderSession(skills, onPath("bat") ? bat : numberLines);
-  if (!(await page(session))) log.message(session);
+  if (!(await page(session))) log.message(recolored(session));
 };

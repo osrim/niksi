@@ -1,8 +1,7 @@
-import * as p from "@clack/prompts";
 import type { Finding } from "../core/scan/index.ts";
 import { pageSkills, type PagedSkill } from "./pager.ts";
-import { unwrap } from "./prompt.ts";
-import { escapeLine, skillName } from "./style.ts";
+import { askConfirm, askMultiselect, askSelect, type Choice } from "./prompt.ts";
+import { safe, skillName, type Printable, type SafeText } from "./style.ts";
 
 export interface DependencyOffer {
   selector: string;
@@ -27,26 +26,28 @@ const READ_FILES = {
 
 // Pulumi's details option: `Read files…` opens the pager and asks the same question again.
 const select = async <T extends string>(
-  message: string,
-  options: p.Option<T | "read">[],
+  message: Printable,
+  options: Choice<T | "read">[],
   initialValue: T,
   reading: PagedSkill[],
 ): Promise<T> => {
   for (;;) {
-    const answer = unwrap(
-      await p.select<T | "read">({ message, initialValue, options: [...options, READ_FILES] }),
-    );
+    const answer = await askSelect<T | "read">({
+      message,
+      initialValue,
+      options: [...options, READ_FILES],
+    });
     if (answer !== "read") return answer;
     await pageSkills(reading);
   }
 };
 
 export const ask = async (
-  message: string,
+  message: Printable,
   initialValue: boolean,
   reading: PagedSkill[],
 ): Promise<boolean> => {
-  if (reading.length === 0) return unwrap(await p.confirm({ message, initialValue }));
+  if (reading.length === 0) return askConfirm({ message, initialValue });
   const answer = await select<Exclude<Answer, "read">>(
     message,
     [
@@ -70,23 +71,17 @@ const counted = (findings: Finding[], verb: ReviewVerb): string => {
   return `${named} ${total === 1 ? "finding" : "findings"}`;
 };
 
-const pickDependencies = async (offers: DependencyOffer[]): Promise<string[]> =>
-  unwrap(
-    await p.multiselect<string>({
-      message: "Add these dependencies?",
-      options: offers.map(({ selector, label, hint }) => ({
-        value: selector,
-        label: escapeLine(label),
-        hint,
-      })),
-      required: false,
-    }),
-  );
+const pickDependencies = (offers: DependencyOffer[]): Promise<string[]> =>
+  askMultiselect({
+    message: "Add these dependencies?",
+    options: offers.map(({ selector, label, hint }) => ({ value: selector, label, hint })),
+    required: false,
+  });
 
 export type ReviewVerb = "Install" | "Record" | "Update";
 
-const skipLabel = (verb: ReviewVerb, name: string): string =>
-  verb === "Update" ? "Keep the installed version" : `Skip ${name}`;
+const skipLabel = (verb: ReviewVerb, name: SafeText): Printable =>
+  verb === "Update" ? "Keep the installed version" : safe`Skip ${name}`;
 
 const approveCritical = async (
   verb: ReviewVerb,
@@ -95,7 +90,7 @@ const approveCritical = async (
 ): Promise<boolean> => {
   const name = skillName(skill.name);
   const answer = await select(
-    `${name} has ${counted(findings, verb)}. ${verb} it?`,
+    safe`${name} has ${counted(findings, verb)}. ${verb} it?`,
     [
       { value: "skip", label: skipLabel(verb, name) },
       { value: "anyway", label: `${verb} anyway` },
@@ -111,6 +106,6 @@ export const reviewDecisions = (verb: ReviewVerb): Decisions => ({
   approve: (skill, stop, findings) =>
     stop === "critical"
       ? approveCritical(verb, skill, findings)
-      : ask(`${verb} ${skillName(skill.name)} with ${counted(findings, verb)}?`, true, [skill]),
+      : ask(safe`${verb} ${skillName(skill.name)} with ${counted(findings, verb)}?`, true, [skill]),
   pickDependencies,
 });

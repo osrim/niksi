@@ -151,7 +151,27 @@ Each mark has one meaning:
 
 Severity never depends on colour alone: the marks are different glyphs, and the text says `critical` or `warn`. Log information with `logInfo` on stderr or `log.info` on stdout. Use `logWarn` or `reviewWarn` only for a warn finding or a step the user must take. A failed spinner prints `■`. No line warns on every run.
 
-Paint through `ui/style.ts` only. It resolves `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, and non-TTY output, and strips escape codes that Clack emits when color is off. Pass text from a skill or a source, such as a path, a frontmatter value, or a finding detail, through `escapeControl` before you paint, measure, or print it. For a single value, such as a name or a path, use `escapeLine`, which also marks tabs and newlines so the value stays on one row. `skillName` and `summarize` escape for you.
+Paint through `ui/style.ts` only. It resolves `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, and non-TTY output, and strips escape codes that Clack emits when color is off. 
+## Text from outside
+
+A skill, a source, a lockfile, and Git can put control characters in the text they supply. `ui/style.ts` makes that text safe, so a caller never escapes. Every function that prints, paints, or asks takes a `Printable`: a plain string, which it escapes, or a `SafeText`, which it prints as it is. Only `ui/style.ts` makes a `SafeText`, so forgotten text shows as `^[` and never reaches the terminal raw.
+
+Say what each value is:
+
+| value | write |
+| --- | --- |
+| a name, a path, a label, or another single value | put it in a `` safe`…` `` template. Tabs and newlines show as `^I` and `^J`, so it stays on one row |
+| a skill name | `skillName(name)` |
+| text that may span lines, such as an error message or a finding detail | `block(text)`. Tabs and newlines stay |
+| a list | `joinText(items)` |
+
+```ts
+logError(safe`${skillName(name)}: ${block(error.message)}`);
+```
+
+Build a message that holds painted text with `` safe`…` `` or `joinText`. An untagged template drops the color. Measure with `widthOf`, `pad`, and `truncate`, which count the text as it shows.
+
+Ask through `askConfirm`, `askSelect`, and `askMultiselect` in `ui/prompt.ts`. Lint refuses a direct Clack call, and `escapeControl`, `escapeLine`, and `recolored` outside the output modules. Text for another reader keeps its own escaping: the pager session, the Markdown report, `--json`, and the completion helper.
 
 ## Width
 

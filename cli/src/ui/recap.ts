@@ -15,7 +15,16 @@ import { describeWaiting } from "../core/source/release-age.ts";
 import { displayLabel } from "../core/source/revision.ts";
 import { outro } from "./prompt.ts";
 import { plural } from "../core/plural.ts";
-import { bold, dim, escapeLine, skillName, wrapItems } from "./style.ts";
+import {
+  bold,
+  dim,
+  joinText,
+  safe,
+  skillName,
+  wrapItems,
+  type Printable,
+  type SafeText,
+} from "./style.ts";
 import { log } from "./log.ts";
 
 const INDENT = "  ";
@@ -27,7 +36,7 @@ const worstOf = (findings: Finding[]): Finding[] => {
 
 const where = ({ file, line }: Finding): string => {
   if (!file) return "";
-  return ` at ${escapeLine(line ? `${file}:${line}` : file)}`;
+  return ` at ${line ? `${file}:${line}` : file}`;
 };
 
 const hasFindings = (findings: Finding[]): boolean => worstOf(findings).length > 0;
@@ -39,17 +48,17 @@ const describeFindings = (findings: Finding[]): string => {
   return `${plural(worst.length, `${first.severity} finding`)}, ${first.rule}${where(first)}`;
 };
 
-const firstLine = (text: string): string => escapeLine(text.split("\n")[0] ?? "");
+const firstLine = (text: string): string => text.split("\n")[0] ?? "";
 
-const describeBlocked = (skill: Blocked): string[] => {
+const describeBlocked = (skill: Blocked): SafeText[] => {
   const name = skillName(skill.name);
   if ("retry" in skill) {
     return [
-      `${name}: ${describeFindings(skill.findings)}`,
-      `${INDENT}Run in a terminal: ${dim(escapeLine(skill.retry))}`,
+      safe`${name}: ${describeFindings(skill.findings)}`,
+      safe`${INDENT}Run in a terminal: ${dim(skill.retry)}`,
     ];
   }
-  return [`${name}: ${firstLine(skill.reason)}`, `${INDENT}${skill.remedy}`];
+  return [safe`${name}: ${skill.reason}`, safe`${INDENT}${skill.remedy}`];
 };
 
 const describeCheck = (skill: StoppedCheck): string => {
@@ -59,34 +68,34 @@ const describeCheck = (skill: StoppedCheck): string => {
     case "gone":
       return "no longer in the source";
     case "rewritten":
-      return `pinned ref ${escapeLine(skill.pinnedAs)} was rewritten`;
+      return `pinned ref ${skill.pinnedAs} was rewritten`;
   }
 };
 
-const describe = (skill: SkillOutcome): string[] => {
+const describe = (skill: SkillOutcome): SafeText[] => {
   const name = skillName(skill.name);
   switch (skill.kind) {
     case "landed":
     case "declined":
-      return [`${name}: ${describeFindings(skill.findings)}`];
+      return [safe`${name}: ${describeFindings(skill.findings)}`];
     case "blocked":
       return describeBlocked(skill);
     case "kept":
-      return [`${name}: modified since install`];
+      return [safe`${name}: modified since install`];
     case "failed":
-      return [`${name}: ${firstLine(skill.error)}`];
+      return [safe`${name}: ${firstLine(skill.error)}`];
     case "waiting":
-      return [`${name}: ${describeWaiting(displayLabel(skill.to), skill.age)}`];
+      return [safe`${name}: ${describeWaiting(displayLabel(skill.to), skill.age)}`];
     case "unreachable":
     case "gone":
     case "rewritten":
-      return [`${name}: ${describeCheck(skill)}`];
+      return [safe`${name}: ${describeCheck(skill)}`];
     default:
       return [];
   }
 };
 
-type Log = (message: string) => void;
+type Log = (message: Printable) => void;
 
 const HEADINGS: Record<(typeof LEFT_OUT)[number], { title: string; count: string; log: Log }> = {
   declined: { title: "Declined", count: "declined", log: log.info },
@@ -99,10 +108,13 @@ const HEADINGS: Record<(typeof LEFT_OUT)[number], { title: string; count: string
 const printGroup = (title: string, skills: SkillOutcome[], write: Log): void => {
   if (skills.length === 0) return;
   write(
-    [
-      bold(`${title} (${skills.length})`),
-      ...skills.flatMap(describe).map((line) => `${INDENT}${line}`),
-    ].join("\n"),
+    joinText(
+      [
+        bold(`${title} (${skills.length})`),
+        ...skills.flatMap(describe).map((line) => safe`${INDENT}${line}`),
+      ],
+      "\n",
+    ),
   );
 };
 
@@ -112,7 +124,7 @@ type Landed = Extract<SkillOutcome, { kind: "landed" }>;
 const headOf = (verb: string, { label, change }: Landed): string => {
   const moved = change !== undefined && change.stat === undefined ? ", no file changes" : "";
   if (label === "") return `${verb}${moved}:`;
-  return `${verb} ${change ? "" : "@ "}${escapeLine(label)}${moved}:`;
+  return `${verb} ${change ? "" : "@ "}${label}${moved}:`;
 };
 
 const printLanded = (report: RunReport): void => {
@@ -157,13 +169,17 @@ export const countLine = ({ verb, scope, done, others = {} }: Count): string => 
   ].join(" ");
 };
 
-export const withCommitHint = (line: string, scope: Scope, lockfileChanged: boolean): string =>
-  lockfileChanged && scope === "project" ? `${line} Commit niksi-lock.json.` : line;
+export const withCommitHint = (
+  line: Printable,
+  scope: Scope,
+  lockfileChanged: boolean,
+): Printable =>
+  lockfileChanged && scope === "project" ? safe`${line} Commit niksi-lock.json.` : line;
 
-const withReportNote = (line: string, report: RunReport): string =>
-  report.reportFileFailed ? `${line} Could not write the report.` : line;
+const withReportNote = (line: Printable, report: RunReport): Printable =>
+  report.reportFileFailed ? safe`${line} Could not write the report.` : line;
 
-const lastLine = (report: RunReport): string =>
+const lastLine = (report: RunReport): Printable =>
   withCommitHint(
     withReportNote(
       countLine({
@@ -179,7 +195,7 @@ const lastLine = (report: RunReport): string =>
   );
 
 // The one place that sets the exit code of a run with a report.
-const endRun = (report: RunReport, line: string): void => {
+const endRun = (report: RunReport, line: Printable): void => {
   process.exitCode = exitCodeOf(report);
   outro(line);
 };
@@ -200,7 +216,7 @@ export const printRecap = (report: RunReport): void => {
 };
 
 // A run that tried to land no skill ends with its no-op message instead.
-export const finishRun = (report: RunReport, noop: string): void => {
+export const finishRun = (report: RunReport, noop: Printable): void => {
   if (hasRecap(report)) printRecap(report);
   else endRun(report, withReportNote(noop, report));
 };

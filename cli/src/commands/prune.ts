@@ -15,7 +15,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { intro, outro } from "../ui/prompt.ts";
 import { logError } from "../ui/report.ts";
 import { friendlySource } from "../ui/status.ts";
-import { bold, dim, escapeLine, pad, tildify } from "../ui/style.ts";
+import { block, bold, dim, pad, safe, tildify, widthOf } from "../ui/style.ts";
 import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
@@ -58,21 +58,22 @@ const entries = (n: number): string => plural(n, "store entry", "store entries")
 
 const sourceLabel = (dir: string, sources: Map<string, string>): string => {
   const key = relative(storeDir(), dir);
-  if (key === "") return escapeLine(tildify(dir));
+  if (key === "") return tildify(dir);
   const github = GITHUB_KEY.exec(key);
-  return sources.get(key) ?? escapeLine(github ? `${github[1]}/${github[2]}` : key);
+  return sources.get(key) ?? (github ? `${github[1]}/${github[2]}` : key);
 };
 
 const entryLabel = (path: string): string =>
   basename(path).replace(STORE_ID, (_, hex: string) => `@${hex.slice(0, 8)}`);
 
 const printPlan = (plan: PruneCandidate[], sources: Map<string, string>): void => {
-  const nameWidth = Math.max(...plan.map(({ path }) => Bun.stringWidth(entryLabel(path))));
+  const nameWidth = Math.max(...plan.map(({ path }) => widthOf(entryLabel(path))));
   for (const [dir, items] of Map.groupBy(plan, ({ path }) => dirname(path))) {
     log.message([
       bold(sourceLabel(dir, sources)),
       ...items.map(
-        ({ path, bytes }) => `  ${pad(entryLabel(path), nameWidth)}  ${dim(prettyBytes(bytes))}`,
+        ({ path, bytes }) =>
+          safe`  ${pad(entryLabel(path), nameWidth)}  ${dim(prettyBytes(bytes))}`,
       ),
     ]);
   }
@@ -90,7 +91,7 @@ const deleteAll = async (plan: PruneCandidate[], sources: Map<string, string>): 
     },
     onError: ({ path }, e) =>
       logError(
-        `${sourceLabel(dirname(path), sources)} ${entryLabel(path)}: ${(e as Error).message}`,
+        safe`${sourceLabel(dirname(path), sources)} ${entryLabel(path)}: ${block((e as Error).message)}`,
       ),
     scope: "global",
     lock: null,

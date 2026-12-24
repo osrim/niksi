@@ -6,7 +6,13 @@ import {
   type Listing,
 } from "../core/source/listing.ts";
 import type { SkillFile } from "../core/skill/files.ts";
-import { emptyLock, readLock, splitDisabled, type Lockfile } from "../core/install/lockfile.ts";
+import {
+  emptyLock,
+  LockfileError,
+  readLock,
+  splitDisabled,
+  type Lockfile,
+} from "../core/install/lockfile.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import {
   lackingAgents,
@@ -19,16 +25,17 @@ import { otherScope } from "../core/install/scope.ts";
 import { discoveryCoordinate, type Changes, type DiscoveryLocation } from "../core/source/index.ts";
 import type { Revision } from "../core/source/revision.ts";
 import type { OutdatedVerdict } from "../core/source/upstream.ts";
+import { lockfileProblem } from "./errors.ts";
 import { withSpinner } from "./prompt.ts";
 import { logInfo, logWarn } from "./report.ts";
-import { dim, escapeLine, skillName } from "./style.ts";
+import { block, dim, holdsControl, joinText, safe, skillName, type SafeText } from "./style.ts";
 import { nikCommand, shellWord } from "../core/shell-word.ts";
 import { log } from "./log.ts";
 
 export const noteMentions = (missing: Dependency[], note: string): void => {
   for (const dep of missing) {
     logInfo(
-      `${skillName(dep.from)} mentions ${skillName(dep.name)} at ${escapeLine(dep.file)}:${dep.line}. ${note}.`,
+      safe`${skillName(dep.from)} mentions ${skillName(dep.name)} at ${dep.file}:${dep.line}. ${note}.`,
     );
   }
 };
@@ -45,14 +52,14 @@ export const noteReferrers = async (
         source,
         path,
         files: await storedFiles(source, name, integrity).catch((e: Error) => {
-          logInfo(`${skillName(name)}: mention check skipped. ${e.message}`);
+          logInfo(safe`${skillName(name)}: mention check skipped. ${block(e.message)}`);
           return [];
         }),
       })),
   );
   const known = targets.map((name) => survivors.find((skill) => skill.name === name) ?? { name });
   for (const [target, referrers] of referrersTo(batch, known)) {
-    logInfo(`${skillName(target)} is referenced by ${referrers.map(skillName).join(", ")}`);
+    logInfo(safe`${skillName(target)} is referenced by ${joinText(referrers.map(skillName))}`);
   }
 };
 
@@ -87,22 +94,23 @@ export const reportNotInstalled = (
     return;
   }
   const selectors = missing.flatMap(({ skills }) => skills.map((skill) => skill.selector));
-  if (selectors.some((selector) => escapeLine(selector) !== selector)) {
+  if (selectors.some(holdsControl)) {
     logInfo("Cannot generate an add command: a dependency name or path holds control characters.");
     return;
   }
   const target = shellWord(ref === undefined ? coordinate : `${coordinate}@${ref}`);
   const flags = addFlags(destination);
-  const addCommand = (typed: string[]): string => dim(nikCommand(`add ${target}`, typed, [flags]));
+  const addCommand = (typed: string[]): SafeText =>
+    dim(nikCommand(`add ${target}`, typed, [flags]));
 
   const settled = missing.filter(({ skills }) => skills.length === 1);
   for (const typed of listing.commands(settled.flatMap(({ skills }) => skills))) {
-    log.info(`${typed.length === 1 ? "Add it" : "Add them"}: ${addCommand(typed)}`);
+    log.info(safe`${typed.length === 1 ? "Add it" : "Add them"}: ${addCommand(typed)}`);
   }
   for (const { name, skills } of missing.filter((dep) => !settled.includes(dep))) {
-    const commands = listing.commands(skills).map((typed) => `  ${addCommand(typed)}`);
+    const commands = listing.commands(skills).map((typed) => safe`  ${addCommand(typed)}`);
     log.info(
-      `${skills.length} skills are named ${skillName(name)}. Add the one you need:\n${commands.join("\n")}`,
+      safe`${skills.length} skills are named ${skillName(name)}. Add the one you need:\n${joinText(commands, "\n")}`,
     );
   }
 };
@@ -140,7 +148,8 @@ export const readOtherScopeLock = async (scope: Scope): Promise<OtherScopeLock> 
   try {
     return { scope: other, enabled: splitDisabled(await readLock(other)).enabled };
   } catch (e) {
-    logWarn(`${(e as Error).message}\nDependency check ignores ${other} scope.`);
+    const problem = e instanceof LockfileError ? lockfileProblem(e) : block((e as Error).message);
+    logWarn(safe`${problem}\nDependency check ignores ${other} scope.`);
     return { scope: other, enabled: emptyLock() };
   }
 };
@@ -162,7 +171,7 @@ export const reportRecordedElsewhere = async (
       continue;
     }
     log.info(
-      `${skillName(dep.from)} mentions ${skillName(dep.name)}, recorded in ${other.scope} scope.`,
+      safe`${skillName(dep.from)} mentions ${skillName(dep.name)}, recorded in ${other.scope} scope.`,
     );
   }
   return remaining;
@@ -194,12 +203,12 @@ export const reportUpdateDeps = async (
     let listing: Listing;
     try {
       listing = await withSpinner(
-        `Checking ${source.display} for dependencies`,
+        safe`Checking ${source.display} for dependencies`,
         () => openRevision(source, upstream, skill.root),
         () => null,
       );
     } catch (e) {
-      logInfo(`${source.display}: dependency check skipped. ${(e as Error).message}`);
+      logInfo(safe`${source.display}: dependency check skipped. ${block((e as Error).message)}`);
       continue;
     }
     const inBatch = new Set(group.map((item) => item.verdict.skill.name));

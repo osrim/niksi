@@ -53,6 +53,14 @@ test("the last line of a 13-skill audit names the accepted skill, then warn, the
   );
 });
 
+test("a tab or newline in a skill name stays on the last line", () => {
+  const groups = groupAudited([skill("a\tb\nc", [warn]), skill("d\ne", [accepted])]);
+
+  expect(auditLastLine(groups, "project")).toBe(
+    "Scanned 2 skills (project). 1 accepted: d^Je. 1 with warn findings: a^Ib^Jc.",
+  );
+});
+
 test("an audit with no flagged or accepted skill says so in its last line", () => {
   expect(auditLastLine(groupAudited([skill("alpha"), skill("beta", [link])]), "global")).toBe(
     "Scanned 2 skills (global). No warn or critical findings.",
@@ -77,7 +85,7 @@ test("one clean skill is counted in the singular, and none prints no count line"
 });
 
 const block = (name: string, findings: Finding[]): string =>
-  Bun.stripANSI(renderAuditBlock({ name, findings }));
+  String(renderAuditBlock({ name, findings }));
 
 test("a flagged skill's block lists its warn findings and folds its info findings into one line", () => {
   const lines = block("delta", [warn, link, { ...link, detail: "https://acme.dev/a" }]).split("\n");

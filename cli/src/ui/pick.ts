@@ -1,4 +1,4 @@
-import * as p from "@clack/prompts";
+import { S_WARN, unicodeOr } from "@clack/prompts";
 import { join } from "node:path";
 import type { AgentId } from "../core/install/agents.ts";
 import type { ListedSkill, Listing } from "../core/source/listing.ts";
@@ -27,18 +27,19 @@ import {
 import { displayLabel } from "../core/source/revision.ts";
 import type { UpdatableVerdict } from "../core/source/upstream.ts";
 import { USAGE_ERROR } from "../core/usage.ts";
-import { fail, requireTTY, unwrap, withSpinner } from "./prompt.ts";
+import { askMultiselect, fail, requireTTY, unwrap, withSpinner, type Choice } from "./prompt.ts";
 import { groupPicker, type PickerOption } from "./group-picker.ts";
 import { requireDistinct } from "./refusal.ts";
 import { describeCandidate, friendlySource, groupLabel } from "./status.ts";
 import {
-  escapeControl,
-  escapeLine,
   green,
+  joinText,
+  safe,
   skillName,
   softOrange,
   summarize,
   unstruck,
+  type SafeText,
 } from "./style.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "./log.ts";
@@ -68,11 +69,11 @@ export interface PickerRow {
   mark?: string;
 }
 
-const HELD_GLYPH = p.unicodeOr("✓", "*");
+const HELD_GLYPH = unicodeOr("✓", "*");
 
 // A skill that its name does not select shows its path.
 const pathLabel = (skill: ListedSkill): string =>
-  skill.selector === skill.name ? "" : `  ${escapeLine(skill.path)}`;
+  skill.selector === skill.name ? "" : `  ${skill.path}`;
 
 const unmanagedMark = (skill: ListedSkill, scope: Scope, agents: AgentId[]): string | undefined => {
   const where = occupiedAgents(skill.name, scope).filter((agent) => agents.includes(agent));
@@ -86,21 +87,19 @@ const offerableRow = (skill: ListedSkill, scope: Scope, agents: AgentId[]): Pick
   return row;
 };
 
-export const skillOption = (
-  row: PickerRow,
-): { value: string; label: string; hint?: string; disabled?: boolean } => {
+export const skillOption = (row: PickerRow): Choice<string> => {
   const hint =
     row.why ?? row.mark ?? (row.held === true ? undefined : summarize(row.skill.description));
-  const name = row.held === true ? escapeLine(row.skill.name) : skillName(row.skill.name);
+  const name = row.held === true ? row.skill.name : skillName(row.skill.name);
   const glyph =
     row.held === true
-      ? unstruck(`  ${green(HELD_GLYPH)}`)
+      ? unstruck(safe`  ${green(HELD_GLYPH)}`)
       : row.mark === undefined
         ? ""
-        : `  ${softOrange(p.S_WARN)}`;
+        : safe`  ${softOrange(S_WARN)}`;
   return {
     value: row.skill.selector,
-    label: `${name}${pathLabel(row.skill)}${glyph}`,
+    label: safe`${name}${pathLabel(row.skill)}${glyph}`,
     ...(hint !== undefined ? { hint } : {}),
     ...(row.held === true ? { disabled: true } : {}),
   };
@@ -113,13 +112,11 @@ const pickFrom = async (
 ): Promise<ListedSkill[]> => {
   requireTTY("nik add needs to know which skills", COORDINATE_REMEDY);
   const picked = new Set(
-    unwrap(
-      await p.multiselect<string>({
-        message: `${message} from ${friendlySource(source)}. ${plural(offered.length, "skill")}.`,
-        options: offered.map(skillOption),
-        required: false,
-      }),
-    ),
+    await askMultiselect({
+      message: safe`${message} from ${friendlySource(source)}. ${plural(offered.length, "skill")}.`,
+      options: offered.map(skillOption),
+      required: false,
+    }),
   );
   const chosen = offered.filter((row) => picked.has(row.skill.selector)).map((row) => row.skill);
   requireDistinct(chosen, source);
@@ -128,7 +125,7 @@ const pickFrom = async (
 
 const listHeld = (held: PickerRow[], skipped: (row: PickerRow) => string): void => {
   for (const row of held) {
-    log.info(`${skillName(row.skill.name)}: ${row.why ?? skipped(row)}`);
+    log.info(safe`${skillName(row.skill.name)}: ${row.why ?? skipped(row)}`);
   }
 };
 
@@ -179,7 +176,7 @@ const shortfallsByPath = async (
   });
   if (candidates.length === 0) return shortfalls;
   const pairs = await withSpinner(
-    `Checking ${plural(candidates.length, "installed skill")} against ${source.display}`,
+    safe`Checking ${plural(candidates.length, "installed skill")} against ${source.display}`,
     () =>
       Promise.all(
         candidates.map(async (skill): Promise<[ListedSkill, string]> => [
@@ -211,11 +208,9 @@ const extendRow = (skill: ListedSkill, scope: Scope, missing: Shortfall): Picker
 };
 
 const recordedLocation = (entry: LockEntry): string =>
-  escapeControl(
-    entry.source.startsWith(LOCAL_PREFIX)
-      ? join(coordinateFor(entry.source), entry.path)
-      : [friendlySource(entry.source), entry.path].filter(Boolean).join("/"),
-  );
+  entry.source.startsWith(LOCAL_PREFIX)
+    ? join(coordinateFor(entry.source), entry.path)
+    : [friendlySource(entry.source), entry.path].filter(Boolean).join("/");
 
 const installedElsewhere = (entry: LockEntry, source: Source, path: string): string | undefined =>
   sameSkill(entry, { source: source.id, path }) ? undefined : recordedLocation(entry);
@@ -245,7 +240,7 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
   };
   const failHeld = (skill: ListedSkill, { why, command }: Held): never =>
     fail(
-      `${skill.name} is already ${why}.\nRun \`${command} ${skill.name}${scopeFlag(scope)}\` first.`,
+      safe`${skill.name} is already ${why}.\nRun \`${command} ${skill.name}${scopeFlag(scope)}\` first.`,
     );
   const { approved: lacking, changedMissing } = await shortfallsByPath(selection, held);
   const complete = (skill: ListedSkill): boolean => {
@@ -256,7 +251,7 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     ? `already at ${options.copyPath}, skipped`
     : `already in ${agents.join(", ")}, skipped`;
   const skipComplete = (skill: ListedSkill): void =>
-    log.info(`${skillName(skill.name)}: ${alreadyIn}`);
+    log.info(safe`${skillName(skill.name)}: ${alreadyIn}`);
   const split = (chosen: ListedSkill[], asked: boolean): Picked => {
     const picked: Picked = { skills: [], extend: [], restore: new Set(), asked };
     for (const skill of chosen) {
@@ -317,10 +312,15 @@ export const pickUpdates = async (
   report: RunReport,
 ): Promise<string[]> => {
   requireTTY("nik update needs to know which skills", SELECTION_REMEDY, report);
+  const headings = new Map<string, SafeText>();
   const groups = groupOptionsBySource(
     updatable,
     (verdict) => verdict.skill.source,
-    groupLabel,
+    (source, verdicts) => {
+      const heading = groupLabel(source, verdicts);
+      headings.set(String(heading), heading);
+      return String(heading);
+    },
     (verdict) => ({
       value: verdict.skill.name,
       label: skillName(verdict.skill.name),
@@ -331,6 +331,7 @@ export const pickUpdates = async (
     await groupPicker({
       message: "Select skills to update",
       groups,
+      heading: (group) => headings.get(group) ?? group,
       noun: "skill",
       echo: (picked, offered) => `${picked.length} of ${offered} selected`,
     }),
@@ -375,7 +376,7 @@ export const pickRecorded = async ({
       message: `Select skills to ${command}`,
       groups,
       noun: "skill",
-      echo: (picked) => (picked.length === 0 ? "none" : picked.map(skillName).join(", ")),
+      echo: (picked) => (picked.length === 0 ? "none" : joinText(picked.map(skillName))),
     }),
   );
 };
@@ -407,7 +408,7 @@ const expandSources = (args: string[], lock: Lockfile, recorded: string[]): stri
     names.push(...matched);
   }
   if (unknown.length > 0) {
-    fail(`Not recorded: ${unknown.join(", ")}\nRecorded: ${recorded.map(skillName).join(", ")}`);
+    fail(safe`Not recorded: ${unknown.join(", ")}\nRecorded: ${joinText(recorded.map(skillName))}`);
   }
   return [...new Set(names)];
 };
@@ -435,7 +436,7 @@ export const selectRecorded = async (
   }
   for (const name of requested) {
     if (!offered.includes(name)) {
-      log.info(`${skillName(name)}: already ${REQUESTED_STATE[command]}`);
+      log.info(safe`${skillName(name)}: already ${REQUESTED_STATE[command]}`);
     }
   }
   return { names: requested.filter((name) => offered.includes(name)), asked: false };

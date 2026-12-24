@@ -12,7 +12,7 @@ index.ts -> commands -> ui -> core
 - `index.ts` registers commands, renders root help, starts the update check, and turns argument and top-level errors into exit codes. It handles `__complete-skills` and `__scan-source` before argument parsing and the update check.
 - `commands/` owns each command's policy and sequence. A prompt or spinner used by one command only may live in that command.
 - `ui/` holds terminal behavior shared by commands: prompts, the review gate, reports, styling, per-skill progress, and exit status for UI failures.
-- `core/` implements behavior with no terminal input, terminal output, or process exit.
+- `core/` implements behavior with no terminal input, terminal output, or process exit. Its errors and results carry text from outside unescaped, and [`ui/style.ts`](terminal-style.md#text-from-outside) makes it safe when it prints.
 
 Imports point downward only. Commands may import `ui/` and `core/`. UI may import `core/`. Nothing imports `commands/` or `index.ts`.
 

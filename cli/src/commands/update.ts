@@ -50,7 +50,7 @@ import { recordVerdicts, renderUpdateReport } from "../core/update-report.ts";
 import { usageError } from "../core/usage.ts";
 import { checkExitCode, checkedSkill } from "../core/verdicts.ts";
 import { readOtherScopeLock, reportUpdateDeps, type UpdatedFiles } from "../ui/deps.ts";
-import { land, restoreErrorText, type Landed } from "../ui/flow.ts";
+import { land, reportRestoreError, restoreErrorText, type Landed } from "../ui/flow.ts";
 import { reviewDecisions } from "../ui/decisions.ts";
 import { confirmWrite, reviewSkills, type InstalledCopy, type ReviewOptions } from "../ui/gate.ts";
 import { findingsOf as bySeverity } from "../ui/plan.ts";
@@ -58,7 +58,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { pickUpdates } from "../ui/pick.ts";
 import { fail, intro, outro, noteInFrame, withSpinner } from "../ui/prompt.ts";
 import { finishRun, printRecap } from "../ui/recap.ts";
-import { logError, logInfo } from "../ui/report.ts";
+import { logError, logInfo, logSkillError } from "../ui/report.ts";
 import {
   changeLabel,
   checkSummary,
@@ -72,7 +72,7 @@ import {
   reportWaiting,
   revisionRange,
 } from "../ui/status.ts";
-import { dim, skillName, wrapItems } from "../ui/style.ts";
+import { block, dim, joinText, safe, skillName, wrapItems, type Printable } from "../ui/style.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "../ui/log.ts";
 
@@ -137,9 +137,9 @@ export const run = async (names: string[], options: UpdateOptions): Promise<void
 const writeReport = async (path: string, report: RunReport): Promise<void> => {
   try {
     await writeFile(path, renderUpdateReport(report));
-    log.info(`Wrote ${tildify(path)}`);
+    log.info(safe`Wrote ${tildify(path)}`);
   } catch (cause) {
-    logError(`Could not write the report: ${(cause as Error).message}`);
+    logError(safe`Could not write the report: ${block((cause as Error).message)}`);
     report.reportFileFailed = true;
   }
 };
@@ -164,7 +164,7 @@ const fromSource = (lock: Lockfile, source: SourceSelector | undefined): Lockfil
   if (!source) return lock;
   const scoped = filterLock(lock, (entry) => selectsSource(source, entry));
   if (Object.keys(scoped.skills).length === 0) {
-    fail(`No recorded skill comes from ${describeSelector(source)}.`);
+    fail(safe`No recorded skill comes from ${describeSelector(source)}.`);
   }
   return scoped;
 };
@@ -187,7 +187,7 @@ const updateScope = async (
   selection: Selection,
   options: UpdateOptions,
   report: RunReport,
-): Promise<string | null> => {
+): Promise<Printable | null> => {
   const { names, all, cooldown, loaded } = selection;
   const { scope } = report;
   const scoped = fromSource(loaded.lock, selection.source);
@@ -199,7 +199,7 @@ const updateScope = async (
   if (modified.size > 0) {
     reportModified(
       [...modified],
-      `Updating one discards its edits. Run ${dim(`nik install${scopeFlag(scope)}`)} to restore it instead.`,
+      safe`Updating one discards its edits. Run ${dim(`nik install${scopeFlag(scope)}`)} to restore it instead.`,
     );
   }
 
@@ -212,7 +212,7 @@ const updateScope = async (
   recordVerdicts(report, requested, verdicts);
   const { moved, outdated, upToDate } = reportVerdicts(verdicts, scope);
   if (names.length > 0 && names.every((name) => upToDate.includes(name))) {
-    return `${names.map(skillName).join(", ")} ${names.length === 1 ? "is" : "are"} up to date.`;
+    return safe`${joinText(names.map(skillName))} ${names.length === 1 ? "is" : "are"} up to date.`;
   }
   const candidates: UpdatableVerdict[] = [...moved, ...outdated];
   if (candidates.length === 0) return "Nothing to update.";
@@ -271,7 +271,10 @@ const refuseDisabled = (names: string[], disabledNames: string[], scope: Scope):
   const named = names.filter((name) => disabledNames.includes(name));
   if (named.length === 0) return;
   fail(
-    `${named.map((name) => `${skillName(name)}: disabled`).join("\n")}\nRun \`${nikCommand("enable", named, [scopeFlag(scope).trim()])}\` first.`,
+    safe`${joinText(
+      named.map((name) => safe`${skillName(name)}: disabled`),
+      "\n",
+    )}\nRun \`${nikCommand("enable", named, [scopeFlag(scope).trim()])}\` first.`,
   );
 };
 
@@ -279,7 +282,7 @@ const refuseUnknown = (names: string[], skills: InstalledSkill[]): void => {
   const unknown = names.filter((name) => !skills.some((skill) => skill.name === name));
   if (unknown.length === 0) return;
   fail(
-    `Not installed: ${unknown.join(", ")}\nInstalled: ${skills.map((skill) => skillName(skill.name)).join(", ")}`,
+    safe`Not installed: ${unknown.join(", ")}\nInstalled: ${joinText(skills.map((skill) => skillName(skill.name)))}`,
   );
 };
 
@@ -292,7 +295,7 @@ const chooseUpdates = async (
 ): Promise<{ selected: UpdatableVerdict[]; asked: boolean }> => {
   const selection = selectUpdates(candidates, names, all);
   for (const name of selection.skipped.filter((skipped) => upToDate.includes(skipped))) {
-    log.info(`${skillName(name)}: up to date`);
+    log.info(safe`${skillName(name)}: up to date`);
   }
 
   let selected = selection.selected;
@@ -306,7 +309,7 @@ const chooseUpdates = async (
     if (holdsBack(verdict, names)) recordWaiting(verdict, report);
     else {
       if (names.length === 0) {
-        log.info(`${skillName(verdict.skill.name)}: update available, not selected`);
+        log.info(safe`${skillName(verdict.skill.name)}: update available, not selected`);
       }
       report.skills.push({ kind: "not-selected", name: verdict.skill.name });
     }
@@ -384,7 +387,7 @@ const destinationFor = async (
 ): Promise<Destination> => {
   const { destination, defaulted } = await updateDestination(skill, scope, lock);
   if (defaulted && destination.kind === "link") {
-    logInfo(`${skillName(skill.name)}: missing. Linking to ${destination.agents.join(", ")}.`);
+    logInfo(safe`${skillName(skill.name)}: missing. Linking to ${destination.agents.join(", ")}.`);
   }
   return destination;
 };
@@ -433,17 +436,19 @@ const landUpdates = (
       return applied;
     },
     onError: (item, error) => {
-      const message =
-        item.kind === "moved"
-          ? restoreErrorText(item.verdict.skill, loaded.scope, error)
-          : error instanceof Error
-            ? error.message
-            : String(error);
-      logError(`${skillName(updateName(item))}: ${message}`);
-      report.skills.push({ kind: "failed", name: updateName(item), error: message });
+      const name = updateName(item);
+      if (item.kind === "moved") {
+        const { skill } = item.verdict;
+        reportRestoreError(skill, loaded.scope, error);
+        const text = restoreErrorText(skill, loaded.scope, error);
+        report.skills.push({ kind: "failed", name, error: text });
+        return;
+      }
+      logSkillError(name, error);
+      report.skills.push({ kind: "failed", name, error: (error as Error).message });
     },
     spinner: (item) =>
-      item.kind === "moved" ? `Recording ${skillName(item.verdict.skill.name)}` : null,
+      item.kind === "moved" ? safe`Recording ${skillName(item.verdict.skill.name)}` : null,
     scope: loaded.scope,
     lock: loaded,
   });
@@ -663,7 +668,7 @@ const reportCheck = (verdicts: UpdateVerdict[], scope: Scope): void => {
   const { moved, outdated } = reportVerdicts(verdicts, scope);
   reportOutdated([...outdated, ...moved]);
   if (moved.length + outdated.length > 0) {
-    log.info(`Run ${dim(`nik update${scopeFlag(scope)}`)} to choose which updates to install.`);
+    log.info(safe`Run ${dim(`nik update${scopeFlag(scope)}`)} to choose which updates to install.`);
   }
 };
 

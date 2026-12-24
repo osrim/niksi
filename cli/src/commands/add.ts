@@ -39,7 +39,7 @@ import { selectTyped } from "../ui/refusal.ts";
 import { findingsOf, joinAnd, type Plan } from "../ui/plan.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { reviewNewSkills, type ReviewedSkill, type ReviewResult } from "../ui/review.ts";
-import { escapeLine, tildify } from "../ui/style.ts";
+import { safe, tildify, type SafeText } from "../ui/style.ts";
 import { nikCommand, shellWord } from "../core/shell-word.ts";
 import {
   checkAgentFlag,
@@ -201,7 +201,7 @@ interface PlanInput {
   approved: ReviewedSkill[];
   stopped: SkillOutcome[];
   context: AddContext;
-  cooldown: string | undefined;
+  cooldown: SafeText | undefined;
 }
 
 const addPlan = ({ landing, approved, stopped, context, cooldown }: PlanInput): Plan => {
@@ -221,14 +221,14 @@ const addPlan = ({ landing, approved, stopped, context, cooldown }: PlanInput): 
   };
 };
 
-const collisionsOf = (names: string[], scope: Scope, agents: AgentId[]): string[] => [
+const collisionsOf = (names: string[], scope: Scope, agents: AgentId[]): SafeText[] => [
   ...(scope === "project" ? ancestorCollisions(names) : []),
   ...scopeCollisions(names, scope, agents),
 ];
 
 const destinationOf = (scope: Scope, agents: AgentId[], copyPath: string | undefined): string => {
   if (copyPath === undefined) return joinAnd(agents.map((agent) => shortSkillsDir(scope, agent)));
-  return copyPath === "." ? "the project root" : escapeLine(copyPath);
+  return copyPath === "." ? "the project root" : copyPath;
 };
 
 const addReport = (scope: Scope, skills: SkillOutcome[], lockfileChanged: boolean): RunReport => ({
@@ -366,7 +366,7 @@ const chooseAddScope = (options: AddOptions, where: string): Promise<Scope> =>
 
 const refuseSource = (reason: string | undefined): void => {
   if (reason === undefined) return;
-  logError(reason);
+  logError(safe`${reason}`);
   fail(`Nothing added.\nAllow the source in ${PROJECT_CONFIG_NAME} to add skills from it.`);
 };
 
@@ -402,7 +402,7 @@ const confirmOutsideProject = (
     return Promise.resolve(true);
   }
   logWarn(
-    `${tildify(parsed.repo)} is outside this project. niksi-lock.json will record a path that other machines cannot resolve.\nUse \`nik add --copy ${coordinate}\` to put the files in the project instead, or \`-g\` to install it for this machine only.`,
+    safe`${tildify(parsed.repo)} is outside this project. niksi-lock.json will record a path that other machines cannot resolve.\nUse \`nik add --copy ${coordinate}\` to put the files in the project instead, or \`-g\` to install it for this machine only.`,
   );
   return confirm("Record it anyway?", {
     yes: options.yes,
@@ -417,13 +417,13 @@ const shownLabel = (userRef: string | undefined, entry: Labelled): string =>
 const cooldownLine = async (
   { source, rev }: Listing,
   days: number,
-): Promise<string | undefined> => {
+): Promise<SafeText | undefined> => {
   if (rev.track !== "auto") return undefined;
   const committedAt = await source.committedAt(rev);
   if (committedAt === undefined) return undefined;
   const age = unixNow() - committedAt;
   if (!waitsForCooldown(age, days)) return undefined;
-  return `${displayLabel(rev)} is ${describeAge(age)}, inside the ${days}-day cooldown.`;
+  return safe`${displayLabel(rev)} is ${describeAge(age)}, inside the ${days}-day cooldown.`;
 };
 
 const openSource = async (
@@ -433,7 +433,7 @@ const openSource = async (
 ): Promise<OpenedCoordinate | null> => {
   const local = coordinate.kind === "local";
   const spinner = createSpinner();
-  spinner.start(`${local ? "Reading" : "Fetching"} ${source.display}`);
+  spinner.start(safe`${local ? "Reading" : "Fetching"} ${source.display}`);
   let opened: OpenedCoordinate;
   try {
     opened = await openCoordinate(source, coordinate, scope);
@@ -446,10 +446,10 @@ const openSource = async (
   const dir = local ? "" : listing.root;
   const label = shownLabel(ref, listing.rev);
   spinner.stop(
-    `${source.display}${dir ? ` ${dir}/` : ""}${label ? ` @ ${label}` : ""}: ${plural(listing.offered.length, "skill")}`,
+    safe`${source.display}${dir ? ` ${dir}/` : ""}${label ? ` @ ${label}` : ""}: ${plural(listing.offered.length, "skill")}`,
   );
   if (listing.offered.length === 0) {
-    outro(dir ? `No SKILL.md found under ${dir}/.` : "No SKILL.md found.");
+    outro(dir ? safe`No SKILL.md found under ${dir}/.` : "No SKILL.md found.");
     return null;
   }
   return opened;

@@ -151,16 +151,6 @@ test("missing dependencies under a rooted SSH source warn without a broad add co
   await expectNoAddCommand({ source: "git@github.com:o/r", root: "plugins/x", branch: "main" });
 });
 
-test("a dependency warning escapes control characters in the file path", async () => {
-  await report({
-    text: "Use /helper.",
-    skills: ["helper"],
-    file: "docs/\u001B[2J\u202E.md",
-  });
-  expect(printed()).not.toContain("\u001B[2J");
-  expect(printed()).toContain("primary mentions helper at docs/^[[2J<U+202E>.md:1. Not installed.");
-});
-
 test("a dependency path with control characters gets no add command", async () => {
   const skills = ["a/twin", "b/\u001B[2J/twin"];
   await report({ text: "Use /twin.", skills });

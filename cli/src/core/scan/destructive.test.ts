@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { slowdown } from "../../test-timing.ts";
+import { quarterSlowdown, slowdown } from "../../test-timing.ts";
 import { destructive } from "./destructive.ts";
 import { judgedFinding } from "./judged-finding.ts";
 import { readText } from "./skill-text.ts";
@@ -33,6 +33,28 @@ test("each recursive delete in a sentence is judged on its own targets", () => {
   expect(inMarkdown("Run rm -rf build. Never run sudo rm -rf dist.")?.severity).toBe("info");
   expect(inMarkdown("Never run rm -rf build, but run rm -rf /usr.")?.severity).toBe("critical");
   expect(inMarkdown("Run rm -rf build rm -v /usr.")?.severity).toBe("critical");
+});
+
+test.each([
+  "rm -rf /usr",
+  "rm -f -r /usr",
+  "rm --force --recursive /usr",
+  "rm -v -f -R /usr",
+  '"rm -rf /usr"',
+  "/bin/rm -rf /usr",
+  "sudo rm -f -r dist",
+  "sudo -u root rm -r dist",
+  "**sudo rm -rf dist**",
+])("a warning about one delete does not reach a later `%s`", (command) => {
+  expect(inMarkdown(`Never run rm -rf build. Run ${command}`)?.severity).toBe("critical");
+});
+
+test("a sentence of many deletes and flags scans in linear time", () => {
+  for (const word of ["rm --force ", "rm -rf --x ", "sudo -n "]) {
+    const text = (times: number) => `rm -rf ${word.repeat(times)}--x`;
+    const { ratio, rounds } = quarterSlowdown((times) => inMarkdown(text(times)), 8000);
+    expect(ratio, rounds).toBeLessThan(3);
+  }
 });
 
 test("disk writes, filesystem creation, and fork bombs are critical", () => {

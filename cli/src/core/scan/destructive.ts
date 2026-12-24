@@ -31,25 +31,56 @@ const isImportantTarget = (token: string): boolean => {
   );
 };
 
-const deletes = (target: string): RegExp =>
-  new RegExp(
-    String.raw`\b(?<sudo>sudo(?:[ \t]+-\S*(?:[ \t]+[^\s-]\S*)??)*[ \t]+)?rm(?<flags>(?:[ \t]+--?[\w-]+)+)(?<targets>(?:[ \t]+${target})*)`,
-    "gu",
-  );
+const DELETE = String.raw`\b(?<sudo>sudo(?:[ \t]+-\S*(?:[ \t]+[^\s-]\S*)??)*[ \t]+)?rm(?<flags>(?:[ \t]+--?[\w-]+)+)`;
+const TARGETS = String.raw`(?<targets>(?:[ \t]+[^\s;&|)\x60]+)*)`;
+const DELETE_START = new RegExp(DELETE, "gu");
+const DELETE_COMMAND = new RegExp(DELETE + TARGETS, "gu");
+const TARGETS_AFTER = new RegExp(`^${TARGETS}`, "u");
+const RECURSIVE = /(?:^|\s)(?:-[a-zA-Z]*[rR]|--recursive\b)/u;
 
-const TARGET = String.raw`[^\s;&|)\x60]+`;
-const RECURSIVE_DELETE = deletes(TARGET);
+interface Delete {
+  index: number;
+  text: string;
+  severity: Severity;
+}
+
+const recursiveDelete = (
+  { 0: start, index, groups: { sudo, flags = "", targets = "" } = {} }: RegExpExecArray,
+  after = "",
+): Delete[] => {
+  if (!RECURSIVE.test(flags)) return [];
+  const important = (targets + after).split(/\s+/u).filter(Boolean).some(isImportantTarget);
+  return [
+    { index, text: (start + after).trim(), severity: sudo || important ? "critical" : "info" },
+  ];
+};
+
+const wordStart = (text: string, index: number): number => {
+  let start = index;
+  while (start > 0 && !/\s/u.test(text[start - 1]!)) start--;
+  return start;
+};
+
 // A sentence can name a second delete after the first, as in "run rm -rf x, never rm -rf y", so the
-// targets of one end where the next begins.
-const SENTENCE_DELETE = deletes(
-  String.raw`(?!(?:sudo[ \t]+(?:-\S*[ \t]+)*)?(?:\S*\/)?rm[ \t]+-(?:[a-zA-Z]*[rR]|-recursive\b))${TARGET}`,
-);
-
-const deleteSeverity = (groups: Record<string, string | undefined> = {}): Severity | undefined => {
-  const { sudo, flags = "", targets = "" } = groups;
-  if (!/(?:^|\s)(?:-[a-zA-Z]*[rR]|--recursive\b)/u.test(flags)) return undefined;
-  const important = targets.split(/\s+/u).filter(Boolean).some(isImportantTarget);
-  return sudo || important ? "critical" : "info";
+// targets of one end at the word that starts the next. In code, every word is a target.
+const recursiveDeletes = ({ text, kind, isCode }: TextFile): Delete[] => {
+  const inCode = (index: number): boolean => kind !== "markdown" || isCode(index);
+  const commands = text.matchAll(DELETE_COMMAND).filter(({ index }) => inCode(index));
+  const starts =
+    kind === "markdown"
+      ? [...text.matchAll(DELETE_START)].filter(
+          ({ index, groups }) => !inCode(index) && RECURSIVE.test(groups?.["flags"] ?? ""),
+        )
+      : [];
+  return [
+    ...commands.flatMap((command) => recursiveDelete(command)),
+    ...starts.flatMap((start, i) => {
+      const from = start.index + start[0].length;
+      const next = starts[i + 1];
+      const end = next ? Math.max(wordStart(text, next.index), from) : undefined;
+      return recursiveDelete(start, TARGETS_AFTER.exec(text.slice(from, end))![0]);
+    }),
+  ];
 };
 
 const FORK_BOMB =
@@ -142,14 +173,6 @@ const destroys = (command: Command, prose: boolean): Found[] => {
   ].flatMap(({ severity, index }) => (severity ? [{ severity, index }] : []));
 };
 
-const recursiveDeletes = ({ text, kind, isCode }: TextFile): RegExpExecArray[] => {
-  const inSentences = kind === "markdown" ? [...text.matchAll(SENTENCE_DELETE)] : [];
-  return [
-    ...text.matchAll(RECURSIVE_DELETE).filter(({ index }) => kind !== "markdown" || isCode(index)),
-    ...inSentences.filter(({ index }) => !isCode(index)),
-  ];
-};
-
 const sightings = (file: TextFile): Sighting[] => {
   const { text, statements } = file;
   const startOf = commandStarts(file, leadsCommand);
@@ -160,10 +183,7 @@ const sightings = (file: TextFile): Sighting[] => {
     quote: { text: found, at: 0 },
   });
   return [
-    ...recursiveDeletes(file).flatMap((match) => {
-      const severity = deleteSeverity(match.groups);
-      return severity ? [inText(match.index, match[0].trim(), severity)] : [];
-    }),
+    ...recursiveDeletes(file).map((found) => inText(found.index, found.text, found.severity)),
     ...Array.from(text.matchAll(FORK_BOMB), (match) => inText(match.index, match[0], "critical")),
     ...statements.flatMap((statement) =>
       statement.commands

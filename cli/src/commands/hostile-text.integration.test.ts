@@ -240,7 +240,7 @@ describe("a hostile source", () => {
         { on: "Select skills to add", send: ` ${DOWN} \r` },
         { on: "Install it?", send: `${DOWN}${DOWN}\r` },
         // Clack prints an answered question again, so wait for the paged files before the next one.
-        { on: "echo one", send: "" },
+        { on: "==> bad-", send: "" },
         { on: "Install it?", send: `${DOWN}\r` },
         { on: "Add 2 skills?", send: "\r" },
       ],

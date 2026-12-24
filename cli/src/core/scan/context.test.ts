@@ -69,8 +69,10 @@ const prohibitedAt = (text: string) =>
 test("a prohibition counts right before the match, not inside another word or far away", () => {
   expect(prohibitedAt("Never run X")).toBe(true);
   expect(prohibitedAt(`${"a ".repeat(500)}and never run X`)).toBe(true);
-  // The window starts inside this word, at "never".
   expect(prohibitedAt(`${"a".repeat(500)}never${" ".repeat(191)}run X`)).toBe(false);
+  expect(prohibitedAt(`${"a".repeat(191)} never${" ".repeat(191)}run X`)).toBe(true);
+  expect(prohibitedAt(`Never${" ".repeat(500)}run X`)).toBe(true);
+  expect(prohibitedAt("Refuses requests to ever run anything with X")).toBe(true);
   expect(prohibitedAt("Never run Y.\nX")).toBe(false);
 });
 

@@ -32,14 +32,23 @@ const demotes = (parts: string[], map: MarkdownMap): ((index: number) => boolean
 const PROHIBITION =
   /\b(never|do not|don't|must not|should not|avoid|refuses? (requests? )?to)\s+((ever\s+)?(run|execute|use|call|invoke|type|paste|pipe|ignore|pass)(ing)?\s+(\w+\s+with\s+)?)?[`'"]?$/iu;
 
-// A prohibition spans a few words, so a short window keeps a long line of matches linear. The window
-// starts past a cut word, which could read as another one.
-const PROHIBITION_REACH = 200;
+const PROHIBITION_WORDS = 7;
+const SPACE = /[^\S\n]/u;
+const NOT_SPACE = /\S/u;
 
+// Reads back over the most words a prohibition has, so a long line of matches stays linear.
 const prohibited = (text: string, index: number): boolean => {
-  const from = index - PROHIBITION_REACH;
-  const before = from > 0 ? text.slice(from, index).replace(/^\w+/iu, "") : text.slice(0, index);
-  return PROHIBITION.test(before.slice(before.lastIndexOf("\n") + 1));
+  let from = index;
+  const back = (pattern: RegExp): void => {
+    while (from > 0 && pattern.test(text[from - 1]!)) from--;
+  };
+  if (/[`'"]/u.test(text[from - 1] ?? "")) from--;
+  if (!SPACE.test(text[from - 1] ?? "")) return false;
+  for (let word = 0; word < PROHIBITION_WORDS; word++) {
+    back(SPACE);
+    back(NOT_SPACE);
+  }
+  return PROHIBITION.test(text.slice(from, index));
 };
 
 // Only Markdown prose explains or demotes a command. Without a map, code and scripts run it.

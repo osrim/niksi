@@ -58,7 +58,7 @@ const describeBlocked = (skill: Blocked): SafeText[] => {
       safe`${INDENT}Run in a terminal: ${dim(skill.retry)}`,
     ];
   }
-  return [safe`${name}: ${firstLine(skill.reason)}`, safe`${INDENT}${skill.remedy}`];
+  return [safe`${name}: ${skill.reason}`, safe`${INDENT}${skill.remedy}`];
 };
 
 const describeCheck = (skill: StoppedCheck): string => {

@@ -240,7 +240,8 @@ const reportSkipped = (skipped: SkippedSkill[], names: string[]): SkillOutcome[]
   const outcomes: SkillOutcome[] = [];
   for (const { name, reason, paths, target } of skipped) {
     if (names.length > 0 && !names.includes(name)) continue;
-    const error = reason === "differ" ? "copies differ" : `links to ${shown(target!)}`;
+    // The recap shows the first line of an error, so a path in it must not hold a newline.
+    const error = reason === "differ" ? "copies differ" : String(safe`links to ${shown(target!)}`);
     if (reason === "differ") {
       logWarn(
         safe`${skillName(name)}: ${error}: ${paths.map(shown).join(", ")}\nKeep one copy, then run \`nik adopt\` again.`,
@@ -349,7 +350,7 @@ const resolveOne = async (
   const source = from ?? (hint ? new GitSource(hint.source, { sshBatch: true }) : undefined);
   if (!source) return asLocal(skill, scope, "no known source");
   const refused = sourceViolation(policy, source.id);
-  if (refused !== undefined) throw new Error(`${refused}\n${POLICY_REMEDY}`);
+  if (refused !== undefined) throw new Error(String(safe`${refused}\n${POLICY_REMEDY}`));
   const match = await matchSkill(source, { name: skill.name, files: skill.files, ...hint });
   if (!match) return asLocal(skill, scope, `no match in ${friendlySource(source.display)}`);
   return asMatched(skill, source.forScope(scope), match, hint);

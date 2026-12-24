@@ -48,7 +48,8 @@ const wrapped =
   (write: (message: string, options?: LogOptions) => void) =>
   (message: Printable | Printable[], options?: LogOptions): void => {
     const text = Array.isArray(message) ? message.map(render).join("\n") : render(message);
-    write(wrapInGutter(text, frameWidth(options?.output ?? process.stdout)), options);
+    const output = options?.output ?? process.stdout;
+    write(wrapInGutter(text, frameWidth(output)), { output });
   };
 
 export const log = {

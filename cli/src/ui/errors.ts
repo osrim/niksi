@@ -2,7 +2,7 @@ import { LockfileError } from "../core/install/lockfile.ts";
 import { tildify } from "../core/paths.ts";
 import { nearest } from "../core/suggest.ts";
 import { USAGE_ERROR, type UsageError } from "../core/usage.ts";
-import { block, safe } from "./style.ts";
+import { block, safe, type SafeText } from "./style.ts";
 
 export interface ErrorContext {
   command: string | undefined;
@@ -20,10 +20,14 @@ const FILE_REMEDY = "Fix the file by hand, or restore it from version control.";
 const helpHint = (command: string | undefined): string =>
   `See \`nik${command ? ` ${command}` : ""} --help\`.`;
 
-const lockfileMessage = ({ file, entry, problem }: LockfileError): string => {
-  const place = `${tildify(file)}: ${entry === undefined ? "" : `${entry}: `}`;
-  const remedy = entry === undefined ? FILE_REMEDY : ENTRY_REMEDY;
-  return String(safe`${place}${block(problem)}\n${remedy}`);
+export const lockfileProblem = (
+  { file, entry, problem }: LockfileError,
+  shownFile = file,
+): SafeText => safe`${shownFile}: ${entry === undefined ? "" : `${entry}: `}${block(problem)}`;
+
+const lockfileMessage = (error: LockfileError): string => {
+  const remedy = error.entry === undefined ? FILE_REMEDY : ENTRY_REMEDY;
+  return String(safe`${lockfileProblem(error, tildify(error.file))}\n${remedy}`);
 };
 
 const UNKNOWN_OPTION = /^Unknown option `(--[^`]+)`$/u;

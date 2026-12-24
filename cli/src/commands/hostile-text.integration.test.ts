@@ -1,5 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -349,5 +358,29 @@ describe("error text", () => {
     const reason = "a^Ib^Jc: source no longer has p^Iq^Jr.\n";
     expect(installed.stderr).toContain(`${reason}│  Run nik remove`);
     expect(installed.stdout).toContain(reason);
+
+    const updated = await runCli(dir, "update", "--source", "./no\nsuch", "-y");
+    expect(updated.stderr).toMatch(/No recorded skill comes from \S*no\^Jsuch\./u);
+  });
+
+  test("a newline in the lockfile of the other scope or in a link target stays on one row", async () => {
+    const home = join(tmp, "one-row-home");
+    const run = cliRunner(home);
+    const dir = await project("one-row-home/project");
+    await mkdir(join(home, "niksi-home"));
+    const skills = { "a\tb\nc": { source: "local:.", path: "", track: "auto" } };
+    await writeFile(
+      join(home, "niksi-home", "niksi-lock.json"),
+      JSON.stringify({ lockfileVersion: 2, skills }),
+    );
+    await makeSkill(join(tmp, "plain-source"), "plain");
+    const added = await run(dir, "add", join(tmp, "plain-source"), "-y");
+    expect(added.stderr).toContain("a^Ib^Jc: missing integrity\n│  Dependency check ignores");
+
+    const target = join(tmp, "one\nrow");
+    await makeSkill(target, "pdf");
+    await symlink(join(target, "pdf"), join(dir, ".claude", "skills", "pdf"));
+    const adopted = await run(dir, "adopt", "pdf", "-y");
+    expect(adopted.stdout).toMatch(/pdf: links to \S*one\^Jrow\/pdf\n/u);
   });
 });

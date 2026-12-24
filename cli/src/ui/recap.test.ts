@@ -85,6 +85,15 @@ test("a retry command escapes the control characters of a path in the source", (
   expect(output.text()).toContain("nik add ./col 'plugins/^[[2J/skills/demo' -p");
 });
 
+test("a newline in the source of a policy reason keeps the whole reason", () => {
+  const reason = "source local:./a\nb is not allowed by policy.sources in niksi.json";
+  const remedy = "Remove it with nik remove demo -p.";
+  printRecap(report([{ kind: "blocked", name: "demo", reason, remedy, source: "local:./a\nb" }]));
+  expect(output.text()).toContain(
+    "demo: source local:./a^Jb is not allowed by policy.sources in niksi.json\n",
+  );
+});
+
 test("the recap lists declined, waiting, and failed skills under their headings, worst last", () => {
   printRecap(
     report([

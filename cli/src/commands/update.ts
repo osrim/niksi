@@ -164,7 +164,7 @@ const fromSource = (lock: Lockfile, source: SourceSelector | undefined): Lockfil
   if (!source) return lock;
   const scoped = filterLock(lock, (entry) => selectsSource(source, entry));
   if (Object.keys(scoped.skills).length === 0) {
-    fail(`No recorded skill comes from ${describeSelector(source)}.`);
+    fail(safe`No recorded skill comes from ${describeSelector(source)}.`);
   }
   return scoped;
 };

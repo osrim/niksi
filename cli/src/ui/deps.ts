@@ -6,7 +6,13 @@ import {
   type Listing,
 } from "../core/source/listing.ts";
 import type { SkillFile } from "../core/skill/files.ts";
-import { emptyLock, readLock, splitDisabled, type Lockfile } from "../core/install/lockfile.ts";
+import {
+  emptyLock,
+  LockfileError,
+  readLock,
+  splitDisabled,
+  type Lockfile,
+} from "../core/install/lockfile.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import {
   lackingAgents,
@@ -19,6 +25,7 @@ import { otherScope } from "../core/install/scope.ts";
 import { discoveryCoordinate, type Changes, type DiscoveryLocation } from "../core/source/index.ts";
 import type { Revision } from "../core/source/revision.ts";
 import type { OutdatedVerdict } from "../core/source/upstream.ts";
+import { lockfileProblem } from "./errors.ts";
 import { withSpinner } from "./prompt.ts";
 import { logInfo, logWarn } from "./report.ts";
 import { block, dim, holdsControl, joinText, safe, skillName, type SafeText } from "./style.ts";
@@ -141,7 +148,8 @@ export const readOtherScopeLock = async (scope: Scope): Promise<OtherScopeLock> 
   try {
     return { scope: other, enabled: splitDisabled(await readLock(other)).enabled };
   } catch (e) {
-    logWarn(safe`${block((e as Error).message)}\nDependency check ignores ${other} scope.`);
+    const problem = e instanceof LockfileError ? lockfileProblem(e) : block((e as Error).message);
+    logWarn(safe`${problem}\nDependency check ignores ${other} scope.`);
     return { scope: other, enabled: emptyLock() };
   }
 };

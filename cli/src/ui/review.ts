@@ -5,7 +5,7 @@ import type { Scope } from "../core/paths.ts";
 import type { Dependency, ListedSkill, Listing } from "../core/source/listing.ts";
 import { reviewDecisions, type Decisions, type DependencyOffer } from "./decisions.ts";
 import {
-  reportNotInstalled,
+  reportNotAdded,
   reportRecordedElsewhere,
   noteMentions,
   type OtherScopeLock,
@@ -18,6 +18,8 @@ import { escapeLine, summarize } from "./style.ts";
 
 export interface ReviewRequest {
   listing: Listing;
+  // The ref that the coordinate names.
+  ref?: string | undefined;
   selected: ListedSkill[];
   lock: Lockfile;
   other: OtherScopeLock;
@@ -109,12 +111,7 @@ const expandDependencies = async (
     const offerable = interactive ? missing.filter((dep) => isOffered(listing, dep)) : [];
     const printed = missing.filter((dep) => !offerable.includes(dep));
     if (printed.length > 0) {
-      reportNotInstalled(
-        printed,
-        listing,
-        { source: listing.source.id, root: listing.root, ...listing.rev },
-        request,
-      );
+      reportNotAdded(printed, listing, request.ref, request);
     }
     if (offerable.length === 0) return;
     noteMentions(offerable, "Not installed");

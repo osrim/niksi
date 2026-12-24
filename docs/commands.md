@@ -84,7 +84,9 @@ When a skill mentions a name that several skills in the source share, the depend
 - `add` offers to review missing dependencies mentioned by approved skills. With
   `--yes` or without a terminal, it prints a `nik add` command instead. This
   command uses the same discovery root and carries the scope, `--agent`,
-  `--copy`, and `--path` of the run, so it installs the dependency the same way. When the discovery root is in an SSH or
+  `--copy`, and `--path` of the run, so it installs the dependency the same way. When
+  the run names a ref, the command names it too, or the commit when the ref can't
+  follow `@`, as in `feature/x`. When the discovery root is in an SSH or
   `file://` source, `add` prints a note instead of the command.
 - `add` skips a mentioned skill that the current scope records. An enabled skill
   in the other scope counts only when a link or agent copy is present in every

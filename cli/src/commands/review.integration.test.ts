@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { $ } from "bun";
 import curlPipeShell from "../core/scan/fixtures/curl-pipe-shell.ts";
 import {
   cliRunner,
@@ -394,6 +395,64 @@ test("a mention of a name that two skills share prints one command per path, and
     expect(pasted.exitCode).toBe(0);
     expect(await readFile(join(fresh, ".claude/skills/twin/SKILL.md"), "utf8")).toContain(body);
   }
+});
+
+test("the hints of a pinned add paste at the pinned revision", async () => {
+  const project = join(tmp, "pinned-hint-project");
+  const repo = join(tmp, "pinned-hint-source");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(join(repo, "skills"), "unrelated");
+  await initRepo(repo);
+  await commitAll(repo, "main");
+  await $`git -C ${repo} checkout -q -b feature/x`.quiet();
+  await makeSkill(join(repo, "skills"), "primary", "Use /only-here.\n");
+  await makeSkill(join(repo, "skills"), "only-here", "On the branch.\n");
+  const commit = await commitAll(repo, "branch");
+  await $`git -C ${repo} branch plain`.quiet();
+  await $`git -C ${repo} checkout -q main`.quiet();
+  const forge = "https://github.com/o/pinned-hint";
+  const flags = ["-p", "--agent", "claude", "--yes"];
+  const restore = captureEnv("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0");
+  process.env.GIT_CONFIG_COUNT = "1";
+  process.env.GIT_CONFIG_KEY_0 = `url.${pathToFileURL(repo).href}.insteadOf`;
+  process.env.GIT_CONFIG_VALUE_0 = forge;
+  try {
+    for (const [index, [coordinate, hinted]] of [
+      ["o/pinned-hint@plain", `${forge}@plain`],
+      ["o/pinned-hint@feature/x", `${forge}@${commit}`],
+      [`o/pinned-hint@${commit}`, `${forge}@${commit}`],
+      [`${forge}/tree/feature/x/skills`, `${forge}/tree/feature/x/skills`],
+      [`${forge}/tree/${commit}/skills`, `${forge}/tree/${commit}/skills`],
+    ].entries()) {
+      const fresh = join(project, `run-${index}`);
+      await mkdir(join(fresh, ".git"), { recursive: true });
+      const added = await runCli(fresh, "add", coordinate!, "primary", ...flags);
+      expect(added.exitCode).toBe(0);
+      const hint = /Add it: nik add (\S+) (\S+) /mu.exec(added.stdout);
+      expect(hint?.slice(1)).toEqual([hinted!, "only-here"]);
+      const pasted = await runCli(fresh, "add", hint![1]!, hint![2]!, ...flags);
+      expect(pasted.exitCode).toBe(0);
+      const lock = JSON.parse(await readFile(join(fresh, "niksi-lock.json"), "utf8"));
+      expect(lock.skills["only-here"]).toMatchObject({ commit, track: "pin" });
+    }
+  } finally {
+    restore();
+  }
+});
+
+test("a hint for a source in a directory with a space pastes into a shell", async () => {
+  const project = join(tmp, "My Project");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(join(project, "col"), "primary", "Use /mate.\n");
+  await makeSkill(join(project, "col"), "mate");
+  const flags = ["-p", "--agent", "claude", "--yes"];
+
+  const added = await runCli(project, "add", "./col", "primary", ...flags);
+  const hint = /Add it: nik (add .+)$/mu.exec(added.stdout)?.[1];
+  const words = (await $`sh -c ${`printf '%s\\n' ${hint}`}`.text()).trimEnd().split("\n");
+  expect(words).toEqual(["add", join(project, "col"), "mate", "--agent", "claude", "-p"]);
+  expect((await runCli(project, ...words, "--yes")).exitCode).toBe(0);
+  expect(existsSync(join(project, ".claude/skills/mate/SKILL.md"))).toBe(true);
 });
 
 test("an interactive add offers each skill of a shared name by its path, and adds the picked one", async () => {

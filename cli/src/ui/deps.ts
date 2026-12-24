@@ -91,10 +91,9 @@ export const reportNotInstalled = (
     logInfo("Cannot generate an add command: a dependency name or path holds control characters.");
     return;
   }
-  const at = ref === undefined ? "" : `@${ref}`;
+  const target = shellWord(ref === undefined ? coordinate : `${coordinate}@${ref}`);
   const flags = addFlags(destination);
-  const addCommand = (typed: string[]): string =>
-    dim(nikCommand(`add ${coordinate}${at}`, typed, [flags]));
+  const addCommand = (typed: string[]): string => dim(nikCommand(`add ${target}`, typed, [flags]));
 
   const settled = missing.filter(({ skills }) => skills.length === 1);
   for (const typed of listing.commands(settled.flatMap(({ skills }) => skills))) {
@@ -106,6 +105,29 @@ export const reportNotInstalled = (
       `${skills.length} skills are named ${skillName(name)}. Add the one you need:\n${commands.join("\n")}`,
     );
   }
+};
+
+// parseCoordinate must read the ref back after @.
+const PASTABLE_REF = /^[\w.+-]+$/u;
+
+const pinnedRef = (name: string | undefined, { commit }: Revision): string | undefined =>
+  name !== undefined && PASTABLE_REF.test(name) ? name : commit;
+
+// `ref` is what the coordinate of this run names. A tree URL holds it already.
+export const reportNotAdded = (
+  missing: Dependency[],
+  listing: Listing,
+  ref: string | undefined,
+  destination: AddDestination,
+): void => {
+  const { source, root, rev } = listing;
+  const location = { source: source.id, root, ...rev };
+  if (ref === undefined) {
+    reportNotInstalled(missing, listing, location, destination);
+    return;
+  }
+  const after = root ? undefined : pinnedRef(ref, rev);
+  reportNotInstalled(missing, listing, { ...location, pinnedAs: ref }, destination, after);
 };
 
 export interface OtherScopeLock {
@@ -159,12 +181,6 @@ const discoveryKey = ({ source, skill, upstream }: OutdatedVerdict): string =>
     skill.branch,
     skill.root,
   ]);
-
-// The hint is pasted unquoted, and parseCoordinate must read the ref back after @.
-const PASTABLE_REF = /^[\w.+-]+$/u;
-
-const pinnedRef = ({ pinnedAs, commit }: Revision): string | undefined =>
-  pinnedAs !== undefined && PASTABLE_REF.test(pinnedAs) ? pinnedAs : commit;
 
 export const reportUpdateDeps = async (
   updated: UpdatedFiles[],
@@ -225,7 +241,7 @@ const reportGroupHints = (
   if (atReviewed.length > 0) {
     const { skill, upstream } = group.find((item) => item.verdict.skill.track === "pin")!.verdict;
     // The tree URL names the reviewed ref too, so it still resolves after the recorded ref is gone.
-    const ref = pinnedRef(upstream);
+    const ref = pinnedRef(upstream.pinnedAs, upstream);
     const reviewed = ref === undefined ? skill : { ...skill, pinnedAs: ref };
     reportNotInstalled(atReviewed, listing, reviewed, { scope }, ref);
   }

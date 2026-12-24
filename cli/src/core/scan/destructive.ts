@@ -31,7 +31,10 @@ const isImportantTarget = (token: string): boolean => {
   );
 };
 
-const DELETE = String.raw`\b(?<sudo>sudo(?:[ \t]+-\S*(?:[ \t]+[^\s-]\S*)??)*[ \t]+)?rm(?<flags>(?:[ \t]+--?[\w-]+)+)`;
+// A run of options ends at the next `sudo`, and no option starts a run, so a long line of either is
+// read once.
+const SUDO = String.raw`sudo(?=[ \t])(?<!\s-\S*)(?:[ \t]+-\S*(?:[ \t]+(?!\S*\bsudo[ \t])[^\s-]\S*)??)*[ \t]+`;
+const DELETE = String.raw`\b(?<sudo>${SUDO})?rm(?<flags>(?:[ \t]+--?[\w-]+)+)`;
 const TARGETS = String.raw`(?<targets>(?:[ \t]+[^\s;&|)\x60]+)*)`;
 const DELETE_START = new RegExp(DELETE, "gu");
 const DELETE_COMMAND = new RegExp(DELETE + TARGETS, "gu");

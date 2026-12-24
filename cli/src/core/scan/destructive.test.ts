@@ -49,13 +49,16 @@ test.each([
   expect(inMarkdown(`Never run rm -rf build. Run ${command}`)?.severity).toBe("critical");
 });
 
-test("a sentence of many deletes and flags scans in linear time", () => {
-  for (const word of ["rm --force ", "rm -rf --x ", "sudo -n "]) {
-    const text = (times: number) => `rm -rf ${word.repeat(times)}--x`;
-    const { ratio, rounds } = quarterSlowdown((times) => inMarkdown(text(times)), 8000);
-    expect(ratio, rounds).toBeLessThan(3);
-  }
-});
+test.each(["rm --force ", "rm -rf --x ", "sudo -n ", "sudo -u root ", "-sudo ", "x/sudo -n "])(
+  "a long run of %p scans in linear time",
+  (word) => {
+    for (const scan of [inMarkdown, inScript]) {
+      const text = (times: number) => `sudo -n ${word.repeat(times)}x`;
+      const { ratio, rounds } = quarterSlowdown((times) => scan(text(times)), 4096);
+      expect(ratio, rounds).toBeLessThan(3);
+    }
+  },
+);
 
 test("disk writes, filesystem creation, and fork bombs are critical", () => {
   expect(severity("dd if=/dev/zero of=/dev/sda")).toBe("critical");

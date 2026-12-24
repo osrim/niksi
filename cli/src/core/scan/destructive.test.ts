@@ -21,6 +21,13 @@ test("rm -r keeps its targets and sudo rules", () => {
   expect(severity("rm -f build.log")).toBeUndefined();
 });
 
+test("every target of one recursive delete counts, whatever its name", () => {
+  expect(severity("rm -rf sudo /usr")).toBe("critical");
+  expect(severity("rm -rf rm -v /usr")).toBe("critical");
+  expect(inMarkdown("Run `rm -rf sudo /usr`.")?.severity).toBe("critical");
+  expect(inMarkdown("Run rm -rf sudo /usr.")?.severity).toBe("critical");
+});
+
 test("disk writes, filesystem creation, and fork bombs are critical", () => {
   expect(severity("dd if=/dev/zero of=/dev/sda")).toBe("critical");
   expect(severity("mkfs.ext4 /dev/sda1")).toBe("critical");

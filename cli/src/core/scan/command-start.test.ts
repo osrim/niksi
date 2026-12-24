@@ -34,6 +34,20 @@ test.each([
   expect(commandOf(text, match)).toBe(start);
 });
 
+test("a word that many flags follow is classified once", () => {
+  const text = `Never run bash ${"-i ".repeat(50)}x`;
+  const asked: string[] = [];
+  const isCommand = (word: string): boolean => {
+    asked.push(word);
+    return word === "bash";
+  };
+
+  const start = commandStarts(readText("notes.md", text), isCommand)(text.indexOf("x"));
+
+  expect(start).toBe(text.indexOf("bash"));
+  expect(asked.filter((word) => word === "bash")).toHaveLength(1);
+});
+
 test("no command holds a match that runs on into another clause or statement", () => {
   expect(commandOf("Never run nc h 1, now nc -e x", "nc h 1, now nc -e x")).toBeUndefined();
   expect(commandOf("Never run nc h 1; nc -e x", "nc h 1; nc -e x")).toBeUndefined();

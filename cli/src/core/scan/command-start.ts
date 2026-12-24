@@ -16,6 +16,8 @@ interface Word {
   // Offset in the scanned text, and the offset of the wrappers that the statement opens with.
   index: number;
   start: number;
+  // It names a command the rule knows.
+  leads: boolean;
   // The number of the clause that holds it.
   clause: number;
   // The word that starts its command.
@@ -41,9 +43,11 @@ const readWords = ({ commands }: Statement, isCommand: (word: string) => boolean
       if (inSentence || OPENS_CLAUSE.test(text)) clause++;
       const start = wrapped[i]!;
       const holder = holders[start]!;
-      const joins = read[holder]?.clause === clause && isCommand(read[holder].text);
+      const joins = read[holder]?.clause === clause && read[holder].leads;
+      const leads = isCommand(text);
       read.push({
         text,
+        leads,
         index: starts[i]!,
         start: i === 0 ? index : starts[i]!,
         clause,
@@ -51,10 +55,16 @@ const readWords = ({ commands }: Statement, isCommand: (word: string) => boolean
       });
       if (inSentence || ENDS_CLAUSE.test(text)) clause++;
       holders.push(FLAG_OR_REDIRECT.test(text) ? (i === 0 ? -1 : holders[i]!) : at);
-      if (isCommand(text)) feeder = at;
+      if (leads) feeder = at;
     }
   }
   return read;
+};
+
+// The statement whose text holds `place`. A table cell without inline code is in none.
+const statementOf = ({ statements }: TextFile, place: number): Statement | undefined => {
+  const statement = statementAt(statements, place);
+  return statement && place < statement.index + statement.text.length ? statement : undefined;
 };
 
 const wordAt = (words: Word[], place: number): Word | undefined =>
@@ -74,7 +84,7 @@ export const commandStarts = (
     return { words, prohibits };
   };
   return (index, end = index) => {
-    const statement = statementAt(file.statements, index);
+    const statement = statementOf(file, index);
     if (statement?.kind !== "prose") return index;
     const { words, prohibits } = known.get(statement) ?? read(statement);
     known.set(statement, { words, prohibits });
@@ -82,7 +92,7 @@ export const commandStarts = (
     if (insideSpan && index <= prohibits) return statement.index;
     const word = wordAt(words, index);
     if (!word || file.text[index] === "|") return index;
-    const endsHere = statementAt(file.statements, end) === statement;
+    const endsHere = statementOf(file, end) === statement;
     if (!endsHere || wordAt(words, end)?.clause !== word.clause) return undefined;
     const head = words[word.head]!;
     const before = file.text.slice(word.index, index);

@@ -46,8 +46,11 @@ interface Judged extends Sighting {
 const lineOf = (file: TextFile, { statement, index }: Place): number =>
   statement?.line ?? lineAt(file.text, index);
 
+// Only code holds comments, so prose after a code block that ends in one is not a comment.
 const isComment = (file: TextFile, { statement, index }: Place): boolean =>
-  (statement ?? statementAt(file.statements, index))?.kind === "comment";
+  statement
+    ? statement.kind === "comment"
+    : file.isCode(index) && statementAt(file.statements, index)?.kind === "comment";
 
 const judgePlace = (
   { comments }: JudgedRule,

@@ -9,6 +9,7 @@ import type { Command } from "./shell.ts";
 
 const DETACHERS = new Set(["nohup", "setsid"]);
 const NULL_DEVICE = "/dev/null";
+const BARE_REDIRECT = /^(?:&|\d)?[<>]>?$/u;
 const REDIRECT = /^(&|1|2)?>>?(.*)$/u;
 
 // Order matters: `> /dev/null 2>&1` silences both streams, `2>&1 > /dev/null` only stdout.
@@ -100,9 +101,11 @@ const programOf = (
   { words, starts, index }: Command,
   prose: boolean,
 ): { index: number; end: number } => {
-  const redirect = words.findLastIndex((word) => REDIRECT.test(word));
   if (!prose || !silenced(words)) return { index, end: index };
-  const program = words.findLastIndex((word, i) => i < redirect && isProgram(word));
+  const redirect = words.findLastIndex((word) => REDIRECT.test(word));
+  const program = words.findLastIndex(
+    (word, i) => i < redirect && isProgram(word) && !BARE_REDIRECT.test(words[i - 1] ?? ""),
+  );
   const end = starts[redirect]!;
   return { index: starts[program] ?? end, end };
 };

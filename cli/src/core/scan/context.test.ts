@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { slowdown } from "../../test-timing.ts";
 import { mapMarkdown } from "../skill/markdown.ts";
 import { proseJudge } from "./context.ts";
 
@@ -65,6 +66,19 @@ test("inline code is demoted, code blocks, hidden text, and frontmatter are not"
 
 const prohibitedAt = (text: string) =>
   proseJudge(["SKILL.md"], text, mapMarkdown(text)).afterProhibition(text.length - 1);
+
+test("many matches of one command read the text before it once", () => {
+  const text = `Never ${"a".repeat(200_000)} run x`;
+  const ask = (indexOf: (i: number) => number) => () => {
+    const { afterProhibition } = proseJudge(["SKILL.md"], text, mapMarkdown(text));
+    for (let i = 0; i < 200; i++) afterProhibition(indexOf(i));
+  };
+  const { ratio, rounds } = slowdown(
+    ask(() => text.length - 1),
+    ask((i) => i),
+  );
+  expect(ratio, rounds).toBeLessThan(3);
+});
 
 test("a prohibition counts right before the match, not inside another word or far away", () => {
   expect(prohibitedAt("Never run X")).toBe(true);

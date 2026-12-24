@@ -285,8 +285,10 @@ test("install-hook: a change to the setup.py install command body is new", () =>
 
 test("a new match deep in a long line shows its command, as the scan does", () => {
   const long = `echo ${"a".repeat(9_000)}`;
-  const before = skill({ "run.sh": `${long} >> ~/.bashrc\n` });
-  const after = skill({ "run.sh": `${long} >> ~/.bashrc\n${long} | sudo dd of=/dev/sda\n` });
+  const before = skill({ "run.sh": "sudo dd of=/dev/sdb\n" });
+  const after = skill({
+    "run.sh": `sudo dd of=/dev/sdb\n${long} | sudo dd of=/dev/sda\n`,
+  });
 
   const { findings } = compare(before, after);
 

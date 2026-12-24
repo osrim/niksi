@@ -53,10 +53,14 @@ export const proseJudge = (
   parts: string[],
   text: string,
   map: MarkdownMap | undefined,
-): ProseJudge =>
-  map
-    ? {
-        afterProhibition: (index) => !map.isCode(index) && prohibited(text, index),
-        demoted: demotes(parts, map),
-      }
-    : { afterProhibition: () => false, demoted: () => false };
+): ProseJudge => {
+  if (!map) return { afterProhibition: () => false, demoted: () => false };
+  // Many matches share one command, and the words before it can be long.
+  const answers = new Map<number, boolean>();
+  const afterProhibition = (index: number): boolean => {
+    const answer = answers.get(index) ?? (!map.isCode(index) && prohibited(text, index));
+    answers.set(index, answer);
+    return answer;
+  };
+  return { afterProhibition, demoted: demotes(parts, map) };
+};

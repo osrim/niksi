@@ -5,7 +5,8 @@ import { unwrap } from "./prompt.ts";
 import { escapeLine, skillName } from "./style.ts";
 
 export interface DependencyOffer {
-  name: string;
+  selector: string;
+  label: string;
   hint: string;
 }
 
@@ -73,7 +74,11 @@ const pickDependencies = async (offers: DependencyOffer[]): Promise<string[]> =>
   unwrap(
     await p.multiselect<string>({
       message: "Add these dependencies?",
-      options: offers.map(({ name, hint }) => ({ value: name, label: escapeLine(name), hint })),
+      options: offers.map(({ selector, label, hint }) => ({
+        value: selector,
+        label: escapeLine(label),
+        hint,
+      })),
       required: false,
     }),
   );

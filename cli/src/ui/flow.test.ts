@@ -10,6 +10,7 @@ import { loadLock, readLock, type LoadedLockfile } from "../core/install/lockfil
 import type { SkillFile } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
 import { ensureClone, git } from "../core/source/git.ts";
+import { openRevision } from "../core/source/listing.ts";
 import { GitSource } from "../core/source/git-source.ts";
 import type { InstalledSkill } from "../core/install/destination.ts";
 import type { Scope } from "../core/paths.ts";
@@ -141,10 +142,10 @@ test("fetches a batch of many skills from one partial clone", async () => {
   const missing = (await git(["rev-list", "--objects", "--missing=print", commit], clone)).out;
   expect(missing).toContain(`?${bigOid}`);
 
-  const skills = await source.discover(rev.commit);
-  expect(skills.map((skill) => skill.name)).toEqual(names);
+  const listing = await openRevision(source, rev);
+  expect(listing.offered.map((skill) => skill.name)).toEqual(names);
 
-  const fetched = await fetchSkillFiles(source, rev.commit, skills);
+  const fetched = await fetchSkillFiles(listing, listing.offered);
   expect(fetched.map(({ files }) => files.length)).toEqual([
     10, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
   ]);

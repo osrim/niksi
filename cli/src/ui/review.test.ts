@@ -1,4 +1,13 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +18,7 @@ import type { AgentId } from "../core/install/agents.ts";
 import { linkSkill, writeCanonical } from "../core/install/link.ts";
 import { captureEnv } from "../test-env.ts";
 import type { Scope } from "../core/paths.ts";
-import { selector, type DiscoveredSkill } from "../core/source/discover.ts";
+import { openRevision, type Listing } from "../core/source/listing.ts";
 import { LocalSource } from "../core/source/local-source.ts";
 import { makeSkill, recordedLock } from "../test-cli.ts";
 import { captureOutput, setInteractive, type CapturedOutput } from "../test-output.ts";
@@ -19,10 +28,11 @@ import { reviewNewSkills, type ReviewResult } from "./review.ts";
 
 let tmp: string;
 let source: LocalSource;
-let skills: DiscoveredSkill[];
+let listing: Listing;
 let output: CapturedOutput;
 let restoreTty: () => void;
 const cwd = process.cwd();
+const REV = { track: "auto" } as const;
 const restoreEnv = captureEnv("HOME", "NIKSI_HOME", "CLAUDE_HOME", "XDG_CONFIG_HOME");
 
 beforeAll(async () => {
@@ -40,6 +50,7 @@ beforeAll(async () => {
   await makeSkill(join(tmp, "pair-a"), "twin");
   await makeSkill(join(tmp, "pair-b"), "twin");
   await makeSkill(tmp, "links-twin", "Read [the twin](../pair-b/twin/SKILL.md).\n");
+  await makeSkill(tmp, "names-twin", "Use /twin.\n");
   await makeSkill(tmp, "hub", "Use /spoke and /helper.\n");
   await makeSkill(tmp, "spoke", "Also /helper.\n");
   await makeSkill(tmp, "scripted");
@@ -48,7 +59,7 @@ beforeAll(async () => {
   await makeSkill(tmp, "needs-gone", "Use /gone.\n");
   await makeSkill(tmp, "gone");
   source = new LocalSource(tmp);
-  skills = await source.discover(undefined);
+  listing = await openRevision(source, REV);
   await rm(join(tmp, "gone"), { recursive: true });
 });
 
@@ -92,9 +103,9 @@ const scripted = ({ approve = [], pick = [] }: Script = {}) => {
       return Promise.resolve(approve.includes(skill.name));
     },
     pickDependencies: (offers) => {
-      const names = offers.map((offer) => offer.name);
-      offered.push(names);
-      return Promise.resolve(names.filter((name) => pick.includes(name)));
+      offered.push(offers.map((offer) => offer.label));
+      const picked = offers.filter((offer) => pick.includes(offer.label));
+      return Promise.resolve(picked.map((offer) => offer.selector));
     },
   };
   return { decisions, asked, offered };
@@ -109,6 +120,8 @@ interface Run {
   script?: Script;
 }
 
+const named = (name: string) => listing.offered.find((skill) => skill.name === name)!;
+
 const review = async (
   selected: string[],
   { options = {}, lock, scope = "project", agents = ["claude"], other, script }: Run = {},
@@ -116,11 +129,8 @@ const review = async (
   const { decisions, asked, offered } = scripted(script);
   const result = await reviewNewSkills(
     {
-      source,
-      rev: { track: "auto" },
-      root: "",
-      skills,
-      selected: selected.map((name) => skills.find((skill) => skill.name === name)!),
+      listing,
+      selected: selected.map((name) => named(name)),
       lock: lock ?? emptyLock(),
       other: { scope: otherScope(scope), enabled: other ?? emptyLock() },
       scope,
@@ -133,7 +143,7 @@ const review = async (
 };
 
 const summary = ({ approved, declined, blocked }: ReviewResult) => ({
-  approved: approved.map(({ skill }) => selector(skill)),
+  approved: approved.map(({ skill }) => skill.selector),
   declined: declined.map(({ skill }) => skill.name),
   blocked: blocked.map(({ skill }) => skill.name),
 });
@@ -166,15 +176,12 @@ const reviewShadowed = async (parent: string, script: Script) => {
   await makeSkill(join(repo, "skills"), "demo", "From skills.\n");
   await makeSkill(join(repo, "plugins/tool/skills"), "demo", "From the plugin.\n");
   const shadowedSource = new LocalSource(repo);
-  const discovered = await shadowedSource.discover(undefined);
+  const shadowing = await openRevision(shadowedSource, REV);
   const { decisions, offered } = scripted(script);
   const result = await reviewNewSkills(
     {
-      source: shadowedSource,
-      rev: { track: "auto" },
-      root: "",
-      skills: discovered,
-      selected: discovered.filter((skill) => skill.name === parent),
+      listing: shadowing,
+      selected: shadowing.offered.filter((skill) => skill.name === parent),
       lock: emptyLock(),
       other: { scope: "global", enabled: emptyLock() },
       scope: "project",
@@ -225,6 +232,30 @@ describe("reviewNewSkills", () => {
 
     expect(result.approved).toEqual(["links-twin", "pair-b/twin"]);
     expect(result.offered).toEqual([["twin"]]);
+  });
+
+  test("a mention of a shared name offers each skill by its path, and adds the picked one", async () => {
+    const result = await review(["names-twin"], { script: { pick: ["twin  pair-b/twin"] } });
+
+    expect(result.approved).toEqual(["names-twin", "pair-b/twin"]);
+    expect(result.offered).toEqual([["twin  pair-a/twin", "twin  pair-b/twin"]]);
+  });
+
+  test("picking two skills of one name stops the run before either is reviewed", async () => {
+    const exit = spyOn(process, "exit").mockImplementation(() => {
+      throw new Error("exit");
+    });
+    try {
+      const pick = ["twin  pair-a/twin", "twin  pair-b/twin"];
+      await expect(review(["names-twin"], { script: { pick } })).rejects.toThrow("exit");
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(output.text()).toContain(
+        "Cannot install two skills named twin: pair-a/twin and pair-b/twin.",
+      );
+      expect(output.text()).not.toContain("Fetched 2 skills");
+    } finally {
+      exit.mockRestore();
+    }
   });
 
   test("a mention is offered once, even when a later dependency repeats it", async () => {
@@ -358,13 +389,10 @@ describe("reviewNewSkills", () => {
     await makeSkill(join(collection, "plugins/x"), "dependency");
     await makeSkill(join(collection, "plugins/y"), "outside");
     const rootedSource = new LocalSource(collection);
-    const discovered = await rootedSource.discover(undefined, "plugins/x");
+    const rooted = await openRevision(rootedSource, REV, "plugins/x");
     const result = await reviewNewSkills({
-      source: rootedSource,
-      rev: { track: "auto" },
-      root: "plugins/x",
-      skills: discovered,
-      selected: discovered.filter((skill) => skill.name === "parent"),
+      listing: rooted,
+      selected: rooted.offered.filter((skill) => skill.name === "parent"),
       lock: emptyLock(),
       other: { scope: "project", enabled: emptyLock() },
       scope: "global",
@@ -425,11 +453,8 @@ describe("reviewNewSkills", () => {
     const { decisions } = scripted({ approve: ["risky"] });
     const result = await reviewNewSkills(
       {
-        source,
-        rev: { track: "auto" },
-        root: "",
-        skills,
-        selected: ["risky", "other"].map((name) => skills.find((skill) => skill.name === name)!),
+        listing,
+        selected: ["risky", "other"].map((name) => named(name)),
         lock: emptyLock(),
         other: { scope: "global", enabled: emptyLock() },
         scope: "project",
@@ -448,11 +473,8 @@ describe("reviewNewSkills", () => {
   test("the result keeps the findings of approved, declined, and blocked skills", async () => {
     setInteractive(false);
     const result = await reviewNewSkills({
-      source,
-      rev: { track: "auto" },
-      root: "",
-      skills,
-      selected: ["risky", "scripted"].map((name) => skills.find((skill) => skill.name === name)!),
+      listing,
+      selected: ["risky", "scripted"].map((name) => named(name)),
       lock: emptyLock(),
       other: { scope: "global", enabled: emptyLock() },
       scope: "project",

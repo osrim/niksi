@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findMentions, missingDeps, referrersTo } from "./deps.ts";
+import { findMentions, referrersTo } from "./deps.ts";
 import type { SkillFile } from "./files.ts";
 
 const md = (path: string, content: string): SkillFile => ({
@@ -89,8 +89,8 @@ test("Markdown link idiom: a relative link to another skill's SKILL.md or direct
     "intro\nRead [the workflow](../tdd/SKILL.md) first.\nSee [grilling](<../grilling/>).";
   const refs = findMentions([md("SKILL.md", text)], at("self"), KNOWN);
   expect(refs).toEqual([
-    { name: "grilling", file: "SKILL.md", line: 3 },
-    { name: "tdd", file: "SKILL.md", line: 2 },
+    { name: "grilling", path: "skills/grilling", file: "SKILL.md", line: 3 },
+    { name: "tdd", path: "skills/tdd", file: "SKILL.md", line: 2 },
   ]);
 });
 
@@ -135,9 +135,9 @@ test("Markdown reference links cite the line that uses them, not the definition"
     "[research]: ../research/SKILL.md",
   ].join("\n");
   expect(findMentions([md("SKILL.md", text)], at("self"), KNOWN)).toEqual([
-    { name: "grilling", file: "SKILL.md", line: 2 },
-    { name: "research", file: "SKILL.md", line: 2 },
-    { name: "tdd", file: "SKILL.md", line: 1 },
+    { name: "grilling", path: "skills/grilling", file: "SKILL.md", line: 2 },
+    { name: "research", path: "skills/research", file: "SKILL.md", line: 2 },
+    { name: "tdd", path: "skills/tdd", file: "SKILL.md", line: 1 },
   ]);
 });
 
@@ -161,85 +161,26 @@ test("slash and backtick idioms inside a Markdown link destination are not menti
     "[run /research](../code-review/SKILL.md)",
   ].join("\n");
   expect(findMentions([md("SKILL.md", text)], at("self"), KNOWN)).toEqual([
-    { name: "code-review", file: "SKILL.md", line: 5 },
+    { name: "code-review", path: "skills/code-review", file: "SKILL.md", line: 5 },
     { name: "research", file: "SKILL.md", line: 5 },
   ]);
 });
 
-test("a Markdown link to an ambiguous skill carries the linked path, even after a name mention", () => {
+test("a prose mention and each linked path of one name are separate mentions", () => {
   const known = [
-    { name: "twin", path: "a/twin", ambiguous: true },
-    { name: "twin", path: "b/twin", ambiguous: true },
+    { name: "twin", path: "a/twin" },
+    { name: "twin", path: "b/twin" },
   ];
-  expect(findMentions([md("SKILL.md", "Use /twin.")], at("self"), known)).toEqual([
+  const files = [
+    md("SKILL.md", "Use /twin, then /twin."),
+    md("refs/x.md", "[b](../../../b/twin/SKILL.md)\n[again](../../../b/twin)"),
+    md("refs/y.md", "[a](../../../a/twin)"),
+  ];
+  expect(findMentions(files, at("self"), known)).toEqual([
     { name: "twin", file: "SKILL.md", line: 1 },
+    { name: "twin", path: "b/twin", file: "refs/x.md", line: 1 },
+    { name: "twin", path: "a/twin", file: "refs/y.md", line: 1 },
   ]);
-  const files = [
-    md("SKILL.md", "Use /twin."),
-    md("refs/x.md", "Or [it](../../../b/twin/SKILL.md)."),
-  ];
-  expect(findMentions(files, at("self"), known)).toEqual([
-    { name: "twin", path: "b/twin", file: "SKILL.md", line: 1 },
-  ]);
-  const batch = [
-    { ...at("one"), files: [md("SKILL.md", "Use /twin.")] },
-    { ...at("two"), files: [md("SKILL.md", "Use [it](../../b/twin/SKILL.md).")] },
-  ];
-  expect(missingDeps(batch, known, () => false)).toEqual([
-    { name: "twin", path: "b/twin", file: "SKILL.md", line: 1, from: "one" },
-  ]);
-});
-
-test("a name mention means the skills/ copy, and each link to a shadowed copy keeps its path", () => {
-  const known = [
-    { name: "demo", path: "plugins/a/skills/demo", shadowed: true },
-    { name: "demo", path: "plugins/b/skills/demo", shadowed: true },
-    { name: "demo", path: "skills/demo" },
-  ];
-  const files = [
-    md("SKILL.md", "Use /demo."),
-    md("refs/x.md", "Or [a](../../../plugins/a/skills/demo/SKILL.md)."),
-    md("refs/y.md", "Or [b](../../../plugins/b/skills/demo/SKILL.md)."),
-  ];
-  expect(findMentions(files, at("self"), known)).toEqual([
-    { name: "demo", file: "SKILL.md", line: 1 },
-    { name: "demo", path: "plugins/a/skills/demo", shadowed: true, file: "refs/x.md", line: 1 },
-    { name: "demo", path: "plugins/b/skills/demo", shadowed: true, file: "refs/y.md", line: 1 },
-  ]);
-  const batch = [
-    { ...at("one"), files: [md("SKILL.md", "Use [it](../../plugins/a/skills/demo/SKILL.md).")] },
-    { ...at("two"), files: [md("SKILL.md", "Use [it](../../plugins/b/skills/demo/SKILL.md).")] },
-  ];
-  expect(missingDeps(batch, known, () => false)).toEqual([
-    {
-      name: "demo",
-      path: "plugins/a/skills/demo",
-      shadowed: true,
-      file: "SKILL.md",
-      line: 1,
-      from: "one",
-    },
-    {
-      name: "demo",
-      path: "plugins/b/skills/demo",
-      shadowed: true,
-      file: "SKILL.md",
-      line: 1,
-      from: "two",
-    },
-  ]);
-  expect(findMentions([md("SKILL.md", "Use [it](../demo/SKILL.md).")], at("self"), known)).toEqual([
-    { name: "demo", file: "SKILL.md", line: 1 },
-  ]);
-});
-
-test("missingDeps drops batch members, skills already here and repeats; first mention wins", () => {
-  const batch = [
-    { ...at("a"), files: [md("SKILL.md", "run /tdd then /grilling and /research")] },
-    { ...at("tdd"), files: [md("SKILL.md", "line\nsee the `grilling` skill")] },
-  ];
-  const missing = missingDeps(batch, KNOWN, (n) => n === "research");
-  expect(missing).toEqual([{ name: "grilling", file: "SKILL.md", line: 1, from: "a" }]);
 });
 
 const SOURCE = "https://github.com/o/r";
@@ -255,6 +196,13 @@ const targets = (...leaving: string[]) =>
 
 test("referrersTo names the one survivor that references a target", () => {
   const survivors = [skill("wayfinder", "hand off to /grilling"), skill("tdd", "red, green")];
+  expect(referrersTo(survivors, targets("grilling"))).toEqual(
+    new Map([["grilling", ["wayfinder"]]]),
+  );
+});
+
+test("referrersTo names a survivor once when it mentions and links a target", () => {
+  const survivors = [skill("wayfinder", "Use /grilling, see [it](../grilling/SKILL.md).")];
   expect(referrersTo(survivors, targets("grilling"))).toEqual(
     new Map([["grilling", ["wayfinder"]]]),
   );

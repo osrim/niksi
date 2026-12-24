@@ -70,6 +70,12 @@ test("the recap names a blocked skill with its command and ends with the counts"
   );
 });
 
+test("a retry command escapes the control characters of a path in the source", () => {
+  const retry = "nik add ./col 'plugins/\u001B[2J/skills/demo' -p";
+  printRecap(report([{ kind: "blocked", name: "demo", findings: [], retry }]));
+  expect(output.text()).toContain("nik add ./col 'plugins/^[[2J/skills/demo' -p");
+});
+
 test("the recap lists declined, waiting, and failed skills under their headings, worst last", () => {
   printRecap(
     report([

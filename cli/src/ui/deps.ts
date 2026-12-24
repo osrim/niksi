@@ -1,5 +1,10 @@
-import { mentionKey, missingDeps, referrersTo, type MissingDep } from "../core/skill/deps.ts";
-import { pathInRoot, type DiscoveredSkill } from "../core/source/discover.ts";
+import { referrersTo } from "../core/skill/deps.ts";
+import {
+  mergeDependencies,
+  openRevision,
+  type Dependency,
+  type Listing,
+} from "../core/source/listing.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import { emptyLock, readLock, splitDisabled, type Lockfile } from "../core/install/lockfile.ts";
 import type { AgentId } from "../core/install/agents.ts";
@@ -20,7 +25,7 @@ import { dim, escapeLine, skillName } from "./style.ts";
 import { nikCommand, shellWord } from "../core/shell-word.ts";
 import { log } from "./log.ts";
 
-export const noteMentions = (missing: MissingDep[], note: string): void => {
+export const noteMentions = (missing: Dependency[], note: string): void => {
   for (const dep of missing) {
     logInfo(
       `${skillName(dep.from)} mentions ${skillName(dep.name)} at ${escapeLine(dep.file)}:${dep.line}. ${note}.`,
@@ -69,7 +74,8 @@ const addFlags = ({ scope, agents = [], copy = false, copyPath }: AddDestination
     .join(" ");
 
 export const reportNotInstalled = (
-  missing: MissingDep[],
+  missing: Dependency[],
+  listing: Listing,
   discovered: DiscoveryLocation,
   destination: AddDestination,
   ref?: string,
@@ -80,22 +86,25 @@ export const reportNotInstalled = (
     logInfo("Cannot suggest an add command for this source.");
     return;
   }
-  const pathOf = (dep: MissingDep): string =>
-    dep.path === undefined ? dep.name : pathInRoot(discovered.root, dep.path);
-  if (missing.some((dep) => escapeLine(pathOf(dep)) !== pathOf(dep))) {
+  const selectors = missing.flatMap(({ skills }) => skills.map((skill) => skill.selector));
+  if (selectors.some((selector) => escapeLine(selector) !== selector)) {
     logInfo("Cannot generate an add command: a dependency name or path holds control characters.");
     return;
   }
   const at = ref === undefined ? "" : `@${ref}`;
-  // `add` takes the path of a shadowed plugin copy only as its one skill.
-  const commands = [
-    missing.filter((dep) => dep.shadowed !== true).map(pathOf),
-    ...missing.filter((dep) => dep.shadowed === true).map((dep) => [pathOf(dep)]),
-  ].filter((selectors) => selectors.length > 0);
   const flags = addFlags(destination);
-  for (const selectors of commands) {
-    const lead = selectors.length === 1 ? "Add it" : "Add them";
-    log.info(`${lead}: ${dim(nikCommand(`add ${coordinate}${at}`, selectors, [flags]))}`);
+  const addCommand = (typed: string[]): string =>
+    dim(nikCommand(`add ${coordinate}${at}`, typed, [flags]));
+
+  const settled = missing.filter(({ skills }) => skills.length === 1);
+  for (const typed of listing.commands(settled.flatMap(({ skills }) => skills))) {
+    log.info(`${typed.length === 1 ? "Add it" : "Add them"}: ${addCommand(typed)}`);
+  }
+  for (const { name, skills } of missing.filter((dep) => !settled.includes(dep))) {
+    const commands = listing.commands(skills).map((typed) => `  ${addCommand(typed)}`);
+    log.info(
+      `${skills.length} skills are named ${skillName(name)}. Add the one you need:\n${commands.join("\n")}`,
+    );
   }
 };
 
@@ -115,11 +124,11 @@ export const readOtherScopeLock = async (scope: Scope): Promise<OtherScopeLock> 
 };
 
 export const reportRecordedElsewhere = async (
-  missing: MissingDep[],
+  missing: Dependency[],
   other: OtherScopeLock,
   agents: AgentId[],
-): Promise<MissingDep[]> => {
-  const remaining: MissingDep[] = [];
+): Promise<Dependency[]> => {
+  const remaining: Dependency[] = [];
   for (const dep of missing) {
     const entry = other.enabled.skills[dep.name];
     if (
@@ -166,11 +175,11 @@ export const reportUpdateDeps = async (
   const groups = Map.groupBy(updated, (item) => discoveryKey(item.verdict));
   for (const group of groups.values()) {
     const { source, upstream, skill } = group[0]!.verdict;
-    let known: DiscoveredSkill[];
+    let listing: Listing;
     try {
-      known = await withSpinner(
+      listing = await withSpinner(
         `Checking ${source.display} for dependencies`,
-        () => source.discover(upstream.commit, skill.root),
+        () => openRevision(source, upstream, skill.root),
         () => null,
       );
     } catch (e) {
@@ -178,13 +187,12 @@ export const reportUpdateDeps = async (
       continue;
     }
     const inBatch = new Set(group.map((item) => item.verdict.skill.name));
-    const missing = new Map<string, MissingDep>();
+    const missing: Dependency[] = [];
     const mentionedByAuto = new Set<string>();
     for (const item of group) {
       const { destination } = await updateDestination(item.verdict.skill, scope, lock);
-      const mentioned = missingDeps(
+      const mentioned = listing.missing(
         [{ ...item.verdict.skill, files: item.files }],
-        known,
         (name) => lock.skills[name] !== undefined || inBatch.has(name),
       );
       const remaining = await reportRecordedElsewhere(
@@ -192,32 +200,33 @@ export const reportUpdateDeps = async (
         other,
         destination.kind === "path-copy" ? [] : destination.agents,
       );
-      for (const dep of remaining) {
-        missing.set(mentionKey(dep), dep);
-        if (item.verdict.skill.track !== "pin") mentionedByAuto.add(mentionKey(dep));
+      missing.push(...remaining);
+      if (item.verdict.skill.track !== "pin") {
+        for (const { key } of remaining) mentionedByAuto.add(key);
       }
     }
-    reportGroupHints(group, [...missing.values()], mentionedByAuto, scope);
+    reportGroupHints(group, listing, mergeDependencies(missing), mentionedByAuto, scope);
   }
 };
 
 const reportGroupHints = (
   group: UpdatedFiles[],
-  missing: MissingDep[],
+  listing: Listing,
+  missing: Dependency[],
   mentionedByAuto: Set<string>,
   scope: Scope,
 ): void => {
-  const atLatest = missing.filter((dep) => mentionedByAuto.has(mentionKey(dep)));
-  const atReviewed = missing.filter((dep) => !mentionedByAuto.has(mentionKey(dep)));
+  const atLatest = missing.filter((dep) => mentionedByAuto.has(dep.key));
+  const atReviewed = missing.filter((dep) => !mentionedByAuto.has(dep.key));
   if (atLatest.length > 0) {
     const followed = group.find((item) => item.verdict.skill.track !== "pin")!.verdict.skill;
-    reportNotInstalled(atLatest, followed, { scope });
+    reportNotInstalled(atLatest, listing, followed, { scope });
   }
   if (atReviewed.length > 0) {
     const { skill, upstream } = group.find((item) => item.verdict.skill.track === "pin")!.verdict;
     // The tree URL names the reviewed ref too, so it still resolves after the recorded ref is gone.
     const ref = pinnedRef(upstream);
     const reviewed = ref === undefined ? skill : { ...skill, pinnedAs: ref };
-    reportNotInstalled(atReviewed, reviewed, { scope }, ref);
+    reportNotInstalled(atReviewed, listing, reviewed, { scope }, ref);
   }
 };

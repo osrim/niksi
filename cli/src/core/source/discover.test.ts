@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { $ } from "bun";
-import { discoverSkills, pathInRoot, selector } from "./discover.ts";
+import { discoverSkills } from "./discover.ts";
 
 let tmp: string;
 
@@ -97,70 +97,6 @@ test("beside skills/<name>/SKILL.md, a SKILL.md outside both layouts stays hidde
   expect(skills.map((s) => s.path)).toEqual(["plugins/tool/skills/helper", "skills/real"]);
 });
 
-// Tree of ctxrs/ctx at 33ba4645: the same ctx skill in skills/ and in its plugin.
-test("a skills/<name> skill shadows a plugin skill of the same name", async () => {
-  const [dir, sha] = await repoWith("ctx", {
-    ".claude-plugin/marketplace.json": "{}",
-    "plugins/ctx/.claude-plugin/plugin.json": "{}",
-    "plugins/ctx/skills/ctx/SKILL.md": "---\nname: ctx\n---\n",
-    "skills/ctx/SKILL.md": "---\nname: ctx\n---\n",
-  });
-  const skills = await discoverSkills(dir, sha, "ctx");
-  expect(skills.map((s) => [s.name, s.path, s.ambiguous ?? false, s.shadowed ?? false])).toEqual([
-    ["ctx", "plugins/ctx/skills/ctx", false, true],
-    ["ctx", "skills/ctx", false, false],
-  ]);
-  expect(skills.map(selector)).toEqual(["ctx", "ctx"]);
-});
-
-// Tree of DeadInternetStudios/100x-engineer-skill at v0.1.5: a build copies skills/ into its plugin.
-test("a plugin copy is shadowed by name, even when its files differ", async () => {
-  const [dir, sha] = await repoWith("copied-plugin", {
-    "skills/100x/SKILL.md": "---\nname: 100x\ndescription: d\n---\n",
-    "skills/100x/assets/check.mjs": "x",
-    "skills/100x-adhd/SKILL.md": "---\nname: 100x-adhd\n---\n",
-    "plugins/100x/.claude-plugin/plugin.json": "{}",
-    "plugins/100x/skills/100x/SKILL.md": "---\nname: 100x\ndescription: d\n---\n\nIn the plugin.\n",
-    "plugins/100x/skills/100x/assets/check.mjs.md": "x",
-    "plugins/100x/skills/100x-adhd/SKILL.md": "---\nname: 100x-adhd\n---\n",
-    "plugins/100x/skills/plugin-only/SKILL.md": "---\nname: plugin-only\n---\n",
-  });
-  const skills = await discoverSkills(dir, sha, "copied-plugin");
-  expect(skills.map((s) => [s.path, s.ambiguous ?? false, s.shadowed ?? false])).toEqual([
-    ["plugins/100x/skills/100x", false, true],
-    ["skills/100x", false, false],
-    ["plugins/100x/skills/100x-adhd", false, true],
-    ["skills/100x-adhd", false, false],
-    ["plugins/100x/skills/plugin-only", false, false],
-  ]);
-
-  const plugin = await discoverSkills(dir, sha, "copied-plugin", "plugins/100x");
-  expect(plugin.some((s) => s.shadowed)).toBe(false);
-  expect(plugin.map((s) => s.path)).toEqual([
-    "plugins/100x/skills/100x",
-    "plugins/100x/skills/100x-adhd",
-    "plugins/100x/skills/plugin-only",
-  ]);
-});
-
-test("two plugin skills of the same name stay ambiguous beside skills/<name>", async () => {
-  const [dir, sha] = await repoWith("two-plugins", {
-    "skills/real/SKILL.md": "---\nname: real\n---\n",
-    "plugins/a/skills/demo/SKILL.md": "---\nname: demo\n---\n",
-    "plugins/b/skills/demo/SKILL.md": "---\nname: demo\n---\n",
-  });
-  const skills = await discoverSkills(dir, sha, "two-plugins");
-  expect(skills.map((s) => [s.name, s.path, s.ambiguous ?? false])).toEqual([
-    ["demo", "plugins/a/skills/demo", true],
-    ["demo", "plugins/b/skills/demo", true],
-    ["real", "skills/real", false],
-  ]);
-  expect(skills.filter((s) => s.ambiguous).map(selector)).toEqual([
-    "plugins/a/skills/demo",
-    "plugins/b/skills/demo",
-  ]);
-});
-
 test("a skill directory that git would quote is found by its name on disk", async () => {
   const [dir, sha] = await repoWith("quoted", {
     "skills/café/SKILL.md": "---\nname: cafe\n---\n",
@@ -235,21 +171,6 @@ test("malformed frontmatter: named after the dir, warns why", async () => {
   expect(skills[0]!.warnings).toEqual(["broken: invalid YAML in SKILL.md frontmatter."]);
 });
 
-test("duplicate names across dirs are marked ambiguous, not rejected", async () => {
-  const [dir, sha] = await repoWith("dups", {
-    "skills/x/SKILL.md": "---\nname: same\n---\n",
-    "skills/y/SKILL.md": "---\nname: same\n---\n",
-    "skills/z/SKILL.md": "---\nname: alone\n---\n",
-  });
-  const skills = await discoverSkills(dir, sha, "dups");
-  expect(skills.map((s) => [s.name, s.path, s.ambiguous ?? false])).toEqual([
-    ["alone", "skills/z", false],
-    ["same", "skills/x", true],
-    ["same", "skills/y", true],
-  ]);
-  expect(skills.filter((s) => s.ambiguous).map(selector)).toEqual(["skills/x", "skills/y"]);
-});
-
 test("a root scopes discovery to one subtree, keeping source-relative paths", async () => {
   const [dir, sha] = await repoWith("plugins", {
     "alpha/skills/shared/SKILL.md": "---\nname: shared\n---\n",
@@ -262,14 +183,12 @@ test("a root scopes discovery to one subtree, keeping source-relative paths", as
     "alpha/skills/shared",
     "beta/skills/shared",
   ]);
-  expect(all.filter((s) => s.ambiguous)).toHaveLength(2);
 
   const alpha = await discoverSkills(dir, sha, "plugins", "alpha");
   expect(alpha.map((s) => [s.name, s.path])).toEqual([
     ["only-alpha", "alpha/skills/only-alpha"],
     ["shared", "alpha/skills/shared"],
   ]);
-  expect(alpha.some((s) => s.ambiguous)).toBe(false);
 });
 
 test("a root holding SKILL.md is itself the skill, named after the directory", async () => {
@@ -299,12 +218,4 @@ test("a gitlink (submodule) named SKILL.md is not a skill", async () => {
   const sha = (await $`git -C ${dir} rev-parse HEAD`.text()).trim();
   const skills = await discoverSkills(dir, sha, "gitlink");
   expect(skills.map((skill) => skill.name)).toEqual(["real"]);
-});
-
-test("pathInRoot drops the discovery root from a path below it and keeps any other path", () => {
-  expect(pathInRoot("lib", "lib/a/tdd")).toBe("a/tdd");
-  expect(pathInRoot("lib", "lib/lib/a/tdd")).toBe("lib/a/tdd");
-  expect(pathInRoot("lib", "library/tdd")).toBe("library/tdd");
-  expect(pathInRoot("", "a/tdd")).toBe("a/tdd");
-  expect(pathInRoot(undefined, "a/tdd")).toBe("a/tdd");
 });

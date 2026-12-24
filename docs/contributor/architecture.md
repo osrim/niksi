@@ -39,13 +39,32 @@ cli/src/
     update-report.ts Markdown report of an update run
     usage.ts         usage error type and its remedy
     verdicts.ts      JSON entry of each verdict and the exit code of update --check
-    source/          coordinates, Git and local sources, revisions, upstream, release age, provenance hints, content match
+    source/          coordinates, Git and local sources, discovery, listings, revisions, upstream, release age, provenance hints, content match
     skill/           files, frontmatter, integrity, dependency mentions, Markdown map
     scan/            scan rules, findings, and per-rule fixtures
     install/         scope, agents, store, target checks, links, path copies, replacement, destination, lockfile, unmanaged skills, adoption
 ```
 
 `core/source/` and `core/install/` are siblings. Runtime imports point from `install/` to `source/` only. Source adapters may type-import installed skill data. Commands and UI combine the two.
+
+## Listing
+
+`core/source/listing.ts` holds what opening a source gives: the source, the discovery root, the revision, and every discovered skill. `openCoordinate` opens a typed coordinate for `add`. `openRevision` opens a recorded source at one revision, for the dependency report of `update`. `core/source/discover.ts` finds the skills, and the listing alone decides which are ambiguous or shadowed. It exports neither, so a caller asks the listing instead:
+
+| question | answer |
+| --- | --- |
+| Which skills does `add` offer? | `offered` |
+| Which skills do these typed names and paths select? | `select`, which returns the skills, or a `Refusal` |
+| Which skills does a batch mention and not hold? | `missing`. A dependency with several skills is a name they share, and a person picks one |
+| What does a person type to select this skill again? | `selector` on each skill |
+| Which `nik add` commands add these skills? | `commands`, because a shadowed skill and each skill of a shared name need a command of their own |
+
+- `select` follows the order in [commands.md](../commands.md#add). `openCoordinate` moves the discovery root to a skill that discovery skips, and `select` tries paths before names.
+- Selecting a shadowed skill returns a listing with that skill alone and its path as the discovery root, which the lockfile records. The skill keeps the selector of the listing it came from, so a printed command selects it again.
+- `sameNameRefusal` refuses two skills with one name. `add` checks it for typed names, `--all`, the picker, and picked dependencies, because the lockfile holds one entry per name.
+- `ui/refusal.ts` prints a `Refusal` and exits `1`.
+
+`core/skill/deps.ts` finds the mentions in skill files. It takes names, and paths where they are known, so `remove` and `disable` can use it without a listing.
 
 ## GitHub Action
 
@@ -117,7 +136,8 @@ When the other scope satisfies a dependency, the report names that scope. An
 unreadable lockfile in the other scope prints a warning, and the check ignores
 that scope. A declined or blocked dependency does not remove its approved parent.
 Dependencies are offered only in a terminal without `yes`. Otherwise they are
-reported with the `nik add` command that adds them. When `discoveryCoordinate`
+reported with the `nik add` command that adds them. A name that several skills
+share is offered as one row per skill, and reported with one command per skill. When `discoveryCoordinate`
 cannot build a coordinate for the discovery root, the report prints a warning
 instead of the command.
 

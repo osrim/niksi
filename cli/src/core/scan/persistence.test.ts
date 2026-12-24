@@ -1,13 +1,10 @@
 import { expect, test } from "bun:test";
 import { persistence } from "./persistence.ts";
-import { shellStatements } from "./shell.ts";
+import { readText } from "./skill-text.ts";
 
-const noProseContext = { afterProhibition: () => false, demoted: () => false };
+const inScript = (...lines: string[]) => persistence(readText("run.sh", lines.join("\n")));
 
-const inScript = (...lines: string[]) =>
-  persistence(shellStatements(lines.join("\n"), false), noProseContext);
-
-const inMarkdown = (text: string) => persistence(shellStatements(text, true), noProseContext);
+const inMarkdown = (text: string) => persistence(readText("SKILL.md", text));
 
 test("the strongest match is reported with the match count", () => {
   expect(inScript("crontab -l", "crontab -l | cat - jobs.cron | crontab -")).toMatchObject({

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { mapMarkdown } from "../skill/markdown.ts";
-import { demotes, judgeIndex, judgeStatement } from "./context.ts";
+import { judgeIndex, judgeStatement, proseJudge } from "./context.ts";
 
 const demotedAt = (parts: string[], text: string, needle: string): boolean =>
-  demotes(parts, mapMarkdown(text))(text.indexOf(needle));
+  proseJudge(parts, text, mapMarkdown(text)).demoted(text.indexOf(needle));
 
 test("prose in a references, docs, or examples directory is demoted, at any depth", () => {
   for (const parts of [
@@ -61,6 +61,17 @@ test("inline code is demoted, code blocks, hidden text, and frontmatter are not"
   expect(demotedAt(["docs/x.md"], text, "make all")).toBe(false);
   expect(demotedAt(["docs/x.md"], text, "make hidden")).toBe(false);
   expect(demotedAt(["docs/x.md"], text, "Fetch")).toBe(false);
+});
+
+const prohibitedAt = (text: string) =>
+  proseJudge(["SKILL.md"], text, mapMarkdown(text)).afterProhibition(text.length - 1);
+
+test("a prohibition counts right before the match, not inside another word or far away", () => {
+  expect(prohibitedAt("Never run X")).toBe(true);
+  expect(prohibitedAt(`${"a ".repeat(500)}and never run X`)).toBe(true);
+  // The window starts inside this word, at "never".
+  expect(prohibitedAt(`${"a".repeat(500)}never${" ".repeat(191)}run X`)).toBe(false);
+  expect(prohibitedAt("Never run Y.\nX")).toBe(false);
 });
 
 test("a statement after a prohibition is info, and a comment or demoted prose drops one level", () => {

@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { mapMarkdown } from "../skill/markdown.ts";
 import { hiddenHtml } from "./hidden-html.ts";
 import type { Finding } from "./index.ts";
+import { readText } from "./skill-text.ts";
 
 const judge = (text: string, scan: (body: string) => Finding[] = () => []) =>
-  hiddenHtml(text, mapMarkdown(text).hidden, scan);
+  hiddenHtml(readText("SKILL.md", text), scan);
 
 const match = (severity: Finding["severity"]): Finding[] => [
   { rule: "prompt-injection", help: "", severity, confidence: "medium", detail: "" },

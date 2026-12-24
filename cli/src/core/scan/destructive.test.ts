@@ -1,16 +1,11 @@
 import { expect, test } from "bun:test";
 import { slowdown } from "../../test-timing.ts";
 import { destructive } from "./destructive.ts";
-import { shellStatements } from "./shell.ts";
+import { readText } from "./skill-text.ts";
 
-const noProseContext = { afterProhibition: () => false, demoted: () => false };
+const inScript = (...lines: string[]) => destructive(readText("run.sh", lines.join("\n")));
 
-const inScript = (...lines: string[]) => {
-  const text = lines.join("\n");
-  return destructive(text, shellStatements(text, false), noProseContext);
-};
-
-const inMarkdown = (text: string) => destructive(text, shellStatements(text, true), noProseContext);
+const inMarkdown = (text: string) => destructive(readText("SKILL.md", text));
 
 const severity = (...lines: string[]) => inScript(...lines)?.severity;
 
@@ -88,10 +83,10 @@ test("one line counts once, and a comment drops one level", () => {
 
 test("a long prose line scans in linear time", () => {
   for (const word of ["ordinary ", "rm "]) {
-    const text = word.repeat(12_000);
-    const statements = shellStatements(text, true);
+    const file = readText("SKILL.md", word.repeat(12_000));
+    expect(file.statements).toHaveLength(1);
     const start = performance.now();
-    expect(destructive(text, statements, noProseContext)).toBeUndefined();
+    expect(destructive(file)).toBeUndefined();
     expect(performance.now() - start).toBeLessThan(1000);
   }
 });

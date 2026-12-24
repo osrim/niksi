@@ -1,11 +1,8 @@
 import { expect, test } from "bun:test";
 import { dependencySource } from "./dependency-source.ts";
-import { shellStatements } from "./shell.ts";
+import { readText } from "./skill-text.ts";
 
-const noProseContext = { afterProhibition: () => false, demoted: () => false };
-
-const inScript = (...lines: string[]) =>
-  dependencySource(shellStatements(lines.join("\n"), false), noProseContext);
+const inScript = (...lines: string[]) => dependencySource(readText("run.sh", lines.join("\n")));
 
 const severity = (line: string) => inScript(line)?.severity;
 
@@ -70,12 +67,12 @@ test("bundled package.json dependencies from a URL or git are warn", () => {
     null,
     2,
   );
-  expect(dependencySource([], noProseContext, manifest)).toMatchObject({
+  expect(dependencySource(readText("package.json", manifest))).toMatchObject({
     severity: "warn",
     line: 6,
     detail: "devDependencies b: git+ssh://git@x.invalid/b.git",
   });
-  expect(dependencySource([], noProseContext, "{")).toBeUndefined();
+  expect(dependencySource(readText("package.json", "{"))).toBeUndefined();
 });
 
 test("flags before the subcommand and config flags with values are read", () => {

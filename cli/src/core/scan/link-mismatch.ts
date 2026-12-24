@@ -1,8 +1,9 @@
-import { fencesAndLinks, type TextLink } from "../skill/text.ts";
+import type { TextLink } from "../skill/text.ts";
 import type { Detected, Severity } from "./index.ts";
 import { findLinks } from "./linkify.ts";
 import { matchDetail } from "./redact.ts";
 import { strongest } from "./severity.ts";
+import type { TextFile } from "./skill-text.ts";
 
 // Without a scheme or a path, these name a file that shares its extension with a country domain.
 const FILE_NAME = /^[^/]+\.(?:md|sh|py|pl|pm|rs|ps|mk|ml|tf|so|cc|in)$/iu;
@@ -41,11 +42,11 @@ interface Mismatch extends TextLink {
 }
 
 export const linkMismatch = (
-  text: string,
+  { links }: TextFile,
   // Gets the target's host and path, such as `hooks.slack.com/services/T0`.
   isExfil: (hostAndPath: string) => boolean,
 ): Detected | undefined => {
-  const found = fencesAndLinks(text).links.flatMap((link): Mismatch[] => {
+  const found = links.flatMap((link): Mismatch[] => {
     const shown = labelHost(link.label);
     const url = parse(link.href);
     const target = hostOf(url);

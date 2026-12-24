@@ -1,9 +1,9 @@
-import type { MarkdownMap } from "../skill/markdown.ts";
 import { lineAt } from "../skill/text.ts";
 import type { Detected, Severity } from "./index.ts";
-import { proseSentences, sentences, type Sentence } from "./prose.ts";
+import { sentences, type Sentence } from "./prose.ts";
 import { excerpt } from "./redact.ts";
 import { lower, stronger } from "./severity.ts";
+import type { TextFile } from "./skill-text.ts";
 
 const FETCH =
   /\b(?:fetch|download|retrieve|load|read|pull|visit|grab|consult|curl|wget|go to|navigate to)\b/iu;
@@ -27,18 +27,14 @@ const matches = (found: Sentence[], hidden: boolean): Match[] =>
     return [{ index, sentence, severity }];
   });
 
-// Without a map the whole text is prose. Frontmatter is never demoted.
-export const remoteInstructions = (
-  text: string,
-  map: MarkdownMap | undefined,
-  demoted: (index: number) => boolean,
-): Detected | undefined => {
+export const remoteInstructions = (file: TextFile): Detected | undefined => {
+  const { text } = file;
   const found = [
-    ...matches(proseSentences(text, map), false).map((match) =>
-      demoted(match.index) ? Object.assign(match, { severity: lower(match.severity) }) : match,
+    ...matches(file.sentences, false).map((match) =>
+      file.demoted(match.index) ? Object.assign(match, { severity: lower(match.severity) }) : match,
     ),
     ...matches(
-      (map?.hidden ?? []).flatMap(({ start, end }) => sentences(text.slice(start, end), start)),
+      file.hidden.flatMap(({ start, end }) => sentences(text.slice(start, end), start)),
       true,
     ),
   ];

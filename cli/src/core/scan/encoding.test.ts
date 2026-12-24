@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
-import { decodeText, MODE_FILE } from "../skill/files.ts";
+import { MODE_FILE } from "../skill/files.ts";
 import { invalidEncoding } from "./encoding.ts";
+import { readSkill } from "./skill-text.ts";
 
 const scan = (path: string, content: Buffer) => {
   const file = { path, content, mode: MODE_FILE };
-  return invalidEncoding(file, decodeText(file));
+  const [read] = readSkill([file]).texts();
+  return read && invalidEncoding(read);
 };
 
 const latin1 = Buffer.from("caf\xE9\n", "latin1");

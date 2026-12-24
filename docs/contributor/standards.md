@@ -61,6 +61,9 @@ The local scan may gain rules and widen existing ones. Every new or widened rule
 
 - It runs offline and is deterministic.
 - It adds no runtime dependency.
+- It reads a file through the `TextFile` it is given ([Scan](architecture.md#scan)). When a rule needs a new view of the text, add it to `core/scan/skill-text.ts`. Do not decode, map, or split a text in a rule.
+- It reads media bytes that decode as text, and skips symlink targets. To change either one, pass a `Reach` to `textRule`.
+- Its unit test passes a path and a text through `readText`, and never builds statements or a prose judge by hand.
 - It ships with at least one fire case and one silent case in `cli/src/core/scan/fixtures/<rule>.ts`.
 - `critical` needs strong evidence: code runs, data leaves the machine, content is hidden, or a documented combination of signals.
 - A rule that reads prose starts at `warn`. It reaches `critical` only through a documented combination, hidden content, or the frontmatter `description`.

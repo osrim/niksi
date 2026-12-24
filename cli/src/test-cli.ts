@@ -40,11 +40,11 @@ export const cliEnv = (home: string): Record<string, string | undefined> => ({
 });
 
 export const cliRunner =
-  (home: string): RunCli =>
+  (home: string, env: Record<string, string | undefined> = {}): RunCli =>
   async (cwd, ...args) => {
     const child = Bun.spawn([process.execPath, cli, ...args], {
       cwd,
-      env: cliEnv(home),
+      env: { ...cliEnv(home), ...env },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -89,13 +89,13 @@ export const spawnTerminal = async (
 
 // A terminal merges stdout and stderr, so the result carries both in stdout.
 export const terminalRunner =
-  (home: string): RunTerminal =>
+  (home: string, env: Record<string, string | undefined> = {}): RunTerminal =>
   async (cwd, answers, ...args) => {
     let next = 0;
     let searchFrom = 0;
     const { exitCode, output } = await spawnTerminal(
       [process.execPath, cli, ...args],
-      { cwd, env: cliEnv(home) },
+      { cwd, env: { ...cliEnv(home), ...env } },
       (sofar, terminal) => {
         const answer = answers[next];
         if (!answer) return;

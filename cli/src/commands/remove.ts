@@ -16,7 +16,7 @@ import { pickRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { fail, intro, outro, noteInFrame } from "../ui/prompt.ts";
 import { emptyScopeMessage, reportModified } from "../ui/status.ts";
-import { skillName } from "../ui/style.ts";
+import { joinText, safe, skillName } from "../ui/style.ts";
 
 export const help: CommandHelp = {
   description: "Remove selected lockfile entries and managed links or copies.",
@@ -43,7 +43,9 @@ export const run = async (args: string[], options: RemoveOptions): Promise<void>
 
   const unknown = names.filter((name) => !installed.includes(name));
   if (unknown.length > 0) {
-    fail(`Not installed: ${unknown.join(", ")}\nInstalled: ${installed.map(skillName).join(", ")}`);
+    fail(
+      safe`Not installed: ${unknown.join(", ")}\nInstalled: ${joinText(installed.map(skillName))}`,
+    );
   }
 
   let selection = names;
@@ -71,7 +73,7 @@ export const run = async (args: string[], options: RemoveOptions): Promise<void>
   }
   await noteReferrers(skills, selection);
 
-  const proceed = await confirm(`Remove ${selection.map(skillName).join(", ")} (${scope})?`, {
+  const proceed = await confirm(safe`Remove ${joinText(selection.map(skillName))} (${scope})?`, {
     yes: options.yes,
     command: "remove",
     initialValue: false,

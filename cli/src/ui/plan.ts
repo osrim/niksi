@@ -1,6 +1,14 @@
 import type { Finding } from "../core/scan/index.ts";
 import { plural } from "../core/plural.ts";
-import { frameWidth, skillName, wrapItems } from "./style.ts";
+import {
+  frameWidth,
+  joinText,
+  safe,
+  skillName,
+  wrapItems,
+  type Printable,
+  type SafeText,
+} from "./style.ts";
 
 interface Reviewed {
   name: string;
@@ -26,7 +34,7 @@ export interface Plan {
   leftOut: LeftOut[];
   notDone: string;
   cooldown?: string | undefined;
-  collisions?: string[];
+  collisions?: Printable[];
 }
 
 const withSeverity = (reviewed: Reviewed[], severity: "warn" | "critical"): string[] =>
@@ -38,21 +46,24 @@ export const findingsOf = (reviewed: Reviewed[]): Pick<Plan, "warn" | "critical"
   critical: withSeverity(reviewed, "critical"),
 });
 
-const named = (head: string, items: string[], columns: number): string[] =>
+const named = (head: string, items: Printable[], columns: number): SafeText[] =>
   items.length === 0 ? [] : [wrapItems(`${items.length} ${head}:`, items, columns)];
 
-export const renderPlan = (plan: Plan, columns = frameWidth()): string =>
-  [
-    `${plural(plan.count, "skill")} ${plan.where}`,
-    ...named("with warn findings", plan.warn.map(skillName), columns),
-    ...named("with critical findings", plan.critical.map(skillName), columns),
-    ...named(
-      plan.notDone,
-      plan.leftOut.map(({ name, reason }) => `${skillName(name)} (${reason})`),
-      columns,
-    ),
-    ...(plan.cooldown === undefined ? [] : [plan.cooldown]),
-  ].join("\n");
+export const renderPlan = (plan: Plan, columns = frameWidth()): SafeText =>
+  joinText(
+    [
+      `${plural(plan.count, "skill")} ${plan.where}`,
+      ...named("with warn findings", plan.warn.map(skillName), columns),
+      ...named("with critical findings", plan.critical.map(skillName), columns),
+      ...named(
+        plan.notDone,
+        plan.leftOut.map(({ name, reason }) => safe`${skillName(name)} (${reason})`),
+        columns,
+      ),
+      ...(plan.cooldown === undefined ? [] : [plan.cooldown]),
+    ],
+    "\n",
+  );
 
 // "a", "a and b", "a, b, and c"
 export const joinAnd = (items: string[]): string =>

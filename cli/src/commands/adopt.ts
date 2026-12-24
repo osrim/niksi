@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import { relative } from "node:path";
 import { adoptSkill, type AdoptPlan } from "../core/install/adopt.ts";
 import { loadLock, type LoadedLockfile, type Lockfile } from "../core/install/lockfile.ts";
@@ -33,12 +32,12 @@ import { land } from "../ui/flow.ts";
 import { reviewDecisions } from "../ui/decisions.ts";
 import { confirmWrite, reviewSkills, type ApprovedReview, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { fail, intro, requireTTY, unwrap, noteInFrame, withSpinner } from "../ui/prompt.ts";
+import { askMultiselect, fail, intro, requireTTY, noteInFrame, withSpinner } from "../ui/prompt.ts";
 import { findingsOf } from "../ui/plan.ts";
 import { finishRun, printRecap } from "../ui/recap.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { friendlySource } from "../ui/status.ts";
-import { bold, dim, escapeControl, pad, skillName } from "../ui/style.ts";
+import { bold, dim, joinText, pad, safe, skillName, widthOf } from "../ui/style.ts";
 import { nikCommand, shellWord } from "../core/shell-word.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "../ui/log.ts";
@@ -208,7 +207,7 @@ const retryCommand =
 const refuseSource = (from: Source | undefined, policy: ProjectPolicy | undefined): void => {
   const reason = from && sourceViolation(policy, from.id);
   if (reason === undefined) return;
-  logError(reason);
+  logError(safe`${reason}`);
   fail(`Nothing adopted.\n${POLICY_REMEDY}`);
 };
 
@@ -233,7 +232,7 @@ const planOf = ({ item, acceptedRules }: ApprovedReview<Resolved>): AdoptPlan =>
 
 const shown = (path: string): string => {
   const rel = relative(process.cwd(), path);
-  return escapeControl(rel.startsWith("..") ? tildify(path) : rel);
+  return rel.startsWith("..") ? tildify(path) : rel;
 };
 
 // A skill the user named counts as failed. The others only get their warning.
@@ -244,11 +243,11 @@ const reportSkipped = (skipped: SkippedSkill[], names: string[]): SkillOutcome[]
     const error = reason === "differ" ? "copies differ" : `links to ${shown(target!)}`;
     if (reason === "differ") {
       logWarn(
-        `${skillName(name)}: ${error}: ${paths.map(shown).join(", ")}\nKeep one copy, then run \`nik adopt\` again.`,
+        safe`${skillName(name)}: ${error}: ${paths.map(shown).join(", ")}\nKeep one copy, then run \`nik adopt\` again.`,
       );
     } else {
       logWarn(
-        `${skillName(name)}: ${shown(paths[0]!)} ${error}\nTo record it, delete the link and run \`nik add ${shown(target!)}\`.`,
+        safe`${skillName(name)}: ${shown(paths[0]!)} ${error}\nTo record it, delete the link and run \`nik add ${shown(target!)}\`.`,
       );
     }
     if (names.includes(name)) outcomes.push({ kind: "failed", name, error });
@@ -269,31 +268,30 @@ const selectSkills = async (
 ): Promise<{ selected: UnmanagedSkill[]; asked: boolean }> => {
   if (names.length > 0) {
     for (const name of names) {
-      if (lock.skills[name] !== undefined) log.info(`${skillName(name)}: already recorded`);
+      if (lock.skills[name] !== undefined) log.info(safe`${skillName(name)}: already recorded`);
     }
     const known = (name: string): boolean =>
       lock.skills[name] !== undefined ||
       [...skills, ...skipped].some((skill) => skill.name === name);
     const unknown = names.filter((name) => !known(name));
     if (unknown.length > 0) {
-      const found = skills.map((skill) => skillName(skill.name)).join(", ") || "none";
-      fail(`No unmanaged skill named ${unknown.join(", ")}\nUnmanaged skills: ${found}`);
+      const found =
+        skills.length === 0 ? "none" : joinText(skills.map((skill) => skillName(skill.name)));
+      fail(safe`No unmanaged skill named ${unknown.join(", ")}\nUnmanaged skills: ${found}`);
     }
     return { selected: skills.filter((skill) => names.includes(skill.name)), asked: false };
   }
   if (options.all || skills.length === 0) return { selected: skills, asked: false };
   requireTTY("nik adopt needs to know which skills", "Pass skill names or --all.");
-  const picked = unwrap(
-    await p.multiselect<string>({
-      message: "Select skills to adopt",
-      options: skills.map((skill) => ({
-        value: skill.name,
-        label: skill.name,
-        hint: skill.agents.join(", "),
-      })),
-      required: false,
-    }),
-  );
+  const picked = await askMultiselect({
+    message: "Select skills to adopt",
+    options: skills.map((skill) => ({
+      value: skill.name,
+      label: skill.name,
+      hint: skill.agents.join(", "),
+    })),
+    required: false,
+  });
   return { selected: skills.filter((skill) => picked.includes(skill.name)), asked: true };
 };
 
@@ -393,9 +391,9 @@ const resolveAll = async (
 const preview = (resolved: Resolved[], file: string): void => {
   const label = (item: Resolved): string =>
     displayLabel({ ...item.revision, integrity: item.integrity });
-  const nameWidth = Math.max(...resolved.map((item) => Bun.stringWidth(item.skill.name)));
-  const labelWidth = Math.max(...resolved.map((item) => Bun.stringWidth(label(item))));
-  log.step(`Skills to record in ${tildify(file)}`);
+  const nameWidth = Math.max(...resolved.map((item) => widthOf(item.skill.name)));
+  const labelWidth = Math.max(...resolved.map((item) => widthOf(label(item))));
+  log.step(safe`Skills to record in ${tildify(file)}`);
   for (const [source, items] of Map.groupBy(resolved, (item) => item.source)) {
     log.message([
       bold(friendlySource(source)),
@@ -406,7 +404,7 @@ const preview = (resolved: Resolved[], file: string): void => {
           item.skill.agents.join(", "),
           ...(item.note ? [dim(item.note)] : []),
         ];
-        return `  ${cells.join("  ")}`;
+        return safe`  ${joinText(cells, "  ")}`;
       }),
     ]);
   }

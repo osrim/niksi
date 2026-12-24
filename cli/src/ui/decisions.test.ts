@@ -180,18 +180,4 @@ describe("reviewDecisions", () => {
 
     expect(exit).toHaveBeenCalledWith(130);
   });
-
-  test("dependency labels are escaped and the selected value stays raw", async () => {
-    const multiselect = spyOn(p, "multiselect").mockResolvedValue(["evil\u001B[2J"]);
-
-    expect(
-      await reviewDecisions("Install").pickDependencies([
-        { selector: "evil\u001B[2J", label: "evil\u001B[2J", hint: "a hint" },
-      ]),
-    ).toEqual(["evil\u001B[2J"]);
-
-    expect(multiselect.mock.calls[0]![0].options).toEqual([
-      { value: "evil\u001B[2J", label: "evil^[[2J", hint: "a hint" },
-    ]);
-  });
 });

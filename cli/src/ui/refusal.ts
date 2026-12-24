@@ -7,30 +7,30 @@ import {
 } from "../core/source/listing.ts";
 import { fail } from "./prompt.ts";
 import { friendlySource } from "./status.ts";
-import { escapeLine, skillName } from "./style.ts";
+import { joinText, safe, skillName, type SafeText } from "./style.ts";
 
-const describeRefusal = (refusal: Refusal, source: string): string => {
+const describeRefusal = (refusal: Refusal, source: string): SafeText => {
   switch (refusal.kind) {
     case "alone":
-      return (
-        `${refusal.paths.map(escapeLine).join(", ")} must be added on its own, ` +
-        "as the only skill in `nik add`."
-      );
+      return safe`${refusal.paths.join(", ")} must be added on its own, as the only skill in \`nik add\`.`;
     case "shared":
-      return [
-        `${refusal.names.map(escapeLine).join(", ")} has more than one match. Pass a path:`,
-        ...refusal.selectors.map((selector) => `  ${escapeLine(selector)}`),
-      ].join("\n");
+      return joinText(
+        [
+          `${refusal.names.join(", ")} has more than one match. Pass a path:`,
+          ...refusal.selectors.map((selector) => `  ${selector}`),
+        ],
+        "\n",
+      );
     case "unknown": {
       const { typed, guesses, selectors } = refusal;
       const known =
         guesses.length > 0
-          ? `Did you mean ${guesses.map(skillName).join(", ")}?`
-          : `Skills: ${selectors.map(skillName).join(", ")}`;
-      return `${friendlySource(source)} has no skill${typed.length === 1 ? "" : "s"} called ${typed.map(escapeLine).join(", ")}.\n${known}`;
+          ? safe`Did you mean ${joinText(guesses.map(skillName))}?`
+          : safe`Skills: ${joinText(selectors.map(skillName))}`;
+      return safe`${friendlySource(source)} has no skill${typed.length === 1 ? "" : "s"} called ${typed.join(", ")}.\n${known}`;
     }
     case "same-name":
-      return `Cannot install two skills named ${escapeLine(refusal.name)}: ${refusal.paths.map(escapeLine).join(" and ")}.\nPick one.`;
+      return safe`Cannot install two skills named ${refusal.name}: ${refusal.paths.join(" and ")}.\nPick one.`;
   }
 };
 

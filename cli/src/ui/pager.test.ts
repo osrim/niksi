@@ -268,9 +268,9 @@ describe("pageSkills", () => {
 const COLOR = `
   const { colorDiff, colorStat } = await import(DIR + "/pager.ts");
   process.stdout.write(JSON.stringify({
-    diff: colorDiff("@@ -1 +1 @@\\n-old\\n+new\\n context"),
-    stat: colorStat(" SKILL.md | 3 ++-\\n img.png | Bin 0 -> 3 bytes\\n 2 files changed"),
-    missing: colorStat("(installed content is missing; showing no diff)"),
+    diff: colorDiff("@@ -1 +1 @@\\n-old\\n+new\\n context").painted,
+    stat: colorStat(" SKILL.md | 3 ++-\\n img.png | Bin 0 -> 3 bytes\\n 2 files changed").painted,
+    missing: colorStat("(installed content is missing; showing no diff)").painted,
   }));
 `;
 

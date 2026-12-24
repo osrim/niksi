@@ -142,11 +142,11 @@ describe("groupLabel", () => {
       { kind: "outdated", ...base("a", { tag: "v1" }, { tag: "v2" }) },
       { kind: "outdated", ...base("b", { tag: "v1" }, { tag: "v2" }) },
     ];
-    expect(Bun.stripANSI(groupLabel("https://github.com/o/r", items))).toBe("o/r (v1 → v2)");
+    expect(String(groupLabel("https://github.com/o/r", items))).toBe("o/r (v1 → v2)");
   });
 
   test("a local source prints no empty range", () => {
-    const label = Bun.stripANSI(groupLabel("/tmp/src", [localVerdict("a"), localVerdict("b")]));
+    const label = String(groupLabel("/tmp/src", [localVerdict("a"), localVerdict("b")]));
     expect(label).toBe("/tmp/src");
   });
 
@@ -155,7 +155,7 @@ describe("groupLabel", () => {
       { kind: "outdated", ...base("a", { tag: "v1" }, { tag: "v2" }) },
       { kind: "outdated", ...base("b", { tag: "v0" }, { tag: "v2" }) },
     ];
-    expect(Bun.stripANSI(groupLabel("https://github.com/o/r", items))).toBe("o/r");
+    expect(String(groupLabel("https://github.com/o/r", items))).toBe("o/r");
   });
 });
 

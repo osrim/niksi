@@ -6,24 +6,37 @@ import {
   type State,
 } from "@clack/core";
 import * as p from "@clack/prompts";
-import cliTruncate from "cli-truncate";
 import { plural } from "../core/plural.ts";
 import { wrapInGutter } from "./log.ts";
-import { cyan, dim, green, orange } from "./style.ts";
+import {
+  cyan,
+  dim,
+  green,
+  orange,
+  recolored,
+  render,
+  safe,
+  truncate,
+  widthOf,
+  type Printable,
+  type SafeText,
+} from "./style.ts";
 
 export interface PickerOption<T extends string = string> {
   value: T;
-  label: string;
+  label: Printable;
   // Text after the label that stays whole when the row is cut to the screen width.
-  detail?: string;
-  hint?: string;
+  detail?: Printable;
+  hint?: Printable;
 }
 
 export interface GroupPickerConfig<T extends string = string> {
-  message: string;
+  message: Printable;
   groups: Record<string, PickerOption<T>[]>;
+  // How the line of a group reads. Without it, the line is the key of the group.
+  heading?: (group: string) => Printable;
   noun: string;
-  echo: (picked: T[], offered: number) => string;
+  echo: (picked: T[], offered: number) => Printable;
   initialValues?: T[];
   required?: boolean;
   selectableGroups?: boolean;
@@ -44,7 +57,10 @@ interface Screen {
 
 type Row = PickerOption & { group: string | true };
 
-type Layout = Pick<GroupPickerConfig, "groups" | "noun" | "selectableGroups" | "maxItems">;
+type Layout = Pick<
+  GroupPickerConfig,
+  "groups" | "heading" | "noun" | "selectableGroups" | "maxItems"
+>;
 
 // Clack's guide is "│  ". Group headers and the footer share it.
 const GUIDE_WIDTH = 3;
@@ -52,16 +68,16 @@ const GUIDE_WIDTH = 3;
 const MIN_WINDOW = 5;
 const MIN_LABEL_WIDTH = 8;
 
-const flatten = (groups: Record<string, PickerOption[]>): Row[] => {
+const flatten = ({ groups, heading = (group) => group }: Layout): Row[] => {
   const rows: Row[] = [];
   for (const [group, options] of Object.entries(groups)) {
-    rows.push({ value: group, label: group, group: true });
+    rows.push({ value: group, label: heading(group), group: true });
     for (const option of options) rows.push(Object.assign({ group }, option));
   }
   return rows;
 };
 
-const checkbox = (selected: boolean, active: boolean): string => {
+const checkbox = (selected: boolean, active: boolean): SafeText => {
   if (selected) return green(p.S_CHECKBOX_SELECTED);
   return active ? cyan(p.S_CHECKBOX_ACTIVE) : dim(p.S_CHECKBOX_INACTIVE);
 };
@@ -78,26 +94,27 @@ const isSelected = (rows: Row[], row: Row, value: string[]): boolean => {
   return items.length > 0 && items.every((item) => value.includes(item.value));
 };
 
-const rowPrefix = (rows: Row[], index: number, { config, view }: RowContext): string => {
+const rowPrefix = (rows: Row[], index: number, { config, view }: RowContext): Printable => {
   const row = rows[index]!;
   const selectable = config.selectableGroups !== false;
-  const box = `${checkbox(isSelected(rows, row, view.value), index === view.cursor)} `;
+  const box = safe`${checkbox(isSelected(rows, row, view.value), index === view.cursor)} `;
   if (row.group === true) return selectable ? box : "";
-  if (!selectable) return `  ${box}`;
+  if (!selectable) return safe`  ${box}`;
   const last = rows[index + 1]?.group !== row.group;
-  return `${dim(`${last ? p.S_BAR_END : p.S_BAR} `)}${box}`;
+  return safe`${dim(`${last ? p.S_BAR_END : p.S_BAR} `)}${box}`;
 };
 
 // A group line keeps both ends: the source's last directory and its revision range.
-const fitText = (prefix: string, row: Row, width: number): string => {
+const fitText = (prefix: Printable, row: Row, width: number): SafeText => {
   const position = row.group === true ? "middle" : "end";
-  const kept = `${row.detail ?? ""}${row.hint ? ` ${dim(`(${row.hint})`)}` : ""}`;
-  const room = width - Bun.stringWidth(prefix) - Bun.stringWidth(kept);
-  const label = room >= MIN_LABEL_WIDTH ? cliTruncate(row.label, room, { position }) : row.label;
-  return cliTruncate(`${prefix}${label}${kept}`, width, { position });
+  const hint = row.hint ? safe` ${dim(safe`(${row.hint})`)}` : "";
+  const kept = safe`${row.detail ?? ""}${hint}`;
+  const room = width - widthOf(prefix) - widthOf(kept);
+  const label = room >= MIN_LABEL_WIDTH ? truncate(row.label, room, { position }) : row.label;
+  return truncate(safe`${prefix}${label}${kept}`, width, { position });
 };
 
-const renderRow = (rows: Row[], index: number, context: RowContext): string => {
+const renderRow = (rows: Row[], index: number, context: RowContext): SafeText => {
   const row = rows[index]!;
   const fitted = fitText(rowPrefix(rows, index, context), row, context.width);
   return index === context.view.cursor || row.group === true ? fitted : dim(fitted);
@@ -110,7 +127,7 @@ const windowOf = (rows: Row[], cursor: number, size: number): { start: number; e
   return { start, end: start + visible };
 };
 
-const hiddenLine = (rows: Row[], arrow: string, noun: string): string[] => {
+const hiddenLine = (rows: Row[], arrow: string, noun: string): SafeText[] => {
   const count = rows.filter((row) => row.group !== true).length;
   return count === 0 ? [] : [dim(`${arrow} ${plural(count, noun)}`)];
 };
@@ -119,8 +136,8 @@ const renderOptions = (
   config: Layout,
   view: PickerView,
   { screen, reserved }: { screen: Screen; reserved: number },
-): string[] => {
-  const rows = flatten(config.groups);
+): SafeText[] => {
+  const rows = flatten(config);
   const size = Math.max(
     Math.min(config.maxItems ?? Number.POSITIVE_INFINITY, screen.rows - reserved),
     MIN_WINDOW,
@@ -145,33 +162,34 @@ export const renderPicker = <T extends string>(
   view: PickerView<T>,
   screen: Screen,
 ): string => {
-  const header = `${dim(p.S_BAR)}\n${p.symbol(view.state)}  ${config.message}\n`;
+  const guide = dim(p.S_BAR).painted;
+  const header = `${guide}\n${p.symbol(view.state)}  ${render(config.message)}\n`;
   if (view.state === "submit") {
     const echo = wrapInGutter(
-      config.echo(view.value, offeredCount(config)),
+      render(config.echo(view.value, offeredCount(config))),
       screen.columns - GUIDE_WIDTH,
     );
-    return `${header}${dim(p.S_BAR)}  ${dim(echo)
-      .split("\n")
-      .join(`\n${dim(p.S_BAR)}  `)}`;
+    return `${header}${guide}  ${dim(recolored(echo)).painted.split("\n").join(`\n${guide}  `)}`;
   }
-  if (view.state === "cancel") return `${header}${dim(p.S_BAR)}`;
+  if (view.state === "cancel") return `${header}${guide}`;
 
   const failed = view.state === "error";
-  const bar = failed ? orange(p.S_BAR) : cyan(p.S_BAR);
+  const bar = (failed ? orange : cyan)(p.S_BAR).painted;
   const footer = failed
-    ? view.error
+    ? render(view.error)
         .split("\n")
-        .map((line, i) => (i === 0 ? `${orange(p.S_BAR_END)}  ${orange(line)}` : `   ${line}`))
+        .map((line, i) =>
+          i === 0 ? safe`${orange(p.S_BAR_END)}  ${orange(line)}`.painted : `   ${line}`,
+        )
     : [
         ...wrapInGutter(p.MULTISELECT_INSTRUCTIONS.join(" • "), screen.columns - GUIDE_WIDTH)
           .split("\n")
           .map((line) => `${bar}  ${line}`),
-        cyan(p.S_BAR_END),
+        cyan(p.S_BAR_END).painted,
       ];
   const reserved = header.split("\n").length + footer.length;
   const options = renderOptions(config, view, { screen, reserved });
-  return `${header}${options.map((line) => `${bar}  ${line}`).join("\n")}\n${footer.join("\n")}\n`;
+  return `${header}${options.map((line) => `${bar}  ${line.painted}`).join("\n")}\n${footer.join("\n")}\n`;
 };
 
 const REQUIRED = "Select at least one. Press space to select, enter to submit.";

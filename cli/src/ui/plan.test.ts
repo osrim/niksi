@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderPlan, type Plan } from "./plan.ts";
+import type { SafeText } from "./style.ts";
 
 const plan = (over: Partial<Plan> = {}): Plan => ({
   count: 8,
@@ -11,7 +12,7 @@ const plan = (over: Partial<Plan> = {}): Plan => ({
   ...over,
 });
 
-const lines = (text: string): string[] => Bun.stripANSI(text).split("\n");
+const lines = (text: SafeText): string[] => String(text).split("\n");
 
 test("the plan names the destination, the skills with findings, and the skills left out", () => {
   expect(
@@ -74,12 +75,6 @@ test("long name lists wrap inside an 80-column frame", () => {
   expect(rendered.length).toBeGreaterThan(2);
   for (const line of rendered) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(77);
   expect(rendered.slice(1).join(" ")).toContain("warn-skill-11");
-});
-
-test("names are escaped", () => {
-  expect(lines(renderPlan(plan({ warn: ["evil\u001B[2J"] })))[1]).toBe(
-    "1 with warn findings: evil^[[2J",
-  );
 });
 
 test("the cooldown line is the last line of the plan", () => {

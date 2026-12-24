@@ -17,7 +17,7 @@ import { selectRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { intro, outro, noteInFrame } from "../ui/prompt.ts";
 import { emptyScopeMessage, reportModified } from "../ui/status.ts";
-import { skillName } from "../ui/style.ts";
+import { joinText, safe, skillName } from "../ui/style.ts";
 
 export const help: CommandHelp = {
   description:
@@ -68,7 +68,7 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
   }
   await noteReferrers(skills, names);
 
-  const proceed = await confirm(`Disable ${names.map(skillName).join(", ")} (${scope})?`, {
+  const proceed = await confirm(safe`Disable ${joinText(names.map(skillName))} (${scope})?`, {
     yes: options.yes,
     command: "disable",
     initialValue: false,

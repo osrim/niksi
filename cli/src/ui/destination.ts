@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import * as p from "@clack/prompts";
 import {
   SKILLS_DIRS,
   agentDisplay,
@@ -24,9 +23,19 @@ import { placementOf } from "../core/install/lockfile.ts";
 import { projectRoot, type Scope } from "../core/paths.ts";
 import { otherScope, resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { usageError } from "../core/usage.ts";
-import { fail, isInteractive, unwrap } from "./prompt.ts";
+import { askMultiselect, askSelect, fail, isInteractive, unwrap } from "./prompt.ts";
 import { logInfo, logWarn } from "./report.ts";
-import { dim, escapeControl, pad, skillName, tildify } from "./style.ts";
+import {
+  block,
+  dim,
+  joinText,
+  pad,
+  safe,
+  skillName,
+  tildify,
+  widthOf,
+  type SafeText,
+} from "./style.ts";
 import { plural } from "../core/plural.ts";
 import { groupPicker } from "./group-picker.ts";
 import { log } from "./log.ts";
@@ -65,16 +74,14 @@ export const chooseScope = async (options: ScopeChoice, message = "Add where?"):
     log.info(scopeNotice(preferred));
     return preferred;
   }
-  const picked = unwrap(
-    await p.select<Scope>({
-      message,
-      options: [
-        { value: "project", label: "this project", hint: tildify(projectRoot()) },
-        { value: "global", label: "global", hint: "every project on this machine" },
-      ],
-      initialValue: preferred,
-    }),
-  );
+  const picked = await askSelect<Scope>({
+    message,
+    options: [
+      { value: "project", label: "this project", hint: tildify(projectRoot()) },
+      { value: "global", label: "global", hint: "every project on this machine" },
+    ],
+    initialValue: preferred,
+  });
   await remember({ scope: picked });
   return picked;
 };
@@ -96,7 +103,7 @@ const VERBS = {
 
 export interface AgentRow {
   value: AgentId;
-  label: string;
+  label: SafeText;
 }
 
 export type AgentPicker =
@@ -117,12 +124,12 @@ export const agentRows = (
   preselected: AgentId[],
 ): AgentPicker => {
   const paths = SKILLS_DIRS.map((dir) => shortSkillsDir(scope, dir.id));
-  const nameWidth = Math.max(...SKILLS_DIRS.map((dir) => Bun.stringWidth(dir.display)));
-  const pathWidth = Math.max(...paths.map((path) => Bun.stringWidth(path)));
+  const nameWidth = Math.max(...SKILLS_DIRS.map((dir) => widthOf(dir.display)));
+  const pathWidth = Math.max(...paths.map(widthOf));
   const rows = SKILLS_DIRS.map((dir, index) => {
     const cells = [pad(dir.display, nameWidth), pad(paths[index]!, pathWidth)];
     cells.push(dim(readerNames(dir.id, detected)));
-    return { value: dir.id, label: cells.join("  ").trimEnd() };
+    return { value: dir.id, label: joinText(cells, "  ").trimEnd() };
   });
   if (detected.length === 0) return { kind: "flat", rows };
   const isRead = (row: AgentRow): boolean =>
@@ -185,25 +192,26 @@ export const chooseAgents = async (
   if (explainer) log.info(explainer);
   const picker = agentRows(scope, detected, preferred);
   const message = `${imperative} to which agents?`;
-  const picked = unwrap(
+  const picked =
     picker.kind === "flat"
-      ? await p.multiselect<AgentId>({
+      ? await askMultiselect<AgentId>({
           message,
           options: picker.rows,
           initialValues: preferred,
           required: true,
         })
-      : await groupPicker<AgentId>({
-          message,
-          groups: picker.groups,
-          noun: "agent",
-          echo: (agents) => agents.map(agentDisplay).join(", "),
-          initialValues: preferred,
-          required: true,
-          selectableGroups: false,
-          maxItems: 10,
-        }),
-  );
+      : unwrap(
+          await groupPicker<AgentId>({
+            message,
+            groups: picker.groups,
+            noun: "agent",
+            echo: (agents) => agents.map(agentDisplay).join(", "),
+            initialValues: preferred,
+            required: true,
+            selectableGroups: false,
+            maxItems: 10,
+          }),
+        );
   await remember({ agents: picked });
   return noteOverlap(picked, scope, detected);
 };
@@ -219,16 +227,16 @@ export const refuseUnsafeSkillsDirs = async (
   agents: Iterable<AgentId>,
 ): Promise<void> => {
   for (const agent of agents) {
-    await assertSkillsDirSafe(scope, agent).catch((e: Error) => fail(escapeControl(e.message)));
+    await assertSkillsDirSafe(scope, agent).catch((e: Error) => fail(e.message));
   }
 };
 
-export const ancestorCollisions = (names: string[]): string[] => {
+export const ancestorCollisions = (names: string[]): SafeText[] => {
   const dirs = ancestorSkillsDirs();
   return names.flatMap((name) =>
     dirs
       .filter((dir) => existsSync(join(dir, name)))
-      .map((dir) => `${skillName(name)} is also at ${tildify(dir)}. opencode loads both.`),
+      .map((dir) => safe`${skillName(name)} is also at ${tildify(dir)}. opencode loads both.`),
   );
 };
 
@@ -240,14 +248,16 @@ export const shadowNote = (scope: Scope, agent: AgentId): string => {
     : `${agentDisplay(agent)} loads that one and ignores this install.`;
 };
 
-export const scopeCollisions = (names: string[], scope: Scope, agents: AgentId[]): string[] => {
+export const scopeCollisions = (names: string[], scope: Scope, agents: AgentId[]): SafeText[] => {
   const other = otherScope(scope);
   return agents.flatMap((agent) => {
     const dir = skillsDir(other, agent);
     if (dir === skillsDir(scope, agent)) return [];
     return names
       .filter((name) => existsSync(join(dir, name)))
-      .map((name) => `${skillName(name)} is also at ${tildify(dir)}. ${shadowNote(scope, agent)}`);
+      .map(
+        (name) => safe`${skillName(name)} is also at ${tildify(dir)}. ${shadowNote(scope, agent)}`,
+      );
   });
 };
 
@@ -301,7 +311,7 @@ export const excludeChange = (previous: string[], patterns: string[]): string | 
 export const hideLinksFromGit = async (scope: Scope): Promise<void> => {
   if (scope !== "project") return;
   const sync = await syncExcludes().catch((e: Error) => {
-    logWarn(`could not update .git/info/exclude: ${e.message}`);
+    logWarn(safe`could not update .git/info/exclude: ${block(e.message)}`);
     return null;
   });
   if (!sync?.changed) return;

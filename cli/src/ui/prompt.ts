@@ -6,26 +6,26 @@ import * as p from "@clack/prompts";
 import { noTerminalExitCode, type RunReport } from "../core/run-report.ts";
 import { logError, logInfo } from "./report.ts";
 import { closingText, log, withGutter } from "./log.ts";
-import { dim, green, magenta, red } from "./style.ts";
+import { dim, green, magenta, red, render, safe, type Printable } from "./style.ts";
 
 export const isInteractive = (): boolean => Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
 let frameOpen = false;
-const heldNotes: string[] = [];
+const heldNotes: Printable[] = [];
 
-export const intro = (title: string): void => {
-  p.intro(title);
+export const intro = (title: Printable): void => {
+  p.intro(render(title));
   frameOpen = true;
   for (const message of heldNotes.splice(0)) logInfo(message);
 };
 
-export const outro = (message: string): void => {
+export const outro = (message: Printable): void => {
   frameOpen = false;
   p.outro(closingText(message));
 };
 
 // Checks run before the frame opens, so their notes wait for `intro`.
-export const noteInFrame = (message: string): void => {
+export const noteInFrame = (message: Printable): void => {
   if (frameOpen) logInfo(message);
   else heldNotes.push(message);
 };
@@ -39,18 +39,18 @@ export const unwrap = <T>(value: T | typeof p.CANCEL_SYMBOL): T => {
   return value as T;
 };
 
-export const exitWithError = (message: string, exitCode: number): never => {
+export const exitWithError = (message: Printable, exitCode: number): never => {
   if (frameOpen) {
     logError(message);
     frameOpen = false;
     p.cancel("Stopped.");
   } else {
-    process.stderr.write(`${[...heldNotes.splice(0), message].join("\n")}\n`);
+    process.stderr.write(`${[...heldNotes.splice(0), message].map(render).join("\n")}\n`);
   }
   process.exit(exitCode);
 };
 
-export const fail = (message: string): never => exitWithError(message, 1);
+export const fail = (message: Printable): never => exitWithError(message, 1);
 
 // A command that can block a skill before it asks passes its run report.
 export const requireTTY = (question: string, remedy: string, report?: RunReport): void => {
@@ -61,7 +61,61 @@ export const requireTTY = (question: string, remedy: string, report?: RunReport)
   );
 };
 
-type Spinner = Pick<p.SpinnerResult, "start" | "stop" | "error" | "clear">;
+interface Confirmation {
+  message: Printable;
+  initialValue: boolean;
+}
+
+export const askConfirm = async ({ message, initialValue }: Confirmation): Promise<boolean> =>
+  unwrap(await p.confirm({ message: render(message), initialValue }));
+
+// `value` stays raw, because the caller compares it. The rest is what the person sees.
+export interface Choice<T extends string> {
+  value: T;
+  label: Printable;
+  hint?: Printable;
+  disabled?: boolean;
+}
+
+const clackOptions = <T extends string>(choices: Choice<T>[]): p.Option<T>[] =>
+  choices.map(
+    ({ label, hint, ...rest }) =>
+      ({
+        ...rest,
+        label: render(label),
+        ...(hint === undefined ? {} : { hint: render(hint) }),
+      }) as p.Option<T>,
+  );
+
+interface Question<T extends string> {
+  message: Printable;
+  options: Choice<T>[];
+}
+
+export const askSelect = async <T extends string>({
+  message,
+  options,
+  initialValue,
+}: Question<T> & { initialValue: T }): Promise<T> =>
+  unwrap(
+    await p.select<T>({ message: render(message), options: clackOptions(options), initialValue }),
+  );
+
+export const askMultiselect = async <T extends string>({
+  message,
+  options,
+  ...rest
+}: Question<T> & { initialValues?: T[]; required: boolean }): Promise<T[]> =>
+  unwrap(
+    await p.multiselect<T>({ message: render(message), options: clackOptions(options), ...rest }),
+  );
+
+interface Spinner {
+  start: (message?: Printable) => void;
+  stop: (message?: Printable) => void;
+  error: (message?: Printable) => void;
+  clear: () => void;
+}
 
 const noop = (): void => undefined;
 
@@ -69,7 +123,7 @@ const noop = (): void => undefined;
 const clackSpinner = (): Spinner => {
   const spinner = p.spinner();
   return {
-    start: spinner.start,
+    start: (message = "") => spinner.start(render(message)),
     stop: (message = "") => spinner.stop(withGutter(message)),
     error: (message = "") => {
       spinner.clear();
@@ -125,7 +179,7 @@ const terminalSpinner = (): Spinner => {
 
   const cancel = (signal: "SIGINT" | "SIGTERM"): never => {
     clear();
-    stdout.write(`${red(p.S_STEP_CANCEL)}  ${p.settings.messages.cancel}\n`);
+    stdout.write(`${red(p.S_STEP_CANCEL).painted}  ${p.settings.messages.cancel}\n`);
     process.exit(128 + constants.signals[signal]);
   };
 
@@ -136,14 +190,14 @@ const terminalSpinner = (): Spinner => {
       process.once("SIGINT", cancel);
       process.once("SIGTERM", cancel);
       stdout.write(HIDE_CURSOR);
-      if (p.settings.withGuide) stdout.write(`${dim(p.S_BAR)}\n`);
+      if (p.settings.withGuide) stdout.write(`${dim(p.S_BAR).painted}\n`);
       const label = withGutter(message);
       const rowsBelow = label.split("\n").length - 1;
       const moveToSpinner = rowsBelow > 0 ? `\u001B[${rowsBelow}A\r` : "\r";
       let frame = 0;
       timer = setInterval(
         () => {
-          const glyph = magenta(frames[frame]!);
+          const glyph = magenta(frames[frame]!).painted;
           stdout.write(
             returnToSpinner === undefined
               ? `${glyph}  ${label}`
@@ -158,7 +212,7 @@ const terminalSpinner = (): Spinner => {
     stop: (message = "") => {
       if (!restoreInput) return;
       clear();
-      stdout.write(`${green(p.S_STEP_SUBMIT)}  ${withGutter(message)}\n`);
+      stdout.write(`${green(p.S_STEP_SUBMIT).painted}  ${withGutter(message)}\n`);
     },
     error: (message = "") => {
       clear();
@@ -182,9 +236,9 @@ export const createSpinner = (): Spinner => {
 };
 
 export const withSpinner = async <T>(
-  message: string,
+  message: Printable,
   work: () => Promise<T>,
-  done: (result: T) => string | null,
+  done: (result: T) => Printable | null,
 ): Promise<T> => {
   const spinner = createSpinner();
   spinner.start(message);
@@ -195,7 +249,7 @@ export const withSpinner = async <T>(
     else spinner.stop(line);
     return result;
   } catch (e) {
-    spinner.error(`${message}: failed`);
+    spinner.error(safe`${message}: failed`);
     throw e;
   }
 };

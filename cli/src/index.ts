@@ -7,7 +7,7 @@ import { nearest } from "./core/suggest.ts";
 import { startUpdateCheck } from "./core/update-check.ts";
 import type { ErrorContext } from "./ui/errors.ts";
 import { applyCommandHelp, applyRootHelp, type CommandHelp } from "./ui/help.ts";
-import { enforceColorPolicy } from "./ui/style.ts";
+import { enforceColorPolicy, printError, safe } from "./ui/style.ts";
 import pkg from "../package.json" with { type: "json" };
 
 enforceColorPolicy();
@@ -193,7 +193,7 @@ const errorContext = (cli: CAC | undefined): ErrorContext => {
 
 const printNotice = async (notice: Promise<string | null>): Promise<void> => {
   const message = await notice;
-  if (message && !process.exitCode) console.error(message);
+  if (message && !process.exitCode) printError(message);
 };
 
 let cli: CAC | undefined;
@@ -239,21 +239,21 @@ try {
       process.exit(0);
     }
     const guess = suggestCommand(cli, typo);
-    console.error(
-      `Unknown command: ${typo}\n${guess ? `Did you mean \`nik ${guess}\`?` : "Run `nik --help` for the command list."}`,
+    printError(
+      safe`Unknown command: ${typo}\n${guess ? `Did you mean \`nik ${guess}\`?` : "Run `nik --help` for the command list."}`,
     );
     process.exit(2);
   }
 
   if (cli.matchedCommand.name === "install" && cli.args.length > 0) {
-    console.error(
-      `nik install takes no arguments.\nTo add ${cli.args[0]}, run \`nik add ${cli.args.join(" ")}\`.`,
+    printError(
+      safe`nik install takes no arguments.\nTo add ${cli.args[0]!}, run \`nik add ${cli.args.join(" ")}\`.`,
     );
     process.exit(2);
   }
   const { name } = cli.matchedCommand;
   if ((name === "prune" || name === "audit") && cli.args.length > 0) {
-    console.error(`nik ${name} takes no arguments.\nSee \`nik ${name} --help\`.`);
+    printError(`nik ${name} takes no arguments.\nSee \`nik ${name} --help\`.`);
     process.exit(2);
   }
 

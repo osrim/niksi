@@ -1,4 +1,3 @@
-import * as p from "@clack/prompts";
 import type { AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
 import { loadLock, splitDisabled, type LoadedLockfile } from "../core/install/lockfile.ts";
@@ -15,10 +14,10 @@ import { shortId } from "../core/source/revision.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { land, reportRestoreError, restoreErrorText, restoreSkill } from "../ui/flow.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { fail, intro, isInteractive, outro, unwrap, noteInFrame } from "../ui/prompt.ts";
+import { askConfirm, fail, intro, isInteractive, outro, noteInFrame } from "../ui/prompt.ts";
 import { printRecap } from "../ui/recap.ts";
 import { refuseViolations, reportDisabled, reportModified } from "../ui/status.ts";
-import { skillName, tildify } from "../ui/style.ts";
+import { safe, skillName, tildify, type SafeText } from "../ui/style.ts";
 import { checkAgentFlag, restoreAgents, warnLinkCollisions } from "../ui/destination.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "../ui/log.ts";
@@ -114,7 +113,7 @@ const installSkills = async (
         error: restoreErrorText(entry, scope, error),
       });
     },
-    spinner: (entry) => `Installing ${skillName(entry.name)}`,
+    spinner: (entry) => safe`Installing ${skillName(entry.name)}`,
     scope,
     lock: null,
   });
@@ -126,19 +125,21 @@ const lockRemedy = (scope: Scope): string =>
     ? "Commit niksi-lock.json, or run `nik add` to create it."
     : "Run `nik add -g` to create it.";
 
-const emptyLockMessage = ({ file, exists }: LoadedLockfile, scope: Scope): string =>
+const emptyLockMessage = ({ file, exists }: LoadedLockfile, scope: Scope): SafeText =>
   exists
-    ? `${scope} lockfile is empty. Run \`nik add\`.`
-    : `No lockfile at ${tildify(file)}.\n${lockRemedy(scope)}`;
+    ? safe`${scope} lockfile is empty. Run \`nik add\`.`
+    : safe`No lockfile at ${tildify(file)}.\n${lockRemedy(scope)}`;
 
 const readInstallLock = async (scope: Scope, frozen = false): Promise<LoadedLockfile> => {
   const loaded = await loadLock(scope);
   if (loaded.exists || !frozen) return loaded;
-  return fail(`No lockfile at ${tildify(loaded.file)}. Nothing installed.\n${lockRemedy(scope)}`);
+  return fail(
+    safe`No lockfile at ${tildify(loaded.file)}. Nothing installed.\n${lockRemedy(scope)}`,
+  );
 };
 
-const confirmOptional = async (message: string, yes?: boolean): Promise<boolean> => {
-  if (yes) return true;
-  if (!isInteractive()) return false;
-  return unwrap(await p.confirm({ message, initialValue: false }));
+const confirmOptional = (message: string, yes?: boolean): Promise<boolean> => {
+  if (yes) return Promise.resolve(true);
+  if (!isInteractive()) return Promise.resolve(false);
+  return askConfirm({ message, initialValue: false });
 };

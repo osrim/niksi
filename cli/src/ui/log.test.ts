@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Writable } from "node:stream";
-import { frameWidth, log, wrapInGutter } from "./log.ts";
+import { captureOutput } from "../test-output.ts";
+import { closingText, frameWidth, log, note, withGutter, wrapInGutter } from "./log.ts";
 
 const stream = (isTTY: boolean, columns?: number) => {
   const chunks: string[] = [];
@@ -53,4 +54,33 @@ test("log wraps in a terminal and keeps piped lines whole", () => {
       .filter((line) => line.trim() !== "").length,
   ).toBeGreaterThan(1);
   expect(piped.text()).toContain(LONG);
+});
+
+const HOSTILE = "a\u001B[2J\u001B[8mb\u009Bc\rd\u202Ee";
+const SHOWN = "a^[[2J^[[8mb<U+009B>c^Md<U+202E>e";
+
+test.each(Object.keys(log) as (keyof typeof log)[])("log.%s escapes a raw string", (level) => {
+  const output = captureOutput();
+  try {
+    log[level](HOSTILE);
+    log[level]([HOSTILE, "second line"]);
+  } finally {
+    output.restore();
+  }
+  expect(output.raw().split(SHOWN)).toHaveLength(3);
+  expect(output.raw()).not.toContain("\u001B[2J");
+  expect(output.raw()).not.toContain("\u001B[8m");
+});
+
+test("the frame text and a note escape a raw string", () => {
+  expect(withGutter(HOSTILE)).toBe(SHOWN);
+  expect(closingText(HOSTILE)).toBe(SHOWN);
+  const output = captureOutput();
+  try {
+    note(HOSTILE, HOSTILE);
+  } finally {
+    output.restore();
+  }
+  expect(output.raw().split(SHOWN)).toHaveLength(3);
+  expect(output.raw()).not.toContain("\u001B[2J");
 });

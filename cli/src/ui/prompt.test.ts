@@ -5,6 +5,9 @@ import { spawnTerminal } from "../test-cli.ts";
 import { captureEnv } from "../test-env.ts";
 import { captureOutput, setInteractive, type CapturedOutput } from "../test-output.ts";
 import {
+  askConfirm,
+  askMultiselect,
+  askSelect,
   fail,
   intro,
   isInteractive,
@@ -387,5 +390,96 @@ describe("withSpinner", () => {
       expect(output.raw()).not.toContain(CURSOR_CODE);
       expect(output.text()).toBe("│\n■  Fetching: failed\n");
     });
+  });
+});
+
+describe("each output function escapes a raw string", () => {
+  const HOSTILE = "a\u001B[2J\u001B[8mb\u009Bc\rd\u202Ee";
+  const SHOWN = "a^[[2J^[[8mb<U+009B>c^Md<U+202E>e";
+
+  const expectShown = (): void => {
+    expect(output.raw()).toContain(SHOWN);
+    expect(output.raw()).not.toContain(HOSTILE);
+    for (const code of ["\u001B[2J", "\u001B[8m", "\u009B", "\rd", "\u202E"]) {
+      expect(output.raw()).not.toContain(code);
+    }
+  };
+
+  test.each<[string, () => unknown]>([
+    ["intro", () => intro(HOSTILE)],
+    ["outro", () => outro(HOSTILE)],
+    [
+      "noteInFrame",
+      () => {
+        noteInFrame(HOSTILE);
+        intro("nik demo");
+      },
+    ],
+    ["fail before the frame opens", () => expect(() => fail(HOSTILE)).toThrow("exit")],
+    [
+      "fail after the frame opens",
+      () => {
+        intro("nik demo");
+        expect(() => fail(HOSTILE)).toThrow("exit");
+      },
+    ],
+    ["requireTTY", () => expect(() => requireTTY(HOSTILE, HOSTILE)).toThrow("exit")],
+  ])("%s", (_name, print) => {
+    outro("closed");
+    print();
+    outro("closed");
+    expectShown();
+  });
+
+  test.each([
+    ["piped", false, undefined],
+    ["in a terminal", true, undefined],
+    ["in CI", true, "true"],
+  ])("a spinner %s", async (_name, interactive, ci) => {
+    const restoreEnv = captureEnv("CI", "ACCESSIBLE");
+    delete process.env.CI;
+    delete process.env.ACCESSIBLE;
+    if (ci !== undefined) process.env.CI = ci;
+    setInteractive(interactive);
+    const tick = controlSpinnerTicks();
+    try {
+      await withSpinner(
+        HOSTILE,
+        () => {
+          if (interactive) tick();
+          return Promise.resolve();
+        },
+        () => HOSTILE,
+      );
+      await expect(
+        withSpinner(
+          HOSTILE,
+          () => Promise.reject(new Error("offline")),
+          () => "",
+        ),
+      ).rejects.toThrow("offline");
+    } finally {
+      restoreEnv();
+    }
+    expect(output.raw()).toContain(`${SHOWN}: failed`);
+    for (const code of ["\u001B[2J", "\u001B[8m", "\u009B", "\rd", "\u202E"]) {
+      expect(output.raw()).not.toContain(code);
+    }
+  });
+
+  test("the prompts show the escaped text and return the raw value", async () => {
+    const options = [{ value: HOSTILE, label: HOSTILE, hint: HOSTILE }];
+    const shown = { message: SHOWN, options: [{ value: HOSTILE, label: SHOWN, hint: SHOWN }] };
+    const confirm = spyOn(p, "confirm").mockResolvedValue(true);
+    const select = spyOn(p, "select").mockResolvedValue(HOSTILE);
+    const multiselect = spyOn(p, "multiselect").mockResolvedValue([HOSTILE]);
+
+    expect(await askConfirm({ message: HOSTILE, initialValue: true })).toBe(true);
+    expect(await askSelect({ message: HOSTILE, options, initialValue: HOSTILE })).toBe(HOSTILE);
+    expect(await askMultiselect({ message: HOSTILE, options, required: false })).toEqual([HOSTILE]);
+
+    expect(confirm.mock.calls[0]![0]).toMatchObject({ message: SHOWN });
+    expect(select.mock.calls[0]![0]).toMatchObject(shown);
+    expect(multiselect.mock.calls[0]![0]).toMatchObject(shown);
   });
 });

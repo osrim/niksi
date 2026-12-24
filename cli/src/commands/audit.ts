@@ -30,7 +30,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { intro, outro, noteInFrame } from "../ui/prompt.ts";
 import { logBySeverity, logFindings, logInfo, logSkillError, logWarn } from "../ui/report.ts";
 import { emptyScopeMessage, reportDisabled } from "../ui/status.ts";
-import { skillName, tildify } from "../ui/style.ts";
+import { joinText, safe, skillName, tildify } from "../ui/style.ts";
 import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
@@ -127,7 +127,7 @@ export const run = async (options: AuditOptions): Promise<void> => {
     return;
   }
 
-  log.step(`Scanning installed skills (${tildify(loaded.file)})`);
+  log.step(safe`Scanning installed skills (${tildify(loaded.file)})`);
   const audit = await auditLock(loaded, scope, policy?.denyWarn);
   const groups = groupAudited(audit.scanned);
   if (options.verbose) reportEvery(groups, scope);
@@ -141,7 +141,7 @@ export const run = async (options: AuditOptions): Promise<void> => {
 const warnModified = ({ name, modified }: Scanned, scope: Scope): void => {
   if (!modified) return;
   logWarn(
-    `${skillName(name)}: modified, so no critical finding is accepted.\nRun \`nik install${scopeFlag(scope)}\` to restore the reviewed files.`,
+    safe`${skillName(name)}: modified, so no critical finding is accepted.\nRun \`nik install${scopeFlag(scope)}\` to restore the reviewed files.`,
   );
 };
 
@@ -165,7 +165,7 @@ const reportFlagged = (groups: AuditGroups<Scanned>, scope: Scope): void => {
 const reportSkipped = ({ missing, disabled }: Audit, scope: Scope): void => {
   if (missing.length > 0) {
     log.info(
-      `${missing.length} missing: ${missing.map(skillName).join(", ")}\nRun \`nik install${scopeFlag(scope)}\`, then audit again.`,
+      safe`${missing.length} missing: ${joinText(missing.map(skillName))}\nRun \`nik install${scopeFlag(scope)}\`, then audit again.`,
     );
   }
   reportDisabled(disabled, scope);

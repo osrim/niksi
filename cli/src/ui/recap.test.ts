@@ -328,11 +328,11 @@ test("a count line pluralizes and says of M only when a skill failed", () => {
 
 test("the commit hint joins a last line only when the project lockfile changed", () => {
   const line = "Removed 1 skill (project).";
-  expect(withCommitHint(line, "project", true)).toBe(
+  expect(String(withCommitHint(line, "project", true))).toBe(
     "Removed 1 skill (project). Commit niksi-lock.json.",
   );
-  expect(withCommitHint(line, "project", false)).toBe(line);
-  expect(withCommitHint("Removed 1 skill (global).", "global", true)).toBe(
+  expect(String(withCommitHint(line, "project", false))).toBe(line);
+  expect(String(withCommitHint("Removed 1 skill (global).", "global", true))).toBe(
     "Removed 1 skill (global).",
   );
 });

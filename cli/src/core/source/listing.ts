@@ -117,8 +117,8 @@ const typedSkill = <T extends DiscoveredSkill>(
   const path = typed.replace(/\/+$/u, "");
   const found = byPath.get(join(root, path)) ?? byPath.get(path);
   if (found !== undefined) return found;
-  const [named, ...others] = byName.get(basename(typed)) ?? [];
-  return others.length === 0 ? named : undefined;
+  const named = byName.get(basename(typed));
+  return named?.length === 1 ? named[0] : undefined;
 };
 
 const refuseUnknown = (typed: string[], offered: ListedSkill[]): Refusal => {

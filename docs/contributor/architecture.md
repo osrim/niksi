@@ -41,7 +41,7 @@ cli/src/
     verdicts.ts      JSON entry of each verdict and the exit code of update --check
     source/          coordinates, Git and local sources, discovery, listings, revisions, upstream, release age, provenance hints, content match
     skill/           files, frontmatter, integrity, dependency mentions, Markdown map
-    scan/            scan rules, findings, and per-rule fixtures
+    scan/            the skill file reader, scan rules, findings, and per-rule fixtures
     install/         scope, agents, store, target checks, links, path copies, replacement, destination, lockfile, unmanaged skills, adoption
 ```
 
@@ -65,6 +65,14 @@ cli/src/
 - `ui/refusal.ts` prints a `Refusal` and exits `1`.
 
 `core/skill/deps.ts` finds the mentions in skill files. It takes names, and paths where they are known, so `remove` and `disable` can use it without a listing.
+
+## Scan
+
+`core/scan/skill-text.ts` reads the skill files for every scan rule. `readSkill` decides which files are read as text, and gives a `TextFile` for each one. A `TextFile` answers what a rule can ask about a file: its text and kind, its shell statements, prose sentences, fences, links, and hidden text, and how a place in it is judged. It works out each answer when a rule first asks, and keeps it until the scan ends. Two equal texts in one scan share their answers.
+
+`core/scan/rules.ts` lists the rules and turns what they detect into findings. A rule takes a `TextFile` and never decodes, maps, or splits a text itself. Text found inside a file, such as hidden or pushed text, goes back through `plainText`, which reads it as a plain text file.
+
+A fence has two readings, and the scan needs both. `mapMarkdown` ends a fence at raw HTML, as a renderer does, so text after it isn't taken for code. `blockReadings` in `core/skill/text.ts` ignores raw HTML, because Claude Code runs a load-time block inside an HTML element. A line in the frontmatter can change how the body reads, so `blockReadings` reads the whole text and also the body alone, and a finding in either one counts.
 
 ## GitHub Action
 

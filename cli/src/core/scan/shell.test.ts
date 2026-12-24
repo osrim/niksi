@@ -1,9 +1,13 @@
 import { expect, test } from "bun:test";
 import { slowdown } from "../../test-timing.ts";
+import { mapMarkdown } from "../skill/markdown.ts";
 import { mapHome, mapHomeWithSource, shellStatements, wrappedFrom } from "./shell.ts";
 
-const script = (...lines: string[]) => shellStatements(lines.join("\n"), false);
-const markdown = (...lines: string[]) => shellStatements(lines.join("\n"), true);
+const script = (...lines: string[]) => shellStatements(lines.join("\n"));
+const markdown = (...lines: string[]) => {
+  const text = lines.join("\n");
+  return shellStatements(text, mapMarkdown(text));
+};
 
 const outline = (statements: ReturnType<typeof shellStatements>) =>
   statements.map(({ kind, line, text, commands }) => ({
@@ -189,16 +193,16 @@ test("thousands of continued lines scan in linear time", () => {
 
 test("a comment holding a hundred thousand `#` scans without deep recursion", () => {
   const { ratio, rounds } = slowdown(
-    () => shellStatements("# ".repeat(100_000), false),
-    () => shellStatements("#\n".repeat(100_000), false),
+    () => shellStatements("# ".repeat(100_000)),
+    () => shellStatements("#\n".repeat(100_000)),
   );
   expect(ratio, rounds).toBeLessThan(3);
 });
 
 test("thousands of prose lines with inline code scan in linear time", () => {
   const { ratio, rounds } = slowdown(
-    () => shellStatements("run `x` now\n".repeat(20_000), true),
-    () => shellStatements("run 'x' now\n".repeat(20_000), true),
+    () => markdown("run `x` now\n".repeat(20_000)),
+    () => markdown("run 'x' now\n".repeat(20_000)),
   );
   expect(ratio, rounds).toBeLessThan(4);
 });

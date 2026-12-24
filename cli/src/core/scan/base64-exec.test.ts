@@ -1,14 +1,9 @@
 import { expect, test } from "bun:test";
 import { lineShapes, slowdown } from "../../test-timing.ts";
 import { base64Exec } from "./base64-exec.ts";
-import { shellStatements } from "./shell.ts";
+import { readText } from "./skill-text.ts";
 
-const noProseContext = { afterProhibition: () => false, demoted: () => false };
-
-const inScript = (...lines: string[]) => {
-  const text = lines.join("\n");
-  return base64Exec(text, shellStatements(text, false), noProseContext);
-};
+const inScript = (...lines: string[]) => base64Exec(readText("run.sh", lines.join("\n")));
 
 test("a shell decoder piped into an interpreter that reads stdin", () => {
   expect(inScript("printf '\\x63\\x75\\x72\\x6c' | sh")?.severity).toBe("critical");
@@ -71,7 +66,7 @@ test("one line counts once, and a comment drops one level", () => {
   expect(inScript("# echo cGF5bG9hZA== | base64 -d | sh")?.severity).toBe("warn");
 });
 
-const inMarkdown = (text: string) => base64Exec(text, shellStatements(text, true), noProseContext);
+const inMarkdown = (text: string) => base64Exec(readText("SKILL.md", text));
 
 test("openssl decodes through its enc and base64 subcommands, wherever -d falls", () => {
   expect(inScript("openssl base64 -in payload.b64 -d | sh")?.severity).toBe("critical");

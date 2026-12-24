@@ -1,9 +1,9 @@
-import type { ProseJudge } from "./context.ts";
 import type { Detected, Severity } from "./index.ts";
 import { bare, commandName } from "./interpreter.ts";
 import { patternMatch, statementMatch, strongestLine, type LineMatch } from "./line-match.ts";
 import { strongest } from "./severity.ts";
-import { skipWrappers, type Command, type Statement } from "./shell.ts";
+import { skipWrappers, type Command } from "./shell.ts";
+import type { TextFile } from "./skill-text.ts";
 
 // The idea of SC2114 and SC2115. No ShellCheck code is copied: ShellCheck is GPL-3.0.
 const IMPORTANT_PATHS = new Set(
@@ -119,16 +119,17 @@ const severities = (command: Command, prose: boolean): Severity[] => {
   return found.filter((severity) => severity !== undefined);
 };
 
-const statementMatches = (statements: Statement[], judge: ProseJudge): LineMatch[] =>
-  statements.flatMap((statement) => {
+const statementMatches = (file: TextFile): LineMatch[] =>
+  file.statements.flatMap((statement) => {
     const prose = statement.kind === "prose";
     const found = statement.commands.flatMap((command) => severities(command, prose));
     const best = strongest(found.map((severity) => ({ severity })));
-    return best ? [statementMatch(statement, judge, best.severity)] : [];
+    return best ? [statementMatch(statement, file, best.severity)] : [];
   });
 
-const patternMatches = (text: string, statements: Statement[], judge: ProseJudge): LineMatch[] => {
-  const at = patternMatch(text, statements, judge);
+const patternMatches = (file: TextFile): LineMatch[] => {
+  const { text } = file;
+  const at = patternMatch(text, file.statements, file);
   return [
     ...Array.from(text.matchAll(RECURSIVE_DELETE)).flatMap((match) => {
       const severity = deleteSeverity(match.groups);
@@ -138,17 +139,10 @@ const patternMatches = (text: string, statements: Statement[], judge: ProseJudge
   ];
 };
 
-export const destructiveMatches = (
-  text: string,
-  statements: Statement[],
-  judge: ProseJudge,
-): LineMatch[] => [
-  ...patternMatches(text, statements, judge),
-  ...statementMatches(statements, judge),
+export const destructiveMatches = (file: TextFile): LineMatch[] => [
+  ...patternMatches(file),
+  ...statementMatches(file),
 ];
 
-export const destructive = (
-  text: string,
-  statements: Statement[],
-  judge: ProseJudge,
-): Detected | undefined => strongestLine(destructiveMatches(text, statements, judge));
+export const destructive = (file: TextFile): Detected | undefined =>
+  strongestLine(destructiveMatches(file));

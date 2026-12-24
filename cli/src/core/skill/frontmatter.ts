@@ -21,6 +21,17 @@ export const frontmatterBlock = (text: string): FrontmatterBlock | undefined => 
   return { yaml: text.slice(start, close), end: close + CLOSE.length };
 };
 
+// The frontmatter without its closing `---`, and the body as Claude Code reads it: the rest of the
+// closing line, without the spaces before it, and every line after it. Blank lines stand in for the
+// frontmatter, so both parts keep their line numbers.
+export const splitFrontmatter = (text: string): { frontmatter: string; body: string } => {
+  const block = frontmatterBlock(text);
+  if (!block) return { frontmatter: "", body: text };
+  const frontmatter = text.slice(0, block.end - CLOSE.length);
+  const blank = "\n".repeat(frontmatter.split("\n").length - 1);
+  return { frontmatter, body: blank + text.slice(block.end).replace(/^[ \t]+/u, "") };
+};
+
 export const parseFrontmatter = (text: string): Record<string, unknown> => {
   const block = frontmatterBlock(text);
   if (!block) return {};

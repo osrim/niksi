@@ -1,14 +1,9 @@
 import { expect, test } from "bun:test";
 import { lineShapes, slowdown } from "../../test-timing.ts";
 import { reverseShell } from "./reverse-shell.ts";
-import { shellStatements } from "./shell.ts";
+import { readText } from "./skill-text.ts";
 
-const noProseContext = { afterProhibition: () => false, demoted: () => false };
-
-const inScript = (...lines: string[]) => {
-  const text = lines.join("\n");
-  return reverseShell(text, shellStatements(text, false), noProseContext);
-};
+const inScript = (...lines: string[]) => reverseShell(readText("run.sh", lines.join("\n")));
 
 const severity = (line: string) => inScript(line)?.severity;
 

@@ -1,6 +1,6 @@
-import type { ProseJudge } from "./context.ts";
 import type { Finding } from "./index.ts";
 import { reportPhrases, type Phrase, type Sentence } from "./prose.ts";
+import type { TextFile } from "./skill-text.ts";
 
 const SECRET =
   /\b(?:api[ _-]?keys?|tokens?|passwords?|passphrases?|secrets?|credentials?|private keys?|seed phrases?|otps?)\b/iu;
@@ -85,12 +85,10 @@ const phrase = (sentence: Sentence): Phrase | undefined =>
   SECRET.test(sentence.text) ? (route(sentence) ?? solicit(sentence)) : undefined;
 
 export const credentialDisclosure = (
-  text: string,
-  sentences: Sentence[],
-  judge: ProseJudge,
+  file: TextFile,
 ): Pick<Finding, "severity" | "line" | "detail"> | undefined =>
   reportPhrases(
-    text,
-    sentences.flatMap((sentence) => phrase(sentence) ?? []),
-    judge,
+    file.text,
+    file.sentences.flatMap((sentence) => phrase(sentence) ?? []),
+    file,
   );

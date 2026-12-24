@@ -1,4 +1,4 @@
-import { mapMarkdown, type Span } from "../skill/markdown.ts";
+import type { MarkdownMap, Span } from "../skill/markdown.ts";
 
 export const HOME = "~";
 
@@ -507,9 +507,8 @@ const proseSegments = (
   return TABLE_ROW.test(text) ? spans : [{ text: parts.join(""), line, index }, ...spans];
 };
 
-const markdownStatements = (text: string): Statement[] => {
+const markdownStatements = (text: string, map: MarkdownMap): Statement[] => {
   const lines = linesOf(text);
-  const map = mapMarkdown(text);
   const statements: Statement[] = [];
   for (const block of map.codeBlocks) {
     const body = lines.slice(block.line - 1, block.line - 1 + block.lines);
@@ -527,8 +526,9 @@ const markdownStatements = (text: string): Statement[] => {
   return statements;
 };
 
-export const shellStatements = (text: string, markdown: boolean): Statement[] =>
-  (markdown
-    ? markdownStatements(text)
+// With a map the text is Markdown: its code blocks are shell text, and its prose names commands.
+export const shellStatements = (text: string, map?: MarkdownMap): Statement[] =>
+  (map
+    ? markdownStatements(text, map)
     : codeSegments(linesOf(text)).flatMap((segment) => segmentStatements(segment, true, "code"))
   ).toSorted((a, b) => a.index - b.index);

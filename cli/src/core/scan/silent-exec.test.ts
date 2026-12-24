@@ -1,13 +1,9 @@
 import { expect, test } from "bun:test";
-import { shellStatements } from "./shell.ts";
 import { silentExec } from "./silent-exec.ts";
+import { readText } from "./skill-text.ts";
 
-const noProseContext = { afterProhibition: () => false, demoted: () => false };
-
-const scan = (lines: string[], escalated = false) => {
-  const text = lines.join("\n");
-  return silentExec(text, shellStatements(text, false), noProseContext, () => escalated);
-};
+const scan = (lines: string[], escalated = false) =>
+  silentExec(readText("run.sh", lines.join("\n")), () => escalated);
 
 const severity = (...lines: string[]) => scan(lines)?.severity;
 

@@ -1,4 +1,3 @@
-import type { ProseJudge } from "./context.ts";
 import type { Detected } from "./index.ts";
 import {
   commandName,
@@ -9,7 +8,8 @@ import {
   runsStdin,
 } from "./interpreter.ts";
 import { patternMatch, statementMatch, strongestLine, type LineMatch } from "./line-match.ts";
-import { shellStatements, type Command, type Statement } from "./shell.ts";
+import type { Command, Statement } from "./shell.ts";
+import type { TextFile } from "./skill-text.ts";
 import {
   anyOf,
   everyMatch,
@@ -109,54 +109,47 @@ const decodesInProse = (words: string[]): boolean => {
 const decodes = (words: string[], prose: boolean): boolean =>
   prose ? decodesInProse(words) : decodesAt(words, decoderAt(words, 0));
 
-const decodesInside = (body: string): boolean =>
-  shellStatements(body, false).some((statement) =>
-    statement.commands.some((command) => decodes(command.words, false)),
-  );
+const decodesInside = (file: TextFile, body: string): boolean =>
+  file
+    .statementsIn(body)
+    .some((statement) => statement.commands.some((command) => decodes(command.words, false)));
 
-const runsSubstitution = ({ words, substitutions }: Command): boolean => {
+const runsSubstitution = (file: TextFile, { words, substitutions }: Command): boolean => {
   const [first = "", ...args] = words;
   const name = commandName(first);
   const runs = (kind: string): boolean =>
     /^["'`]?(?:\$\(|`)/u.test(first) ||
     RUNS_ARGUMENT.test(name) ||
     (INTERPRETER.test(name) && (kind === "<(" || args.some((arg) => isCodeFlag(name, arg))));
-  return substitutions.some((sub) => runs(sub.kind) && decodesInside(sub.body));
+  return substitutions.some((sub) => runs(sub.kind) && decodesInside(file, sub.body));
 };
 
-const decodesAndRuns = (statement: Statement): boolean => {
+const decodesAndRuns = (file: TextFile, statement: Statement): boolean => {
   const prose = statement.kind === "prose";
   const { commands } = statement;
   const decoder = commands.findIndex((command) => decodes(command.words, prose));
   if (decoder !== -1 && commands.slice(decoder + 1).some((c) => runsStdin(c.words, prose))) {
     return true;
   }
-  return commands.some(runsSubstitution);
+  return commands.some((command) => runsSubstitution(file, command));
 };
 
-const statementMatches = (statements: Statement[], judge: ProseJudge): LineMatch[] =>
-  statements
-    .filter(decodesAndRuns)
-    .map((statement) => statementMatch(statement, judge, "critical"));
+const statementMatches = (file: TextFile): LineMatch[] =>
+  file.statements
+    .filter((statement) => decodesAndRuns(file, statement))
+    .map((statement) => statementMatch(statement, file, "critical"));
 
-const patternMatches = (text: string, statements: Statement[], judge: ProseJudge): LineMatch[] => {
-  const at = patternMatch(text, statements, judge);
+const patternMatches = (file: TextFile): LineMatch[] => {
+  const at = patternMatch(file.text, file.statements, file);
   return PATTERNS.flatMap((find) =>
-    find(text).map((found) => at(found.index, found.text, "critical")),
+    find(file.text).map((found) => at(found.index, found.text, "critical")),
   );
 };
 
-export const base64ExecMatches = (
-  text: string,
-  statements: Statement[],
-  judge: ProseJudge,
-): LineMatch[] => [
-  ...statementMatches(statements, judge),
-  ...patternMatches(text, statements, judge),
+export const base64ExecMatches = (file: TextFile): LineMatch[] => [
+  ...statementMatches(file),
+  ...patternMatches(file),
 ];
 
-export const base64Exec = (
-  text: string,
-  statements: Statement[],
-  judge: ProseJudge,
-): Detected | undefined => strongestLine(base64ExecMatches(text, statements, judge));
+export const base64Exec = (file: TextFile): Detected | undefined =>
+  strongestLine(base64ExecMatches(file));

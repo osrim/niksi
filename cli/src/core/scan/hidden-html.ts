@@ -2,6 +2,7 @@ import type { Hidden, HiddenKind } from "../skill/markdown.ts";
 import type { Detected, Finding, Severity } from "./index.ts";
 import { excerpt } from "./redact.ts";
 import { stronger } from "./severity.ts";
+import type { TextFile } from "./skill-text.ts";
 
 const KIND: Record<HiddenKind, string> = {
   comment: "HTML comment",
@@ -47,8 +48,7 @@ const shown = ({ hidden, body, rules }: Judged): string =>
 
 // `scan` runs the text rules over one hidden text.
 export const hiddenHtml = (
-  text: string,
-  hidden: Hidden[],
+  { text, hidden }: TextFile,
   scan: (body: string) => Finding[],
 ): Detected | undefined => {
   const judged = hidden.flatMap((span) => {

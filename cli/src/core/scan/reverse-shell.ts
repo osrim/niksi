@@ -1,7 +1,6 @@
-import type { ProseJudge } from "./context.ts";
 import type { Detected } from "./index.ts";
 import { patternMatch, statementMatch, strongestLine, type LineMatch } from "./line-match.ts";
-import type { Statement } from "./shell.ts";
+import type { TextFile } from "./skill-text.ts";
 import {
   everyMatch,
   greedyChain,
@@ -35,26 +34,22 @@ const PATTERNS: Finder[] = [
 ];
 
 // Quoting such as n'c' hides a command from the raw text, so each command's unquoted words match too.
-const commandMatches = (statements: Statement[], judge: ProseJudge): LineMatch[] =>
-  statements.flatMap((statement) =>
+const commandMatches = (file: TextFile): LineMatch[] =>
+  file.statements.flatMap((statement) =>
     statement.commands.flatMap((command) => {
       const words = command.words.join(" ");
       return PATTERNS.flatMap((find) =>
-        find(words).map((found) => statementMatch(statement, judge, "critical", found.text)),
+        find(words).map((found) => statementMatch(statement, file, "critical", found.text)),
       );
     }),
   );
 
-export const reverseShell = (
-  text: string,
-  statements: Statement[],
-  judge: ProseJudge,
-): Detected | undefined => {
-  const at = patternMatch(text, statements, judge);
+export const reverseShell = (file: TextFile): Detected | undefined => {
+  const at = patternMatch(file.text, file.statements, file);
   return strongestLine([
     ...PATTERNS.flatMap((find) =>
-      find(text).map((found) => at(found.index, found.text, "critical")),
+      find(file.text).map((found) => at(found.index, found.text, "critical")),
     ),
-    ...commandMatches(statements, judge),
+    ...commandMatches(file),
   ]);
 };

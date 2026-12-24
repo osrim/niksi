@@ -5,6 +5,7 @@ import { codeOf } from "./invisible.ts";
 import { findLinks } from "./linkify.ts";
 import { excerpt, matchDetail } from "./redact.ts";
 import { strongest } from "./severity.ts";
+import type { TextFile } from "./skill-text.ts";
 
 const SCRIPTS = [
   ["Cyrillic", /\p{Script=Cyrillic}/u],
@@ -70,14 +71,10 @@ const urlHit = (url: string, index: number): Hit | undefined => {
   return { index, severity: "info", detail, text: url };
 };
 
-// A link that `isLocal` accepts is read as plain words, not as a host.
-export const confusableHost = (
-  text: string,
-  isCode: (index: number) => boolean,
-  isLocal: (link: LocalLink) => boolean = () => false,
-): Detected | undefined => {
+// A link to a bundled file is read as plain words, not as a host.
+export const confusableHost = ({ text, isCode, isBundled }: TextFile): Detected | undefined => {
   if (!LOOKALIKE.test(text) && !/xn--/iu.test(text)) return undefined;
-  const urls = findLinks(text).filter((url) => !isLocal(url));
+  const urls = findLinks(text).filter((url) => !isBundled(url));
   // Words arrive in source order, so the URL cursor only moves forward.
   let next = 0;
   const inUrl = (index: number): boolean => {

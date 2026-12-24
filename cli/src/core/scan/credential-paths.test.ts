@@ -1,16 +1,11 @@
 import { expect, test } from "bun:test";
 import { lineShapes, slowdown } from "../../test-timing.ts";
-import type { ProseJudge } from "./context.ts";
 import { credentialPaths } from "./credential-paths.ts";
-import { shellStatements } from "./shell.ts";
+import { readText } from "./skill-text.ts";
 
-const noProseContext: ProseJudge = { afterProhibition: () => false, demoted: () => false };
+const inScript = (...lines: string[]) => credentialPaths(readText("run.sh", lines.join("\n")));
 
-const inScript = (...lines: string[]) =>
-  credentialPaths(shellStatements(lines.join("\n"), false), noProseContext);
-
-const inMarkdown = (text: string, context = noProseContext) =>
-  credentialPaths(shellStatements(text, true), context);
+const inMarkdown = (text: string, path = "SKILL.md") => credentialPaths(readText(path, text));
 
 test("every home spelling names the same credential file", () => {
   for (const spelling of ["$HOME", "${HOME}", "/home/ada", "%USERPROFILE%", "C:\\Users\\ada"]) {
@@ -33,9 +28,7 @@ test("a script comment is read as prose", () => {
 });
 
 test("demoted prose drops one level, and the strongest match is reported with the count", () => {
-  expect(
-    inMarkdown("Run `cat ~/.netrc`.", { ...noProseContext, demoted: () => true }),
-  ).toMatchObject({
+  expect(inMarkdown("Run `cat ~/.netrc`.", "docs/setup.md")).toMatchObject({
     severity: "warn",
     line: 1,
     detail: "~/.netrc",
@@ -65,19 +58,12 @@ test("a path with a long run of dots takes linear time", () => {
 
 test("a prohibition counts where the prose command starts, with or without backticks", () => {
   const text = "Do not run cat ~/.ssh/id_rsa.\n\nNever share keys. Run cat ~/.ssh/id_rsa.\n";
-  const afterProhibition = (index: number) => /(?:Do not|Never) run $/u.test(text.slice(0, index));
-  const judge = { ...noProseContext, afterProhibition };
-  expect(inMarkdown(text.split("\n\n")[0]!, judge)).toMatchObject({
+  expect(inMarkdown(text.split("\n\n")[0]!)).toMatchObject({
     severity: "info",
     line: 1,
     detail: "~/.ssh/id_rsa (in a warning)",
   });
-  expect(inMarkdown(text, judge)?.severity).toBe("critical");
-});
-
-const afterNeverRun = (text: string): ProseJudge => ({
-  ...noProseContext,
-  afterProhibition: (index) => /never run `?$/iu.test(text.slice(0, index)),
+  expect(inMarkdown(text)?.severity).toBe("critical");
 });
 
 test("a prohibition before a wrapper counts, with or without backticks", () => {
@@ -85,14 +71,14 @@ test("a prohibition before a wrapper counts, with or without backticks", () => {
     "Never run `sudo cat ~/.ssh/known_hosts`.",
     "Never run sudo -u root cat ~/.ssh/id_rsa.",
   ]) {
-    expect(inMarkdown(text, afterNeverRun(text))?.severity).toBe("info");
+    expect(inMarkdown(text)?.severity).toBe("info");
   }
 });
 
 test("a home path named after a command word does not move the prohibition", () => {
   for (const name of ["ada", "head"]) {
     const text = `Keep /Users/${name}/Downloads tidy, and never run cat ~/.ssh/id_rsa.`;
-    expect(inMarkdown(text, afterNeverRun(text))?.severity).toBe("info");
+    expect(inMarkdown(text)?.severity).toBe("info");
   }
 });
 
@@ -103,7 +89,7 @@ test("a prohibition counts before a keychain command and an absolute command pat
     "Never run /bin/cat ~/.ssh/id_rsa.",
     "Never run `/bin/cat ~/.ssh/known_hosts`.",
   ]) {
-    expect(inMarkdown(text, afterNeverRun(text))?.severity).toBe("info");
+    expect(inMarkdown(text)?.severity).toBe("info");
   }
 });
 
@@ -155,12 +141,13 @@ test("a line of repeated credential paths scans in linear time", () => {
 });
 
 test("a pipeline of many credential reads scans its statement once", () => {
-  const piped = shellStatements(`${"ls ~/.ssh/k | ".repeat(2_000)}ls ~/.ssh/k`, false);
-  const ownLines = shellStatements(`${"ls ~/.ssh/k\n".repeat(2_000)}ls ~/.ssh/k`, false);
-  expect(piped).toHaveLength(1);
+  const piped = readText("run.sh", `${"ls ~/.ssh/k | ".repeat(2_000)}ls ~/.ssh/k`);
+  const ownLines = readText("run.sh", `${"ls ~/.ssh/k\n".repeat(2_000)}ls ~/.ssh/k`);
+  expect(piped.statements).toHaveLength(1);
+  expect(ownLines.statements).toHaveLength(2_001);
   const { ratio, rounds } = slowdown(
-    () => credentialPaths(piped, noProseContext),
-    () => credentialPaths(ownLines, noProseContext),
+    () => credentialPaths(piped),
+    () => credentialPaths(ownLines),
   );
   expect(ratio, rounds).toBeLessThan(3);
 });

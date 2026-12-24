@@ -1,4 +1,5 @@
 import MarkdownIt from "markdown-it";
+import { splitFrontmatter } from "./frontmatter.ts";
 
 export const lineStarts = (text: string): number[] => {
   const starts = [0];
@@ -36,6 +37,8 @@ export const lineWindow = (text: string, index: number, reach = 160): string => 
 
 const markdown = new MarkdownIt();
 
+type Token = ReturnType<typeof markdown.parse>[number];
+
 export interface Fence {
   infoString: string;
   content: string;
@@ -43,33 +46,70 @@ export interface Fence {
   endLineExclusive: number;
 }
 
-export const codeFences = (text: string): Fence[] =>
-  markdown.parse(text, {}).flatMap((token) => {
-    const [start, end] = token.map ?? [];
-    return token.type === "fence" && start !== undefined && end !== undefined
-      ? [
-          {
-            infoString: token.info,
-            content: token.content,
-            startLine: start,
-            endLineExclusive: end,
-          },
-        ]
-      : [];
-  });
+const fenceOf = ({ type, map, info, content }: Token): Fence[] =>
+  type === "fence" && map
+    ? [{ infoString: info, content, startLine: map[0], endLineExclusive: map[1] }]
+    : [];
 
-const fencedLines = (text: string): Set<number> => {
+export interface TextLink {
+  label: string;
+  href: string;
+  line: number;
+}
+
+const BREAKS = new Set(["softbreak", "hardbreak"]);
+const LABEL_PARTS = new Set(["text", "code_inline"]);
+
+const linksOf = ({ type, map, children }: Token): TextLink[] => {
+  if (type !== "inline" || !map || !children) return [];
+  const links: TextLink[] = [];
+  let line = map[0] + 1;
+  let open: TextLink | undefined;
+  for (const child of children) {
+    if (BREAKS.has(child.type)) line++;
+    if (child.type === "link_open" && child.markup !== "autolink") {
+      open = { label: "", href: String(child.attrGet("href") ?? ""), line };
+    } else if (child.type === "link_close" && open) {
+      links.push(open);
+      open = undefined;
+    } else if (open && LABEL_PARTS.has(child.type)) {
+      open.label += child.content;
+    }
+  }
+  return links;
+};
+
+export interface Blocks {
+  fences: Fence[];
+  links: TextLink[];
+}
+
+const blocksOf = (text: string): Blocks => {
+  const tokens = markdown.parse(text, {});
+  return { fences: tokens.flatMap(fenceOf), links: tokens.flatMap(linksOf) };
+};
+
+// Fences and links as if raw HTML were text, so a fence inside an HTML block still counts. A line
+// in the frontmatter can change how the body reads, so the body is also read alone.
+export const blockReadings = (text: string): Blocks[] => {
+  const { frontmatter, body } = splitFrontmatter(text);
+  return frontmatter ? [blocksOf(text), blocksOf(body)] : [blocksOf(text)];
+};
+
+const fencedLines = ({ fences }: Blocks): Set<number> => {
   const lines = new Set<number>();
-  for (const fence of codeFences(text)) {
+  for (const fence of fences) {
     for (let line = fence.startLine; line < fence.endLineExclusive; line += 1) lines.add(line);
   }
   return lines;
 };
 
+// Where the two readings of a body line disagree, the line stays.
 export const stripFencedCode = (text: string): string => {
-  const fenced = fencedLines(text);
+  const [whole, body = whole!] = blockReadings(text).map(fencedLines);
+  const bodyLine = lineStarts(splitFrontmatter(text).frontmatter).length - 1;
   return text
     .split("\n")
-    .map((line, index) => (fenced.has(index) ? "" : line))
+    .map((line, i) => (whole!.has(i) && (i < bodyLine || body.has(i)) ? "" : line))
     .join("\n");
 };

@@ -160,14 +160,20 @@ export const countLine = ({ verb, scope, done, others = {} }: Count): string => 
 export const withCommitHint = (line: string, scope: Scope, lockfileChanged: boolean): string =>
   lockfileChanged && scope === "project" ? `${line} Commit niksi-lock.json.` : line;
 
+const withReportNote = (line: string, report: RunReport): string =>
+  report.reportFileFailed ? `${line} Could not write the report.` : line;
+
 const lastLine = (report: RunReport): string =>
   withCommitHint(
-    countLine({
-      verb: report.verb,
-      scope: report.scope,
-      done: inGroup(report, "landed").length,
-      others: Object.fromEntries(LEFT_OUT.map((kind) => [kind, inGroup(report, kind).length])),
-    }),
+    withReportNote(
+      countLine({
+        verb: report.verb,
+        scope: report.scope,
+        done: inGroup(report, "landed").length,
+        others: Object.fromEntries(LEFT_OUT.map((kind) => [kind, inGroup(report, kind).length])),
+      }),
+      report,
+    ),
     report.scope,
     report.lockfileChanged,
   );
@@ -196,5 +202,5 @@ export const printRecap = (report: RunReport): void => {
 // A run that tried to land no skill ends with its no-op message instead.
 export const finishRun = (report: RunReport, noop: string): void => {
   if (hasRecap(report)) printRecap(report);
-  else endRun(report, noop);
+  else endRun(report, withReportNote(noop, report));
 };

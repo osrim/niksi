@@ -396,7 +396,18 @@ test.each<[string, Partial<RunReport>, number, string]>([
   ["a blocked skill", { skills: [blocked, failed, landed("alpha")] }, 3, "1 failed, 1 blocked."],
   ["a failed skill", { skills: [failed, landed("alpha")] }, 1, "Added 1 of 2 skills (project)."],
   ["no skill to count", { skills: [{ kind: "up-to-date", name: "a" }] }, 0, "Nothing to add."],
-  ["an unwritten report file", { skills: [], reportFileFailed: true }, 1, "Nothing to add."],
+  [
+    "an unwritten report file",
+    { skills: [], reportFileFailed: true },
+    1,
+    "Nothing to add. Could not write the report.",
+  ],
+  [
+    "landed skills and an unwritten report file",
+    { skills: [landed("alpha")], reportFileFailed: true },
+    1,
+    "Added 1 skill (project). Could not write the report. Commit niksi-lock.json.",
+  ],
 ])("a run with %s ends with the exit code of its report", (_state, over, code, line) => {
   finishRun(report([], over), "Nothing to add.");
 
@@ -415,10 +426,16 @@ test("for every mix of outcomes, the last line names the reason for the exit cod
     blocked,
   ];
   for (let mix = 1; mix < 2 ** outcomes.length; mix++) {
-    printRecap(report(outcomes.filter((_, index) => (mix >> index) % 2 === 1)));
+    const skills = outcomes.filter((_, index) => (mix >> index) % 2 === 1);
+    for (const reportFileFailed of [false, true]) {
+      printRecap(report(skills, { reportFileFailed }));
 
-    const line = lines().at(-1)!;
-    const expected = line.includes("blocked") ? 3 : /failed|kept your edits/u.test(line) ? 1 : 0;
-    expect([line, process.exitCode]).toEqual([line, expected]);
+      const line = lines().at(-1)!;
+      const fails = /failed|kept your edits|Could not write/u.test(line);
+      expect([line, process.exitCode]).toEqual([
+        line,
+        line.includes("blocked") ? 3 : fails ? 1 : 0,
+      ]);
+    }
   }
 });

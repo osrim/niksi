@@ -348,7 +348,7 @@ The report has these sections. A section with no skills is left out.
 
 When every section is empty, the report says `No skill changed.` The report puts upstream text, such as tags, file names, and finding details, in code spans and fences, so a skill can't add Markdown or HTML to the page.
 
-`update` writes the report at the end of every run that it finishes, including runs that change nothing or exit `3`. A missing directory for the file, or a path that is a directory, exits `2` before `update` checks upstream. If the file can't be written at the end, `update` reports the error and exits `1`, or `3` when the run blocked a skill. An error that stops `update`, such as an unknown skill name, writes no report.
+`update` writes the report at the end of every run that it finishes, including runs that change nothing or exit `3`. A missing directory for the file, or a path that is a directory, exits `2` before `update` checks upstream. If the file can't be written at the end, `update` reports the error, ends its last line with `Could not write the report.` before any commit hint, and exits `1`, or `3` when the run blocked a skill. An error that stops `update`, such as an unknown skill name, writes no report.
 
 GitHub limits a pull request body to 65,536 characters. A run with many changed skills can exceed it, so post a long report as a comment or a job summary instead.
 

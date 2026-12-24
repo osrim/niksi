@@ -1137,10 +1137,12 @@ test("an empty picker after a refused source exits 3 and ends with Nothing updat
   expect(result.exitCode).toBe(3);
   expect(lastLine(result.stdout)).toBe("└  Nothing updated. 1 blocked.");
 
+  const before = await readSkills(fixture.lockPath);
   const noTerminal = await runCli(fixture.project, "update");
 
   expect(noTerminal.exitCode).toBe(3);
-  expect(noTerminal.stderr).toContain("nik update needs to know which skills");
+  expect(lastLine(noTerminal.stdout)).toBe("└  Stopped.");
+  expect(await readSkills(fixture.lockPath)).toEqual(before);
 });
 
 test.skipIf(process.getuid?.() === 0)(
@@ -1155,19 +1157,22 @@ test.skipIf(process.getuid?.() === 0)(
 
     const updated = await update();
     expect(updated.exitCode).toBe(1);
-    expect(updated.stderr).toContain("Could not write the report");
-    expect(lastLine(updated.stdout)).toBe("└  Updated 2 skills (project). Commit niksi-lock.json.");
+    expect(lastLine(updated.stdout)).toBe(
+      "└  Updated 2 skills (project). Could not write the report. Commit niksi-lock.json.",
+    );
 
     const nothing = await update();
     expect(nothing.exitCode).toBe(1);
-    expect(lastLine(nothing.stdout)).toBe("└  Nothing to update.");
+    expect(lastLine(nothing.stdout)).toBe("└  Nothing to update. Could not write the report.");
 
     await writeFile(join(fixture.repo, "dangerous", "hooks.json"), "{}\n");
     await commitAll(fixture.repo, "add hooks");
     await tagHead(fixture.repo, "v1.2.0");
     const blocked = await update();
     expect(blocked.exitCode).toBe(3);
-    expect(blocked.stderr).toContain("Could not write the report");
+    expect(lastLine(blocked.stdout)).toBe(
+      "└  Updated 1 of 2 skills (project). 1 blocked. Could not write the report. Commit niksi-lock.json.",
+    );
     expect(await readFile(report, "utf8")).toBe("old\n");
   },
 );

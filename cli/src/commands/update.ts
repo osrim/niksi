@@ -538,7 +538,8 @@ const previewAndReview = async (
     const unchanged = review.unchanged.length;
     if (review.outcome === "approved") {
       const { acceptedRules } = review;
-      actions.push({ kind: "update", updated: item, findings, unchanged, acceptedRules });
+      const updated = { verdict, files, diff };
+      actions.push({ kind: "update", updated, findings, unchanged, acceptedRules });
     } else if (review.outcome === "declined") {
       report.skills.push({ kind: "declined", name, findings, unchanged });
     } else {

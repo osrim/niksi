@@ -1,7 +1,4 @@
 import type { MarkdownMap } from "../skill/markdown.ts";
-import type { Severity } from "./index.ts";
-import { lower } from "./severity.ts";
-import type { Statement } from "./shell.ts";
 
 export interface ProseJudge {
   afterProhibition: (index: number) => boolean;
@@ -63,26 +60,3 @@ export const proseJudge = (
         demoted: demotes(parts, map),
       }
     : { afterProhibition: () => false, demoted: () => false };
-
-export const judgeStatement = (
-  { kind, index }: Pick<Statement, "kind" | "index">,
-  { afterProhibition, demoted }: ProseJudge,
-): { quiet: boolean; judged: (severity: Severity) => Severity } => {
-  const prose = kind === "prose";
-  const quiet = prose && afterProhibition(index);
-  const lowered = kind === "comment" || (prose && demoted(index));
-  return {
-    quiet,
-    judged: (severity) => (quiet ? "info" : lowered ? lower(severity) : severity),
-  };
-};
-
-// A pattern match at `index` is judged as prose, or as a comment when it starts in one.
-export const judgeIndex = (
-  statements: readonly Pick<Statement, "kind" | "index">[],
-  index: number,
-  judge: ProseJudge,
-): ReturnType<typeof judgeStatement> => {
-  const within = statements.findLast((statement) => statement.index <= index);
-  return judgeStatement({ kind: within?.kind === "comment" ? "comment" : "prose", index }, judge);
-};

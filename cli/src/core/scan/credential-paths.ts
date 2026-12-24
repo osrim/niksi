@@ -1,7 +1,6 @@
-import type { Detected, Severity } from "./index.ts";
-import { lowerIf, strongest } from "./severity.ts";
+import type { Severity } from "./index.ts";
+import type { JudgedRule, Sighting } from "./judged-finding.ts";
 import { mapHome, mapHomeWithSource, wrappedFrom, type Command, type Statement } from "./shell.ts";
-import type { TextFile } from "./skill-text.ts";
 
 // Paths are matched after mapHome, so `~` stands for every home spelling.
 const PATH_END = String.raw`(?![\w-]|\.[\w-])`;
@@ -131,13 +130,6 @@ const trimTrailing = (path: string): string => {
   return path.slice(0, end);
 };
 
-interface Match {
-  severity: Severity;
-  path: string;
-  // Where a prohibition before the path counts.
-  at: number;
-}
-
 const commandName = (command: Command): string => (command.words[0] ?? "").replace(/^.*\//u, "");
 
 const privateSeverity = (
@@ -183,11 +175,11 @@ const invocationBefore = (mapped: string): ((path: number) => number) => {
 
 // Paths are found after mapHome, which shortens home spellings, so offsets are taken back to the
 // command as written.
-const commandMatches = (
+const commandSightings = (
   statement: Statement,
   command: Command,
   statementReads: () => boolean,
-): Match[] => {
+): Sighting[] => {
   const setup = KEY_SETUP.test(command.text);
   const { mapped: text, source } = mapHomeWithSource(command.text);
   const startBefore = invocationBefore(text);
@@ -200,50 +192,30 @@ const commandMatches = (
     const severity = publicPath
       ? "warn"
       : (readOut ??= privateSeverity(statement, command, statementReads));
-    return [{ severity, path, at: command.index + source(startBefore(match.index)) }];
+    return [
+      {
+        severity,
+        index: command.index + source(match.index),
+        command: command.index + source(startBefore(match.index)),
+        statement,
+        quote: { text: path, at: 0 },
+        compared: statement.text,
+      },
+    ];
   });
 };
 
-export const credentialPaths = ({
-  statements,
-  afterProhibition,
-  demoted,
-}: TextFile): Detected | undefined => {
-  const found = statements.flatMap((statement) => {
-    const prose = statement.kind === "prose";
-    let reads: boolean | undefined;
-    // Any read word in the statement counts, as in `cat ~/.ssh/id_rsa | nc`, so test it once.
-    const statementReads = (): boolean => (reads ??= READS.test(mapHome(statement.text)));
-    return statement.commands.flatMap((command) =>
-      commandMatches(statement, command, statementReads).map(({ path, severity, at }) => {
-        const prohibited = prose && afterProhibition(at);
-        const lowered = prose && demoted(at);
-        return {
-          path,
-          text: statement.text,
-          line: statement.line,
-          prohibited,
-          severity: prohibited ? "info" : lowerIf(lowered, severity),
-        };
-      }),
-    );
-  });
-  const best = strongest(found);
-  if (!best) return undefined;
-  const detail = [
-    best.path,
-    ...(best.prohibited ? ["(in a warning)"] : []),
-    ...(found.length > 1 ? [`(${found.length} matches)`] : []),
-  ].join(" ");
-  return {
-    severity: best.severity,
-    line: best.line,
-    detail,
-    matches: found.map(({ severity, line, text, path, prohibited }) => ({
-      severity,
-      line,
-      text,
-      detail: [path, ...(prohibited ? ["(in a warning)"] : [])].join(" "),
-    })),
-  };
+// A comment that reads a credential file out is an instruction to the agent, so it keeps its severity.
+export const credentialPaths: JudgedRule = {
+  comments: "kept",
+  counts: "matches",
+  sightings: ({ statements }) =>
+    statements.flatMap((statement) => {
+      let reads: boolean | undefined;
+      // Any read word in the statement counts, as in `cat ~/.ssh/id_rsa | nc`, so test it once.
+      const statementReads = (): boolean => (reads ??= READS.test(mapHome(statement.text)));
+      return statement.commands.flatMap((command) =>
+        commandSightings(statement, command, statementReads),
+      );
+    }),
 };

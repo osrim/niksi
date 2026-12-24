@@ -1,9 +1,6 @@
-import { judgeStatement } from "./context.ts";
-import type { Detected, Severity } from "./index.ts";
-import { matchDetail } from "./redact.ts";
-import { strongest } from "./severity.ts";
+import type { Severity } from "./index.ts";
+import type { JudgedRule } from "./judged-finding.ts";
 import { mapHome, type Command, type Statement } from "./shell.ts";
-import type { TextFile } from "./skill-text.ts";
 
 // Paths are matched after mapHome, so `~` stands for every home spelling.
 const LOCATION = new RegExp(
@@ -137,43 +134,19 @@ const commandMatches = (statement: Statement, command: Command, index: number): 
   return found.filter((match): match is Found => match.severity !== undefined);
 };
 
-export interface PersistenceMatch {
-  severity: Severity;
-  line: number;
-  statement: Statement;
-  // Where in the statement's text the match starts.
-  at: number;
-  quiet: boolean;
-}
-
-export const persistenceMatches = (file: TextFile): PersistenceMatch[] =>
-  file.statements.flatMap((statement) => {
-    const { quiet, judged } = judgeStatement(statement, file);
-    return statement.commands.flatMap((command, index) =>
-      commandMatches(statement, command, index).map((found) => ({
-        severity: judged(found.severity),
-        line: statement.line,
-        statement,
-        at: found.index - statement.index,
-        quiet,
-      })),
-    );
-  });
-
-export const persistence = (file: TextFile): Detected | undefined => {
-  const found = persistenceMatches(file);
-  const best = strongest(found);
-  if (!best) return undefined;
-  return {
-    severity: best.severity,
-    line: best.line,
-    detail: matchDetail(best.statement.text, best.quiet, found.length, best.at),
-    matches: found.map(({ severity, line, statement, at, quiet }) => ({
-      severity,
-      line,
-      text: statement.text,
-      quiet,
-      at,
-    })),
-  };
+export const persistence: JudgedRule = {
+  comments: "lowered",
+  counts: "matches",
+  sightings: ({ statements }) =>
+    statements.flatMap((statement) =>
+      statement.commands.flatMap((command, i) =>
+        commandMatches(statement, command, i).map(({ severity, index }) => ({
+          severity,
+          index,
+          command: statement.index,
+          statement,
+          quote: { text: statement.text, at: index - statement.index },
+        })),
+      ),
+    ),
 };

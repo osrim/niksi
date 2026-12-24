@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { dependencySource } from "./dependency-source.ts";
+import { judgedFinding } from "./judged-finding.ts";
 import { readText } from "./skill-text.ts";
 
-const inScript = (...lines: string[]) => dependencySource(readText("run.sh", lines.join("\n")));
+const inScript = (...lines: string[]) =>
+  judgedFinding(dependencySource, readText("run.sh", lines.join("\n")));
 
 const severity = (line: string) => inScript(line)?.severity;
 
@@ -67,12 +69,12 @@ test("bundled package.json dependencies from a URL or git are warn", () => {
     null,
     2,
   );
-  expect(dependencySource(readText("package.json", manifest))).toMatchObject({
+  expect(judgedFinding(dependencySource, readText("package.json", manifest))).toMatchObject({
     severity: "warn",
     line: 6,
     detail: "devDependencies b: git+ssh://git@x.invalid/b.git",
   });
-  expect(dependencySource(readText("package.json", "{"))).toBeUndefined();
+  expect(judgedFinding(dependencySource, readText("package.json", "{"))).toBeUndefined();
 });
 
 test("flags before the subcommand and config flags with values are read", () => {

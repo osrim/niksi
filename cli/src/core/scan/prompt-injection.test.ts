@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { judgedFinding } from "./judged-finding.ts";
 import { injections, promptInjection, type Partners } from "./prompt-injection.ts";
 import { readText } from "./skill-text.ts";
 
@@ -9,7 +10,7 @@ const alone: Partners = {
 };
 
 const scan = (text: string, partners: Partial<Partners> = {}) =>
-  promptInjection(readText("SKILL.md", text), { ...alone, ...partners });
+  judgedFinding(promptInjection({ ...alone, ...partners }), readText("SKILL.md", text));
 
 test("each phrase group is found and tagged", () => {
   expect(

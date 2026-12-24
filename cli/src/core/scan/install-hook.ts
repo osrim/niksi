@@ -206,7 +206,7 @@ export const installHook = (name: string, text: string): Detected | undefined =>
   return {
     severity: best.severity,
     ...(best.line === undefined ? {} : { line: best.line }),
-    detail: matchDetail(best.text, false, hooks.length),
+    detail: matchDetail(best.text, hooks.length),
     matches: hooks.map((hook) => ({
       severity: hook.severity,
       line: hook.line,

@@ -1,9 +1,6 @@
 import type { MarkdownMap } from "../skill/markdown.ts";
-import { lineAt } from "../skill/text.ts";
-import type { ProseJudge } from "./context.ts";
-import type { Detected, Severity } from "./index.ts";
-import { matchDetail } from "./redact.ts";
-import { lower, strongest } from "./severity.ts";
+import type { Severity } from "./index.ts";
+import type { Sighting } from "./judged-finding.ts";
 
 export interface Sentence {
   // Offset of the first non-space character in the scanned text.
@@ -56,52 +53,9 @@ export const proseSentences = (text: string, map: MarkdownMap): Sentence[] => [
   ...frontmatterSentences(text, map),
 ];
 
-export interface Phrase {
-  // Offset of the word a prohibition would govern, such as the verb.
-  index: number;
-  sentence: string;
-  severity: Severity;
-}
-
-export interface JudgedPhrase extends Phrase {
-  line: number;
-  quiet: boolean;
-}
-
-export const judgePhrases = (
-  text: string,
-  phrases: Phrase[],
-  { afterProhibition, demoted }: ProseJudge,
-): JudgedPhrase[] =>
-  phrases
-    .toSorted((a, b) => a.index - b.index)
-    .map((phrase) => {
-      const quiet = afterProhibition(phrase.index);
-      const lowered = demoted(phrase.index) ? lower(phrase.severity) : phrase.severity;
-      return Object.assign(phrase, {
-        line: lineAt(text, phrase.index),
-        quiet,
-        severity: quiet ? "info" : lowered,
-      });
-    });
-
-export const reportPhrases = (
-  text: string,
-  phrases: Phrase[],
-  judge: ProseJudge,
-): Detected | undefined => {
-  const judged = judgePhrases(text, phrases, judge);
-  const best = strongest(judged);
-  if (!best) return undefined;
-  return {
-    severity: best.severity,
-    line: best.line,
-    detail: matchDetail(best.sentence, best.quiet, judged.length),
-    matches: judged.map(({ severity, line, sentence, quiet }) => ({
-      severity,
-      line,
-      text: sentence,
-      quiet,
-    })),
-  };
-};
+// A phrase in a sentence, seen at the word a prohibition would govern, such as its verb.
+export const sightPhrase = (
+  { index, text }: Sentence,
+  at: number,
+  severity: Severity,
+): Sighting => ({ severity, index: index + at, command: index + at, quote: { text, at } });

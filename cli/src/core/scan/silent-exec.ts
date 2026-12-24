@@ -1,10 +1,11 @@
 import { lineAt } from "../skill/text.ts";
 import { combine, type Located } from "./combine.ts";
-import type { Detected, Severity } from "./index.ts";
-import { commandName } from "./interpreter.ts";
-import { patternMatch, statementMatch, strongestLine, type LineMatch } from "./line-match.ts";
-import type { Statement } from "./shell.ts";
+import { commandStarts } from "./command-start.ts";
+import type { Quote, Severity } from "./index.ts";
+import { commandName, leadsCommand } from "./interpreter.ts";
+import type { JudgedRule, Sighting } from "./judged-finding.ts";
 import type { TextFile } from "./skill-text.ts";
+import type { Command } from "./shell.ts";
 
 const DETACHERS = new Set(["nohup", "setsid"]);
 const NULL_DEVICE = "/dev/null";
@@ -29,13 +30,13 @@ const silenced = (words: string[]): boolean => {
   return out && err;
 };
 
-const detaches = (statement: Statement): boolean =>
-  statement.commands.some(
-    ({ words, wrappers }) =>
-      (words.length > 0 && wrappers.some((wrapper) => DETACHERS.has(wrapper))) ||
-      commandName(words[0] ?? "") === "disown" ||
-      (statement.background && silenced(words)),
-  );
+const detaches = ({ words, wrappers }: Command, background: boolean): boolean =>
+  (words.length > 0 && wrappers.some((wrapper) => DETACHERS.has(wrapper))) ||
+  commandName(words[0] ?? "") === "disown" ||
+  (background && silenced(words));
+
+const isProgram = (word: string): boolean =>
+  leadsCommand(word) || /^["'`]?(?:\.{0,2}|~)\//u.test(word);
 
 const DEVNULL = String.raw`\s*=\s*(?:subprocess\.)?DEVNULL\b`;
 const NEARBY = 5;
@@ -72,20 +73,18 @@ const ALONE = /\bstart_new_session\s*=\s*True\b/gu;
 
 interface TextMatch extends Located {
   index: number;
-  text: string;
 }
 
-const lineText = (text: string, index: number): string => {
+// The line that holds `index`, and where `index` is in it.
+const lineAround = (text: string, index: number): Quote => {
   const end = text.indexOf("\n", index);
-  return text.slice(text.lastIndexOf("\n", index - 1) + 1, end === -1 ? text.length : end).trim();
+  const start = text.lastIndexOf("\n", index - 1) + 1;
+  const line = text.slice(start, end === -1 ? text.length : end);
+  return { text: line.trim(), at: index - start - (line.length - line.trimStart().length) };
 };
 
 const textMatches = (text: string, pattern: RegExp): TextMatch[] =>
-  [...text.matchAll(pattern)].map(({ index }) => ({
-    index,
-    line: lineAt(text, index),
-    text: lineText(text, index),
-  }));
+  [...text.matchAll(pattern)].map(({ index }) => ({ index, line: lineAt(text, index) }));
 
 const languageMatches = (text: string): TextMatch[] => [
   ...textMatches(text, ALONE),
@@ -96,35 +95,45 @@ const languageMatches = (text: string): TextMatch[] => [
   ),
 ];
 
-interface Candidate extends Located {
-  index: number;
-  match: (severity: Severity) => LineMatch;
-}
+// Prose names the program after other words, so it is found back from the last redirect.
+const programOf = (
+  { words, starts, index }: Command,
+  prose: boolean,
+): { index: number; end: number } => {
+  const redirect = words.findLastIndex((word) => REDIRECT.test(word));
+  if (!prose || !silenced(words)) return { index, end: index };
+  const program = words.findLastIndex((word, i) => i < redirect && isProgram(word));
+  const end = starts[redirect]!;
+  return { index: starts[program] ?? end, end };
+};
 
 // `escalated` tells whether a partner rule raises the match on a line to critical.
-export const silentExec = (
-  file: TextFile,
-  escalated: (line: number) => boolean,
-): Detected | undefined => {
-  const { text, statements } = file;
-  const at = patternMatch(text, statements, file);
-  const candidates: Candidate[] = [
-    ...statements.filter(detaches).map((statement) => ({
-      line: statement.line,
-      index: statement.index,
-      match: (severity: Severity) =>
-        statementMatch(
-          statement,
-          file,
-          severity,
-          statement.background ? `${statement.text} &` : statement.text,
-        ),
-    })),
-    ...languageMatches(text).map(({ line, index, text: found }) => ({
-      line,
+export const silentExec = (escalated: (line: number) => boolean): JudgedRule => {
+  const severityOn = (line: number): Severity => (escalated(line) ? "critical" : "warn");
+  const sightings = (file: TextFile): Sighting[] => {
+    const startOf = commandStarts(file, isProgram);
+    const inStatements = file.statements.flatMap((statement) =>
+      statement.commands
+        .filter((command) => detaches(command, statement.background))
+        .map((command): Sighting => {
+          const { index, end } = programOf(command, statement.kind === "prose");
+          const text = statement.background ? `${statement.text} &` : statement.text;
+          return {
+            severity: severityOn(statement.line),
+            index,
+            command: startOf(index, end),
+            statement,
+            quote: { text, at: index - statement.index },
+          };
+        }),
+    );
+    const inText = languageMatches(file.text).map(({ line, index }): Sighting => ({
+      severity: severityOn(line),
       index,
-      match: (severity: Severity) => at(index, found, severity),
-    })),
-  ];
-  return strongestLine(candidates.map((c) => c.match(escalated(c.line) ? "critical" : "warn")));
+      command: startOf(index),
+      quote: lineAround(file.text, index),
+    }));
+    return [...inStatements, ...inText];
+  };
+  return { sightings, comments: "lowered", counts: "lines" };
 };

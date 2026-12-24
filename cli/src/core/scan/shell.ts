@@ -20,16 +20,8 @@ export const mapHomeWithSource = (
     shrunk += match[0].length - HOME.length;
     shifts.push(shrunk);
   }
-  const source = (index: number): number => {
-    let low = 0;
-    let high = froms.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (froms[middle]! <= index) low = middle + 1;
-      else high = middle;
-    }
-    return index + (low === 0 ? 0 : shifts[low - 1]!);
-  };
+  const source = (index: number): number =>
+    index + (shifts[lastAtOrBefore(froms, index, (from) => from)] ?? 0);
   return { mapped: text.replaceAll(HOME_SPELLING, HOME), source };
 };
 
@@ -66,6 +58,27 @@ export interface Statement {
   // Ended by a single `&`.
   background: boolean;
 }
+
+// The index of the last item that starts at or before `index`, or -1. Items are in text order.
+export const lastAtOrBefore = <T>(
+  items: readonly T[],
+  index: number,
+  startOf: (item: T) => number,
+): number => {
+  let low = 0;
+  let high = items.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (startOf(items[middle]!) <= index) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+};
+
+export const statementAt = (
+  statements: readonly Statement[],
+  index: number,
+): Statement | undefined => statements[lastAtOrBefore(statements, index, (each) => each.index)];
 
 const WRAPPERS = new Map<string, Set<string>>([
   ["sudo", new Set(["-u", "-g", "-C", "-D", "-h", "-p", "-R", "-r", "-T", "-t", "-U"])],

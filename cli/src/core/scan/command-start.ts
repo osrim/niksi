@@ -1,0 +1,92 @@
+import { bare } from "./interpreter.ts";
+import { lastAtOrBefore, statementAt, wrappedFrom, type Statement } from "./shell.ts";
+import type { TextFile } from "./skill-text.ts";
+
+// Words of the sentence around a command. No command reaches across one.
+const SENTENCE_WORD =
+  /^(?:run|runs|running|execute|use|call|invoke|type|paste|pipe|ignore|pass|never|not|don't|avoid|always|just|also|only|now|please|go|to|with|by|and|or|but|then|instead|unless|except|until|before|after|if|when|while|you|it)$/iu;
+const OPENS_CLAUSE = /^(?:["'`*_]*\(|[-\u{2013}\u{2014}]+$)/u;
+const ENDS_CLAUSE = /[.,:;!?)][\]"'`*_]*$/u;
+const PROHIBITS = /^(?:never|not|don't|avoid|refuses?)$/iu;
+const FLAG_OR_REDIRECT = /^(?:-|\d*[<>]|&>)/u;
+const DIRECTORY = /^["'`]?[\w.~/-]*\/$/u;
+
+interface Word {
+  text: string;
+  // Offset in the scanned text, and the offset of the wrappers that the statement opens with.
+  index: number;
+  start: number;
+  // The number of the clause that holds it.
+  clause: number;
+  // The word that starts its command.
+  head: number;
+}
+
+// `bash` in `bash -i >& /dev/tcp/…` and `sudo` in `sudo dd` start the command of the word after
+// them: only flags and redirects may stand between. `echo` in `echo x | base64 -d` starts the
+// command of the word after the pipe.
+const readWords = ({ commands }: Statement, isCommand: (word: string) => boolean): Word[] => {
+  const read: Word[] = [];
+  let clause = 0;
+  let feeder = -1;
+  for (const { index, words, starts } of commands) {
+    const first = read.length;
+    const wrapped = wrappedFrom(words);
+    // For each word, the last one before it that is not a flag or a redirect.
+    const holders = [feeder];
+    feeder = -1;
+    for (const [i, text] of words.entries()) {
+      const at = first + i;
+      const inSentence = SENTENCE_WORD.test(bare(text));
+      if (inSentence || OPENS_CLAUSE.test(text)) clause++;
+      const start = wrapped[i]!;
+      const holder = holders[start]!;
+      const joins = read[holder]?.clause === clause && isCommand(read[holder].text);
+      read.push({
+        text,
+        index: starts[i]!,
+        start: i === 0 ? index : starts[i]!,
+        clause,
+        head: joins ? read[holder]!.head : first + start,
+      });
+      if (inSentence || ENDS_CLAUSE.test(text)) clause++;
+      holders.push(FLAG_OR_REDIRECT.test(text) ? (i === 0 ? -1 : holders[i]!) : at);
+      if (isCommand(text)) feeder = at;
+    }
+  }
+  return read;
+};
+
+const wordAt = (words: Word[], place: number): Word | undefined =>
+  words[lastAtOrBefore(words, place, ({ index }) => index)] ?? words[0];
+
+// Where the command of a match in Markdown prose starts, for a rule that knows its command names. A
+// code span is a command from its first character, unless the span itself says "never run …".
+// Undefined when the match runs on into another clause or statement, so no single command holds it.
+export const commandStarts = (
+  file: TextFile,
+  isCommand: (word: string) => boolean,
+): ((index: number, end?: number) => number | undefined) => {
+  const known = new Map<Statement, { words: Word[]; prohibits: number }>();
+  const read = (statement: Statement): { words: Word[]; prohibits: number } => {
+    const words = readWords(statement, isCommand);
+    const prohibits = words.find(({ text }) => PROHIBITS.test(bare(text)))?.index ?? Infinity;
+    return { words, prohibits };
+  };
+  return (index, end = index) => {
+    const statement = statementAt(file.statements, index);
+    if (statement?.kind !== "prose") return index;
+    const { words, prohibits } = known.get(statement) ?? read(statement);
+    known.set(statement, { words, prohibits });
+    const insideSpan = file.isCode(statement.index) && !file.text.slice(index, end).includes("`");
+    if (insideSpan && index <= prohibits) return statement.index;
+    const word = wordAt(words, index);
+    if (!word || file.text[index] === "|") return index;
+    const endsHere = statementAt(file.statements, end) === statement;
+    if (!endsHere || wordAt(words, end)?.clause !== word.clause) return undefined;
+    const head = words[word.head]!;
+    const before = file.text.slice(word.index, index);
+    const isOwn = head === word && word.start === word.index;
+    return isOwn && before && !DIRECTORY.test(before) ? index : head.start;
+  };
+};

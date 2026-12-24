@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
 import { slowdown } from "../../test-timing.ts";
 import { destructive } from "./destructive.ts";
+import { judgedFinding } from "./judged-finding.ts";
 import { readText } from "./skill-text.ts";
 
-const inScript = (...lines: string[]) => destructive(readText("run.sh", lines.join("\n")));
+const inScript = (...lines: string[]) =>
+  judgedFinding(destructive, readText("run.sh", lines.join("\n")));
 
-const inMarkdown = (text: string) => destructive(readText("SKILL.md", text));
+const inMarkdown = (text: string) => judgedFinding(destructive, readText("SKILL.md", text));
 
 const severity = (...lines: string[]) => inScript(...lines)?.severity;
 
@@ -86,7 +88,7 @@ test("a long prose line scans in linear time", () => {
     const file = readText("SKILL.md", word.repeat(12_000));
     expect(file.statements).toHaveLength(1);
     const start = performance.now();
-    expect(destructive(file)).toBeUndefined();
+    expect(judgedFinding(destructive, file)).toBeUndefined();
     expect(performance.now() - start).toBeLessThan(1000);
   }
 });

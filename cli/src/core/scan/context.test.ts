@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { mapMarkdown } from "../skill/markdown.ts";
-import { judgeIndex, judgeStatement, proseJudge } from "./context.ts";
+import { proseJudge } from "./context.ts";
 
 const demotedAt = (parts: string[], text: string, needle: string): boolean =>
   proseJudge(parts, text, mapMarkdown(text)).demoted(text.indexOf(needle));
@@ -74,29 +74,4 @@ test("a prohibition counts right before the match, not inside another word or fa
   expect(prohibitedAt(`Never${" ".repeat(500)}run X`)).toBe(true);
   expect(prohibitedAt("Refuses requests to ever run anything with X")).toBe(true);
   expect(prohibitedAt("Never run Y.\nX")).toBe(false);
-});
-
-test("a statement after a prohibition is info, and a comment or demoted prose drops one level", () => {
-  const judge = { afterProhibition: (index: number) => index === 1, demoted: () => true };
-  const at = (kind: "code" | "comment" | "prose", index: number) => {
-    const { quiet, judged } = judgeStatement({ kind, index }, judge);
-    return [quiet, judged("critical")];
-  };
-  expect(at("prose", 1)).toEqual([true, "info"]);
-  expect(at("prose", 2)).toEqual([false, "warn"]);
-  expect(at("comment", 1)).toEqual([false, "warn"]);
-  expect(at("code", 1)).toEqual([false, "critical"]);
-});
-
-test("a pattern match is judged as a comment only when it starts in one", () => {
-  const judge = { afterProhibition: () => false, demoted: () => false };
-  const statements = [
-    { kind: "code" as const, index: 0 },
-    { kind: "comment" as const, index: 10 },
-    { kind: "code" as const, index: 20 },
-  ];
-  const at = (index: number) => judgeIndex(statements, index, judge).judged("critical");
-  expect(at(4)).toBe("critical");
-  expect(at(12)).toBe("warn");
-  expect(at(25)).toBe("critical");
 });

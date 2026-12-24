@@ -1,0 +1,174 @@
+import { lineAt } from "../skill/text.ts";
+import type { Confidence, Detected, Match, Quote, Severity } from "./index.ts";
+import { countMark, DETAIL_LENGTH, excerpt } from "./redact.ts";
+import { gated, lowerIf, stronger, strongest } from "./severity.ts";
+import { statementAt, type Statement } from "./shell.ts";
+import type { TextFile } from "./skill-text.ts";
+
+// Where a rule saw something. Offsets are in the scanned text.
+export interface Place {
+  // Where the match starts.
+  index: number;
+  // Where the command or phrase that a prohibition would govern starts. Undefined when the rule
+  // ignores prohibitions.
+  command: number | undefined;
+  // The statement that holds the match, when the rule reads statements.
+  statement?: Statement;
+  quote: Quote;
+  // The text that `update` compares, when it is not the quoted text.
+  compared?: string;
+}
+
+export interface Sighting extends Place {
+  // Before a prohibition, a comment, or demoted prose lowers it.
+  severity: Severity;
+  // When it differs from the rule's own.
+  confidence?: Confidence;
+  // The command that completes the match, such as the one that runs a download. The weaker judgement
+  // of the two places counts.
+  run?: Place;
+}
+
+export interface JudgedRule {
+  sightings: (file: TextFile) => Sighting[];
+  // Whether a match in a comment drops one level.
+  comments: "lowered" | "kept";
+  // "lines" counts a line once, however many patterns match on it, and merges the matches that
+  // overlap into one.
+  counts: "lines" | "matches";
+}
+
+interface Judged extends Sighting {
+  line: number;
+  quiet: boolean;
+}
+
+const lineOf = (file: TextFile, { statement, index }: Place): number =>
+  statement?.line ?? lineAt(file.text, index);
+
+const isComment = (file: TextFile, { statement, index }: Place): boolean =>
+  (statement ?? statementAt(file.statements, index))?.kind === "comment";
+
+const judgePlace = (
+  { comments }: JudgedRule,
+  file: TextFile,
+  place: Place,
+  severity: Severity,
+): Pick<Judged, "severity" | "quiet"> => {
+  if (place.command !== undefined && file.afterProhibition(place.command)) {
+    return { severity: "info", quiet: true };
+  }
+  const lowered = file.demoted(place.index) || (comments === "lowered" && isComment(file, place));
+  return { severity: lowerIf(lowered, severity), quiet: false };
+};
+
+// In text order, so the first of the strongest matches is the first in the file.
+const judge = (rule: JudgedRule, file: TextFile): Judged[] =>
+  rule
+    .sightings(file)
+    .toSorted((a, b) => a.index - b.index)
+    .map((sighting) => {
+      const own = judgePlace(rule, file, sighting, sighting.severity);
+      const run = sighting.run && judgePlace(rule, file, sighting.run, sighting.severity);
+      const { severity, quiet } = run && stronger(own.severity, run.severity) ? run : own;
+      return Object.assign(sighting, {
+        severity: sighting.confidence ? gated(severity, sighting.confidence) : severity,
+        quiet,
+        line: lineOf(file, sighting),
+      });
+    });
+
+const comparedText = ({ compared, quote }: Place): string => compared ?? quote.text;
+
+const matchOf = (file: TextFile, judged: Judged): Match => {
+  const { severity, line, quiet, quote, run } = judged;
+  return {
+    severity,
+    line,
+    text: comparedText(judged),
+    quiet,
+    quote,
+    ...(run && { evidence: comparedText(run), run: { line: lineOf(file, run), quote: run.quote } }),
+  };
+};
+
+const quoteStart = ({ index, quote }: Judged): number => index - quote.at;
+
+const quoteEnd = (judged: Judged): number => quoteStart(judged) + judged.quote.text.length;
+
+const widest = (group: readonly Judged[]): Judged =>
+  group.reduce((wide, next) => (next.quote.text.length > wide.quote.text.length ? next : wide));
+
+// Gates as the strongest match of the group and quotes the widest, so a command added to a matched
+// one changes the quote. The quote still shows the strongest.
+const merged = (group: readonly Judged[]): Judged => {
+  const best = strongest(group)!;
+  const wide = widest(group);
+  const { text } = wide.quote;
+  const at = Math.min(Math.max(best.index - quoteStart(wide), 0), text.length);
+  return { ...wide, severity: best.severity, quiet: best.quiet, quote: { text, at } };
+};
+
+// Matches that overlap in the text are one occurrence, as when a pattern and a command both read
+// `rm -rf`.
+const occurrences = (found: readonly Judged[]): Judged[] => {
+  const groups: Judged[][] = [];
+  let end = -1;
+  for (const match of found.toSorted((a, b) => quoteStart(a) - quoteStart(b))) {
+    if (quoteStart(match) < end) groups.at(-1)!.push(match);
+    else groups.push([match]);
+    end = Math.max(end, quoteEnd(match));
+  }
+  return groups.map(merged);
+};
+
+// Past the excerpt and its masking margin, so many matches in one long text each cost the same.
+const QUOTE_REACH = 8192;
+
+const quoted = ({ text, at, verbatim }: Quote, room: number): string => {
+  if (verbatim && text.length <= room) return text;
+  const from = Math.max(0, at - QUOTE_REACH);
+  return excerpt(text.slice(from, at + QUOTE_REACH), room, at - from);
+};
+
+// Each command of a pair gets half the room, plus what the other leaves unused.
+const roomBeside = ({ text }: Quote): number =>
+  DETAIL_LENGTH - Math.min(text.length, DETAIL_LENGTH / 2);
+
+const shown = ({ detail, text, quote = { text, at: 0 }, run }: Match): string => {
+  if (detail !== undefined) return detail;
+  if (!run) return quoted(quote, DETAIL_LENGTH);
+  return `${quoted(quote, roomBeside(run.quote))} → ${quoted(run.quote, roomBeside(quote))} (line ${run.line})`;
+};
+
+// How a finding words its strongest match, out of `count` matches.
+export const describe = (match: Match, count: number): string =>
+  [shown(match), ...(match.quiet ? ["(in a warning)"] : []), ...countMark(count)].join(" ");
+
+// The judged severity on each line the rule matched, for the rules that a match nearby raises.
+export const judgedLines = (
+  rule: JudgedRule,
+  file: TextFile,
+): { severity: Severity; line: number }[] =>
+  judge(rule, file).flatMap(({ severity, line, run }) => {
+    const own = { severity, line };
+    return run ? [own, { severity, line: lineOf(file, run) }] : [own];
+  });
+
+export const judgedFinding = (
+  rule: JudgedRule,
+  file: TextFile,
+): (Detected & { confidence?: Confidence }) | undefined => {
+  const judged = judge(rule, file);
+  const best = strongest(judged);
+  if (!best) return undefined;
+  const byLine = rule.counts === "lines";
+  const count = byLine ? new Set(judged.map(({ line }) => line)).size : judged.length;
+  return {
+    severity: best.severity,
+    ...(best.confidence && { confidence: best.confidence }),
+    line: best.line,
+    detail: describe(matchOf(file, best), count),
+    matches: (byLine ? occurrences(judged) : judged).map((match) => matchOf(file, match)),
+  };
+};

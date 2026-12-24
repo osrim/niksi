@@ -15,6 +15,6 @@ export const suppressionComments = (
   return {
     severity: "info",
     line: lineAt(text, first.index),
-    detail: matchDetail(first[0], false, found.length),
+    detail: matchDetail(first[0], found.length),
   };
 };

@@ -1,8 +1,6 @@
-import { judgeStatement } from "./context.ts";
-import type { Detected, Severity } from "./index.ts";
-import { isMap, keyIndex, keyLine, readJson } from "./manifest.ts";
-import { matchDetail } from "./redact.ts";
-import { strongest } from "./severity.ts";
+import type { Severity } from "./index.ts";
+import type { JudgedRule, Sighting } from "./judged-finding.ts";
+import { isMap, keyIndex, readJson } from "./manifest.ts";
 import type { Command } from "./shell.ts";
 import type { TextFile } from "./skill-text.ts";
 
@@ -196,65 +194,78 @@ const commandSeverities = (words: string[]): (Severity | undefined)[] => {
   return insecure(words) ? ["warn"] : [];
 };
 
-const variableSeverities = (command: Command): (Severity | undefined)[] =>
-  [...command.text.matchAll(INDEX_VARIABLE)].map(([, variable = "", value = ""]) =>
-    indexSeverity(value, variable.toUpperCase() === "NPM_CONFIG_REGISTRY" ? NPM_HOSTS : PYPI_HOSTS),
-  );
-
-interface Match {
-  severity: Severity;
-  line: number | undefined;
-  text: string;
-  quiet: boolean;
+interface Found {
+  severity: Severity | undefined;
+  // Where in the scanned text the match starts.
+  index: number;
 }
 
-const statementMatches = (file: TextFile): Match[] =>
-  file.statements.flatMap((statement) => {
-    const { quiet, judged } = judgeStatement(statement, file);
-    return statement.commands
-      .flatMap((command) => [...commandSeverities(command.words), ...variableSeverities(command)])
-      .filter((severity) => severity !== undefined)
-      .map((severity) => ({
-        severity: judged(severity),
-        line: statement.line,
-        text: statement.text,
-        quiet,
-      }));
-  });
+const variables = (command: Command): Found[] =>
+  Array.from(
+    command.text.matchAll(INDEX_VARIABLE),
+    ({ 1: variable = "", 2: value = "", index }) => ({
+      severity: indexSeverity(
+        value,
+        variable.toUpperCase() === "NPM_CONFIG_REGISTRY" ? NPM_HOSTS : PYPI_HOSTS,
+      ),
+      index: command.index + index,
+    }),
+  );
 
-const manifestMatches = (text: string): Match[] => {
+const commandMatches = (command: Command): Found[] => [
+  ...commandSeverities(command.words).map((severity) => ({
+    severity,
+    index: command.starts[0] ?? command.index,
+  })),
+  ...variables(command),
+];
+
+const statementSightings = ({ statements }: TextFile): Sighting[] =>
+  statements.flatMap((statement) =>
+    statement.commands.flatMap(commandMatches).flatMap(({ severity, index }) =>
+      severity === undefined
+        ? []
+        : [
+            {
+              severity,
+              index,
+              command: statement.index,
+              statement,
+              quote: { text: statement.text, at: index - statement.index },
+            },
+          ],
+    ),
+  );
+
+const manifestSightings = (text: string): Sighting[] => {
   const manifest = readJson(text);
   if (manifest instanceof Error) return [];
   return DEPENDENCY_FIELDS.flatMap((field) => {
     const dependencies = manifest[field];
     if (!isMap(dependencies)) return [];
-    const from = keyIndex(text, field);
-    return Object.entries(dependencies).flatMap(([dependency, value]) =>
-      typeof value === "string" && NPM.source.test(value)
-        ? [
-            {
-              severity: sourceSeverity(value),
-              line: keyLine(text, dependency, Math.max(from, 0)),
-              text: `${field} ${dependency}: ${value}`,
-              quiet: false,
-            },
-          ]
-        : [],
-    );
+    const from = Math.max(keyIndex(text, field), 0);
+    return Object.entries(dependencies).flatMap(([dependency, value]) => {
+      if (typeof value !== "string" || !NPM.source.test(value)) return [];
+      // A key written with escapes is not found, so its field stands in for it.
+      const at = keyIndex(text, dependency, from);
+      const index = at === -1 ? from : at;
+      return [
+        {
+          severity: sourceSeverity(value),
+          index,
+          command: index,
+          quote: { text: `${field} ${dependency}: ${value}`, at: 0 },
+        },
+      ];
+    });
   });
 };
 
-export const dependencySource = (file: TextFile): Detected | undefined => {
-  const found = [
-    ...statementMatches(file),
-    ...(file.name === "package.json" ? manifestMatches(file.text) : []),
-  ];
-  const best = strongest(found);
-  if (!best) return undefined;
-  return {
-    severity: best.severity,
-    ...(best.line === undefined ? {} : { line: best.line }),
-    detail: matchDetail(best.text, best.quiet, found.length),
-    matches: found.map(({ severity, line, text, quiet }) => ({ severity, line, text, quiet })),
-  };
+export const dependencySource: JudgedRule = {
+  comments: "lowered",
+  counts: "matches",
+  sightings: (file) => [
+    ...statementSightings(file),
+    ...(file.name === "package.json" ? manifestSightings(file.text) : []),
+  ],
 };

@@ -7,6 +7,8 @@ const SHELL = new RegExp(`^${SHELLS}$`, "u");
 export const INTERPRETER = new RegExp(`^(?:${INTERPRETERS})$`, "iu");
 const EVALUATOR = new RegExp(`^(?:${EVALUATORS})$`, "iu");
 export const RUNS_ARGUMENT = /^(?:eval|source|\.|exec)$/u;
+// Commands whose output usually feeds the pipe after them.
+const FEEDER = /^(?:echo|printf|cat|yes|curl|wget|base64|xxd|openssl|rev|gunzip)$/u;
 const RUN_SUBCOMMAND = /^(?:bun|deno)$/iu;
 const SHELL_CODE_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/u;
 const SHELL_STDIN_FLAG = /^-[a-zA-Z]*s[a-zA-Z]*$/u;
@@ -19,6 +21,12 @@ export const bare = (word: string): string =>
     .replace(/(?<=.)\.$/u, "");
 
 export const commandName = (word: string): string => bare(word).replace(/^.*\//u, "") || bare(word);
+
+// A word that starts a command which runs or feeds the command after it.
+export const leadsCommand = (word: string): boolean => {
+  const name = commandName(word);
+  return FEEDER.test(name) || INTERPRETER.test(name) || RUNS_ARGUMENT.test(name);
+};
 
 export const isCodeFlag = (name: string, word: string): boolean =>
   (SHELL.test(name) ? SHELL_CODE_FLAG : CODE_FLAG).test(word);

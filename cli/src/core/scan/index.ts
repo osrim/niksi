@@ -10,20 +10,30 @@ export type Severity = "info" | "warn" | "critical";
 
 export type Confidence = "low" | "medium" | "high";
 
+// Text a finding shows, as an excerpt around the offset `at`.
+export interface Quote {
+  text: string;
+  at: number;
+  // Text that fits keeps its spacing, as a command to copy does.
+  verbatim?: boolean;
+}
+
 // One place a rule matched. `text` is the matched text before redaction, so it is never shown as is.
 export interface Match {
   severity: Severity;
   line?: number | undefined;
+  // What `update` compares.
   text: string;
-  quiet?: boolean;
-  // Offset of the match in `text`, for the excerpt.
-  at?: number;
-  // What the finding shows for this match when the rule does not quote `text`.
-  detail?: string;
-  // A second text the match rests on, such as the command that runs a download. It is compared like
-  // `text`, and quoted after it when `evidenceLine` is set.
+  // A second text the match rests on, compared like `text`.
   evidence?: string | undefined;
-  evidenceLine?: number | undefined;
+  // A prohibition governs the match.
+  quiet?: boolean;
+  // What the finding quotes when it is not `text`.
+  quote?: Quote;
+  // The command that completes the match, quoted after it with its line.
+  run?: { line: number; quote: Quote };
+  // The finding's own wording, for a rule that quotes nothing.
+  detail?: string;
 }
 
 export interface Finding {

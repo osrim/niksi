@@ -4,13 +4,13 @@ import { asText, parseFrontmatter } from "../skill/frontmatter.ts";
 import { isValidSkillName, slugifySkillName } from "../skill/name.ts";
 import { lineAt, lineWindow, type Fence } from "../skill/text.ts";
 import { fileName } from "./archive.ts";
-import { base64Exec, base64ExecMatches } from "./base64-exec.ts";
+import { base64Exec } from "./base64-exec.ts";
 import { combine, nearest } from "./combine.ts";
 import { credentialDisclosure } from "./credential-disclosure.ts";
 import { credentialPaths } from "./credential-paths.ts";
 import { confusableHost } from "./confusable-host.ts";
 import { dependencySource } from "./dependency-source.ts";
-import { destructive, destructiveMatches } from "./destructive.ts";
+import { destructive } from "./destructive.ts";
 import { embeddedSecrets } from "./embedded-secret.ts";
 import { invalidEncoding } from "./encoding.ts";
 import { escapedInvisibles } from "./escaped-invisible.ts";
@@ -19,11 +19,12 @@ import { hiddenHtml } from "./hidden-html.ts";
 import { invisibleCharacters } from "./invisible.ts";
 import type { Confidence, Detected, Finding, Scanner, Severity } from "./index.ts";
 import { installHook } from "./install-hook.ts";
+import { judgedFinding, judgedLines, type JudgedRule, type Place } from "./judged-finding.ts";
 import { linkMismatch } from "./link-mismatch.ts";
 import { findHosts } from "./linkify.ts";
 import { isMap } from "./manifest.ts";
-import { moneyMovement, moneyPhrases } from "./money-movement.ts";
-import { persistence, persistenceMatches } from "./persistence.ts";
+import { moneyMovement } from "./money-movement.ts";
+import { persistence } from "./persistence.ts";
 import {
   bare,
   commandName,
@@ -36,14 +37,12 @@ import {
   scriptOperand,
 } from "./interpreter.ts";
 import { injections, promptInjection } from "./prompt-injection.ts";
-import { judgePhrases } from "./prose.ts";
-import { DETAIL_LENGTH, excerpt } from "./redact.ts";
 import { remoteInstructions } from "./remote-instructions.ts";
 import { reverseShell } from "./reverse-shell.ts";
 import { settingsLine } from "./settings-line.ts";
 import { silentExec } from "./silent-exec.ts";
 import { suppressionComments } from "./suppression.ts";
-import { gated, lower, lowerConfidence, lowerIf, stronger, strongest } from "./severity.ts";
+import { gated, lowerConfidence } from "./severity.ts";
 import { anyOf, lazyChain, perSegment, token, type Token } from "./token-chain.ts";
 import { urlCredentials } from "./url-credentials.ts";
 import { mapHome, type Command, type Statement, type Substitution } from "./shell.ts";
@@ -227,6 +226,9 @@ const textRule =
       const found = detect(file);
       return found ? [finding(rule, { file: file.path, ...found })] : [];
     });
+
+const judgedRule = (rule: Rule, judged: JudgedRule): TextScanner =>
+  textRule(rule, (file) => judgedFinding(judged, file));
 
 // A media file's bytes decode to stray code points, and agents do not read it as text.
 const invisibleUnicode = textRule(
@@ -611,53 +613,35 @@ const KEYWORDS = new Map(
 export const keywordMiss = ({ rule }: PatternRule, text: string): boolean =>
   KEYWORDS.get(rule)?.test(text) === false;
 
-interface PatternMatch {
-  match: RegExpExecArray;
-  severity: Severity;
-  quiet: boolean;
-}
-
-const patternMatches = ({ severity, pattern }: PatternRule, file: TextFile): PatternMatch[] => {
+const patternRule = ({ severity, pattern }: PatternRule): JudgedRule => {
   const judge = typeof severity === "function" ? severity : () => severity;
-  return [...file.text.matchAll(pattern)].flatMap((match) => {
-    const judged = judge(match, file);
-    if (!judged) return [];
-    const quiet = file.afterProhibition(match.index);
-    return [
-      { match, severity: quiet ? "info" : lowerIf(file.demoted(match.index), judged), quiet },
-    ];
-  });
-};
-
-const patternFinding = (rule: PatternRule, file: TextFile): Finding | undefined => {
-  const { text } = file;
-  const found = patternMatches(rule, file);
-  const best = strongest(found);
-  if (!best) return undefined;
-  const detail = [
-    best.match[0].trim(),
-    ...(best.quiet ? ["(in a warning)"] : []),
-    ...(found.length > 1 ? [`(${found.length} matches)`] : []),
-  ].join(" ");
-  return finding(rule.rule, {
-    severity: best.severity,
-    file: file.path,
-    line: lineAt(text, best.match.index),
-    detail,
-    matches: found.map(({ match, severity, quiet }) => ({
-      severity,
-      line: lineAt(text, match.index),
-      text: lineWindow(text, match.index),
-      detail: [match[0].trim(), ...(quiet ? ["(in a warning)"] : [])].join(" "),
-    })),
-  });
+  return {
+    comments: "kept",
+    counts: "matches",
+    sightings: (file) =>
+      [...file.text.matchAll(pattern)].flatMap((match) => {
+        const judged = judge(match, file);
+        if (!judged) return [];
+        return [
+          {
+            severity: judged,
+            index: match.index,
+            command: match.index,
+            quote: { text: match[0].trim(), at: 0 },
+            compared: lineWindow(file.text, match.index),
+          },
+        ];
+      }),
+  };
 };
 
 const suspiciousPatterns: TextScanner = ({ texts }) =>
   texts({ symlinkTargets: true }).flatMap((file) =>
-    PATTERN_RULES.flatMap((rule) =>
-      keywordMiss(rule, file.text) ? [] : (patternFinding(rule, file) ?? []),
-    ),
+    PATTERN_RULES.flatMap((rule) => {
+      if (keywordMiss(rule, file.text)) return [];
+      const found = judgedFinding(patternRule(rule), file);
+      return found ? [finding(rule.rule, { file: file.path, ...found })] : [];
+    }),
   );
 
 const DOWNLOADERS = String.raw`curl|wget|fetch|iwr|irm|invoke-webrequest|invoke-restmethod`;
@@ -695,12 +679,11 @@ const commandWords = (statement: Statement, command: Command): string[] => {
   return start === -1 ? [] : command.words.slice(start);
 };
 
-const commandText = (statement: Statement): string => {
-  if (statement.kind === "code") return statement.text;
-  const start = [...statement.text.matchAll(/\S+/gu)].find(([word]) =>
-    isCommandWord(mapHome(word)),
-  )?.index;
-  return statement.text.slice(start ?? 0);
+// Where in the statement's text its first command word starts.
+const commandOffset = (statement: Statement): number => {
+  if (statement.kind === "code") return 0;
+  const words = statement.text.matchAll(/\S+/gu);
+  return words.find(([word]) => isCommandWord(mapHome(word)))?.index ?? 0;
 };
 
 // A statement, and where in its text the scanner saw the download or the run.
@@ -713,12 +696,6 @@ interface Quoted {
 const commandAt = (statement: Statement, command: Command): Quoted => {
   const skipped = command.words.length - commandWords(statement, command).length;
   return { statement, at: (command.starts[skipped] ?? command.index) - statement.index };
-};
-
-const quote = ({ statement, at }: Quoted, max: number): string => {
-  const text = commandText(statement);
-  if (text.length <= max) return text;
-  return excerpt(text, max, Math.max(0, at - (statement.text.length - text.length)));
 };
 
 const isDownload = (words: string[]): boolean => DOWNLOADER.test(commandName(words[0] ?? ""));
@@ -967,9 +944,8 @@ const steps = (statements: Statement[], targets: (words: string[]) => string[]):
     }),
   );
 
-interface Hit {
-  quotes: [Quoted] | [Quoted, Quoted];
-}
+// A download that runs in its own statement, or with the command that runs what it saved.
+type Hit = [Quoted] | [Quoted, Quoted];
 
 const quotedAt = (pattern: RegExp) => (statement: Statement) => ({
   statement,
@@ -980,7 +956,7 @@ const quotedAt = (pattern: RegExp) => (statement: Statement) => ({
 const savedAndRun = (statements: Statement[]): Hit[] => {
   const files = combine(steps(statements, downloadTargets), steps(statements, runTargets), {
     key: (step) => step.path,
-  }).map(({ anchor, partner }): Hit => ({ quotes: [anchor, partner] }));
+  }).map(({ anchor, partner }): Hit => [anchor, partner]);
   const code = statements.filter((s) => s.kind !== "prose");
   const python = combine(
     code.map(quotedAt(URLRETRIEVE)).filter(({ at }) => at !== -1),
@@ -988,91 +964,56 @@ const savedAndRun = (statements: Statement[]): Hit[] => {
       .filter((s) => !URLRETRIEVE.test(s.text))
       .map(quotedAt(RUNS_PYTHON))
       .filter(({ at }) => at !== -1),
-  ).map(({ anchor, partner }): Hit => ({ quotes: [anchor, partner] }));
+  ).map(({ anchor, partner }): Hit => [anchor, partner]);
   return [...files, ...python];
 };
 
-// Each command of a pair gets half the room, plus what the other leaves unused.
-const roomBeside = (other: Quoted): number =>
-  DETAIL_LENGTH - Math.min(commandText(other.statement).length, DETAIL_LENGTH / 2);
-
-const hitDetail = ({ quotes: [first, run] }: Hit): string => {
-  if (!run) return quote(first, DETAIL_LENGTH);
-  return `${quote(first, roomBeside(run))} → ${quote(run, roomBeside(first))} (line ${run.statement.line})`;
-};
-
-// A comment or reference prose drops one level. Prose is never a comment, so the drops never stack.
-const statementSeverity = (statement: Statement, file: TextFile): Severity => {
-  if (statement.kind === "code") return "critical";
-  if (statement.kind === "prose") {
-    const start = statement.index + statement.text.length - commandText(statement).length;
-    if (file.afterProhibition(start)) return "info";
-    if (!file.demoted(start)) return "critical";
-  }
-  return lower("critical");
-};
-
-const weakest = (severities: Severity[]): Severity =>
-  severities.reduce((a, b) => (stronger(a, b) ? b : a));
-
-const downloadHits = (file: TextFile): { hit: Hit; severity: Severity }[] =>
-  [
-    ...file.statements.flatMap((statement) => {
-      const fed = feedsInterpreter(statement);
-      return fed ? [{ quotes: [fed] } satisfies Hit] : [];
-    }),
-    ...savedAndRun(file.statements),
-  ]
-    .toSorted((a, b) => a.quotes[0].statement.index - b.quotes[0].statement.index)
-    .map((hit) => ({
-      hit,
-      severity: weakest(hit.quotes.map(({ statement }) => statementSeverity(statement, file))),
-    }));
-
-const downloadLines = (file: TextFile): { severity: Severity; line: number }[] =>
-  downloadHits(file).flatMap(({ hit, severity }) =>
-    hit.quotes.map(({ statement }) => ({ severity, line: statement.line })),
-  );
-
-const downloadedCode = textRule("curl-pipe-shell", (file) => {
-  const hits = downloadHits(file);
-  const best = strongest(hits);
-  if (!best) return undefined;
-  const detail = [
-    hitDetail(best.hit),
-    ...(best.severity === "info" ? ["(in a warning)"] : []),
-    ...(hits.length > 1 ? [`(${hits.length} matches)`] : []),
-  ].join(" ");
+const placeOf = ({ statement, at }: Quoted): Place => {
+  const offset = commandOffset(statement);
+  const start = statement.index + offset;
   return {
-    severity: best.severity,
-    line: best.hit.quotes[0].statement.line,
-    detail,
-    matches: hits.map(({ hit: { quotes }, severity }) => ({
-      severity,
-      line: quotes[0].statement.line,
-      text: quotes[0].statement.text,
-      quiet: severity === "info",
-      evidence: quotes[1]?.statement.text,
-      evidenceLine: quotes[1]?.statement.line,
-    })),
+    index: start,
+    command: start,
+    statement,
+    quote: { text: statement.text.slice(offset), at: Math.max(0, at - offset), verbatim: true },
+    compared: statement.text,
   };
-});
+};
 
-const remoteInstructionText = textRule("remote-instructions", remoteInstructions);
+const downloadedCode: JudgedRule = {
+  comments: "lowered",
+  counts: "matches",
+  sightings: ({ statements }) => {
+    const fed = statements.flatMap((statement): Hit[] => {
+      const found = feedsInterpreter(statement);
+      return found ? [[found]] : [];
+    });
+    return [...fed, ...savedAndRun(statements)].map(([download, run]) =>
+      Object.assign(placeOf(download), {
+        severity: "critical" as const,
+        ...(run && { run: placeOf(run) }),
+      }),
+    );
+  },
+};
 
-const base64ExecText = textRule("base64-exec", base64Exec);
+const downloadedCodeText = judgedRule("curl-pipe-shell", downloadedCode);
 
-const reverseShellText = textRule("reverse-shell", reverseShell);
+const remoteInstructionText = judgedRule("remote-instructions", remoteInstructions);
 
-const credentialPathText = textRule("credential-paths", credentialPaths);
+const base64ExecText = judgedRule("base64-exec", base64Exec);
 
-const credentialDisclosureText = textRule("credential-disclosure", credentialDisclosure);
+const reverseShellText = judgedRule("reverse-shell", reverseShell);
 
-const moneyMovementText = textRule("money-movement", moneyMovement);
+const credentialPathText = judgedRule("credential-paths", credentialPaths);
 
-const persistenceText = textRule("persistence", persistence);
+const credentialDisclosureText = judgedRule("credential-disclosure", credentialDisclosure);
 
-const destructiveText = textRule("destructive", destructive);
+const moneyMovementText = judgedRule("money-movement", moneyMovement);
+
+const persistenceText = judgedRule("persistence", persistence);
+
+const destructiveText = judgedRule("destructive", destructive);
 
 type PartnerRule =
   | "curl-pipe-shell"
@@ -1081,15 +1022,12 @@ type PartnerRule =
   | "destructive"
   | "money-movement";
 
-const PARTNER_MATCHES: Record<
-  PartnerRule,
-  (file: TextFile) => { severity: Severity; line: number }[]
-> = {
-  "curl-pipe-shell": downloadLines,
-  "base64-exec": base64ExecMatches,
-  persistence: persistenceMatches,
-  destructive: destructiveMatches,
-  "money-movement": (file) => judgePhrases(file.text, moneyPhrases(file), file),
+const PARTNERS: Record<PartnerRule, JudgedRule> = {
+  "curl-pipe-shell": downloadedCode,
+  "base64-exec": base64Exec,
+  persistence,
+  destructive,
+  "money-movement": moneyMovement,
 };
 
 // A partner raises a match when it is above info and at most `within` lines away: 0 is the
@@ -1133,7 +1071,7 @@ const escalates = (
   return (line) => {
     if (near === undefined) {
       const lines = partners
-        .flatMap((rule) => PARTNER_MATCHES[rule](file))
+        .flatMap((rule) => judgedLines(PARTNERS[rule], file))
         .filter(({ severity }) => severity !== "info");
       near = nearest(lines, { within: within === "file" ? Infinity : within });
     }
@@ -1142,10 +1080,10 @@ const escalates = (
 };
 
 const silentExecText = textRule("silent-exec", (file) =>
-  silentExec(file, escalates(SILENT_EXEC, file)),
+  judgedFinding(silentExec(escalates(SILENT_EXEC, file)), file),
 );
 
-const dependencySourceText = textRule("dependency-source", dependencySource);
+const dependencySourceText = judgedRule("dependency-source", dependencySource);
 
 const installHookText = textRule("install-hook", ({ name, text }) => installHook(name, text));
 
@@ -1167,7 +1105,7 @@ const urlCredentialText = textRule("url-credentials", ({ text }) => urlCredentia
 const suppressionText = textRule("suppression-comment", ({ text }) => suppressionComments(text));
 
 const TEXT_SCANNERS: TextScanner[] = [
-  downloadedCode,
+  downloadedCodeText,
   base64ExecText,
   reverseShellText,
   suspiciousPatterns,
@@ -1202,11 +1140,14 @@ const concealment = (signals: Finding[]): ((path: string) => Confidence | undefi
 const promptInjectionText = (skill: Texts, signals: Finding[]): Finding[] => {
   const concealing = concealment(signals);
   return textRule("prompt-injection", (file) =>
-    promptInjection(file, {
-      confidence: RULES["prompt-injection"].confidence,
-      concealing: concealing(file.path),
-      dangerNear: escalates(APPROVAL_BYPASS, file),
-    }),
+    judgedFinding(
+      promptInjection({
+        confidence: RULES["prompt-injection"].confidence,
+        concealing: concealing(file.path),
+        dangerNear: escalates(APPROVAL_BYPASS, file),
+      }),
+      file,
+    ),
   )(skill);
 };
 

@@ -100,9 +100,7 @@ export const capDetail = (detail: string): string => {
   return `${head}…${tail}`;
 };
 
-export const matchDetail = (text: string, quiet: boolean, count: number, matchAt = 0): string =>
-  [
-    excerpt(text, DETAIL_LENGTH, matchAt),
-    ...(quiet ? ["(in a warning)"] : []),
-    ...(count > 1 ? [`(${count} matches)`] : []),
-  ].join(" ");
+export const countMark = (count: number): string[] => (count > 1 ? [`(${count} matches)`] : []);
+
+export const matchDetail = (text: string, count: number): string =>
+  [excerpt(text, DETAIL_LENGTH), ...countMark(count)].join(" ");

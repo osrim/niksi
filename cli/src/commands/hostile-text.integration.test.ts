@@ -330,4 +330,24 @@ describe("error text", () => {
     expectSafe(await runColor(dir, "install", HOSTILE));
     expectSafe(await runColor(dir, "list", `--${HOSTILE}`));
   });
+
+  test("a tab or newline in a name or a path stays on one row", async () => {
+    const dir = await project("one-row");
+    const write = (entry: Record<string, unknown>): Promise<void> =>
+      writeFile(
+        join(dir, "niksi-lock.json"),
+        JSON.stringify({ lockfileVersion: 2, skills: { "a\tb\nc": entry } }),
+      );
+    const entry = { source: "local:./gone\tx\ny", path: "p\tq\nr", track: "auto" };
+
+    await write(entry);
+    const invalid = await runCli(dir, "list");
+    expect(invalid.stderr).toContain("niksi-lock.json: a^Ib^Jc: missing integrity\nFix the entry");
+
+    await write({ ...entry, integrity: `sha256-${"A".repeat(43)}=` });
+    const installed = await runCli(dir, "install", "-y");
+    const reason = "a^Ib^Jc: source no longer has p^Iq^Jr.\n";
+    expect(installed.stderr).toContain(`${reason}│  Run nik remove`);
+    expect(installed.stdout).toContain(reason);
+  });
 });

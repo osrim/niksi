@@ -201,7 +201,7 @@ interface PlanInput {
   approved: ReviewedSkill[];
   stopped: SkillOutcome[];
   context: AddContext;
-  cooldown: string | undefined;
+  cooldown: SafeText | undefined;
 }
 
 const addPlan = ({ landing, approved, stopped, context, cooldown }: PlanInput): Plan => {
@@ -417,13 +417,13 @@ const shownLabel = (userRef: string | undefined, entry: Labelled): string =>
 const cooldownLine = async (
   { source, rev }: Listing,
   days: number,
-): Promise<string | undefined> => {
+): Promise<SafeText | undefined> => {
   if (rev.track !== "auto") return undefined;
   const committedAt = await source.committedAt(rev);
   if (committedAt === undefined) return undefined;
   const age = unixNow() - committedAt;
   if (!waitsForCooldown(age, days)) return undefined;
-  return `${displayLabel(rev)} is ${describeAge(age)}, inside the ${days}-day cooldown.`;
+  return safe`${displayLabel(rev)} is ${describeAge(age)}, inside the ${days}-day cooldown.`;
 };
 
 const openSource = async (

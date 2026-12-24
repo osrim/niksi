@@ -482,4 +482,15 @@ describe("each output function escapes a raw string", () => {
     expect(select.mock.calls[0]![0]).toMatchObject(shown);
     expect(multiselect.mock.calls[0]![0]).toMatchObject(shown);
   });
+
+  test("a label and a hint stay on one row", async () => {
+    const select = spyOn(p, "select").mockResolvedValue("a\nb");
+    const options = [{ value: "a\nb", label: "a\nb", hint: "c\td" }];
+
+    await askSelect({ message: "Which?", options, initialValue: "a\nb" });
+
+    expect(select.mock.calls[0]![0].options).toEqual([
+      { value: "a\nb", label: "a^Jb", hint: "c^Id" },
+    ]);
+  });
 });

@@ -69,7 +69,7 @@ const LOCAL_SOURCE_FAILURE: Record<
     remedy: updateHint(name, scope),
   }),
   gone: ({ name, path }, scope) => ({
-    reason: `${sourceGone(path)}.`,
+    reason: String(safe`${sourceGone(path)}.`),
     remedy: removeHint(name, scope),
   }),
 };
@@ -114,7 +114,7 @@ const restoreFailure = (entry: InstalledSkill, scope: Scope, error: unknown): Re
   };
 };
 
-// The unescaped text for a run report, whose readers escape it themselves.
+// The text for a run report. Its readers escape an error message themselves.
 export const restoreErrorText = (entry: InstalledSkill, scope: Scope, error: unknown): string => {
   const { reason, remedy } = restoreFailure(entry, scope, error);
   return remedy === undefined ? reason : `${reason}\n${String(remedy)}`;

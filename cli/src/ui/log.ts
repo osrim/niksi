@@ -7,7 +7,7 @@ const GUTTER_WIDTH = 3;
 const HANGING_INDENT = "  ";
 
 type Output = NodeJS.WritableStream & { isTTY?: boolean; columns?: number };
-type LogOptions = Parameters<typeof p.log.info>[1];
+type LogOptions = Pick<NonNullable<Parameters<typeof p.log.info>[1]>, "output">;
 
 // Piped output keeps whole lines, so a log reader can still match them.
 export const frameWidth = (output: Output = process.stdout): number | undefined =>

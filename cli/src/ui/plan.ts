@@ -33,7 +33,7 @@ export interface Plan {
   critical: string[];
   leftOut: LeftOut[];
   notDone: string;
-  cooldown?: string | undefined;
+  cooldown?: Printable | undefined;
   collisions?: Printable[];
 }
 

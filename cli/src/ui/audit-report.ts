@@ -35,7 +35,7 @@ export const groupAudited = <T extends AuditedSkill>(skills: T[]): AuditGroups<T
 const named = (label: string, skills: AuditedSkill[]): string[] =>
   skills.length === 0
     ? []
-    : [`${skills.length} ${label}: ${skills.map(({ name }) => name).join(", ")}.`];
+    : [`${skills.length} ${label}: ${String(joinText(skills.map(({ name }) => name)))}.`];
 
 export const renderAuditBlock = ({ name, findings }: AuditedSkill): SafeText => {
   const summary = infoSummary(findings.filter(({ severity }) => severity === "info"));

@@ -82,8 +82,8 @@ const clackOptions = <T extends string>(choices: Choice<T>[]): p.Option<T>[] =>
     ({ label, hint, ...rest }) =>
       ({
         ...rest,
-        label: render(label),
-        ...(hint === undefined ? {} : { hint: render(hint) }),
+        label: safe`${label}`.painted,
+        ...(hint === undefined ? {} : { hint: safe`${hint}`.painted }),
       }) as p.Option<T>,
   );
 

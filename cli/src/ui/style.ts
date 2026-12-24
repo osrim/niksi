@@ -145,10 +145,12 @@ export const widthOf = (value: Printable): number => Bun.stringWidth(inLine(valu
 export const pad = (value: Printable, width: number): SafeText =>
   new SafeText(inLine(value) + " ".repeat(Math.max(0, width - widthOf(value))));
 
+type CutOptions = NonNullable<Parameters<typeof cliTruncate>[2]>;
+
 export const truncate = (
   value: Printable,
   columns: number,
-  options: Parameters<typeof cliTruncate>[2] = {},
+  options: Pick<CutOptions, "position" | "preferTruncationOnSpace"> = {},
 ): SafeText => new SafeText(cliTruncate(inLine(value), columns, options));
 
 export const summarize = (text: string | undefined, width = 60): string | undefined =>

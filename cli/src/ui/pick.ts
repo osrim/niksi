@@ -24,9 +24,11 @@ import {
   sourceMatches,
   type Source,
 } from "../core/source/index.ts";
+import { UnreachableError } from "../core/source/git.ts";
 import { displayLabel } from "../core/source/revision.ts";
 import type { UpdatableVerdict } from "../core/source/upstream.ts";
 import { USAGE_ERROR } from "../core/usage.ts";
+import { withFileCount } from "./flow.ts";
 import { askMultiselect, fail, requireTTY, unwrap, withSpinner } from "./prompt.ts";
 import { groupPicker, type PickerOption } from "./group-picker.ts";
 import type { Choice } from "./search-picker.ts";
@@ -146,6 +148,7 @@ interface Shortfalls {
 const shortfallsByPath = async (
   selection: AddSelection,
   held: (skill: ListedSkill) => Held | undefined,
+  alsoRead: ListedSkill[],
 ): Promise<Shortfalls> => {
   const { listing, lock, scope, agents } = selection;
   const { offered: skills, source, rev } = listing;
@@ -155,18 +158,27 @@ const shortfallsByPath = async (
     return entry !== undefined && sameSkill(entry, { source: source.id, path: skill.path });
   });
   if (candidates.length === 0) return shortfalls;
-  const pairs = await withSpinner(
-    safe`Checking ${plural(candidates.length, "installed skill")} against ${source.display}`,
-    () =>
-      Promise.all(
-        candidates.map(async (skill): Promise<[ListedSkill, string]> => [
-          skill,
-          integrityOf(await source.fetchFiles(rev.commit, skill.path)),
-        ]),
-      ),
+  const message = safe`Checking ${plural(candidates.length, "installed skill")} against ${source.display}`;
+  const integrities = await withSpinner(
+    message,
+    async (show) => {
+      const wanted = [...new Set([...candidates, ...alsoRead])];
+      const read = await source.readSkills(
+        wanted.map(({ path }) => ({ commit: rev.commit, path })),
+        withFileCount(message, show),
+      );
+      const pairs: [ListedSkill, string][] = [];
+      for (const [index, skill] of candidates.entries()) {
+        const files = read[index]!;
+        if (files instanceof UnreachableError) throw files;
+        // The review reads a broken skill again when it is chosen, and reports it.
+        if (!(files instanceof Error)) pairs.push([skill, integrityOf(files)]);
+      }
+      return pairs;
+    },
     (checked) => `Checked ${plural(checked.length, "installed skill")}`,
   );
-  for (const [skill, integrity] of pairs) {
+  for (const [skill, integrity] of integrities) {
     if (held(skill) !== undefined) continue;
     const entry = lock.skills[skill.name]!;
     const shortfall = await shortfallOf({ name: skill.name, ...entry }, scope, agents);
@@ -222,7 +234,27 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     fail(
       safe`${skill.name} is already ${why}.\nRun \`${command} ${skill.name}${scopeFlag(scope)}\` first.`,
     );
-  const { approved: lacking, changedMissing } = await shortfallsByPath(selection, held);
+  const chooseWithoutAsking = (): ListedSkill[] | undefined => {
+    if (requested.length === 0 && options.all) {
+      const addable = skills.filter((skill) => held(skill) === undefined);
+      requireDistinct(addable, source.id);
+      return addable;
+    }
+    const named = requested.length > 0 ? requested : skills;
+    if (requested.length === 0 && named.length !== 1) return undefined;
+    for (const skill of named) {
+      const why = held(skill);
+      if (why) failHeld(skill, why);
+    }
+    return named;
+  };
+  const preselected = chooseWithoutAsking();
+  // The review reads the chosen skills next, so the same request gets them.
+  const { approved: lacking, changedMissing } = await shortfallsByPath(
+    selection,
+    held,
+    preselected ?? [],
+  );
   const complete = (skill: ListedSkill): boolean => {
     const missing = lacking.get(skill.path);
     return missing !== undefined && shortfallEmpty(missing);
@@ -245,27 +277,11 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     return picked;
   };
 
-  if (requested.length > 0) {
-    for (const skill of requested) {
-      const why = held(skill);
-      if (why) failHeld(skill, why);
+  if (preselected) {
+    if (!options.all || requested.length > 0) {
+      for (const skill of preselected.filter(complete)) skipComplete(skill);
     }
-    for (const skill of requested.filter(complete)) skipComplete(skill);
-    return split(requested);
-  }
-
-  if (options.all) {
-    const offered = skills.filter((skill) => held(skill) === undefined);
-    requireDistinct(offered, source.id);
-    return split(offered);
-  }
-
-  if (skills.length === 1) {
-    const only = skills[0]!;
-    const why = held(only);
-    if (why) failHeld(only, why);
-    if (complete(only)) skipComplete(only);
-    return split([only]);
+    return split(preselected);
   }
 
   const rows = skills.map((skill): PickerRow => {

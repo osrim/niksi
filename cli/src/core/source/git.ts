@@ -1,4 +1,5 @@
 import { rm } from "node:fs/promises";
+import { createLimit } from "../limit.ts";
 import { cacheSlot, createWorkDir, placeClone } from "./clone-cache.ts";
 
 export interface GitResult {
@@ -22,29 +23,90 @@ const sshBatchEnv = (): Record<string, string> => {
 // Clones made with `sshBatch`. Every git call in them, fetches included, runs ssh in batch mode.
 const batchClones = new Set<string>();
 
-export const git = async (
+const readText = async (
+  stream: ReadableStream<Uint8Array>,
+  onText?: (text: string) => void,
+): Promise<string> => {
+  const decoder = new TextDecoder();
+  let text = "";
+  for await (const chunk of stream) {
+    const part = decoder.decode(chunk, { stream: true });
+    text += part;
+    onText?.(part);
+  }
+  return text + decoder.decode();
+};
+
+// The clones that `ensureClone` opened in this run, and the failed request of each one whose source
+// can't be reached any more. Every Git call goes through `git`, so none asks that source again.
+const openClones = new Set<string>();
+const lostClones = new Map<string, GitResult>();
+const ASKS_SOURCE = new Set(["fetch", "ls-remote"]);
+
+const commandOf = (args: string[]): string => {
+  let index = 0;
+  while (args[index] === "-c") index += 2;
+  return args[index] ?? "";
+};
+
+// Each process takes several file descriptors, and macOS allows a shell 256 by default.
+const oneOfFew = createLimit(8);
+
+export const git = (
   args: string[],
   cwd?: string,
   env?: Record<string, string>,
   input?: string | Buffer,
+  onErr?: (text: string) => void,
+): Promise<GitResult> =>
+  oneOfFew(async () => {
+    const lost = cwd === undefined ? undefined : lostClones.get(cwd);
+    const asksSource = ASKS_SOURCE.has(commandOf(args));
+    if (lost && asksSource) return lost;
+    // Git also fetches on its own when it reads an object that the clone lacks.
+    const offline = lost ? { GIT_NO_LAZY_FETCH: "1" } : {};
+    const result = await runGit(args, cwd, { ...offline, ...env }, input, onErr);
+    // Any other command can quote a path of one skill, or fail for the object of one skill.
+    const failed = asksSource && result.code !== 0 && isUnreachable(result.err);
+    if (failed && cwd !== undefined && openClones.has(cwd)) lostClones.set(cwd, result);
+    return result;
+  });
+
+const runGit = async (
+  args: string[],
+  cwd?: string,
+  env?: Record<string, string>,
+  input?: string | Buffer,
+  onErr?: (text: string) => void,
 ): Promise<GitResult> => {
   const full = cwd ? ["git", "-C", cwd, ...args] : ["git", ...args];
   const batch = cwd !== undefined && batchClones.has(cwd) ? sshBatchEnv() : {};
   // Bun.spawn, not Bun.$: the shell's captured promise can stay pending after the child exits
   // (oven-sh/bun#26580).
   const child = Bun.spawn(full, {
-    // Prevent Git from waiting for credentials during non-interactive runs.
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...batch, ...env },
+    // Git must not wait for credentials in a non-interactive run. niksi reads Git's messages, so
+    // they stay in English: `LC_ALL=C` also overrides `LANGUAGE`, and Git passes file names as bytes.
+    // A path is a name from a source, never a pattern.
+    env: {
+      ...process.env,
+      LC_ALL: "C",
+      GIT_LITERAL_PATHSPECS: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      ...batch,
+      ...env,
+    },
     stdin: input === undefined ? "inherit" : new Blob([input]),
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [stdout, err, code] = await Promise.all([
+  const [stdout, messages, code] = await Promise.all([
     new Response(child.stdout).arrayBuffer(),
-    new Response(child.stderr).text(),
+    readText(child.stderr, onErr),
     child.exited,
   ]);
   const buf = Buffer.from(stdout);
+  // Git ends each progress step with a carriage return, so an error can follow on the same line.
+  const err = messages.replace(/[^\r\n]*\r(?!\n)/gu, "");
   return { code, out: buf.toString("utf8").trim(), buf, err };
 };
 
@@ -53,8 +115,10 @@ const clones = new Map<string, Promise<string>>();
 const AUTH_REMEDY = "Private repos need an ssh key or a git credential helper that can read them.";
 const NOT_FOUND_REMEDY =
   "Check the name. A private repo also reads as not found when git has no credentials for it.";
+// ssh names the methods it tried after `Permission denied`. A file that can't be opened has the same
+// words without them.
 const AUTH_FAILURE =
-  /terminal prompts disabled|Authentication failed|Permission denied|Host key verification/u;
+  /terminal prompts disabled|Authentication failed|Permission denied(?: \(|, please try again)|Host key verification/u;
 // Git's hints and warnings, and ssh's `Warning:` and `** WARNING` banners.
 const NOTE_LINE = /^(?:hint:|warning:|\*\* )/iu;
 // A line with nothing after its prefix, or only a ruler, as in GitLab's ssh banners. Blank lines
@@ -71,8 +135,7 @@ const failureLine = (lines: string[]): string | undefined => {
   return lines[fatal] === REMOTE_UNREADABLE && before?.trim() ? before : lines[fatal];
 };
 
-// Failures with a plain-words reason, matched on the line `firstReason` picks. Git, curl, and
-// ssh print these in English only, so a translated Git keeps its own line.
+// Failures with a plain-words reason, matched on the line `firstReason` picks.
 const KNOWN_FAILURES: [RegExp, string][] = [
   [
     /does not appear to be a git repository|^repository '.*' does not exist$/u,
@@ -103,11 +166,21 @@ export const firstReason = (err: string): string => {
   return paragraph?.trim().split("\n").join(" ") ?? all.find((line) => line.trim())?.trim() ?? "";
 };
 
+const REPO_NOT_FOUND = /repository .* not found/u;
+
+// The whole source is out of reach, so another request to it in this run would fail too.
+export class UnreachableError extends Error {}
+
+const isUnreachable = (err: string): boolean =>
+  AUTH_FAILURE.test(err) ||
+  REPO_NOT_FOUND.test(err) ||
+  KNOWN_FAILURES.some(([pattern]) => pattern.test(firstReason(err)));
+
 export const gitReason = (result: Pick<GitResult, "err">): string => {
   const reason = firstReason(result.err);
   if (!reason) return "";
   if (AUTH_FAILURE.test(result.err)) return ` (authentication failed)\n${AUTH_REMEDY}`;
-  if (/repository .* not found/u.test(result.err)) {
+  if (REPO_NOT_FOUND.test(result.err)) {
     return ` (repository not found)\n${NOT_FOUND_REMEDY}`;
   }
   const known = KNOWN_FAILURES.find(([pattern]) => pattern.test(reason));
@@ -119,12 +192,15 @@ export interface CloneOptions {
   sshBatch?: boolean;
 }
 
+// A failure stays for the run too, so a source that can't be reached is asked once.
 export const ensureClone = (repo: string, options: CloneOptions = {}): Promise<string> => {
   let clone = clones.get(repo);
   if (!clone) {
-    clone = cloneOrFetch(repo, options);
+    clone = cloneOrFetch(repo, options).then((path) => {
+      openClones.add(path);
+      return path;
+    });
     clones.set(repo, clone);
-    clone.catch(() => clones.delete(repo));
   }
   return clone;
 };
@@ -196,7 +272,7 @@ export const cloneOrFetch = async (repo: string, options: CloneOptions = {}): Pr
   const work = await createWorkDir(repo);
   try {
     const cloned = await cloneTo(repo, work, sshBatch);
-    if (cloned.code !== 0) throw new Error(`cannot reach ${repo}${gitReason(cloned)}`);
+    if (cloned.code !== 0) throw new UnreachableError(`cannot reach ${repo}${gitReason(cloned)}`);
     // The network can fail for a moment, which leaves the cached clone as good as it was.
     if (current !== undefined && fetched !== REFS_REFUSED && (await fetchClone(current)) === 0) {
       return current;
@@ -254,9 +330,17 @@ export const subtreeOid = async (
 
 // A file or symlink, as discovery reads it: a tree or a submodule at `path` is no manifest.
 export const isBlob = async (clone: string, rev: string, path: string): Promise<boolean> => {
-  const result = await git(["cat-file", "-t", `${rev}:${path}`], clone);
-  return result.code === 0 && result.out === "blob";
+  // `cat-file -t` downloads a blob that the clone lacks. The tree names the type without it.
+  const result = await git(["ls-tree", "--end-of-options", rev, "--", path], clone);
+  return result.code === 0 && /^\d+ blob /u.test(result.out);
 };
+
+export const hasTree = async (clone: string, commit: string): Promise<boolean> =>
+  (
+    await git(["cat-file", "-e", "--end-of-options", `${commit}^{tree}`], clone, {
+      GIT_NO_LAZY_FETCH: "1",
+    })
+  ).code === 0;
 
 export interface PathContent {
   commit: string;
@@ -301,36 +385,42 @@ export interface TreeEntry {
   mode: string;
   oid: string;
   path: string;
+  // Set when the name is not UTF-8. `path` then only shows about where the file is.
+  invalid?: true;
 }
 
-// Lossy decoding maps distinct invalid bytes to U+FFFD, so two Git paths could name one file.
-const utf8 = new TextDecoder("utf-8", { fatal: true });
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-const decodeTree = (buf: Buffer, rev: string): string => {
+// Lossy decoding maps distinct invalid bytes to U+FFFD, so two Git paths could name one file.
+const decodePath = (bytes: Buffer): Pick<TreeEntry, "path" | "invalid"> => {
   try {
-    return utf8.decode(buf);
+    return { path: utf8.decode(bytes) };
   } catch {
-    throw new Error(`a path at ${rev} is not valid UTF-8`);
+    return { path: bytes.toString("utf8"), invalid: true };
   }
 };
+
+export const invalidPathError = (rev: string): Error =>
+  new Error(`a path at ${rev} is not valid UTF-8`);
 
 export const lsTreeEntries = async (
   clone: string,
   rev: string,
-  path: string,
+  ...paths: string[]
 ): Promise<TreeEntry[]> => {
+  const pathspec = paths.length === 0 || paths.includes("") ? [] : ["--", ...paths];
   // Without -z, git C-quotes a path with a tab, a quote, a newline, or a non-ASCII byte.
-  const args = ["ls-tree", "-r", "-z", "--end-of-options", rev, ...(path ? ["--", path] : [])];
+  const args = ["ls-tree", "-r", "-z", "--end-of-options", rev, ...pathspec];
   const result = await git(args, clone);
   if (result.code !== 0) return [];
-  return decodeTree(result.buf, rev)
-    .split("\0")
-    .filter(Boolean)
-    .map((record) => {
-      const tab = record.indexOf("\t");
-      const [mode, , oid] = record.slice(0, tab).split(" ");
-      return { mode: mode!, oid: oid!, path: record.slice(tab + 1) };
-    });
+  const entries: TreeEntry[] = [];
+  let start = 0;
+  for (let end; (end = result.buf.indexOf(0, start)) >= 0; start = end + 1) {
+    const tab = result.buf.indexOf("\t", start);
+    const [mode, , oid] = result.buf.toString("latin1", start, tab).split(" ");
+    entries.push({ mode: mode!, oid: oid!, ...decodePath(result.buf.subarray(tab + 1, end)) });
+  }
+  return entries;
 };
 
 export interface TagRef {
@@ -429,16 +519,26 @@ const parseBatchBlobs = (result: GitResult, oids: string[]): Array<Buffer | unde
 
 const oidLines = (oids: string[]): string => `${oids.join("\n")}\n`;
 
-const catFileBatch = async (clone: string, oids: string[]): Promise<Array<Buffer | undefined>> =>
-  parseBatchBlobs(
+// The blobs that the clone holds, by object id. The others are left out.
+export const storedBlobs = async (clone: string, oids: string[]): Promise<Map<string, Buffer>> => {
+  const wanted = [...new Set(oids)];
+  if (wanted.length === 0) return new Map();
+  const blobs = parseBatchBlobs(
     // Without this, cat-file fetches each absent blob on its own.
-    await git(["cat-file", "--batch"], clone, { GIT_NO_LAZY_FETCH: "1" }, oidLines(oids)),
-    oids,
+    await git(["cat-file", "--batch"], clone, { GIT_NO_LAZY_FETCH: "1" }, oidLines(wanted)),
+    wanted,
   );
+  return new Map(
+    wanted.flatMap((oid, index): [string, Buffer][] => {
+      const blob = blobs[index];
+      return blob === undefined ? [] : [[oid, blob]];
+    }),
+  );
+};
 
 // Git's own lazy-fetch command, verbatim. The filter bounds traversal; the oids on stdin still
 // arrive.
-const PREFETCH = [
+const BLOB_FETCH = [
   "-c",
   "fetch.negotiationAlgorithm=noop",
   "fetch",
@@ -450,21 +550,53 @@ const PREFETCH = [
   "--stdin",
 ];
 
-export const readBlobs = async (clone: string, oids: string[]): Promise<Buffer[]> => {
-  if (oids.length === 0) return [];
-  const blobs = await catFileBatch(clone, oids);
-  const absent = oids.filter((_, index) => blobs[index] === undefined);
-  if (absent.length === 0) return blobs as Buffer[];
+export type FetchProgress = (done: number, total: number) => void;
 
-  const fetched = await git(PREFETCH, clone, undefined, oidLines(absent));
-  if (fetched.code !== 0) throw new Error(`cannot fetch blobs${gitReason(fetched)}`);
+// Reads `Receiving objects: 40% (2/5)`. The server's own counts start with `remote:`.
+const progressReader = (total: number, onProgress: FetchProgress): ((text: string) => void) => {
+  let unfinished = "";
+  return (text) => {
+    const lines = (unfinished + text).split(/[\r\n]/u);
+    unfinished = lines.pop() ?? "";
+    for (const line of lines) {
+      const [, done, of] = /^(?!remote:).*\((\d+)\/(\d+)\)/u.exec(line) ?? [];
+      if (Number(of) === total) onProgress(Number(done), total);
+    }
+  };
+};
 
-  const refetched = await catFileBatch(clone, absent);
-  let next = 0;
-  return blobs.map((content, index) => {
-    if (content !== undefined) return content;
-    const blob = refetched[next++];
-    if (blob === undefined) throw new Error(`cannot read ${oids[index]} (missing)`);
+const fetchBlobs = async (
+  clone: string,
+  oids: string[],
+  onProgress?: FetchProgress,
+): Promise<void> => {
+  const fetched = await git(
+    onProgress ? [...BLOB_FETCH, "--progress"] : BLOB_FETCH,
+    clone,
+    undefined,
+    oidLines(oids),
+    onProgress && progressReader(oids.length, onProgress),
+  );
+  if (fetched.code === 0) return;
+  const message = `cannot fetch blobs${gitReason(fetched)}`;
+  throw isUnreachable(fetched.err) ? new UnreachableError(message) : new Error(message);
+};
+
+// Fetches the blobs that the clone lacks in one request.
+export const readBlobs = async (
+  clone: string,
+  oids: string[],
+  onProgress?: FetchProgress,
+): Promise<Buffer[]> => {
+  const blobs = await storedBlobs(clone, oids);
+  const absent = [...new Set(oids)].filter((oid) => !blobs.has(oid));
+  if (absent.length > 0) {
+    await fetchBlobs(clone, absent, onProgress);
+    for (const [oid, blob] of await storedBlobs(clone, absent)) blobs.set(oid, blob);
+  }
+  return oids.map((oid) => {
+    const blob = blobs.get(oid);
+    if (blob === undefined) throw new Error(`cannot read ${oid} (missing)`);
     return blob;
   });
 };

@@ -247,6 +247,55 @@ describe("withSpinner", () => {
     }
   });
 
+  test("a new label replaces every row of the old one", async () => {
+    setInteractive(true);
+    const tick = controlSpinnerTicks();
+    const columns = process.stdout.columns;
+    process.stdout.columns = 18;
+    try {
+      await withSpinner(
+        "Fetching demo skills",
+        (show) => {
+          tick();
+          const firstFrame = output.raw();
+          show("Fetching (3 of 9)");
+          expect(output.raw()).toBe(firstFrame);
+          tick();
+          const update = output.raw().slice(firstFrame.length);
+          expect(update).toStartWith("\u001B[1A\r\u001B[J");
+          expect(Bun.stripANSI(update)).toContain("Fetching (3\n│    of 9)");
+          return Promise.resolve();
+        },
+        () => "Fetched skills",
+      );
+    } finally {
+      process.stdout.columns = columns;
+    }
+    expect(output.text()).toEndWith("◇  Fetched skills\n");
+  });
+
+  test.each([
+    ["piped output", false, undefined],
+    ["a CI terminal", true, "CI"],
+    ["a screen reader", true, "ACCESSIBLE"],
+  ])("a new label prints nothing for %s", async (_name, interactive, mode) => {
+    setInteractive(interactive);
+    if (mode) process.env[mode] = "true";
+    const tick = controlSpinnerTicks();
+    await withSpinner(
+      "Fetching",
+      (show) => {
+        if (interactive) tick();
+        show("Fetching (3 of 9)");
+        if (interactive) tick();
+        return Promise.resolve();
+      },
+      () => "Fetched skills",
+    );
+    expect(output.text()).not.toContain("3 of 9");
+    expect(output.text()).toContain("Fetched skills\n");
+  });
+
   test("typing while the spinner runs leaves its label alone", async () => {
     const result = await runSpinnerWithInput("\u007F\u001B[D\r");
     expect(result.exitCode).toBe(0);

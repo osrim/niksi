@@ -1,6 +1,6 @@
 import { basename, dirname } from "node:path";
 import { Glob } from "bun";
-import { lsTreeEntries, readBlobs, type TreeEntry } from "./git.ts";
+import { invalidPathError, lsTreeEntries, readBlobs, type TreeEntry } from "./git.ts";
 import { MODE_GITLINK } from "../skill/files.ts";
 import { parseFrontmatter } from "../skill/frontmatter.ts";
 import { isValidSkillName, slugifySkillName } from "../skill/name.ts";
@@ -106,8 +106,15 @@ export const discoverIn = async (
   return skills.toSorted((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
 };
 
-const listFiles = async (clone: string, rev: string, root = ""): Promise<TreeEntry[]> =>
-  (await lsTreeEntries(clone, rev, root)).filter((entry) => entry.mode !== MODE_GITLINK);
+// Without a manifest whose name is not UTF-8, the source could seem to have another layout and offer
+// other skills. `readSkills` refuses a skill that holds any other such name.
+const listFiles = async (clone: string, rev: string, root = ""): Promise<TreeEntry[]> => {
+  const entries = await lsTreeEntries(clone, rev, root);
+  if (entries.some(({ invalid, path }) => invalid && basename(path) === "SKILL.md")) {
+    throw invalidPathError(rev);
+  }
+  return entries.filter((entry) => entry.mode !== MODE_GITLINK && !entry.invalid);
+};
 
 // Where discovery finds skills, from the tree alone: no manifest is read.
 export const discoverPaths = async (clone: string, rev: string): Promise<string[]> =>

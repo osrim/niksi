@@ -19,7 +19,13 @@ import {
 import type { SkillOutcome } from "../core/run-report.ts";
 import { revisionLabel, shortId } from "../core/source/revision.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
-import { land, reportRestoreError, restoreErrorText, restoreSkill } from "../ui/flow.ts";
+import {
+  fetchForRestore,
+  land,
+  reportRestoreError,
+  restoreErrorText,
+  restoreSkill,
+} from "../ui/flow.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { askConfirm, fail, intro, isInteractive, noteInFrame } from "../ui/prompt.ts";
 import { finishRun } from "../ui/recap.ts";
@@ -118,13 +124,17 @@ const installSkills = async (
 ): Promise<SkillOutcome[]> => {
   const outcomes: SkillOutcome[] = [];
   const record = await readRecord(scope);
+  const fetched = await fetchForRestore(skills, scope, agents);
   await land({
     items: skills,
     name: ({ name }) => name,
     apply: async (entry) => {
       const alreadyPresent = await skillInPlace(entry, scope, agents);
       const discardEdits = edited.has(entry.name);
-      const applied = await restoreSkill(entry, scope, agents, { discardEdits });
+      const applied = await restoreSkill(entry, scope, agents, {
+        discardEdits,
+        fetched: fetched.get(entry.name),
+      });
       outcomes.push({
         kind: "landed",
         name: entry.name,

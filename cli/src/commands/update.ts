@@ -17,7 +17,7 @@ import {
 } from "../core/install/destination.ts";
 import { tildify, type Scope } from "../core/paths.ts";
 import type { Finding } from "../core/scan/index.ts";
-import { readDirFiles } from "../core/skill/files.ts";
+import { readDirFiles, type SkillFile } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
 import { IntegrityError } from "../core/install/store.ts";
 import { compareLink } from "../core/source/compare-link.ts";
@@ -37,6 +37,7 @@ import {
   selectsSource,
   type SourceSelector,
 } from "../core/source/selector.ts";
+import type { SkillRead } from "../core/source/index.ts";
 import { resolveScope, scopeFlag, type ScopeOptions } from "../core/install/scope.ts";
 import {
   computeVerdicts,
@@ -52,7 +53,14 @@ import { recordVerdicts, renderUpdateReport } from "../core/update-report.ts";
 import { usageError } from "../core/usage.ts";
 import { checkExitCode, checkedSkill } from "../core/verdicts.ts";
 import { readOtherScopeLock, reportUpdateDeps, type UpdatedFiles } from "../ui/deps.ts";
-import { land, reportRestoreError, restoreErrorText, type Landed } from "../ui/flow.ts";
+import {
+  land,
+  readBySource,
+  reportRestoreError,
+  restoreErrorText,
+  type Landed,
+  type WantedSkill,
+} from "../ui/flow.ts";
 import { reviewDecisions } from "../ui/decisions.ts";
 import { confirmWrite, reviewSkills, type InstalledCopy, type ReviewOptions } from "../ui/gate.ts";
 import { findingsOf as bySeverity } from "../ui/plan.ts";
@@ -401,8 +409,13 @@ const destinationFor = async (
 
 type ReadUpdate = UpdatedFiles & { diff: Changes };
 
+interface PendingMove {
+  verdict: MovedVerdict;
+  files: SkillFile[];
+}
+
 type UpdateAction =
-  | { kind: "moved"; verdict: MovedVerdict }
+  | ({ kind: "moved" } & PendingMove)
   | {
       kind: "update";
       updated: ReadUpdate;
@@ -452,7 +465,7 @@ const landUpdates = (
     apply: async (item) => {
       const applied =
         item.kind === "moved"
-          ? await recordMoved(item.verdict, destinationOf)
+          ? await recordMoved(item, destinationOf)
           : await applyUpdate(item, destinationOf);
       report.skills.push(landedOutcome(item, applied.integrity));
       return applied;
@@ -477,7 +490,7 @@ const landUpdates = (
 
 // The tree did not change, so the write must be the content the gate passed for this entry.
 const recordMoved = async (
-  verdict: MovedVerdict,
+  { verdict, files }: PendingMove,
   destinationOf: DestinationOf,
 ): Promise<Applied> => {
   const { skill } = verdict;
@@ -489,11 +502,11 @@ const recordMoved = async (
       path: skill.path,
       root: skill.root,
       revision: verdict.upstream,
-      files: async () => {
-        const files = await verdict.source.fetchFiles(verdict.upstream.commit, skill.path);
+      files: () => {
         const integrity = integrityOf(files);
-        if (integrity !== skill.integrity) throw new IntegrityError(skill.integrity, integrity);
-        return files;
+        return integrity === skill.integrity
+          ? Promise.resolve(files)
+          : Promise.reject(new IntegrityError(skill.integrity, integrity));
       },
     },
     destination,
@@ -504,28 +517,65 @@ const isMoved = (verdict: UpdatableVerdict): verdict is MovedVerdict => verdict.
 
 type PendingUpdate = ReadUpdate & { installed: InstalledCopy };
 
-const readChange = async (verdict: OutdatedVerdict, scope: Scope): Promise<PendingUpdate> => {
+const pendingUpdate = async (
+  verdict: OutdatedVerdict,
+  files: SkillFile[],
+  recorded: SkillRead | undefined,
+  scope: Scope,
+): Promise<PendingUpdate> => {
   const { skill } = verdict;
   const path = await installedPath(skill, scope);
-  const files = await verdict.source.fetchFiles(verdict.upstream.commit, skill.path);
   return {
     verdict,
-    diff: await verdict.source.changes(skill, files, path),
+    diff: await verdict.source.changes(recorded, files, path),
     files,
     installed: { entry: skill, files: await readDirFiles(path).catch(() => undefined) },
   };
 };
 
-const readChanges = (changed: OutdatedVerdict[], scope: Scope): Promise<PendingUpdate[]> =>
-  withSpinner(
-    `Reading ${plural(changed.length, "skill")}`,
-    async () => {
-      const read: PendingUpdate[] = [];
-      for (const verdict of changed) read.push(await readChange(verdict, scope));
+// The upstream files, then those of the recorded commit when a diff needs them.
+const wantedSkills = ({ kind, skill, source, upstream }: UpdatableVerdict): WantedSkill[] =>
+  (kind === "outdated" && source.kind === "git" ? [upstream, skill] : [upstream]).map(
+    ({ commit }) => ({ source, commit, path: skill.path }),
+  );
+
+interface ReadChanges {
+  moved: PendingMove[];
+  changed: PendingUpdate[];
+  failed: { name: string; error: unknown }[];
+}
+
+const readChanges = (selected: UpdatableVerdict[], scope: Scope): Promise<ReadChanges> => {
+  const reading = `Reading ${plural(selected.length, "skill")}`;
+  return withSpinner(
+    reading,
+    async (show) => {
+      const wanted = selected.map(wantedSkills);
+      const contents = await readBySource(wanted.flat(), show);
+      show(reading);
+      const read: ReadChanges = { moved: [], changed: [], failed: [] };
+      for (const [index, verdict] of selected.entries()) {
+        const [upstream, recorded] = contents.splice(0, wanted[index]!.length);
+        try {
+          if (upstream instanceof Error) throw upstream;
+          const files = upstream!;
+          if (isMoved(verdict)) read.moved.push({ verdict, files });
+          else read.changed.push(await pendingUpdate(verdict, files, recorded, scope));
+        } catch (error) {
+          read.failed.push({ name: verdict.skill.name, error });
+        }
+      }
       return read;
     },
-    () => `Read ${plural(changed.length, "skill")}`,
+    ({ failed }) => {
+      const all = plural(selected.length, "skill");
+      if (failed.length === selected.length) return null;
+      return failed.length === 0
+        ? `Read ${all}`
+        : `Read ${selected.length - failed.length} of ${all}`;
+    },
   );
+};
 
 const previewAndReview = async (
   selected: UpdatableVerdict[],
@@ -533,21 +583,27 @@ const previewAndReview = async (
   options: ReviewOptions,
   report: RunReport,
 ): Promise<UpdateAction[]> => {
-  const moved = selected.filter(isMoved);
-  const changed = selected.filter((verdict) => !isMoved(verdict));
+  const { moved, changed, failed } = await readChanges(selected, scope);
+  for (const { name, error } of failed) {
+    logSkillError(name, error);
+    report.skills.push({ kind: "failed", name, error: (error as Error).message });
+  }
   if (moved.length > 0) {
     log.info(
       wrapItems(
         "No file changes:",
-        moved.map(({ skill }) => skillName(skill.name)),
+        moved.map(({ verdict }) => skillName(verdict.skill.name)),
       ),
     );
   }
-  const actions = moved.map((verdict): UpdateAction => ({ kind: "moved", verdict }));
+  const actions = moved.map(({ verdict, files }): UpdateAction => ({
+    kind: "moved",
+    verdict,
+    files,
+  }));
   if (changed.length === 0) return actions;
-  const pending = await readChanges(changed, scope);
   const reviews = await reviewSkills(
-    pending.map(({ installed, ...updated }) => ({
+    changed.map(({ installed, ...updated }) => ({
       name: updated.verdict.skill.name,
       files: updated.files,
       diff: updated.diff,

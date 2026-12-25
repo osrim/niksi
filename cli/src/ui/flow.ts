@@ -1,8 +1,13 @@
 import { nikCommand } from "../core/shell-word.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import { applySkill, PlacementError, type Applied } from "../core/install/apply.ts";
-import { installDestination, type InstalledSkill } from "../core/install/destination.ts";
-import { sourceFor } from "../core/source/index.ts";
+import {
+  installDestination,
+  skillInPlace,
+  type InstalledSkill,
+} from "../core/install/destination.ts";
+import { UnreachableError, type FetchProgress } from "../core/source/git.ts";
+import { sourceFor, type SkillContent, type SkillRead, type Source } from "../core/source/index.ts";
 import type { ListedSkill, Listing } from "../core/source/listing.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import {
@@ -11,7 +16,7 @@ import {
   writeLock,
   type LoadedLockfile,
 } from "../core/install/lockfile.ts";
-import { IntegrityError } from "../core/install/store.ts";
+import { IntegrityError, storeHolds } from "../core/install/store.ts";
 import type { Scope } from "../core/paths.ts";
 import { scopeFlag } from "../core/install/scope.ts";
 import { askConfirm, outro as closeFrame, requireTTY, withSpinner } from "./prompt.ts";
@@ -28,21 +33,73 @@ export interface SkillFiles {
   files: SkillFile[];
 }
 
+export const withFileCount =
+  (message: Printable, show: (message: Printable) => void): FetchProgress =>
+  (done, total) =>
+    show(safe`${message} (${done} of ${plural(total, "file")})`);
+
+const countFetched = (fetched: number, wanted: number): string =>
+  `Fetched ${fetched === wanted ? "" : `${fetched} of `}${plural(wanted, "skill")}`;
+
+export interface WantedSkill extends SkillContent {
+  source: Source;
+}
+
+// The files of each skill, in the order asked, with one request per source.
+export const readBySource = async (
+  wanted: WantedSkill[],
+  show: (message: Printable) => void,
+): Promise<SkillRead[]> => {
+  const read = new Map<WantedSkill, SkillRead>();
+  for (const contents of Map.groupBy(wanted, ({ source }) => source.id).values()) {
+    const { source } = contents[0]!;
+    const count = new Set(contents.map(({ path }) => path)).size;
+    const message = safe`Fetching ${plural(count, "skill")} from ${source.display}`;
+    show(message);
+    const files = await source.readSkills(contents, withFileCount(message, show));
+    for (const [index, content] of contents.entries()) read.set(content, files[index]!);
+  }
+  return wanted.map((content) => read.get(content)!);
+};
+
+export interface BrokenSkill {
+  skill: ListedSkill;
+  error: Error;
+}
+
+interface FetchedSkills {
+  fetched: SkillFiles[];
+  broken: BrokenSkill[];
+}
+
+// Throws when the source can't be reached. Any other error belongs to one skill.
 export const fetchSkillFiles = (
   { source, rev }: Pick<Listing, "source" | "rev">,
   skills: ListedSkill[],
-): Promise<SkillFiles[]> =>
-  withSpinner(
-    safe`Fetching ${plural(skills.length, "skill")} from ${source.display}`,
-    async () => {
-      const fetched: SkillFiles[] = [];
-      for (const skill of skills) {
-        fetched.push({ skill, files: await source.fetchFiles(rev.commit, skill.path) });
+): Promise<FetchedSkills> => {
+  const message = safe`Fetching ${plural(skills.length, "skill")} from ${source.display}`;
+  return withSpinner(
+    message,
+    async (show) => {
+      const read = await source.readSkills(
+        skills.map(({ path }) => ({ commit: rev.commit, path })),
+        withFileCount(message, show),
+      );
+      const result: FetchedSkills = { fetched: [], broken: [] };
+      for (const [index, skill] of skills.entries()) {
+        const files = read[index]!;
+        if (files instanceof UnreachableError) throw files;
+        if (files instanceof Error) result.broken.push({ skill, error: files });
+        else result.fetched.push({ skill, files });
       }
-      return fetched;
+      return result;
     },
-    (fetched) => safe`Fetched ${plural(fetched.length, "skill")} from ${source.display}`,
+    ({ fetched, broken }) => {
+      if (fetched.length === 0) return null;
+      return safe`${countFetched(fetched.length, fetched.length + broken.length)} from ${source.display}`;
+    },
   );
+};
 
 type LocalSourceState = "changed" | "gone";
 
@@ -74,11 +131,55 @@ const LOCAL_SOURCE_FAILURE: Record<
   }),
 };
 
+// An error here is left to `restoreSkill`, which reports it for its own entry.
+const needsFetch = async (
+  entry: InstalledSkill,
+  scope: Scope,
+  agents: AgentId[],
+): Promise<boolean> => {
+  if (sourceFor(entry.source).kind === "local") return false;
+  try {
+    if (await storeHolds(entry.source, entry.name, entry.integrity)) return false;
+    return entry.copyPath === undefined || !(await skillInPlace(entry, scope, agents));
+  } catch {
+    return false;
+  }
+};
+
+// Reads the entries that the store does not hold, by skill name. Pass each result to `restoreSkill`.
+export const fetchForRestore = async (
+  entries: InstalledSkill[],
+  scope: Scope,
+  agents: AgentId[],
+): Promise<ReadonlyMap<string, SkillRead>> => {
+  const needed = await Promise.all(entries.map((entry) => needsFetch(entry, scope, agents)));
+  const wanted = entries.filter((_, index) => needed[index]);
+  if (wanted.length === 0) return new Map();
+  const read = await withSpinner(
+    `Fetching ${plural(wanted.length, "skill")}`,
+    (show) =>
+      readBySource(
+        wanted.map(({ source, commit, path }) => ({ source: sourceFor(source), commit, path })),
+        show,
+      ),
+    (results) => {
+      const fetched = results.filter((files) => !(files instanceof Error) && files.length > 0);
+      return fetched.length === 0 ? null : countFetched(fetched.length, wanted.length);
+    },
+  );
+  return new Map(wanted.map(({ name }, index) => [name, read[index]!]));
+};
+
+interface RestoreOptions {
+  discardEdits?: boolean;
+  fetched?: SkillRead | undefined;
+}
+
 export const restoreSkill = async (
   entry: InstalledSkill,
   scope: Scope,
   agents: AgentId[],
-  { discardEdits = false } = {},
+  { discardEdits = false, fetched }: RestoreOptions = {},
 ): Promise<Applied> => {
   const destination = await installDestination(entry, scope, agents);
   const source = sourceFor(entry.source);
@@ -94,7 +195,10 @@ export const restoreSkill = async (
     root: entry.root,
     revision: entry,
     integrity: entry.integrity,
-    files: () => source.fetchFiles(entry.commit, entry.path),
+    files: () => {
+      if (fetched instanceof Error) return Promise.reject(fetched);
+      return fetched ? Promise.resolve(fetched) : source.fetchFiles(entry.commit, entry.path);
+    },
   };
   return applySkill(plan, { ...destination, keepEdits: !discardEdits });
 };

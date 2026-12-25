@@ -100,6 +100,8 @@ export const askMultiselect = async <T extends string>(
 
 interface Spinner {
   start: (message?: Printable) => void;
+  // Only an animated spinner can replace its label. The others print a line for each change.
+  update: (message: Printable) => void;
   stop: (message?: Printable) => void;
   error: (message?: Printable) => void;
   clear: () => void;
@@ -112,6 +114,7 @@ const clackSpinner = (): Spinner => {
   const spinner = p.spinner();
   return {
     start: (message = "") => spinner.start(render(message)),
+    update: noop,
     stop: (message = "") => spinner.stop(withGutter(message)),
     error: (message = "") => {
       spinner.clear();
@@ -151,6 +154,12 @@ const terminalSpinner = (): Spinner => {
   let restoreInput: (() => void) | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let returnToSpinner: string | undefined;
+  let label = "";
+  let painted: string | undefined;
+
+  const erase = (): void => {
+    if (returnToSpinner !== undefined) stdout.write(returnToSpinner + ERASE_DOWN);
+  };
 
   const clear = (): void => {
     if (!restoreInput) return;
@@ -158,11 +167,12 @@ const terminalSpinner = (): Spinner => {
     process.off("exit", clear);
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
-    if (returnToSpinner !== undefined) stdout.write(returnToSpinner + ERASE_DOWN);
+    erase();
     stdout.write(SHOW_CURSOR);
     restoreInput();
     restoreInput = undefined;
     returnToSpinner = undefined;
+    painted = undefined;
   };
 
   const cancel = (signal: "SIGINT" | "SIGTERM"): never => {
@@ -179,23 +189,27 @@ const terminalSpinner = (): Spinner => {
       process.once("SIGTERM", cancel);
       stdout.write(HIDE_CURSOR);
       if (p.settings.withGuide) stdout.write(`${dim(p.S_BAR).painted}\n`);
-      const label = withGutter(message);
-      const rowsBelow = label.split("\n").length - 1;
-      const moveToSpinner = rowsBelow > 0 ? `\u001B[${rowsBelow}A\r` : "\r";
+      label = withGutter(message);
       let frame = 0;
       timer = setInterval(
         () => {
           const glyph = magenta(frames[frame]!).painted;
-          stdout.write(
-            returnToSpinner === undefined
-              ? `${glyph}  ${label}`
-              : `${SAVE_CURSOR}${returnToSpinner}${glyph}${RESTORE_CURSOR}`,
-          );
-          returnToSpinner = moveToSpinner;
+          if (label === painted) {
+            stdout.write(`${SAVE_CURSOR}${returnToSpinner}${glyph}${RESTORE_CURSOR}`);
+          } else {
+            erase();
+            stdout.write(`${glyph}  ${label}`);
+            const rowsBelow = label.split("\n").length - 1;
+            returnToSpinner = rowsBelow > 0 ? `\u001B[${rowsBelow}A\r` : "\r";
+            painted = label;
+          }
           frame = (frame + 1) % frames.length;
         },
         p.unicode ? 80 : 120,
       );
+    },
+    update: (message) => {
+      label = withGutter(message);
     },
     stop: (message = "") => {
       if (!restoreInput) return;
@@ -213,6 +227,7 @@ const terminalSpinner = (): Spinner => {
 // Clack's spinner hides and shows the cursor even when stdout is piped.
 const lineSpinner = (): Spinner => ({
   start: noop,
+  update: noop,
   stop: (message = "") => log.step(message),
   error: (message = "") => log.error(message),
   clear: noop,
@@ -225,13 +240,13 @@ export const createSpinner = (): Spinner => {
 
 export const withSpinner = async <T>(
   message: Printable,
-  work: () => Promise<T>,
+  work: (show: (message: Printable) => void) => Promise<T>,
   done: (result: T) => Printable | null,
 ): Promise<T> => {
   const spinner = createSpinner();
   spinner.start(message);
   try {
-    const result = await work();
+    const result = await work(spinner.update);
     const line = done(result);
     if (line === null) spinner.clear();
     else spinner.stop(line);

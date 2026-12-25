@@ -11,6 +11,7 @@ import {
   prunePlan,
   storedFiles,
   storeEntryPath,
+  storeHolds,
 } from "./store.ts";
 import { storeDir } from "../paths.ts";
 import type { SkillFile } from "../skill/files.ts";
@@ -239,4 +240,13 @@ test("storedFiles reads an entry back and finds nothing for a missing one", asyn
 
   expect(await storedFiles(SOURCE, "demo", integrity)).toEqual(files("v1"));
   expect(await storedFiles(OTHER, "demo", integrity)).toEqual([]);
+});
+
+test("the store holds an entry only while its files match the integrity", async () => {
+  const entry = await store(SOURCE, "held", "held");
+  const { integrity } = await materialize(SOURCE, "held", files("held"));
+  expect(await storeHolds(SOURCE, "held", integrity)).toBeTrue();
+  expect(await storeHolds(OTHER, "held", integrity)).toBeFalse();
+  await writeFile(join(entry, "SKILL.md"), "edited");
+  expect(await storeHolds(SOURCE, "held", integrity)).toBeFalse();
 });

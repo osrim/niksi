@@ -3,24 +3,32 @@ import {
   commitTime,
   defaultBranch,
   ensureClone,
+  type FetchProgress,
   findRef,
   git,
   isBlob,
   isBranch,
   isTag,
-  lsTreeEntries,
   pathHistory,
-  readBlobs,
   subtreeOid,
 } from "./git.ts";
 import { diffFiles, noDiff } from "./files-diff.ts";
-import { MODE_GITLINK, isSkillContent, type SkillFile } from "../skill/files.ts";
+import type { SkillFile } from "../skill/files.ts";
 import { discoverPaths, discoverSkills, type DiscoveredSkill } from "./discover.ts";
 import { repoName, type RefNamespace } from "./coordinate.ts";
 import { resolveRevision, resolveUpstream, type Revision } from "./revision.ts";
 import type { InstalledSkill } from "../install/destination.ts";
 import type { Scope } from "../paths.ts";
-import type { Anchored, Changes, PastContent, Upstream, Source } from "./index.ts";
+import { readSkills } from "./read-skills.ts";
+import type {
+  Anchored,
+  Changes,
+  PastContent,
+  SkillContent,
+  SkillRead,
+  Upstream,
+  Source,
+} from "./index.ts";
 
 // How many commits that changed a skill path `history` reads back from the newest.
 const HISTORY_LIMIT = 100;
@@ -143,23 +151,20 @@ export class GitSource implements Source {
     return { dir: segments.join("/") };
   }
 
+  async readSkills(contents: SkillContent[], onProgress?: FetchProgress): Promise<SkillRead[]> {
+    let clone: string;
+    try {
+      clone = await this.clone();
+    } catch (error) {
+      return contents.map(() => error as Error);
+    }
+    return readSkills(clone, contents, onProgress);
+  }
+
   async fetchFiles(rev: string | undefined, path: string): Promise<SkillFile[]> {
-    const commit = requireCommit(rev);
-    const clone = await this.clone();
-    const entries = await lsTreeEntries(clone, commit, path);
-    const strip = path ? path.length + 1 : 0;
-    const files = entries.filter(
-      (entry) => entry.mode !== MODE_GITLINK && isSkillContent(entry.path.slice(strip)),
-    );
-    const contents = await readBlobs(
-      clone,
-      files.map((entry) => entry.oid),
-    );
-    return files.map((entry, index) => ({
-      path: entry.path.slice(strip),
-      content: contents[index]!,
-      mode: entry.mode,
-    }));
+    const [files] = await this.readSkills([{ commit: rev, path }]);
+    if (files instanceof Error) throw files;
+    return files!;
   }
 
   // A pinned revision has one content. A followed one also has the branch head and older content.
@@ -171,11 +176,11 @@ export class GitSource implements Source {
   }
 
   // Both sides are what niksi installs, so a file it leaves out never shows in the diff.
-  async changes(from: InstalledSkill, after: SkillFile[], _installed: string): Promise<Changes> {
+  async changes(before: SkillRead | undefined, after: SkillFile[]): Promise<Changes> {
+    if (before instanceof Error) return noDiff(before.message);
+    // A skill has at least one file, so none means that a rewritten upstream dropped the commit.
+    if (!before?.length) return noDiff("the recorded commit is missing upstream");
     try {
-      const before = await this.fetchFiles(commitOf(from), from.path);
-      // A skill has at least one file, so none means that a rewritten upstream dropped the commit.
-      if (before.length === 0) return noDiff("the recorded commit is missing upstream");
       return await diffFiles(before, after);
     } catch (error) {
       return noDiff((error as Error).message);

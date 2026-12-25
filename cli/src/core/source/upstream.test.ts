@@ -94,7 +94,7 @@ test("computeVerdicts detects upstream changes", async () => {
 test("the diff describes the update", async () => {
   const [verdict] = await computeVerdicts([skill], [], NO_COOLDOWN);
   const changes = await verdict!.source.changes(
-    skill,
+    await verdict!.source.fetchFiles(v1, skill.path),
     await verdict!.source.fetchFiles(v2, skill.path),
     storeEntryPath(skill.source, skill.name, skill.integrity),
   );

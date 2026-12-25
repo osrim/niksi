@@ -25,6 +25,7 @@ import {
   gitReason,
   commitTime,
   headCommit,
+  isBlob,
   isBranch,
   listTags,
   lsTreeEntries,
@@ -33,6 +34,7 @@ import {
   readBlobs,
   sshAlternate,
   subtreeOid,
+  UnreachableError,
 } from "./git.ts";
 import { captureEnv } from "../../test-env.ts";
 
@@ -362,13 +364,32 @@ test("a clone at the punctuation-folded name of a source is never reused", async
   expect(await headCommit(clone, "main")).toBe(firstSha);
 });
 
-test("a rejected initial clone can be retried after the repository appears", async () => {
+test("a source that can't be cloned is asked once per run", async () => {
   const lateRemote = join(tmp, "late.git");
   await expect(ensureClone(lateRemote)).rejects.toThrow(`cannot reach ${lateRemote}`);
   await $`git init -q --bare --object-format=sha1 --initial-branch=main ${lateRemote}`.quiet();
-  expect(await ensureClone(lateRemote)).toStartWith(
-    join(process.env.XDG_CACHE_HOME!, "niksi", "repos"),
-  );
+  await expect(ensureClone(lateRemote)).rejects.toThrow(`cannot reach ${lateRemote}`);
+});
+
+test("a source that is lost during a run is asked once, also by Git itself", async () => {
+  const { clone, oids } = await partialClone(2);
+  await rename(remote, `${remote}-gone`);
+  const trace = join(tmp, "lost-trace");
+  await mkdir(trace);
+  const restore = captureEnv("GIT_TRACE2_EVENT");
+  process.env.GIT_TRACE2_EVENT = trace;
+  try {
+    await expect(readBlobs(clone, oids)).rejects.toThrow(UnreachableError);
+    const first = (await readdir(trace)).length;
+    await expect(readBlobs(clone, oids)).rejects.toThrow(UnreachableError);
+    // Git looks up a commit that the clone lacks with a fetch of its own.
+    expect(await lsTreeEntries(clone, "a".repeat(40))).toEqual([]);
+    // One cat-file and one ls-tree, neither with a fetch.
+    expect((await readdir(trace)).length).toBe(first + 2);
+  } finally {
+    restore();
+  }
+  expect(await headCommit(clone, "main")).toMatch(/^[0-9a-f]{40}$/u);
 });
 
 test("tree operations preserve paths, modes, contents, and subtree identity", async () => {
@@ -404,6 +425,90 @@ test("readBlobs returns one buffer per oid, in the order asked, including repeat
     Buffer.from("first\n"),
   ]);
   expect(await readBlobs(clone, [])).toEqual([]);
+});
+
+// A clone that lacks the blobs of `count` files, and their object ids.
+const partialClone = async (count: number): Promise<{ clone: string; oids: string[] }> => {
+  await $`git -C ${remote} config uploadpack.allowFilter true`.quiet();
+  await mkdir(join(work, "many"));
+  for (let i = 0; i < count; i++) await writeFile(join(work, "many", `${i}.txt`), `file ${i}\n`);
+  const sha = await commit("many");
+  await $`git -C ${work} push -q origin main`.quiet();
+  const clone = await ensureClone(`file://${remote}`);
+  const oids = (await lsTreeEntries(clone, sha, "many")).map(({ oid }) => oid);
+  return { clone, oids };
+};
+
+const missingFrom = async (clone: string, oids: string[]): Promise<string[]> => {
+  const listed = await git(
+    ["cat-file", "--batch-check"],
+    clone,
+    { GIT_NO_LAZY_FETCH: "1" },
+    `${oids.join("\n")}\n`,
+  );
+  return listed.out.split("\n").filter((line) => line.endsWith(" missing"));
+};
+
+test("readBlobs downloads each absent blob once and counts up to their number", async () => {
+  const { clone, oids } = await partialClone(5);
+  expect(await missingFrom(clone, oids)).toHaveLength(5);
+  const counts: [number, number][] = [];
+
+  await readBlobs(clone, [...oids, ...oids], (done, total) => counts.push([done, total]));
+
+  expect(await missingFrom(clone, oids)).toEqual([]);
+  expect(counts.at(-1)).toEqual([5, 5]);
+  expect(counts.map(([done]) => done)).toEqual(counts.map(([done]) => done).toSorted());
+
+  counts.length = 0;
+  await readBlobs(clone, oids, (done, total) => counts.push([done, total]));
+  expect(counts).toEqual([]);
+});
+
+test("readBlobs names the reason of a failed fetch, without Git's progress", async () => {
+  const { clone, oids } = await partialClone(2);
+  await rename(remote, `${remote}-gone`);
+  await expect(readBlobs(clone, oids, () => {})).rejects.toThrow(
+    /^cannot fetch blobs \(not a Git repository\)$/u,
+  );
+});
+
+test("a source is unreachable when it is gone, not when it lacks one object", async () => {
+  const { clone, oids } = await partialClone(1);
+  const failure = (wanted: string[]): Promise<unknown> =>
+    readBlobs(clone, wanted).catch((error: unknown) => error);
+
+  expect(await failure(["1".repeat(40)])).not.toBeInstanceOf(UnreachableError);
+  await rename(remote, `${remote}-gone`);
+  expect(await failure(oids)).toBeInstanceOf(UnreachableError);
+  const never = await ensureClone(`file://${remote}-never`).catch((error: unknown) => error);
+  expect(never).toBeInstanceOf(UnreachableError);
+});
+
+test("several fetches into one clone at once leave every blob readable", async () => {
+  const { clone, oids } = await partialClone(40);
+  const overlapping = [0, 5, 10, 15, 20].map((start) => oids.slice(start, start + 20));
+
+  await Promise.all([
+    ...overlapping.map((some) => readBlobs(clone, some)),
+    cloneOrFetch(`file://${remote}`),
+    readBlobs(clone, oids),
+  ]);
+
+  expect(await missingFrom(clone, oids)).toEqual([]);
+  expect((await readBlobs(clone, oids)).map(String).toSorted()).toEqual(
+    Array.from({ length: 40 }, (_, i) => `file ${i}\n`).toSorted(),
+  );
+  expect((await git(["fsck", "--connectivity-only"], clone)).code).toBe(0);
+});
+
+test("isBlob tells a file from a directory without downloading it", async () => {
+  const { clone, oids } = await partialClone(1);
+  expect(await isBlob(clone, "origin/main", "many/0.txt")).toBeTrue();
+  expect(await isBlob(clone, "origin/main", "readme-link")).toBeTrue();
+  expect(await isBlob(clone, "origin/main", "many")).toBeFalse();
+  expect(await isBlob(clone, "origin/main", "many/none.txt")).toBeFalse();
+  expect(await missingFrom(clone, oids)).toHaveLength(1);
 });
 
 test("refs resolve branches, lightweight tags, annotated tags, and commits", async () => {
@@ -483,7 +588,7 @@ test("pathHistory lists each content of a path and reports a start that does not
   );
 });
 
-test("lsTreeEntries rejects a path that is not valid UTF-8", async () => {
+test("lsTreeEntries marks a path that is not valid UTF-8", async () => {
   const clone = await ensureClone(remote);
   const blob = (
     await $`git -C ${clone} hash-object -w --stdin < ${Buffer.from("x\n")}`.text()
@@ -496,9 +601,8 @@ test("lsTreeEntries rejects a path that is not valid UTF-8", async () => {
     ]),
   );
   const tree = (await $`git -C ${clone} mktree -z < ${Buffer.concat(records)}`.text()).trim();
-  await expect(lsTreeEntries(clone, tree, "")).rejects.toThrow(
-    `a path at ${tree} is not valid UTF-8`,
-  );
+  const marks = (await lsTreeEntries(clone, tree, "")).map(({ invalid }) => invalid);
+  expect(marks).toEqual([true, true]);
 });
 
 test("commitTime reads the committer date, and rejects a commit the clone lacks", async () => {
@@ -667,6 +771,9 @@ test("gitReason names auth and not-found failures and passes the rest through", 
     }),
   ).toBe(
     " (unable to access 'x': SSL certificate problem: unable to get local issuer certificate)",
+  );
+  expect(gitReason({ err: "error: unable to open loose object 1234: Permission denied\n" })).toBe(
+    " (unable to open loose object 1234: Permission denied)",
   );
   expect(gitReason({ err: "" })).toBe("");
 });

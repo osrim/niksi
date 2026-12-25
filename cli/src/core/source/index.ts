@@ -8,7 +8,7 @@ import type { FilePatch } from "../patch.ts";
 import type { SkillFile } from "../skill/files.ts";
 import type { InstalledSkill } from "../install/destination.ts";
 import { GitSource } from "./git-source.ts";
-import type { CloneOptions } from "./git.ts";
+import type { CloneOptions, FetchProgress } from "./git.ts";
 import { LocalSource } from "./local-source.ts";
 
 export const LOCAL_PREFIX = "local:";
@@ -37,6 +37,14 @@ export interface PastContent {
   tree?: string;
 }
 
+export interface SkillContent {
+  commit?: string | undefined;
+  path: string;
+}
+
+// The files of one skill, or why they can't be read. A commit or a path that is gone has no files.
+export type SkillRead = SkillFile[] | Error;
+
 export interface Anchored {
   source: Source;
   root: string;
@@ -53,10 +61,13 @@ export interface Source {
   committedAt(rev: Revision): Promise<number | undefined>;
   discover(rev: string | undefined, root?: string): Promise<DiscoveredSkill[]>;
   splitTree(segments: string[], namespace?: RefNamespace): Promise<{ ref?: string; dir: string }>;
+  // Reads many skills with one request, in the order asked. One broken skill fails only itself.
+  readSkills(contents: SkillContent[], onProgress?: FetchProgress): Promise<SkillRead[]>;
   fetchFiles(rev: string | undefined, path: string): Promise<SkillFile[]>;
   history(rev: Revision, path: string): Promise<PastContent[]>;
-  // What `after` changes. `installed` is the directory of the installed copy.
-  changes(from: InstalledSkill, after: SkillFile[], installed: string): Promise<Changes>;
+  // What `after` changes. A Git source compares it with the files of the recorded commit, `before`,
+  // and a local source with the directory of the installed copy.
+  changes(before: SkillRead | undefined, after: SkillFile[], installed: string): Promise<Changes>;
 }
 
 export const sourceFor = (id: string, base?: string, clone?: CloneOptions): Source => {

@@ -247,6 +247,8 @@ A skill also counts as edited when `install` would replace a directory that hold
 
 Restoring a skill you edited discards your edits, so `install` asks first. Without a terminal it keeps the edits and installs the other entries. `--yes` restores without asking. A skill whose edits `install` kept is listed under `Kept your edits`, and the command exits `1`, because that skill does not match its recorded integrity.
 
+`install` first downloads the skills that the store does not hold, all skills of one Git source at once, and prints `Fetched 5 skills`. When a source can't be reached, it prints `Fetched 3 of 5 skills`, installs the skills of the other sources, and exits `1`.
+
 `install` prints a line for a skill only when it needs attention: a warning, or an error on stderr. The rest is counts, such as `13 skills in place: 2 written, 11 already present`. Already present means the skill was on disk with its recorded content before the run. Then the recap lists the skills under `Kept your edits` and `Failed`, and the last line counts them:
 
 ```text

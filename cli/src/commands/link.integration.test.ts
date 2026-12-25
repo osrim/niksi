@@ -233,6 +233,141 @@ test("prompted add asks for the scope and the agents, then links", async () => {
   expect(Object.keys(await readSkills(root))).toEqual(["demo"]);
 });
 
+const describedSkills = async (root: string, skills: Record<string, string>): Promise<void> => {
+  for (const [name, description] of Object.entries(skills)) {
+    await mkdir(join(root, "skills", name), { recursive: true });
+    await writeFile(
+      join(root, "skills", name, "SKILL.md"),
+      `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\n`,
+    );
+  }
+};
+
+const INTERVIEWS = {
+  alpha: "Sorts the inbox.",
+  grilling: "Asks hard questions.",
+  pairing: `${"Works through a plan in small steps. ".repeat(3)}Keeps a glossary.`,
+  zulu: "Says goodbye.",
+};
+
+test.each([
+  ["name", "grilling", "grilling"],
+  ["the end of a long description", "glossary", "pairing"],
+])(
+  "typing in the add picker finds a skill by %s and adds only that one",
+  async (_, typed, name) => {
+    const root = await project(`search-${typed}`);
+    await describedSkills(root, INTERVIEWS);
+
+    const result = await runTerminal(
+      root,
+      [
+        { on: "Select skills to add", send: `${typed} \r` },
+        { on: "Add 1 skill?", send: "\r" },
+      ],
+      "add",
+      "./skills",
+      "-p",
+      "--agent",
+      "claude",
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(Object.keys(await readSkills(root))).toEqual([name]);
+  },
+);
+
+test("a paste in the add picker only searches, also with a space and a line break in it", async () => {
+  const root = await project("search-paste");
+  await describedSkills(root, { "code-review": "Reads a diff.", "code-search": "Finds code." });
+  const args = ["add", "./skills", "-p", "--agent", "claude", "--yes"];
+  const paste = "\u001B[200~code search\r\u001B[201~";
+
+  const left = await runTerminal(
+    root,
+    [
+      { on: "Select skills to add", send: paste },
+      { on: "Search: code search", send: "\u0003" },
+    ],
+    ...args,
+  );
+  expect(left.exitCode).toBe(130);
+  expect(left.stdout).toContain("0 of 2 match • 0 selected");
+  expect(left.stdout).toContain("\u001B[?2004h");
+  expect(left.stdout.lastIndexOf("\u001B[?2004l")).toBeGreaterThan(
+    left.stdout.lastIndexOf("\u001B[?2004h"),
+  );
+  expect(existsSync(join(root, "niksi-lock.json"))).toBe(false);
+
+  const added = await runTerminal(
+    root,
+    [
+      { on: "Select skills to add", send: paste.replace(" ", "-") },
+      { on: "Search: code-search", send: " \r" },
+    ],
+    ...args,
+  );
+  expect(added.exitCode).toBe(0);
+  expect(Object.keys(await readSkills(root))).toEqual(["code-search"]);
+});
+
+test("add names a local directory in full, also when its name ends in .git", async () => {
+  const root = await project("dot-git");
+  await makeSkill(join(root, "tools.git"), "alpha");
+
+  const added = await runCli(root, "add", "./tools.git", "-p", "--agent", "claude", "--yes");
+
+  expect(added.exitCode).toBe(0);
+  expect(added.stdout).toContain(`${join(root, "tools.git")}: 1 skill`);
+});
+
+test("Ctrl+A in the add picker leaves out a skill installed from another source", async () => {
+  const root = await project("search-held");
+  await describedSkills(root, INTERVIEWS);
+  await makeSkill(join(root, "other"), "alpha");
+  const held = await runCli(root, "add", "./other/alpha", "-p", "--agent", "claude", "--yes");
+  expect(held.exitCode).toBe(0);
+
+  const result = await runTerminal(
+    root,
+    [
+      { on: "Select skills to add", send: "\u0001\r" },
+      { on: "Add 3 skills?", send: "\r" },
+    ],
+    "add",
+    "./skills",
+    "-p",
+    "--agent",
+    "claude",
+  );
+
+  expect(result.exitCode).toBe(0);
+  const skills = await readSkills(root);
+  expect(Object.keys(skills)).toEqual(["alpha", "grilling", "pairing", "zulu"]);
+  expect(skills["alpha"]).toMatchObject({ path: "other/alpha" });
+});
+
+test("Enter with nothing marked keeps the add picker open, and Ctrl+C exits 130", async () => {
+  const root = await project("search-empty");
+  await describedSkills(root, INTERVIEWS);
+
+  const result = await runTerminal(
+    root,
+    [
+      { on: "Select skills to add", send: "\r" },
+      { on: "Select at least one skill.", send: "\u0003" },
+    ],
+    "add",
+    "./skills",
+    "-p",
+    "--agent",
+    "claude",
+  );
+
+  expect(result.exitCode).toBe(130);
+  expect(existsSync(join(root, "niksi-lock.json"))).toBe(false);
+});
+
 // Codex detection also reads /etc/codex, which no environment variable redirects.
 test.skipIf(existsSync("/etc/codex"))(
   "the agent picker opens without a no-agent warning when nothing is detected",

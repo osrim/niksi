@@ -56,13 +56,13 @@ When a skill mentions a name that several skills in the source share, the depend
 
 `niksi` rejects plain `http://` URLs, URLs that carry a username or password, and any coordinate that contains `#`.
 
-- Without skill names, `add` opens a picker. A source with one skill skips the picker.
+- Without skill names, `add` opens a [picker](#pickers). A source with one skill skips the picker.
 - `--all` selects every skill in the source.
 - When a forge URL names a directory, `add` searches only that directory.
   `https://github.com/o/r/tree/main/plugins/x` searches `plugins/x`.
   The lockfile records this discovery root as `root`.
 - Named skills must exist in the source and have distinct names.
-- `add` doesn't install a skill when the scope already has one by that name from another source or another path. When you name the skill, `add` says where the installed one came from and exits `1`. The picker shows the skill as unavailable, and `--all` leaves it out. Run `nik remove <skill>` first.
+- `add` doesn't install a skill when the scope already has one by that name from another source or another path. When you name the skill, `add` says where the installed one came from and exits `1`. The picker shows the skill without a checkbox, with the reason, and `--all` leaves it out. Run `nik remove <skill>` first.
 - `@ref` pins the skill. A pinned skill updates only when you name it in `nik update`. A ref can contain slashes, as in `owner/repo@release/1.0`. In a URL, a ref with slashes goes after a path that ends in `.git`, as in `https://example.com/acme/tools.git@release/1.0`.
 - Without `@ref`, `add` installs the upstream revision, a tag or the head of a branch (see [Tag or branch](#tag-or-branch)), even when it is younger than the [cooldown](#cooldown), and prints its age as the last line of the plan: `v2.0.0 is 1 day old, inside the 3-day cooldown.` `--min-release-age 0` turns the line off.
 - `add` scans every file before writing and shows what it found. A skill with no warn or critical finding takes one line. A flagged skill shows its findings, then its notable files. `--verbose` lists every file and every `info` finding. `Read files…` at the review questions opens the files in a pager. See [security-scan.md](security-scan.md#review).
@@ -132,8 +132,8 @@ it is.
 `SKILL.md` and that the lockfile does not record. Links that `niksi` wrote are
 not offered.
 
-- Without names or `--all`, a picker opens. `--all` selects every unmanaged
-  skill. An unknown name exits `1` and lists the unmanaged skills. A recorded
+- Without names or `--all`, a [picker](#pickers) opens. `--all` selects every
+  unmanaged skill. An unknown name exits `1` and lists the unmanaged skills. A recorded
   name prints `name: already recorded`.
 - The same skill in two skills directories is one skill when the copies have
   the same files. A symlink to a copy in another skills directory, as
@@ -682,6 +682,30 @@ To read skill names, the script runs `nik __complete-skills`, a hidden helper th
 A saved script doesn't pick up new commands and flags. Save it again after you upgrade `niksi`.
 
 An unknown shell exits `2`.
+
+## Pickers
+
+`add` and `adopt` open a picker that you search by typing. So does the dependency prompt, and the agent prompt when no agent is detected.
+
+```text
+◆  Select skills to add
+│  Search: grill▏
+│    ◻ grill-me         A relentless interview to sharpen a plan or design.
+│    ◻ grill-with-docs  A relentless interview to sharpen a plan or design, which…
+│  ❯ ◼ grilling         Grill the user relentlessly about a plan, decision, or idea…
+│
+│  3 of 38 match • 1 selected
+│  type to filter • ↑/↓ move • Space: select • Ctrl+A: all shown • Enter: confirm
+└
+```
+
+- Typing filters by name. When no name matches, it filters by everything else the row shows, including the part the row cuts off: the path of a skill that shares its name, and the description, or in `adopt` the agents that have it.
+- Pasted text only searches when the terminal marks a paste (bracketed paste), as most terminals do. In a terminal that doesn't, pasted text works like typed keys: a space in it selects the current row, and a line break confirms.
+- Skills that share a name show their paths. When the current row cuts a path short, the whole path shows under it.
+- Space selects the current row, and does nothing when the terminal is too small to show that row. Ctrl+A selects every row that matches the filter, and clears them when all of them are selected.
+- A selection stays when you change the filter. The count includes selected rows that the filter hides.
+- Enter confirms. With nothing selected, `add`, `adopt`, and the agent prompt stay open and say what to do. The dependency prompt adds nothing.
+- Escape and Ctrl+C cancel the run with exit code `130`.
 
 ## Flags
 

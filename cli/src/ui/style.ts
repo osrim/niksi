@@ -103,8 +103,6 @@ export const dim = paint(ansi.dim);
 
 export const skillName: Paint = cyan;
 
-export const unstruck = paint((text) => `${ansi.strikethrough.close}${text}`);
-
 // Paints the first line of a message and leaves its remedy lines plain.
 export const headline =
   (color: Paint) =>
@@ -155,10 +153,8 @@ export const truncate = (
 ): SafeText =>
   new SafeText(cliTruncate(inLine(value), columns, { position, preferTruncationOnSpace }));
 
-export const summarize = (text: string | undefined, width = 60): string | undefined =>
-  text === undefined || text === ""
-    ? undefined
-    : String(truncate(text.replace(/\s+/gu, " ").trim(), width, { preferTruncationOnSpace: true }));
+export const oneLine = (text: string | undefined): string | undefined =>
+  text?.replace(/\s+/gu, " ").trim() || undefined;
 
 const GUTTER = 3;
 

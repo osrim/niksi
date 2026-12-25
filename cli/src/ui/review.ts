@@ -14,7 +14,7 @@ import { fetchSkillFiles, type SkillFiles } from "./flow.ts";
 import { reviewSkills, type ReviewOptions } from "./gate.ts";
 import { isInteractive } from "./prompt.ts";
 import { requireDistinct } from "./refusal.ts";
-import { summarize } from "./style.ts";
+import { oneLine } from "./style.ts";
 
 export interface ReviewRequest {
   listing: Listing;
@@ -78,10 +78,11 @@ const isOffered = (listing: Listing, { skills }: Dependency): boolean =>
   skills.every((skill) => listing.offered.includes(skill));
 
 const offersFor = ({ name, skills, from }: Dependency): DependencyOffer[] =>
-  skills.map(({ selector, description }) => ({
+  skills.map(({ selector, path, description }) => ({
     selector,
-    label: skills.length === 1 ? name : `${name}  ${selector}`,
-    hint: summarize(description) ?? `mentioned by ${from}`,
+    label: name,
+    ...(skills.length === 1 ? {} : { detail: path }),
+    hint: oneLine(description) ?? `mentioned by ${from}`,
   }));
 
 const expandDependencies = async (

@@ -6,6 +6,7 @@ import * as p from "@clack/prompts";
 import { noTerminalExitCode, type RunReport } from "../core/run-report.ts";
 import { logError, logInfo } from "./report.ts";
 import { closingText, log, withGutter } from "./log.ts";
+import { searchPicker, type Choice, type SearchPickerConfig } from "./search-picker.ts";
 import { dim, green, magenta, red, render, safe, type Printable } from "./style.ts";
 
 export const isInteractive = (): boolean => Boolean(process.stdin.isTTY && process.stdout.isTTY);
@@ -69,14 +70,6 @@ interface Confirmation {
 export const askConfirm = async ({ message, initialValue }: Confirmation): Promise<boolean> =>
   unwrap(await p.confirm({ message: render(message), initialValue }));
 
-// `value` stays raw, because the caller compares it. The rest is what the person sees.
-export interface Choice<T extends string> {
-  value: T;
-  label: Printable;
-  hint?: Printable;
-  disabled?: boolean;
-}
-
 const clackOptions = <T extends string>(choices: Choice<T>[]): p.Option<T>[] =>
   choices.map(
     ({ label, hint, ...rest }) =>
@@ -101,14 +94,9 @@ export const askSelect = async <T extends string>({
     await p.select<T>({ message: render(message), options: clackOptions(options), initialValue }),
   );
 
-export const askMultiselect = async <T extends string>({
-  message,
-  options,
-  ...rest
-}: Question<T> & { initialValues?: T[]; required: boolean }): Promise<T[]> =>
-  unwrap(
-    await p.multiselect<T>({ message: render(message), options: clackOptions(options), ...rest }),
-  );
+export const askMultiselect = async <T extends string>(
+  question: SearchPickerConfig<T>,
+): Promise<T[]> => unwrap(await searchPicker(question));
 
 interface Spinner {
   start: (message?: Printable) => void;

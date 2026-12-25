@@ -1,7 +1,7 @@
-import { S_WARN, unicodeOr } from "@clack/prompts";
+import { S_WARN } from "@clack/prompts";
 import { join } from "node:path";
 import type { AgentId } from "../core/install/agents.ts";
-import type { ListedSkill, Listing } from "../core/source/listing.ts";
+import { sharedNames, type ListedSkill, type Listing } from "../core/source/listing.ts";
 import { occupiedAgents } from "../core/install/link.ts";
 import {
   locationDisplayPath,
@@ -27,20 +27,12 @@ import {
 import { displayLabel } from "../core/source/revision.ts";
 import type { UpdatableVerdict } from "../core/source/upstream.ts";
 import { USAGE_ERROR } from "../core/usage.ts";
-import { askMultiselect, fail, requireTTY, unwrap, withSpinner, type Choice } from "./prompt.ts";
+import { askMultiselect, fail, requireTTY, unwrap, withSpinner } from "./prompt.ts";
 import { groupPicker, type PickerOption } from "./group-picker.ts";
+import type { Choice } from "./search-picker.ts";
 import { requireDistinct } from "./refusal.ts";
 import { describeCandidate, friendlySource, groupLabel } from "./status.ts";
-import {
-  green,
-  joinText,
-  safe,
-  skillName,
-  softOrange,
-  summarize,
-  unstruck,
-  type SafeText,
-} from "./style.ts";
+import { joinText, oneLine, safe, skillName, softOrange, type SafeText } from "./style.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "./log.ts";
 
@@ -69,12 +61,6 @@ export interface PickerRow {
   mark?: string;
 }
 
-const HELD_GLYPH = unicodeOr("✓", "*");
-
-// A skill that its name does not select shows its path.
-const pathLabel = (skill: ListedSkill): string =>
-  skill.selector === skill.name ? "" : `  ${skill.path}`;
-
 const unmanagedMark = (skill: ListedSkill, scope: Scope, agents: AgentId[]): string | undefined => {
   const where = occupiedAgents(skill.name, scope).filter((agent) => agents.includes(agent));
   return where.length === 0 ? undefined : `unmanaged in ${where.join(", ")}`;
@@ -87,35 +73,30 @@ const offerableRow = (skill: ListedSkill, scope: Scope, agents: AgentId[]): Pick
   return row;
 };
 
-export const skillOption = (row: PickerRow): Choice<string> => {
-  const hint =
-    row.why ?? row.mark ?? (row.held === true ? undefined : summarize(row.skill.description));
+export const skillOption = (row: PickerRow, isNameShared = false): Choice<string> => {
+  const reason = row.why ?? row.mark ?? (row.held === true ? "installed" : undefined);
+  const hint = [reason, oneLine(row.skill.description)].filter(Boolean).join(" • ");
   const name = row.held === true ? row.skill.name : skillName(row.skill.name);
-  const glyph =
-    row.held === true
-      ? unstruck(safe`  ${green(HELD_GLYPH)}`)
-      : row.mark === undefined
-        ? ""
-        : safe`  ${softOrange(S_WARN)}`;
+  const glyph = row.mark === undefined ? "" : safe`  ${softOrange(S_WARN)}`;
   return {
     value: row.skill.selector,
-    label: safe`${name}${pathLabel(row.skill)}${glyph}`,
-    ...(hint !== undefined ? { hint } : {}),
+    label: safe`${name}${glyph}`,
+    // A name can select one of the skills that share it, so that skill shows its path too.
+    ...(isNameShared || row.skill.selector !== row.skill.name ? { detail: row.skill.path } : {}),
+    ...(hint === "" ? {} : { hint }),
     ...(row.held === true ? { disabled: true } : {}),
   };
 };
 
-const pickFrom = async (
-  message: string,
-  source: string,
-  offered: PickerRow[],
-): Promise<ListedSkill[]> => {
+const pickFrom = async (source: string, offered: PickerRow[]): Promise<ListedSkill[]> => {
   requireTTY("nik add needs to know which skills", COORDINATE_REMEDY);
+  const shared = sharedNames(offered.map((row) => row.skill));
   const picked = new Set(
     await askMultiselect({
-      message: safe`${message} from ${friendlySource(source)}. ${plural(offered.length, "skill")}.`,
-      options: offered.map(skillOption),
-      required: false,
+      message: "Select skills to add",
+      options: offered.map((row) => skillOption(row, shared.has(row.skill.name))),
+      noun: "skill",
+      required: true,
     }),
   );
   const chosen = offered.filter((row) => picked.has(row.skill.selector)).map((row) => row.skill);
@@ -139,7 +120,6 @@ interface Picked {
   extend: Extension[];
   // Skills whose path copy was missing when picked: placing them must not replace what appeared since.
   restore: Set<string>;
-  asked: boolean;
 }
 
 interface AddSelection {
@@ -252,8 +232,8 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     : `already in ${agents.join(", ")}, skipped`;
   const skipComplete = (skill: ListedSkill): void =>
     log.info(safe`${skillName(skill.name)}: ${alreadyIn}`);
-  const split = (chosen: ListedSkill[], asked: boolean): Picked => {
-    const picked: Picked = { skills: [], extend: [], restore: new Set(), asked };
+  const split = (chosen: ListedSkill[]): Picked => {
+    const picked: Picked = { skills: [], extend: [], restore: new Set() };
     for (const skill of chosen) {
       const missing = lacking.get(skill.path);
       if (missing?.restore === true || changedMissing.has(skill.path)) {
@@ -271,13 +251,13 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
       if (why) failHeld(skill, why);
     }
     for (const skill of requested.filter(complete)) skipComplete(skill);
-    return split(requested, false);
+    return split(requested);
   }
 
   if (options.all) {
     const offered = skills.filter((skill) => held(skill) === undefined);
     requireDistinct(offered, source.id);
-    return split(offered, false);
+    return split(offered);
   }
 
   if (skills.length === 1) {
@@ -285,7 +265,7 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     const why = held(only);
     if (why) failHeld(only, why);
     if (complete(only)) skipComplete(only);
-    return split([only], false);
+    return split([only]);
   }
 
   const rows = skills.map((skill): PickerRow => {
@@ -301,10 +281,10 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     listHeld(rows, (row) =>
       complete(row.skill) ? alreadyIn : "already installed, use nik update",
     );
-    return split([], false);
+    return split([]);
   }
 
-  return split(await pickFrom("Select skills to add", source.id, rows), true);
+  return split(await pickFrom(source.id, rows));
 };
 
 export const pickUpdates = async (

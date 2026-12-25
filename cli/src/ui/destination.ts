@@ -165,6 +165,8 @@ export const checkAgentFlag = (value: string | string[] | undefined): AgentId[] 
   }
 };
 
+const echo = (agents: AgentId[]): string => agents.map(agentDisplay).join(", ");
+
 export const chooseAgents = async (
   options: AgentSelection,
   scope: Scope,
@@ -197,6 +199,8 @@ export const chooseAgents = async (
       ? await askMultiselect<AgentId>({
           message,
           options: picker.rows,
+          noun: "agent",
+          echo,
           initialValues: preferred,
           required: true,
         })
@@ -205,7 +209,7 @@ export const chooseAgents = async (
             message,
             groups: picker.groups,
             noun: "agent",
-            echo: (agents) => agents.map(agentDisplay).join(", "),
+            echo,
             initialValues: preferred,
             required: true,
             selectableGroups: false,

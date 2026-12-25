@@ -5,6 +5,7 @@ import { MODE_FILE } from "../core/skill/files.ts";
 import { captureOutput } from "../test-output.ts";
 import { reviewDecisions } from "./decisions.ts";
 import * as pager from "./pager.ts";
+import * as picker from "./search-picker.ts";
 
 const skill = {
   name: "demo",
@@ -148,25 +149,25 @@ describe("reviewDecisions", () => {
   });
 
   test("dependency offers show their labels and return the picked selectors", async () => {
-    const multiselect = spyOn(p, "multiselect").mockResolvedValue(["helper"]);
+    const search = spyOn(picker, "searchPicker").mockResolvedValue(["helper"]);
 
     const picked = await reviewDecisions("Install").pickDependencies([
       { selector: "helper", label: "helper", hint: "helps" },
-      { selector: "b/twin", label: "twin  b/twin", hint: "mentioned by demo" },
+      { selector: "b/twin", label: "twin", detail: "b/twin", hint: "mentioned by demo" },
     ]);
 
     expect(picked).toEqual(["helper"]);
-    const [{ options, required }] = multiselect.mock.calls[0]!;
-    expect(options.map(({ value, label }) => [value, label])).toEqual([
-      ["helper", "helper"],
-      ["b/twin", "twin  b/twin"],
+    const [{ options, required }] = search.mock.calls[0]!;
+    expect(options).toEqual([
+      { value: "helper", label: "helper", hint: "helps" },
+      { value: "b/twin", label: "twin", detail: "b/twin", hint: "mentioned by demo" },
     ]);
     expect(required).toBe(false);
   });
 
   test("cancelling exits 130", async () => {
     const output = captureOutput();
-    spyOn(p, "multiselect").mockResolvedValue(p.CANCEL_SYMBOL as never);
+    spyOn(picker, "searchPicker").mockResolvedValue(p.CANCEL_SYMBOL as never);
     const exit = spyOn(process, "exit").mockImplementation((() => {
       throw new Error("exited");
     }) as typeof process.exit);

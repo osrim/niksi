@@ -537,3 +537,36 @@ test("in a terminal, the picker selects skills and the write is confirmed", asyn
     { name: "notes", modified: false, agents: ["claude"] },
   ]);
 });
+
+test("the adopt picker finds the skills of an agent by its name", async () => {
+  const dir = await project("terminal-agent");
+  await makeSkill(join(dir, ".agents", "skills"), "archive");
+  await makeSkill(join(dir, ".claude", "skills"), "pairing");
+  const adopted = await runTerminal(
+    dir,
+    [
+      { on: "Select skills to adopt", send: "claude \r" },
+      { on: "Adopt 1 skill?", send: "\r" },
+    ],
+    "adopt",
+  );
+  expect(adopted.exitCode).toBe(0);
+  expect(Object.keys(await readLockJson(dir))).toEqual(["pairing"]);
+});
+
+test("typing in the adopt picker filters the skills and selects none", async () => {
+  const dir = await project("terminal-search");
+  for (const name of ["archive", "notes", "pairing"]) {
+    await makeSkill(join(dir, ".claude", "skills"), name);
+  }
+  const adopted = await runTerminal(
+    dir,
+    [
+      { on: "Select skills to adopt", send: "pairi \r" },
+      { on: "Adopt 1 skill?", send: "\r" },
+    ],
+    "adopt",
+  );
+  expect(adopted.exitCode).toBe(0);
+  expect(Object.keys(await readLockJson(dir))).toEqual(["pairing"]);
+});

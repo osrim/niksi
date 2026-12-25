@@ -13,7 +13,7 @@ import {
   render,
   safe,
   skillName,
-  summarize,
+  oneLine,
   truncate,
   widthOf,
   wrapItems,
@@ -110,10 +110,10 @@ test("escapeLine also marks tabs and newlines, so a name stays on one line", () 
   expect(String(skillName("two\nlines"))).toBe("two^Jlines");
 });
 
-test("summarize escapes control characters before it truncates", () => {
-  const hint = summarize(`Clears${ESC}[2J the screen\u202E and more`, 20)!;
-  expect(hint).not.toContain(ESC);
-  expect(hint.startsWith("Clears^[[2J the")).toBe(true);
+test("oneLine folds a description onto one line, and drops an empty one", () => {
+  expect(oneLine(" Write the\n  test first.\n")).toBe("Write the test first.");
+  expect(oneLine(" \n")).toBeUndefined();
+  expect(oneLine(undefined)).toBeUndefined();
 });
 
 describe("safe text", () => {

@@ -41,7 +41,7 @@ export const renderAuditBlock = ({ name, findings }: AuditedSkill): SafeText => 
   const summary = infoSummary(findings.filter(({ severity }) => severity === "info"));
   const stops = findings.filter(({ severity }) => severity !== "info");
   return joinText(
-    [renderFindings(name, stops), ...(summary === undefined ? [] : [summary])],
+    [renderFindings(name, stops, { fold: true }), ...(summary === undefined ? [] : [summary])],
     "\n\n",
   );
 };

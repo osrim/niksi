@@ -219,8 +219,10 @@ test("a critical finding without a terminal exits 3 and the rest of the batch la
   const at = (text: string): number => out.indexOf(text);
   expect(at("dangerous: security scan")).toBeGreaterThan(at("clean: no findings"));
   expect(at("bundles agent configuration")).toBeGreaterThan(at("dangerous: security scan"));
-  expect(at("hooks.json (8 B)")).toBeGreaterThan(at("bundles agent configuration"));
-  expect(at("and 1 more file (list them with --verbose)")).toBeGreaterThan(at("hooks.json (8 B)"));
+  expect(out).not.toContain("hooks.json (8 B)");
+  expect(at("1 more file (list them with --verbose)")).toBeGreaterThan(
+    at("bundles agent configuration"),
+  );
 
   const retry = result.stdout.match(/Run in a terminal: (nik add .*)/u)?.[1];
   expect(retry).toBe("nik add ./skills dangerous -p --agent claude");

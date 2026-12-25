@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { Finding } from "../core/scan/index.ts";
+import { finish, type Finding } from "../core/scan/index.ts";
+import { finding as rawFinding } from "../core/scan/rules.ts";
+import { GITHUB_TOKEN } from "../core/scan/test-secrets.ts";
 import { captureOutput } from "../test-output.ts";
 import { probe } from "../test-color.ts";
 import { logFindings, renderFindings } from "./report.ts";
@@ -234,6 +236,119 @@ test("renderFindings hides only a repeated location, not one that escapes to the
     "    a^[b  second",
     "          third",
   ]);
+});
+
+const fileType = (rule: "binary" | "archive" | "executable", file: string): Finding =>
+  finish(rawFinding(rule, { severity: "warn", file, detail: `${rule} file` }));
+
+const binaries = (count: number, dir: string): Finding[] =>
+  Array.from({ length: count }, (_, i) => fileType("binary", `${dir}${i}.bin`));
+
+// The lines under the heading of the first rule, without its advice.
+const listed = (findings: Finding[], fold = true): string[] => {
+  const lines = String(renderFindings("fixture", findings, { fold }))
+    .split("\n")
+    .slice(4);
+  return lines.slice(
+    0,
+    lines.findIndex((line) => line.includes("Normal ")),
+  );
+};
+
+describe("folding equal file-type findings", () => {
+  test("54 binaries in one directory are one line under the full count", () => {
+    expect(String(renderFindings("fixture", binaries(54, "data/"), { fold: true }))).toBe(
+      [
+        "fixture: security scan",
+        "",
+        "54 warn findings",
+        "  binary: ships a file that is not plain text",
+        "    54 binary files in data/ (list them with --verbose)",
+        "    Normal for images and fonts. Check what any other file is, and does.",
+        learnMore("binary"),
+      ].join("\n"),
+    );
+  });
+
+  test("each directory and each archive has its own line, and a lone file keeps its name", () => {
+    expect(
+      listed([
+        ...binaries(2, ""),
+        ...binaries(3, "data/"),
+        ...binaries(2, "data/raw/"),
+        ...binaries(2, "tools.zip!"),
+        fileType("binary", "lib/tool"),
+      ]),
+    ).toEqual([
+      "    2 binary files in ./ (list them with --verbose)",
+      "    3 binary files in data/ (list them with --verbose)",
+      "    2 binary files in data/raw/ (list them with --verbose)",
+      "    2 binary files in tools.zip! (list them with --verbose)",
+      "    lib/tool  binary file",
+    ]);
+  });
+
+  test("executables and archives fold too, each under its own rule", () => {
+    const text = String(
+      renderFindings(
+        "fixture",
+        [
+          fileType("executable", "bin/a"),
+          fileType("executable", "bin/b"),
+          fileType("archive", "bin/a.zip"),
+          fileType("archive", "bin/b.zip"),
+        ],
+        { fold: true },
+      ),
+    );
+    expect(text).toContain("    2 executable files in bin/ (");
+    expect(text).toContain("    2 archive files in bin/ (");
+  });
+
+  test("a finding that says something else stays on its own", () => {
+    const [first, second] = binaries(2, "data/");
+    const odd = { ...first!, file: "data/odd.ttf", detail: "binary file, not a real .ttf" };
+    const unsure: Finding = { ...first!, file: "data/unsure.bin", confidence: "low" };
+    const marked: Finding = { ...first!, file: "data/marked.bin", accepted: true };
+
+    expect(listed([first!, odd, unsure, marked, second!])).toEqual([
+      "    2 binary files in data/ (list them with --verbose)",
+      "    data/odd.ttf     binary file, not a real .ttf",
+      "    data/unsure.bin  binary file (low confidence)",
+      "    data/marked.bin  binary file (accepted)",
+    ]);
+  });
+
+  test("equal details that are not about a file type never fold", () => {
+    const links = ["a", "b"].map((name) =>
+      finish(rawFinding("symlink", { severity: "warn", file: `x/${name}`, detail: "symlink → t" })),
+    );
+    expect(listed(links)).toEqual(["    x/a  symlink → t", "    x/b  symlink → t"]);
+  });
+
+  test("critical and info findings never fold", () => {
+    for (const severity of ["critical", "info"] as const) {
+      const found = binaries(3, "data/").map((each) => Object.assign(each, { severity }));
+      expect(listed(found)).toHaveLength(3);
+    }
+  });
+
+  test("without folding, every file is listed", () => {
+    expect(listed(binaries(54, "data/"), false)).toHaveLength(54);
+    expect(String(renderFindings("fixture", binaries(54, "data/")))).toContain("data/53.bin");
+  });
+
+  test("a directory name shows no secret", () => {
+    const [line] = listed(binaries(2, `keys/${GITHUB_TOKEN}/`));
+    expect(line).toStartWith("    2 binary files in keys/ghp_");
+    expect(line).not.toContain(GITHUB_TOKEN);
+  });
+
+  test("a directory name shows its control characters", () => {
+    expect(listed(binaries(2, `a${ESC}\nb/`))).toEqual([
+      "    2 binary files in a^[^Jb/ (list them with --verbose)",
+    ]);
+  });
 });
 
 const atColumns = (columns: number): (() => void) => {

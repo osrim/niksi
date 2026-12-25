@@ -59,6 +59,26 @@ test("executable, symlink, binary, and archive files are flagged", () => {
   ).toBe(true);
 });
 
+test("a file that is not what its extension says does not share its detail with other files", () => {
+  const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x00]);
+  const details = scan(
+    file("a/x.7z", elf),
+    file("a/x.ttf", elf, "100755"),
+    file("a/y.7z", "7z\0"),
+    file("a/y.bin", elf, "100755"),
+  )
+    .filter(({ rule }) => rule !== "misleading-extension")
+    .map((f) => [f.file, f.detail]);
+  expect(details).toEqual([
+    ["a/x.7z", "archive file, not a real .7z"],
+    ["a/x.ttf", "executable file, not a real .ttf"],
+    ["a/x.ttf", "binary file, not a real .ttf"],
+    ["a/y.7z", "archive file"],
+    ["a/y.bin", "executable file"],
+    ["a/y.bin", "binary file"],
+  ]);
+});
+
 const skill = (...lines: string[]) => file("SKILL.md", `---\n${lines.join("\n")}\n---\nbody\n`);
 
 const findingsFor = (rule: Finding["rule"], ...files: SkillFile[]) =>
@@ -613,7 +633,7 @@ test("a script named by its shebang is a text file", () => {
 test("a media name on bytes without its magic keeps binary at warn", () => {
   expect(
     scan(file("assets/logo.png", "\x89PNG\0\0")).map((f) => [f.rule, f.severity, f.detail]),
-  ).toEqual([["binary", "warn", "binary file"]]);
+  ).toEqual([["binary", "warn", "binary file, not a real .png"]]);
 });
 
 test("a UTF-16 or UTF-32 file with a byte-order mark is scanned as text", () => {

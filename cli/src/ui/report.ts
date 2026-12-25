@@ -3,6 +3,7 @@ import { isSymlink, type SkillFile } from "../core/skill/files.ts";
 import { byExplanation, type Finding, type Severity } from "../core/scan/index.ts";
 import { maskPath, shownPlace } from "../core/scan/redact.ts";
 import { rulePage } from "../core/scan/rule-list.ts";
+import { saysOnlyFileType } from "../core/scan/rules.ts";
 import { plural } from "../core/plural.ts";
 import {
   block,
@@ -72,15 +73,41 @@ const detailOf = (finding: Finding, section: Severity): SafeText => {
   return marks.length > 0 ? safe`${detail}${dim(` (${marks.join(", ")})`)}` : detail;
 };
 
-const renderRuleGroup = (group: Finding[], section: Severity): SafeText[] => {
+// Up to the last "/" of a path, or the "!" between an archive and its member.
+const directoryOf = (file: string): string => /^.*[/!]/su.exec(file)?.[0] ?? "./";
+
+// File-type findings with the same key say the same about the files of one directory. Any other
+// finding is its own key.
+const foldKey = (finding: Finding): string | Finding => {
+  const { severity, confidence, accepted, file } = finding;
+  const plain = severity === "warn" && confidence !== "low" && !accepted;
+  return plain && file && saysOnlyFileType(finding) ? directoryOf(file) : finding;
+};
+
+export interface RenderOptions {
+  // Print the equal file-type findings of a directory as one line, which points to `--verbose`.
+  fold?: boolean;
+}
+
+const renderRuleGroup = (group: Finding[], section: Severity, fold: boolean): SafeText[] => {
   const { rule, help, hint } = group[0]!;
   const lines = [safe`  ${bold(rule)}: ${help}`];
-  const width = group.reduce(
-    (widest, finding) => Math.max(widest, widthOf(shownPlace(finding))),
+  const rows = [...Map.groupBy(group, (finding) => (fold ? foldKey(finding) : finding)).values()];
+  const width = rows.reduce(
+    (widest, [finding, ...more]) =>
+      more.length > 0 ? widest : Math.max(widest, widthOf(shownPlace(finding!))),
     0,
   );
   let previous: Finding | undefined;
-  for (const finding of group) {
+  for (const [first, ...more] of rows) {
+    const finding = first!;
+    if (more.length > 0) {
+      const files = `${plural(more.length + 1, finding.detail)} in`;
+      const how = dim("(list them with --verbose)");
+      lines.push(safe`    ${files} ${directoryOf(maskPath(finding.file!))} ${how}`);
+      previous = undefined;
+      continue;
+    }
     const where = shownPlace(finding);
     const repeated = finding.file === previous?.file && finding.line === previous?.line;
     const shown = repeated ? "" : where;
@@ -91,24 +118,30 @@ const renderRuleGroup = (group: Finding[], section: Severity): SafeText[] => {
   return [...lines, safe`    ${hint}`, safe`    ${dim(`Learn more: ${rulePage(rule)}`)}`];
 };
 
-export const renderFindingSections = (findings: Finding[]): SafeText[] =>
+export const renderFindingSections = (
+  findings: Finding[],
+  { fold = false }: RenderOptions = {},
+): SafeText[] =>
   (["critical", "warn", "info"] as const).flatMap((severity) => {
     const bucket = findings.filter((finding) => finding.severity === severity);
     if (bucket.length === 0) return [];
     const heading = bold(SEVERITY_COLOR[severity](sectionTitle(severity, bucket)));
-    return [
-      joinText(
-        [heading, ...byExplanation(bucket).flatMap((group) => renderRuleGroup(group, severity))],
-        "\n",
-      ),
-    ];
+    const groups = byExplanation(bucket).flatMap((group) => renderRuleGroup(group, severity, fold));
+    return [joinText([heading, ...groups], "\n")];
   });
 
-export const renderFindings = (name: string, findings: Finding[]): SafeText =>
+export const renderFindings = (
+  name: string,
+  findings: Finding[],
+  options: RenderOptions = {},
+): SafeText =>
   findings.length === 0
     ? safe`${skillName(name)}: no findings`
     : joinText(
-        [safe`${skillName(name)}: ${bold("security scan")}`, ...renderFindingSections(findings)],
+        [
+          safe`${skillName(name)}: ${bold("security scan")}`,
+          ...renderFindingSections(findings, options),
+        ],
         "\n\n",
       );
 

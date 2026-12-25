@@ -54,6 +54,15 @@ const paged = (patch: string): string =>
   );
 
 describe("renderSession", () => {
+  test("lists every finding of files that the review folds into one line", () => {
+    const findings = ["a", "b", "c"].map((name) =>
+      finding({ rule: "binary", file: `data/${name}.bin`, detail: "binary file" }),
+    );
+    const session = renderSession([{ name: "alpha", files: [], findings }], "files", numberLines);
+
+    for (const { file: path } of findings) expect(plain(session)).toContain(`${path}  binary file`);
+  });
+
   test("starts a flagged skill with its findings, before its files", () => {
     const session = renderSession(
       [

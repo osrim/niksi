@@ -71,21 +71,31 @@ charlie: 4 links to 1 host: github.com, 3 other info findings (12 files)
 
 A skill with a warn or critical finding is a block, in this order:
 
-1. Every warn and critical finding in full: the rule and what it saw, file and line, detail. Below them, one line says when the finding is normal and what to check, and one links to [rules.md](rules.md).
+1. Every warn and critical finding: the rule and what it saw, file and line, detail. Equal file-type findings fold into one line (see below). Below the findings of a rule, one line says when the finding is normal and what to check, and one links to [rules.md](rules.md).
 2. Its `info` findings as one line, in the form above.
 3. The `description` and `allowed-tools` values from the `SKILL.md` frontmatter.
-4. Its notable files, each with its size. A notable file is a script, an executable, a binary, an archive, or a symlink, plus any file with a warn or critical finding. Other text files, such as Markdown, JSON, YAML, or SVG, are left out.
-5. `and 58 more files (list them with --verbose)`, when files were left out.
+4. Its notable files, each with its size. A notable file is a script, an executable, a binary, an archive, or a symlink that no warn or critical finding names. Other text files, such as Markdown, JSON, YAML, or SVG, are left out.
+5. `and 58 more files (list them with --verbose)`, when files were left out. Files that a finding names or counts are not part of this number.
 
-`update` shows the change in place of the files. A changed skill's line or block starts with its name and revision range, then its changed lines under each file name. A change of more than 10 lines, or of more than 4,000 characters, shows its diff stat instead, each changed file with its line counts, and says how to read the diff. A file that is new, deleted, renamed, or binary, or whose executable bit changed, says so after its name. Secrets in these lines and in file names are [masked](#masked-secrets). A space at the end of a changed line shows as `·`. When only files that `niksi` does not install changed, the change reads `No file changes.` A skill with no new warn or critical finding adds its `info` line to the range, as in `alpha: v1.0.0 → v1.1.0, no findings` or `bravo: v1.0.0 → v1.1.0, no new findings, 2 findings unchanged since install`, and gets no question. A flagged skill's block then lists every new warn and critical finding in full, its `info` line, and the count of unchanged findings, with no frontmatter values and no file list. Skills whose revision moved without file changes fold into one line, as in `No file changes: bravo, charlie`.
+When two or more files in one directory get the same `binary`, `archive`, or `executable` warn finding, the review shows one line for them, with their number and directory. The count of findings, in the heading and in the question, stays the same.
 
-`--verbose` lists every file of every skill, with the frontmatter values above the paths, and every `info` finding. In `update`, it lists them for each changed skill, above its range and changed lines.
+```text
+54 warn findings
+  binary: ships a file that is not plain text
+    54 binary files in data/ (list them with --verbose)
+```
+
+A critical finding never folds. A file that also has another finding keeps that finding on its own line. A file whose content does not match its extension also stays on its own, as in `data/logo.ttf  binary file, not a real .ttf`. `nik audit` folds the same lines. `--verbose`, `Read files…`, `nik audit --json`, and `nik update --report` list every file.
+
+`update` shows the change in place of the files. A changed skill's line or block starts with its name and revision range, then its changed lines under each file name. A change of more than 10 lines, or of more than 4,000 characters, shows its diff stat instead, each changed file with its line counts, and says how to read the diff. A file that is new, deleted, renamed, or binary, or whose executable bit changed, says so after its name. Secrets in these lines and in file names are [masked](#masked-secrets). A space at the end of a changed line shows as `·`. When only files that `niksi` does not install changed, the change reads `No file changes.` A skill with no new warn or critical finding adds its `info` line to the range, as in `alpha: v1.0.0 → v1.1.0, no findings` or `bravo: v1.0.0 → v1.1.0, no new findings, 2 findings unchanged since install`, and gets no question. A flagged skill's block then lists every new warn and critical finding in the form above, its `info` line, and the count of unchanged findings, with no frontmatter values and no file list. Skills whose revision moved without file changes fold into one line, as in `No file changes: bravo, charlie`.
+
+`--verbose` lists every file of every skill, with the frontmatter values above the paths, and every finding on its own line, `info` findings included. In `update`, it lists them for each changed skill, above its range and changed lines.
 
 ## Reading files
 
 A warn or critical question and the final write confirmation offer `Read files…`. In `update`, they offer `Read the changes…` and `Read all files…` instead. Each opens one pager session, then asks the same question again. From a warn or critical question, the session holds that skill. From the write confirmation, it holds every approved skill in the batch, in review order.
 
-`Read the changes…` shows the full diff of each skill, and nothing else. It shows the text as it is, with any secret in it. `Read files…` and `Read all files…` show the files. Each skill's section starts with its findings, in the same form as in the review. A skill with no findings has no findings section. Then the section shows `SKILL.md`, then the other files by path. Each file starts with its path and size, and its lines are numbered. A symlink shows its target. A binary file shows its size. A text file shows the text the scan reads: without NUL bytes, and decoded from UTF-16 or UTF-32 when it starts with a byte-order mark.
+`Read the changes…` shows the full diff of each skill, and nothing else. It shows the text as it is, with any secret in it. `Read files…` and `Read all files…` show the files. Each skill's section starts with its findings, each on its own line. A skill with no findings has no findings section. Then the section shows `SKILL.md`, then the other files by path. Each file starts with its path and size, and its lines are numbered. A symlink shows its target. A binary file shows its size. A text file shows the text the scan reads: without NUL bytes, and decoded from UTF-16 or UTF-32 when it starts with a byte-order mark.
 
 Control characters in files and diffs show as caret markers, for example `^[` for ESC. Other control and format characters, such as a bidi override, show as their code point, for example `<U+202E>`. Skill names, file paths, and finding details show the same way in the file list, the findings, and the session, so a skill cannot hide text or change the screen with escape codes. The same holds for everything else that `niksi` prints for a person, whatever supplied it: a skill, a source, `niksi-lock.json`, a Git ref, or an error message from Git. Output for a program, such as `--json`, is not changed. A finding shortens a long line, with `…` where text is cut, and the session shows the whole line, with any secret in it. Files are syntax-colored when `bat` is on `PATH`. The session goes to `$PAGER`, else `less`. When `LESS` is unset, `niksi` sets `LESS=R`, so `less` opens on the alternate screen. Press `q` to leave the pager: the screen is as it was, the question sits under its findings, and nothing you paged through stays in the scrollback. A `PAGER` or `LESS` you set is used as it is. If the pager does not start or exits nonzero, `niksi` prints the session inline.
 
@@ -106,12 +116,12 @@ A file is text when its extension is `.md`, `.txt`, `.sh`, `.bash`, `.zsh`, `.py
 | Text file that contains a NUL byte | `critical` |
 | Executable that does not start with `#!`, binary, or archive file | `warn` |
 | Executable that starts with `#!`. The scan reads its text. | `info` |
-| Binary PNG, JPEG, GIF, WebP, PDF, WOFF, WOFF2, or ICO file whose first bytes match its extension | `info` |
+| Binary PNG, JPEG, GIF, WebP, PDF, WOFF, WOFF2, TTF, OTF, or ICO file whose first bytes match its extension | `info` |
 | `SKILL.md` that is not UTF-8. The finding names the byte offset of the first invalid sequence. | `critical` |
 | Other Markdown file or script (`.sh`, `.bash`, `.zsh`, `.py`, `.js`, `.mjs`, `.cjs`, `.ts`, or a file that starts with `#!`) that is not UTF-8 | `warn` |
 | Other text file that is not UTF-8 | `info` |
 | ELF, Mach-O, or PE executable, or a file that starts with `#!`, under an image, audio, video, font, document, or `.md` extension, such as an ELF binary named `logo.png` | `critical` |
-| PNG, JPEG, GIF, WebP, PDF, WOFF, WOFF2, ICO, or ZIP file under the extension of another of these formats, such as a PNG named `photo.jpg`. Also an ELF, Mach-O, or PE executable under a text extension. | `warn` |
+| PNG, JPEG, GIF, WebP, PDF, WOFF, WOFF2, TTF, OTF, ICO, or ZIP file under the extension of another of these formats, such as a PNG named `photo.jpg` or a TrueType font named `a.woff`. Also an ELF, Mach-O, or PE executable under a text extension. | `warn` |
 | Bundled agent configuration: `plugin.json`, `.mcp.json`, `settings.json`, `hooks.json`, `opencode.json`, `opencode.jsonc` | `critical` |
 | Invisible characters | See [Invisible characters](#invisible-characters) |
 | Escaped invisible characters, such as `&#8203;` | See [Escaped invisible characters](#escaped-invisible-characters) |
@@ -120,7 +130,7 @@ A file is text when its extension is `.md`, `.txt`, `.sh`, `.bash`, `.zsh`, `.py
 | Bundled `package.json`, `setup.py`, or `pyproject.toml` with a script that runs on install | See [Install hooks](#install-hooks) |
 | Bundled `package.json` dependency from a URL or a Git host | See [Dependency sources](#dependency-sources) |
 
-The image, audio, video, font, and document extensions are `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico`, `.bmp`, `.svg`, `.tif`, `.tiff`, `.avif`, `.heic`, `.mp3`, `.mp4`, `.m4a`, `.wav`, `.ogg`, `.flac`, `.webm`, `.mov`, `.avi`, `.mkv`, `.woff`, `.woff2`, `.ttf`, `.otf`, `.eot`, `.pdf`, `.doc`, `.docx`, `.xls`, `.xlsx`, `.ppt`, `.pptx`, `.odt`, `.rtf`, and `.epub`. A PE executable starts with `MZ` and has a `PE` header where its DOS header points. A universal Mach-O executable counts when every slice its header lists starts with a Mach-O header, so a Java class, which starts with the same bytes, does not. The ZIP extensions are `.zip`, `.docx`, `.xlsx`, and `.pptx`.
+The image, audio, video, font, and document extensions are `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico`, `.bmp`, `.svg`, `.tif`, `.tiff`, `.avif`, `.heic`, `.mp3`, `.mp4`, `.m4a`, `.wav`, `.ogg`, `.flac`, `.webm`, `.mov`, `.avi`, `.mkv`, `.woff`, `.woff2`, `.ttf`, `.otf`, `.eot`, `.pdf`, `.doc`, `.docx`, `.xls`, `.xlsx`, `.ppt`, `.pptx`, `.odt`, `.rtf`, and `.epub`. A PE executable starts with `MZ` and has a `PE` header where its DOS header points. A universal Mach-O executable counts when every slice its header lists starts with a Mach-O header, so a Java class, which starts with the same bytes, does not. `.ttf` and `.otf` count as one format, because both extensions can hold the same kinds of outlines. The ZIP extensions are `.zip`, `.docx`, `.xlsx`, and `.pptx`.
 
 #### Archive members
 

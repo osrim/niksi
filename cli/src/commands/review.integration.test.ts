@@ -39,6 +39,54 @@ afterAll(async () => {
   await rm(tmp, { recursive: true, force: true });
 });
 
+test("54 equal binaries stay one line in the review, and every one is in --json and --verbose", async () => {
+  const project = join(tmp, "binaries-project");
+  const source = join(project, "skills");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(source, "demo", "See https://docs.niksi.dev\n");
+  await mkdir(join(source, "demo", "data"));
+  const names = Array.from({ length: 54 }, (_, i) => `data/${i}.bin`);
+  await Promise.all(names.map((name) => writeFile(join(source, "demo", name), "\0")));
+  await writeFile(join(source, "demo", "data", "font.ttf"), "\0\u0001\0\0\0\u0012");
+  const folded = "54 binary files in data/ (list them with --verbose)";
+
+  const asked = await runTerminal(
+    project,
+    [
+      { on: "Install demo with 54 warn findings?", send: "\r" },
+      { on: "Add 1 skill?", send: "\r" },
+    ],
+    "add",
+    "./skills",
+    "demo",
+    "-p",
+    "--agent",
+    "claude",
+  );
+  expect(asked.exitCode).toBe(0);
+  const review = asked.stdout.slice(
+    asked.stdout.indexOf("demo: security scan"),
+    asked.stdout.indexOf("Install demo with"),
+  );
+  expect(review).toContain(folded);
+  expect(review).not.toContain(".bin");
+  // Four more rows hold the question and its three options.
+  expect(review.split("\n").length + 4).toBeLessThanOrEqual(24);
+
+  const audited = await runCli(project, "audit");
+  expect(audited.exitCode).toBe(1);
+  expect(audited.stdout).toContain(folded);
+
+  const json = await runCli(project, "audit", "--json");
+  const [skill] = JSON.parse(json.stdout).skills;
+  const warned = skill.findings.filter(({ severity }: { severity: string }) => severity === "warn");
+  expect(warned.map(({ file }: { file: string }) => file).toSorted()).toEqual(names.toSorted());
+
+  const verbose = await runCli(project, "audit", "--verbose");
+  expect(verbose.stdout).not.toContain(folded);
+  for (const name of names) expect(verbose.stdout).toContain(name);
+});
+
 test("a non-interactive add and update print the review and never start a pager", async () => {
   const project = join(tmp, "project");
   const source = join(tmp, "source");
@@ -52,10 +100,10 @@ test("a non-interactive add and update print the review and never start a pager"
   expect(added.exitCode).toBe(0);
   expect(added.stdout).toContain("description: test");
   expect(added.stdout).not.toContain("allowed-tools:");
-  expect(added.stdout).toContain("run.sh (");
-  expect(added.stdout).toContain("executable");
+  expect(added.stdout).toContain("run.sh  executable file");
+  expect(added.stdout).not.toContain("run.sh (");
   expect(added.stdout).toContain("1 link to 1 host: docs.niksi.dev");
-  expect(added.stdout).toContain("and 1 more file (list them with --verbose)");
+  expect(added.stdout).toContain("│  1 more file (list them with --verbose)");
 
   await makeSkill(source, "demo", "See https://docs.niksi.dev\nversion two\n");
   const updated = await runCli(project, "update", "--all", "--yes");

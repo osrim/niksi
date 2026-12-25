@@ -3,7 +3,7 @@ import type { Finding } from "../core/scan/index.ts";
 import { masksChange, type FilePatch, type PatchLine } from "../core/patch.ts";
 import { MASK } from "../core/scan/redact.ts";
 import { plural } from "../core/plural.ts";
-import { ARCHIVE_EXTS } from "../core/scan/rules.ts";
+import { ARCHIVE_EXTS } from "../core/scan/file-signature.ts";
 import { asText, parseFrontmatter } from "../core/skill/frontmatter.ts";
 import {
   decodeText,
@@ -14,7 +14,17 @@ import {
 } from "../core/skill/files.ts";
 import { colorStat } from "./pager.ts";
 import { fileLabel, renderFindings, renderFindingSections } from "./report.ts";
-import { block, dim, green, joinText, red, safe, skillName, type SafeText } from "./style.ts";
+import {
+  block,
+  dim,
+  green,
+  joinText,
+  red,
+  safe,
+  skillName,
+  type Printable,
+  type SafeText,
+} from "./style.ts";
 
 const FRONTMATTER_KEYS = ["description", "allowed-tools"];
 
@@ -100,28 +110,28 @@ export const infoSummary = (info: Finding[]): string | undefined => {
   return `${linkSummary(links)}, ${plural(others, "other info finding", "other info findings")}`;
 };
 
-const isNotable = (file: SkillFile, flaggedPaths: Set<string>): boolean =>
-  kindOf(file) !== "text" || flaggedPaths.has(file.path);
+// The files that no finding names.
+const renderOthers = (files: SkillFile[]): Printable[] => {
+  const notable = files.filter((file) => kindOf(file) !== "text");
+  const left = files.length - notable.length;
+  const count = `${notable.length === 0 ? "" : "and "}${plural(left, "more file")} (list them with --verbose)`;
+  return [...notable.map(fileLabel), ...(left === 0 ? [] : [count])];
+};
 
 const renderFlagged = (
   skill: { name: string; files: SkillFile[] },
   stops: Finding[],
   summary: string | undefined,
 ): SafeText => {
-  const flaggedPaths = new Set(stops.flatMap((finding) => finding.file ?? []));
-  const notable = skill.files.filter((file) => isNotable(file, flaggedPaths));
-  const left = skill.files.length - notable.length;
+  const named = new Set(stops.map((finding) => finding.file));
   const frontmatter = renderFrontmatter(skill.files);
+  const others = renderOthers(skill.files.filter((file) => !named.has(file.path)));
   return joinText(
     [
-      renderFindings(skill.name, stops),
+      renderFindings(skill.name, stops, { fold: true }),
       ...(summary === undefined ? [] : ["", summary]),
       ...(frontmatter.length === 0 ? [] : ["", ...frontmatter]),
-      "",
-      ...notable.map(fileLabel),
-      ...(left === 0
-        ? []
-        : [`and ${plural(left, "more file", "more files")} (list them with --verbose)`]),
+      ...(others.length === 0 ? [] : ["", ...others]),
     ],
     "\n",
   );
@@ -216,7 +226,7 @@ const renderChange = (
   return joinText(
     [
       joinText([head, ...edits], "\n"),
-      ...renderFindingSections(stops),
+      ...renderFindingSections(stops, { fold: !listUnchanged }),
       ...(summary === undefined ? [] : [summary]),
       ...(fold === undefined ? [] : [fold]),
       ...(listUnchanged ? renderFindingSections(unchanged) : []),

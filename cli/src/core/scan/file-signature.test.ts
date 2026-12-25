@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { MODE_FILE } from "../skill/files.ts";
-import { isMedia, misleadingExtension } from "./file-signature.ts";
+import { contentDiffers, isMedia, misleadingExtension } from "./file-signature.ts";
 
 const file = (path: string, bytes: number[] | string) => ({
   path,
@@ -84,4 +84,37 @@ test("isMedia needs the signature of its own extension", () => {
   expect(isMedia(file("hero.webp", "RIFF\x24\0\0\0WEBP"))).toBe(true);
   expect(isMedia(file("logo.png", JPEG))).toBe(false);
   expect(isMedia(file("archive.zip", [0x50, 0x4b, 0x03, 0x04]))).toBe(false);
+});
+
+test("contentDiffers names a file whose bytes are not what its extension says", () => {
+  const TTF = [0x00, 0x01, 0x00, 0x00, 0x00, 0x12];
+  const ZIP = [0x50, 0x4b, 0x03, 0x04];
+  for (const [path, bytes] of [
+    ["fonts/a.ttf", [0x01, 0x02]],
+    ["fonts/a.woff", TTF],
+    ["logo.png", JPEG],
+    ["logo.png", ELF],
+    ["song.mp3", PNG],
+    ["old.eot", ELF],
+    ["pack.7z", ELF],
+    ["pack.zip", PNG],
+    ["pack.7z", ZIP],
+    ["data.json", ELF],
+  ] as const) {
+    expect([path, contentDiffers(file(path, [...bytes]))]).toEqual([path, true]);
+  }
+  for (const [path, bytes] of [
+    ["fonts/a.ttf", TTF],
+    ["fonts/a.otf", TTF],
+    ["data.bin", ELF],
+    ["bin/tool", ELF],
+    ["data.bin", [0x01, 0x02]],
+    ["song.mp3", [0x01, 0x02]],
+    ["book.epub", ZIP],
+    ["report.docx", ZIP],
+    ["pack.7z", [0x37, 0x7a]],
+  ] as const) {
+    expect([path, contentDiffers(file(path, [...bytes]))]).toEqual([path, false]);
+  }
+  expect(contentDiffers(file("run.sh", "#!/bin/sh\n"))).toBe(false);
 });

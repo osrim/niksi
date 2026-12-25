@@ -10,6 +10,7 @@ type Format =
   | "PDF document"
   | "WOFF font"
   | "WOFF2 font"
+  | "OpenType font"
   | "ICO icon"
   | "ZIP archive"
   | "ELF executable"
@@ -24,7 +25,8 @@ const THIN_MACH_O = [
   "\xfe\xed\xfa\xce",
 ];
 
-// "?" matches any byte: a WebP stores its size at bytes 4 to 7.
+// "?" matches any byte: a WebP stores its size at bytes 4 to 7. An OpenType font names its outlines,
+// then counts its tables in two bytes. The first one is always 0, so text never matches.
 const MAGIC: [Format, string[]][] = [
   ["PNG image", ["\x89PNG\r\n\x1a\n"]],
   ["JPEG image", ["\xff\xd8\xff"]],
@@ -33,6 +35,7 @@ const MAGIC: [Format, string[]][] = [
   ["PDF document", ["%PDF-"]],
   ["WOFF font", ["wOFF"]],
   ["WOFF2 font", ["wOF2"]],
+  ["OpenType font", ["\0\x01\0\0\0", "true\0", "OTTO\0"]],
   ["ICO icon", ["\0\0\x01\0"]],
   ["ZIP archive", ["PK\x03\x04"]],
   ["ELF executable", ["\x7fELF"]],
@@ -49,6 +52,8 @@ const MEDIA: Record<string, Format> = {
   ".pdf": "PDF document",
   ".woff": "WOFF font",
   ".woff2": "WOFF2 font",
+  ".ttf": "OpenType font",
+  ".otf": "OpenType font",
   ".ico": "ICO icon",
 };
 
@@ -64,9 +69,13 @@ const MEDIA_EXTS = ".png .jpg .jpeg .gif .webp .ico .bmp .svg .tif .tiff .avif .
 const AUDIO_VIDEO_EXTS = ".mp3 .mp4 .m4a .wav .ogg .flac .webm .mov .avi .mkv";
 const FONT_EXTS = ".woff .woff2 .ttf .otf .eot";
 const DOCUMENT_EXTS = ".pdf .doc .docx .xls .xlsx .ppt .pptx .odt .rtf .epub";
-const DISGUISES = new Set(
-  [MEDIA_EXTS, AUDIO_VIDEO_EXTS, FONT_EXTS, DOCUMENT_EXTS, ".md"].join(" ").split(" "),
-);
+const TYPED_EXTS = [MEDIA_EXTS, AUDIO_VIDEO_EXTS, FONT_EXTS, DOCUMENT_EXTS].join(" ").split(" ");
+const DISGUISES = new Set([...TYPED_EXTS, ".md"]);
+
+export const ARCHIVE_EXTS = new Set([".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"]);
+
+const NAMES_A_FORMAT = new Set([...TYPED_EXTS, ...ARCHIVE_EXTS]);
+const ZIP_INSIDE = new Set([".epub", ".odt"]);
 
 const BINARY_EXECUTABLES = new Set<Format>([
   "ELF executable",
@@ -130,4 +139,14 @@ export const misleadingExtension = (
     return { severity: "warn", detail };
   }
   return undefined;
+};
+
+// Wider than `misleadingExtension`: also a `.png` with unknown bytes, or a PNG named `.mp3`.
+export const contentDiffers = (file: SkillFile): boolean => {
+  if (misleadingExtension(file)) return true;
+  const ext = extension(file);
+  const format = sniff(file.content);
+  if (!format) return ext in MEDIA;
+  if (ext in EXPECTED || (format === "ZIP archive" && ZIP_INSIDE.has(ext))) return false;
+  return NAMES_A_FORMAT.has(ext);
 };

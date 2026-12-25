@@ -16,7 +16,7 @@ import { embeddedSecrets } from "./embedded-secret.ts";
 import { invalidEncoding } from "./encoding.ts";
 import { escapedInvisibles } from "./escaped-invisible.ts";
 import { EXFIL_HOST } from "./exfil-host.ts";
-import { isMedia, misleadingExtension } from "./file-signature.ts";
+import { ARCHIVE_EXTS, contentDiffers, isMedia, misleadingExtension } from "./file-signature.ts";
 import { holderStart } from "./held-match.ts";
 import { hiddenHtml } from "./hidden-html.ts";
 import { invisibleCharacters } from "./invisible.ts";
@@ -70,7 +70,22 @@ export const finding = (rule: Rule, fields: Fields): RawFinding => {
   return { ...found, severity: gated(found.severity, found.confidence) };
 };
 
-export const ARCHIVE_EXTS = new Set([".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"]);
+type FileTypeRule = "archive" | "binary" | "executable";
+
+const fileTypeDetail = (rule: FileTypeRule): string => `${rule} file`;
+
+const fileTypeFinding = (rule: FileTypeRule, file: SkillFile): RawFinding => {
+  const type = fileTypeDetail(rule);
+  const detail = contentDiffers(file)
+    ? `${type}, not a real ${extname(file.path).toLowerCase()}`
+    : type;
+  return finding(rule, { severity: "warn", file: file.path, detail });
+};
+
+// The finding says what type of file it is, and nothing else about it.
+export const saysOnlyFileType = ({ rule, detail }: Pick<RawFinding, "rule" | "detail">): boolean =>
+  (rule === "archive" || rule === "binary" || rule === "executable") &&
+  detail === fileTypeDetail(rule);
 
 const AGENT_CONFIG_FILES = new Set([
   "plugin.json",
@@ -88,7 +103,7 @@ const binaryFinding = (file: SkillFile): RawFinding =>
         file: file.path,
         detail: `media file (${extname(file.path).toLowerCase()})`,
       })
-    : finding("binary", { severity: "warn", file: file.path, detail: "binary file" });
+    : fileTypeFinding("binary", file);
 
 // `normalize` joins with the native separator, so only that one starts a parent segment.
 const climbsOut = (path: string): boolean => path === ".." || path.startsWith(`..${sep}`);
@@ -112,19 +127,18 @@ const fileFlags: Scanner = ({ files, textOf }) => {
     }
     if (file.mode === MODE_EXEC) {
       // The scan reads a script's text, so only an opaque executable needs a look.
-      const script = startsWithShebang(file);
       findings.push(
-        finding("executable", {
-          severity: script ? "info" : "warn",
-          file: file.path,
-          detail: script ? "executable script" : "executable file",
-        }),
+        startsWithShebang(file)
+          ? finding("executable", {
+              severity: "info",
+              file: file.path,
+              detail: "executable script",
+            })
+          : fileTypeFinding("executable", file),
       );
     }
     if (ARCHIVE_EXTS.has(extname(file.path).toLowerCase())) {
-      findings.push(
-        finding("archive", { severity: "warn", file: file.path, detail: "archive file" }),
-      );
+      findings.push(fileTypeFinding("archive", file));
     } else {
       const read = textOf(file);
       if (!read) {

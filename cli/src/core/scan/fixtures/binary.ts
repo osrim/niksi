@@ -13,13 +13,13 @@ export default [
     name: "a media extension on other bytes",
     path: "assets/logo.png",
     content: new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x00]),
-    fire: [{ severity: "warn", detail: "binary file" }],
+    fire: [{ severity: "warn", detail: "binary file, not a real .png" }],
   },
   {
     name: "a JPEG named as a PNG",
     path: "assets/logo.png",
     content: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
-    fire: [{ severity: "warn", detail: "binary file" }],
+    fire: [{ severity: "warn", detail: "binary file, not a real .png" }],
   },
   {
     name: "F13 a PNG image",
@@ -46,6 +46,42 @@ export default [
     path: "fonts/inter.woff2",
     content: new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00, 0x01, 0x00, 0x00]),
     fire: [{ severity: "info" }],
+  },
+  {
+    name: "a TrueType font",
+    path: "fonts/inter.ttf",
+    content: new Uint8Array([0x00, 0x01, 0x00, 0x00, 0x00, 0x12, 0x01, 0x00]),
+    fire: [{ severity: "info", detail: "media file (.ttf)" }],
+  },
+  {
+    name: "a TrueType font from an Apple tool",
+    path: "fonts/geneva.ttf",
+    content: new Uint8Array([0x74, 0x72, 0x75, 0x65, 0x00, 0x12, 0x01, 0x00]),
+    fire: [{ severity: "info" }],
+  },
+  {
+    name: "an OpenType font with CFF outlines",
+    path: "fonts/inter.OTF",
+    content: new Uint8Array([0x4f, 0x54, 0x54, 0x4f, 0x00, 0x0c, 0x00, 0x80]),
+    fire: [{ severity: "info", detail: "media file (.otf)" }],
+  },
+  {
+    name: "an OpenType font with TrueType outlines",
+    path: "fonts/inter.otf",
+    content: new Uint8Array([0x00, 0x01, 0x00, 0x00, 0x00, 0x12, 0x01, 0x00]),
+    fire: [{ severity: "info" }],
+  },
+  {
+    name: "a TTF name on other bytes",
+    path: "fonts/inter.ttf",
+    content: new Uint8Array([0x00, 0x01, 0x02, 0x03, 0x04, 0x05]),
+    fire: [{ severity: "warn" }],
+  },
+  {
+    name: "an OTF name on other bytes",
+    path: "fonts/inter.otf",
+    content: new Uint8Array([0x4f, 0x54, 0x54, 0x00, 0x00, 0x0c]),
+    fire: [{ severity: "warn" }],
   },
   {
     name: "an icon",

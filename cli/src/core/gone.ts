@@ -2,7 +2,7 @@ import { join, relative } from "node:path";
 import { addFlags } from "./add-command.ts";
 import { placementOf } from "./install/lockfile.ts";
 import type { InstalledSkill } from "./install/destination.ts";
-import { planRemoval, type Outcome } from "./install/removal-plan.ts";
+import { planRemoval } from "./install/removal-plan.ts";
 import type { Scope } from "./paths.ts";
 import { nikCommand, shellWord } from "./shell-word.ts";
 import { parseCoordinate } from "./source/coordinate.ts";
@@ -15,16 +15,19 @@ export interface GoneSkill {
   path: string;
   // The paths of the skills in the source that have its name.
   namesakes: string[];
-  // What `remove` does with the installed files: `purge` deletes the only copy of them.
-  removal: "delete" | "keep" | "purge";
+  // What `remove` does with the installed files.
+  removal: "delete" | "keep";
   remove: string;
   // One command per namesake. Empty when `nik add` could not put it where the gone skill is.
   adds: string[];
 }
 
 // Removal deletes files, so its command names the scope even where scopeFlag leaves it out.
-export const removeCommand = (name: string, scope: Scope, flags: string[] = []): string =>
-  nikCommand("remove", [name], [scope === "global" ? "-g" : "-p", ...flags]);
+export const removeCommand = (name: string, scope: Scope): string =>
+  nikCommand("remove", [name], [scope === "global" ? "-g" : "-p"]);
+
+// Follows the remove command of a skill whose files `nik remove` keeps.
+export const KEEPS_FILES = "to stop tracking it. Any installed files stay until you delete them.";
 
 const GITHUB = /^https:\/\/github\.com\/(?=[^/]+\/[^/]+$)/u;
 
@@ -81,20 +84,18 @@ const goneSkill = async (
   { skills, scope, findNamesakes }: Context,
 ): Promise<GoneSkill> => {
   const { name, path } = skill;
-  const removalOf = async (purged: string[]): Promise<Outcome> =>
-    (await planRemoval({ skills, scope, selected: [name], purged })).get(name)!;
   const namesakes = await findNamesakes(skill, source, upstream);
-  const adds = addCommands(skill, namesakes, scope);
-  const gone = { name, path, namesakes: namesakes.paths };
-  const { kind, onlyCopy } = await removalOf([]);
-  if (kind === "delete") {
-    return { ...gone, removal: "delete", remove: removeCommand(name, scope), adds };
-  }
-  // `nik add` refuses to replace a folder that `nik remove` kept.
-  if (adds.length > 0 && onlyCopy && (await removalOf([name])).kind === "delete") {
-    return { ...gone, removal: "purge", remove: removeCommand(name, scope, ["--purge"]), adds };
-  }
-  return { ...gone, removal: "keep", remove: removeCommand(name, scope), adds: [] };
+  const plan = await planRemoval({ skills, scope, selected: [name] });
+  const removal = plan.get(name)!.kind === "delete" ? "delete" : "keep";
+  return {
+    name,
+    path,
+    namesakes: namesakes.paths,
+    removal,
+    remove: removeCommand(name, scope),
+    // `nik add` refuses to replace a folder that `nik remove` kept.
+    adds: removal === "delete" ? addCommands(skill, namesakes, scope) : [],
+  };
 };
 
 interface Context {

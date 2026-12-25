@@ -21,7 +21,7 @@ import type { Scope } from "../core/paths.ts";
 import { scopeFlag } from "../core/install/scope.ts";
 import { askConfirm, outro as closeFrame, requireTTY, withSpinner } from "./prompt.ts";
 import { logError, logSkillError } from "./report.ts";
-import { removeHint, sourceGone, warnLeftover, warnRestored } from "./status.ts";
+import { sourceGone, untrackHint, warnLeftover, warnRestored } from "./status.ts";
 import { block, dim, safe, skillName, type Printable, type SafeText } from "./style.ts";
 import { hideLinksFromGit } from "./destination.ts";
 import { plural } from "../core/plural.ts";
@@ -127,7 +127,7 @@ const LOCAL_SOURCE_FAILURE: Record<
   }),
   gone: ({ name, path }, scope) => ({
     reason: String(safe`${sourceGone(path)}.`),
-    remedy: removeHint(name, scope),
+    remedy: untrackHint(name, scope),
   }),
 };
 

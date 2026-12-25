@@ -386,25 +386,11 @@ describe("reportVerdicts", () => {
       ],
     ],
     [
-      "the installed copy is the only one",
-      {
-        namesakes: ["ops/tdd"],
-        removal: "purge",
-        remove: "nik remove tdd -p --purge",
-        adds: ["nik add ./team ops/tdd -p"],
-      },
-      [
-        "│  To switch, delete the installed copy, then add the new one:",
-        "│    nik remove tdd -p --purge",
-        "│    nik add ./team ops/tdd -p",
-      ],
-    ],
-    [
       "nik remove would keep the files",
       { namesakes: ["ops/tdd"], removal: "keep" },
       [
         "It has a skill with the same name at ops/tdd.",
-        "│  Run nik remove tdd -p to stop tracking it and keep the files.",
+        "│  Run nik remove tdd -p to stop tracking it. Any installed files stay until you delete them.",
       ],
     ],
   ])("a gone skill prints what to run when %s", (_when, over, lines) => {

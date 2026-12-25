@@ -77,7 +77,7 @@ cli/src/
 `goneSkills` in `core/gone.ts` turns each gone verdict into what `update` says and prints, for the error on the screen, the recap, and the update report. A printed command must work, so it checks first:
 
 - `core/source/namesakes.ts` looks for the namesakes at the revision that `nik add` opens. One finder serves a run, so all gone skills of a source share one discovery and its one fetch of `SKILL.md` files.
-- `planRemoval` says whether `nik remove` deletes the installed files. `nik add` never replaces files that `remove` kept, so without that there is no command to switch. For the only copy of a local skill, `--purge` deletes them.
+- `planRemoval` says whether `nik remove` deletes the installed files. `nik add` never replaces files that `remove` kept, so without that there is no command to switch. `update` never suggests `--purge`, because the files can be the only copy.
 - It drops a `nik add` command that `parseCoordinate` would not read back to the same source.
 
 ## Diff of an update

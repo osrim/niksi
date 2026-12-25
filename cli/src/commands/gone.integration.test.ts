@@ -176,7 +176,7 @@ test("each skill that shares the name of a gone one gets a command that adds tha
   expect(added).toEqual(["plugins/x/skills/deploy", "skills/ops", "skills/web"]);
 });
 
-test("a skill that moved inside a local source is replaced by the commands in the report", async () => {
+test("a skill that moved inside a local source keeps its files and gets no command to switch", async () => {
   const project = await makeProject("local-project");
   await makeSkill(join(project, "team"), "deploy");
   await makeSkill(join(project, "team"), "kept");
@@ -186,15 +186,14 @@ test("a skill that moved inside a local source is replaced by the commands in th
   // Outside the directory that was added, so not a candidate.
   await writeSkill(project, "elsewhere/deploy", "deploy");
 
-  const commands = commandsIn(await reportOf(project, "deploy"));
+  const report = await reportOf(project, "deploy");
 
-  // The source lost its files, so `nik remove` alone keeps the folder, and `nik add` never replaces it.
-  expect(commands).toEqual([
-    "nik remove deploy -p --purge",
-    "nik add ./team ops/deploy --agent claude -p",
-  ]);
-  for (const command of commands) expect(await paste(project, command)).toBe(0);
-  expect((await readSkills(project)).deploy!.path).toBe("team/ops/deploy");
+  expect(report).toContain("It has a skill with the same name at `team/ops/deploy`.");
+  expect(report).toContain("Any installed files stay until you delete them.");
+  expect(commandsIn(report)).toEqual(["nik remove deploy -p"]);
+  expect(await paste(project, "nik remove deploy -p")).toBe(0);
+  expect(Object.keys(await readSkills(project))).toEqual(["kept"]);
+  expect(existsSync(join(project, ".niksi", "skills", "deploy", "SKILL.md"))).toBe(true);
 });
 
 test("a skill that its local source deleted keeps its files, as the report says", async () => {
@@ -206,7 +205,9 @@ test("a skill that its local source deleted keeps its files, as the report says"
 
   const report = await reportOf(project, "deploy");
 
-  expect(report).toContain("Run `nik remove deploy -p` to stop tracking it and keep the files.");
+  expect(report).toContain(
+    "Run `nik remove deploy -p` to stop tracking it. Any installed files stay until you delete them.",
+  );
   expect(await paste(project, "nik remove deploy -p")).toBe(0);
   expect(await readSkills(project)).toEqual({});
   expect(existsSync(join(project, ".niksi", "skills", "deploy", "SKILL.md"))).toBe(true);

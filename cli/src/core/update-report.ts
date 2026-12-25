@@ -1,5 +1,5 @@
 import { scopeFlag } from "./install/scope.ts";
-import type { GoneSkill } from "./gone.ts";
+import { KEEPS_FILES, type GoneSkill } from "./gone.ts";
 import { masksChange, type FilePatch } from "./patch.ts";
 import { plural } from "./plural.ts";
 import { PROJECT_CONFIG_NAME } from "./project-config.ts";
@@ -178,13 +178,10 @@ const goneReason = ({ path, namesakes, removal, remove, adds }: GoneSkill): stri
     `source no longer has ${path ? code(path) : "this skill"}.`,
     ...(places ? [`It has ${found} with the same name at ${places}.`] : []),
   ].join(" ");
-  if (adds.length === 0) {
-    const effect = removal === "keep" ? "stop tracking it and keep the files" : "remove it";
-    return `${lost} Run ${code(remove)} to ${effect}.`;
-  }
-  const effect = removal === "purge" ? " to delete the installed copy" : "";
+  if (removal === "keep") return `${lost} Run ${code(remove)} ${KEEPS_FILES}`;
+  if (adds.length === 0) return `${lost} Run ${code(remove)} to remove it.`;
   const next = adds.length === 1 ? "then" : "then one of these:";
-  return `${lost} To switch, run ${code(remove)}${effect}, ${next} ${adds.map(code).join(", ")}.`;
+  return `${lost} To switch, run ${code(remove)}, ${next} ${adds.map(code).join(", ")}.`;
 };
 
 const reason = (skip: NotUpdated): string => {

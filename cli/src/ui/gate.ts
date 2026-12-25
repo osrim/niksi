@@ -12,7 +12,7 @@ import {
 } from "../core/scan/index.ts";
 import { newFindings } from "../core/scan/new-findings.ts";
 import { ask, type Decisions } from "./decisions.ts";
-import type { PagedSkill } from "./pager.ts";
+import { READ_CHANGES, type PagedSkill } from "./pager.ts";
 import { renderPlan, type Plan } from "./plan.ts";
 import { isInteractive, requireTTY } from "./prompt.ts";
 import { log, note } from "./log.ts";
@@ -39,6 +39,8 @@ export interface ReviewOptions {
   dangerousSkipCriticalApproval?: boolean;
   denyWarn?: boolean | undefined;
   verbose?: boolean | undefined;
+  // The run writes a report, which holds the diffs.
+  writesReport?: boolean;
 }
 
 type Unscanned = Omit<PagedSkill, "findings">;
@@ -100,13 +102,25 @@ const renderNote = (files: SkillFile[]): SafeText => {
   );
 };
 
-const showSkill = (entry: Reviewable, scan: Scan, verbose: boolean | undefined): void => {
+const howToRead = (findings: Finding[], options: ReviewOptions): string => {
+  const asks = !options.yes || stopsOn(findings, options) !== null;
+  if (asks && isInteractive()) return `Choose ${READ_CHANGES} to read the diff.`;
+  // Without --yes, a run with no terminal stops at the confirmation and writes no report.
+  if (!options.yes) return "Run nik update in a terminal to read the diff.";
+  return options.writesReport
+    ? "Read the diff in the report."
+    : "Pass --report <file> to save the diff.";
+};
+
+const showSkill = (entry: Reviewable, scan: Scan, options: ReviewOptions): void => {
+  const { verbose } = options;
   const { name, files, change } = entry;
   const { findings, unchanged } = scan;
   if (verbose) note(renderNote(files), safe`${skillName(name)}: ${plural(files.length, "file")}`);
   for (const warning of entry.warnings ?? []) logWarn(safe`${warning}`);
   if (change) {
-    logBySeverity(renderSkillChange(name, change, findings, { verbose, unchanged }), findings);
+    const shown = { verbose, unchanged, howToRead: howToRead(findings, options) };
+    logBySeverity(renderSkillChange(name, change, findings, shown), findings);
   } else if (verbose) logFindings(name, findings);
   else logBySeverity(renderSkillReview(entry, findings), findings);
 };
@@ -129,7 +143,7 @@ export const reviewSkills = async <T extends Reviewable>(
   );
   const reviews: SkillReview<T>[] = [];
   for (const { item, scan } of reviewed) {
-    showSkill(item, scan, options.verbose);
+    showSkill(item, scan, options);
     const outcome = await reviewSkill(item, scan.findings, options, decisions);
     if (outcome === "approved") {
       reviews.push({ item, outcome, ...scan, acceptedRules: acceptedRulesOf(scan) });

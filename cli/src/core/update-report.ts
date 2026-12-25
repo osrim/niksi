@@ -1,4 +1,5 @@
 import { scopeFlag } from "./install/scope.ts";
+import { shownText, type FilePatch } from "./patch.ts";
 import { plural } from "./plural.ts";
 import { PROJECT_CONFIG_NAME } from "./project-config.ts";
 import { nikCommand } from "./shell-word.ts";
@@ -20,27 +21,30 @@ const SEVERITIES: [Severity, string][] = [
   ["info", "Info"],
 ];
 
-const HIDDEN =
-  // oxlint-disable-next-line no-control-regex -- this regex exists to find control characters.
-  /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu;
+// Control, invisible, and line-separator characters. Tabs and newlines stay for the caller.
+const HIDDEN = /(?![\t\n])[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 
-const reveal = (text: string): string =>
-  text.replace(HIDDEN, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+const escaped = (char: string): string => {
+  const hex = char.codePointAt(0)!.toString(16);
+  return hex.length > 4 ? `\\u{${hex}}` : `\\u${hex.padStart(4, "0")}`;
+};
+
+const reveal = (text: string): string => text.replace(HIDDEN, escaped);
 
 const longestRun = (text: string): number =>
   Math.max(0, ...(text.match(/`+/gu) ?? []).map((run) => run.length));
 
 const code = (text: string): string => {
-  const flat = reveal(text.replace(/\r?\n/gu, " "));
+  const flat = reveal(text.replace(/\r?\n/gu, " ")).replaceAll("\t", escaped);
   const ticks = "`".repeat(longestRun(flat) + 1);
   const pad = flat.includes("`") || flat.startsWith(" ") || flat.endsWith(" ") ? " " : "";
   return `${ticks}${pad}${flat}${pad}${ticks}`;
 };
 
-const fence = (text: string): string[] => {
+const fence = (text: string, language = "text"): string[] => {
   const body = reveal(text.trimEnd());
   const ticks = "`".repeat(Math.max(3, longestRun(body) + 1));
-  return [`${ticks}text`, ...body.split("\n"), ticks];
+  return [`${ticks}${language}`, ...body.split("\n"), ticks];
 };
 
 const revision = (entry: Labelled): string => {
@@ -81,6 +85,54 @@ const renderReviewed = (findings: Finding[], unchanged: number): string[] => [
   ...(unchanged > 0 ? [`${plural(unchanged, "finding")} unchanged since install.`, ""] : []),
 ];
 
+const DIFF_LIMIT = 5000;
+
+type Row = (max: number) => string;
+
+const cutTo = (text: string, max: number): string =>
+  text.length <= max ? text : `${text.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+
+const patchRows = ({ header, hunks }: FilePatch): Row[] => [
+  ...header.map((line) => (max: number) => cutTo(reveal(line), max)),
+  ...hunks.flatMap(({ range, lines }) => [
+    () => range,
+    ...lines.map(
+      (line) => (max: number) => cutTo(reveal(`${line.sign}${shownText(line, max)}`), max),
+    ),
+  ]),
+];
+
+const cutNote = (left: number): string =>
+  `The diff is cut at ${DIFF_LIMIT.toLocaleString("en-US")} characters. ${left === 0 ? "The last line shown is longer." : `${plural(left, "more line")} not shown.`}`;
+
+// The secrets of a line are masked before it is cut, so a cut never shows part of one.
+const renderDiff = (patch: FilePatch[]): string[] => {
+  const rows = patch.flatMap(patchRows);
+  const shown: string[] = [];
+  let room = DIFF_LIMIT;
+  for (const row of rows) {
+    if (room <= 0) break;
+    const text = row(room);
+    shown.push(text);
+    room -= text.length + 1;
+  }
+  const left = rows.length - shown.length;
+  const cut = left > 0 || room < -1;
+  return [
+    "<details>",
+    "<summary>Read the changes</summary>",
+    "",
+    ...fence(shown.join("\n"), "diff"),
+    "",
+    ...(cut ? [cutNote(left), ""] : []),
+    "</details>",
+    "",
+  ];
+};
+
+const renderCompare = ({ compare }: Change): string[] =>
+  compare === undefined ? [] : [`[Compare on ${compare.forge}](${compare.url})`, ""];
+
 const renderChange = ({ name, change, findings, unchanged = 0 }: Reported): string[] =>
   change === undefined
     ? []
@@ -91,7 +143,13 @@ const renderChange = ({ name, change, findings, unchanged = 0 }: Reported): stri
         "",
         ...(change.stat === undefined
           ? ["No file changes.", ""]
-          : [...fence(change.stat), "", ...renderReviewed(findings, unchanged)]),
+          : [
+              ...fence(change.stat),
+              "",
+              ...(change.patch?.length ? renderDiff(change.patch) : []),
+              ...renderCompare(change),
+              ...renderReviewed(findings, unchanged),
+            ]),
       ];
 
 const reason = (skip: NotUpdated): string => {

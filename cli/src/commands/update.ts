@@ -20,6 +20,8 @@ import type { Finding } from "../core/scan/index.ts";
 import { readDirFiles } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
 import { IntegrityError } from "../core/install/store.ts";
+import { readPatch, type FilePatch } from "../core/patch.ts";
+import { compareLink } from "../core/source/compare-link.ts";
 import { nikCommand } from "../core/shell-word.ts";
 import { minReleaseAge, unixNow, type Cooldown } from "../core/source/release-age.ts";
 import { policyViolations, type PolicyViolation } from "../core/policy.ts";
@@ -221,7 +223,12 @@ const updateScope = async (
   if (selected.length === 0) {
     return asked && !report.skills.some(isSourceBlocked) ? "Nothing selected." : "Nothing updated.";
   }
-  const prepared = await previewAndReview(selected, scope, options, report);
+  const prepared = await previewAndReview(
+    selected,
+    scope,
+    { ...options, writesReport: options.report !== undefined },
+    report,
+  );
   if (prepared.length === 0) return "Nothing updated.";
   return writeUpdates(prepared, loaded, options, report);
 };
@@ -392,11 +399,13 @@ const destinationFor = async (
   return destination;
 };
 
+type ReadUpdate = UpdatedFiles & { patch: FilePatch[] };
+
 type UpdateAction =
   | { kind: "moved"; verdict: MovedVerdict }
   | {
       kind: "update";
-      updated: UpdatedFiles;
+      updated: ReadUpdate;
       findings: Finding[];
       unchanged: number;
       acceptedRules: string[];
@@ -405,15 +414,28 @@ type UpdateAction =
 const updateName = (item: UpdateAction): string =>
   item.kind === "moved" ? item.verdict.skill.name : item.updated.verdict.skill.name;
 
+const reportedChange = ({ verdict, diff, patch }: ReadUpdate, integrity: string): Change => {
+  const { skill, upstream } = verdict;
+  return {
+    from: skill,
+    to: { ...upstream, integrity },
+    stat: diff.stat,
+    patch,
+    compare: compareLink(skill.source, skill.commit, upstream.commit),
+  };
+};
+
 const landedOutcome = (item: UpdateAction, integrity: string): SkillOutcome => {
   const verdict = item.kind === "moved" ? item.verdict : item.updated.verdict;
-  const change: Change = { from: verdict.skill, to: { ...verdict.upstream, integrity } };
   return {
     kind: "landed",
     name: verdict.skill.name,
     label: revisionRange(verdict),
     findings: item.kind === "moved" ? [] : item.findings,
-    change: item.kind === "moved" ? change : { ...change, stat: item.updated.diff.stat },
+    change:
+      item.kind === "moved"
+        ? { from: verdict.skill, to: { ...verdict.upstream, integrity } }
+        : reportedChange(item.updated, integrity),
     ...(item.kind === "moved" ? {} : { unchanged: item.unchanged }),
   };
 };
@@ -480,16 +502,19 @@ const recordMoved = async (
 
 const isMoved = (verdict: UpdatableVerdict): verdict is MovedVerdict => verdict.kind === "moved";
 
-type PendingUpdate = UpdatedFiles & { installed: InstalledCopy };
+type PendingUpdate = ReadUpdate & { installed: InstalledCopy };
 
 const readChange = async (verdict: OutdatedVerdict, scope: Scope): Promise<PendingUpdate> => {
   const { skill } = verdict;
   const to = verdict.upstream.commit;
   const path = await installedPath(skill, scope);
+  const diff = await verdict.source.changes(skill, to, path);
+  const files = await verdict.source.fetchFiles(to, skill.path);
   return {
     verdict,
-    diff: await verdict.source.changes(skill, to, path),
-    files: await verdict.source.fetchFiles(to, skill.path),
+    diff,
+    files,
+    patch: readPatch(diff.patch, files),
     installed: { entry: skill, files: await readDirFiles(path).catch(() => undefined) },
   };
 };
@@ -525,12 +550,16 @@ const previewAndReview = async (
   if (changed.length === 0) return actions;
   const pending = await readChanges(changed, scope);
   const reviews = await reviewSkills(
-    pending.map(({ verdict, files, diff, installed }) => ({
-      name: verdict.skill.name,
-      files,
-      diff,
-      change: { range: changeLabel(verdict), stat: diff.stat },
-      verdict,
+    pending.map(({ installed, ...updated }) => ({
+      name: updated.verdict.skill.name,
+      files: updated.files,
+      diff: updated.diff,
+      change: {
+        range: changeLabel(updated.verdict),
+        stat: updated.diff.stat,
+        patch: updated.patch,
+      },
+      updated,
       installed,
     })),
     options,
@@ -539,11 +568,10 @@ const previewAndReview = async (
   const flag = report.scope === "global" ? "-g" : "-p";
   for (const review of reviews) {
     const { item, findings } = review;
-    const { name, verdict, files, diff } = item;
+    const { name, files, updated } = item;
     const unchanged = review.unchanged.length;
     if (review.outcome === "approved") {
       const { acceptedRules } = review;
-      const updated = { verdict, files, diff };
       actions.push({ kind: "update", updated, findings, unchanged, acceptedRules });
     } else if (review.outcome === "declined") {
       report.skills.push({ kind: "declined", name, findings, unchanged });
@@ -554,11 +582,7 @@ const previewAndReview = async (
         findings,
         unchanged,
         retry: nikCommand("update", [name], [flag]),
-        change: {
-          from: verdict.skill,
-          to: { ...verdict.upstream, integrity: integrityOf(files) },
-          stat: diff.stat,
-        },
+        change: reportedChange(updated, integrityOf(files)),
       });
     }
   }

@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { GITHUB_TOKEN } from "../core/scan/test-secrets.ts";
 import {
   cliRunner,
   commitAll,
@@ -40,6 +41,8 @@ interface UpdateFixture {
   before: LockSkills;
   upstreamCommit: string;
 }
+
+const DOWN = "\u001b[B";
 
 let tmp: string;
 let runCli: RunCli;
@@ -164,7 +167,7 @@ test("--all updates moved and outdated skills and counts both, and --verbose lis
   expect(result.stdout).toContain("◇  changed: 1 file ");
   expect(result.stdout).toMatch(/│  SKILL\.md \(\d+ B\)/u);
   expect(result.stdout).toContain(
-    "◆  changed: v1.0.0 → v1.1.0, no findings\n│   SKILL.md | 2 +-\n",
+    "◆  changed: v1.0.0 → v1.1.0, no findings\n│  SKILL.md\n│  - version one\n│  + version two\n",
   );
   const after = await readSkills(fixture.lockPath);
   expect(after.moved?.commit).toBe(fixture.upstreamCommit);
@@ -226,7 +229,9 @@ test("in a terminal, each changed skill is one block, worst last, moved skills f
   expect(order).toEqual(order.toSorted((a, b) => a - b));
   const head = lines.findIndex((line) => line.endsWith("alpha: v1.0.0 → v1.2.0"));
   const asked = lines.findIndex((line) => line.includes("alpha has 1 new critical finding."));
-  expect(lines.slice(head, asked).join("\n")).toContain("scripts/setup.sh | 2 ++");
+  expect(lines.slice(head, asked).join("\n")).toContain(
+    "scripts/setup.sh (new file)\n│  + #!/bin/sh",
+  );
   expect(lines.slice(head, asked).join("\n")).toContain("curl-pipe-shell");
   expect(asked - head + 5).toBeLessThanOrEqual(24);
   const after = await readSkills(fixture.lockPath);
@@ -386,6 +391,9 @@ test("--report writes the updated, blocked, and skipped skills as Markdown", asy
   expect(report).toContain(
     ["#### `clean`", "", range, "", "```text", " SKILL.md | 2 +-"].join("\n"),
   );
+  expect(report).toContain("```diff\ndiff --git a/SKILL.md b/SKILL.md\n");
+  expect(report).toContain("\n-version one\n+version three\n```\n\n</details>\n");
+  expect(report).not.toContain("[Compare on");
   expect(report).toMatch(/#### `risky`[^#]+New warn:\n\n- `executable` \([^)]+\) in `run.sh`/u);
   expect(report).toContain(
     "### Needs a person\n\nCritical findings block these skills until someone approves them in a terminal: `nik update blocked`.",
@@ -394,6 +402,55 @@ test("--report writes the updated, blocked, and skipped skills as Markdown", asy
     /#### `blocked`[^#]+New critical:\n\n- `agent-config` [^\n]+`hooks.json`/u,
   );
   expect(report).toContain("### Not updated\n\n- `kept`: update available, not selected\n");
+});
+
+test("Read the changes… opens only the diffs, Read all files… only the files, and both ask again", async () => {
+  const fixture = await setupUpdate("reading", ["alpha", "bravo"], ["alpha", "bravo"]);
+  const recording = join(tmp, "reading-pager");
+  const read = terminalRunner(tmp, {
+    PAGER: `cat >> '${recording}'; echo "=====" >> '${recording}'; echo closed`,
+  });
+
+  const result = await read(
+    fixture.project,
+    [
+      { on: "Read all files…", send: `${DOWN}${DOWN}\r` },
+      { on: "closed", send: "" },
+      { on: "Read all files…", send: `${DOWN}${DOWN}${DOWN}\r` },
+      { on: "closed", send: "" },
+      { on: "Read all files…", send: "\r" },
+    ],
+    "update",
+    "--all",
+  );
+
+  expect(result.exitCode).toBe(0);
+  const [changes, files] = (await readFile(recording, "utf8")).split("=====\n");
+  expect(changes).toContain("==> alpha\n\ndiff --git a/SKILL.md b/SKILL.md\n");
+  expect(changes).toContain("==> bravo\n\ndiff --git a/SKILL.md b/SKILL.md\n");
+  expect(changes).not.toContain("SKILL.md (");
+  expect(files).toContain("==> alpha\n\nSKILL.md (");
+  expect(files).not.toContain("diff --git");
+  expect((await readSkills(fixture.lockPath)).alpha?.commit).toBe(fixture.upstreamCommit);
+});
+
+test("a hostile change reaches the screen and the report as text, without its secret", async () => {
+  const fixture = await setupUpdate("hostile", ["evil"], []);
+  const row = `\u001b[2J</details> ${GITHUB_TOKEN}`;
+  await makeSkill(fixture.repo, "evil", `\`\`\`\`\n${row}\n`);
+  await commitAll(fixture.repo, "hostile");
+  await tagHead(fixture.repo, "v1.2.0");
+
+  const result = await runCli(fixture.project, "update", "--all", "-y", "--report", "evil.md");
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("│  + ````\n│  + ^[[2J</details> ghp_…4kVo\n");
+  const report = await readFile(join(fixture.project, "evil.md"), "utf8");
+  expect(report).toContain("\n+````\n+\\u001b[2J</details> ghp_…4kVo\n`````\n\n</details>\n");
+  for (const text of [result.stdout, result.stderr, report]) {
+    expect(text).not.toContain("\u001b");
+    expect(text).not.toContain(GITHUB_TOKEN);
+  }
 });
 
 test("--all --yes without a terminal names a blocked skill last, and its command asks in a terminal", async () => {
@@ -408,7 +465,7 @@ test("--all --yes without a terminal names a blocked skill last, and its command
   const lines = result.stdout.split("\n");
   const head = lines.indexOf("■  blocked: v1.0.0 → v1.2.0");
   expect(head).toBeGreaterThan(lines.indexOf("◆  clean: v1.0.0 → v1.2.0, no findings"));
-  expect(lines[head + 1]).toBe("│   hooks.json | 1 +");
+  expect(lines[head + 1]).toBe("│  hooks.json (new file)");
   expect(lines.slice(head).join("\n")).toMatch(/agent-config: [^\n]+\n│ +hooks\.json/u);
   expect(result.stdout).not.toMatch(/SKILL\.md \(\d+ B\)/u);
   const screen = lastScreen(result.stdout);

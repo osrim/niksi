@@ -31,6 +31,7 @@ cli/src/
   core/
     completion/      completion spec from the registered commands, bash, zsh, and fish scripts, skill names for the helper
     config.ts        remembered scope and agent choices
+    patch.ts         a Git patch by file, with secrets masked, for the review and the report
     paths.ts         XDG roots, project root, lockfile path
     policy.ts        lockfile entries and sources checked against the project policy
     project-config.ts niksi.json: project cooldown and project policy, read in project scope only
@@ -39,7 +40,7 @@ cli/src/
     update-report.ts Markdown report of an update run
     usage.ts         usage error type and its remedy
     verdicts.ts      JSON entry of each verdict and the exit code of update --check
-    source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match, diffs of local files
+    source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match, diffs of local files, compare links
     skill/           files, frontmatter, integrity, dependency mentions, Markdown map
     scan/            the skill file reader, scan rules, findings, and per-rule fixtures
     install/         scope, agents, store, target checks, links, path copies, replacement, destination, lockfile, install record, leftovers, unmanaged skills, adoption
@@ -177,7 +178,7 @@ New or changed files pass through `ui/gate.ts`. The gate takes a `ReviewOptions`
 
 The run report gives the exit code of `add`, `adopt`, `update`, and `install`. `exitCodeOf` in `core/run-report.ts` works it out from the outcomes: `3` for a blocked skill, which includes a skill of `update` whose source the project policy doesn't allow, else `1` for a failed skill or kept edits, else `0`. A report file that `update --report` cannot write also counts as `1`. Only `ui/recap.ts` applies the code, with the last line. `confirmWrite` and `pickUpdates` take the report, so a prompt without a terminal exits `3` when the run already blocked a skill, and `2` otherwise.
 
-`add` and `update` ask their write confirmation through `confirmWrite` in `ui/gate.ts`, not `confirm`. The gate questions and `confirmWrite` offer `Read files…`, which passes the reviewed skills to `ui/pager.ts`. The pager module builds the session text from pure helpers and pipes it to the pager.
+`add` and `update` ask their write confirmation through `confirmWrite` in `ui/gate.ts`, not `confirm`. The gate questions and `confirmWrite` offer `Read files…`, or `Read the changes…` and `Read all files…` when a skill has a diff, which pass the reviewed skills to `ui/pager.ts`. The pager module builds the session text from pure helpers and pipes it to the pager.
 
 `dangerousSkipCriticalApproval` skips critical approval after findings are printed. It leaves warn finding review controlled by `yes`, except under `denyWarn`, where warn findings gate as critical and the flag skips them too. Commands pass these options through every review path, including dependencies offered by `add`. The options apply only to the current invocation; placement and persistence code do not use the dangerous flag.
 

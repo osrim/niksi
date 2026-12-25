@@ -27,6 +27,9 @@ const KEY_HEADER = /-----BEGIN [ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----$/u;
 // A cut URL credential has lost the "@" that redact needs to find it.
 const CUT_URL_CREDENTIAL = /(\b[a-z][\w+.-]*:\/\/[^\s/?#@:]*:)[^\s/?#@]+$/iu;
 
+const redactWindow = (window: string, whole: boolean): string =>
+  whole ? redact(window) : redact(window).replace(CUT_URL_CREDENTIAL, `$1${MASK}`);
+
 const oneLine = (text: string): string =>
   text.replaceAll(/\s+/gu, " ").replaceAll(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}]/gu, "\u{FFFD}");
 
@@ -66,7 +69,7 @@ const maskedWindow = (flat: string, start: number, max: number, matchAt: number)
   const low = Math.max(0, Math.min(start - WINDOW_MARGIN, reach));
   const window = source.slice(low, start + max + WINDOW_MARGIN);
   const whole = low + window.length === source.length;
-  const masked = whole ? redact(window) : redact(window).replace(CUT_URL_CREDENTIAL, `$1${MASK}`);
+  const masked = redactWindow(window, whole);
   // Only text of the masked window is shown, so a secret cut by `start` stays masked. The two
   // redactions part where a masked token crosses `start`, and the excerpt starts there.
   const cut = sharedLength(masked, redact(source.slice(low, start)));
@@ -84,6 +87,47 @@ export const excerpt = (text: string, max: number, matchAt = 0): string => {
   const lead = start > 0 ? "…" : "";
   if (whole && shown.length <= max) return `${lead}${shown}`;
   return `${lead}${shown.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+};
+
+// One line of a file, cut to `max` characters after masking. `previous` is the line before it, which
+// can hold the label of a credential. A tab joins the two, since every label may end in one.
+export const redactLine = (line: string, previous: string, max: number): string => {
+  // Without its dashes, a key header does not mask a line that `maskKeyBodies` left as it is.
+  const label = previous.slice(-LABEL_LENGTH).replaceAll(/\s/gu, " ").replace(/-+$/u, "");
+  const window = line.slice(0, max + WINDOW_MARGIN);
+  const whole = window.length === line.length;
+  const joined = redactWindow(`${label}\t${window}`, whole);
+  const masked = joined.slice(joined.indexOf("\t") + 1);
+  if (whole && masked.length <= max) return masked;
+  return `${masked.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+};
+
+const KEY_BEGIN = /-----BEGIN [ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----/u;
+const KEY_END = /-----END [ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----/u;
+const KEY_RUN = /[A-Za-z0-9+/=]{16,}/gu;
+const LONE_KEY_RUN = /^[^\w+/=]*[\w+/=]+(?:\\[nr])*[^\w+/=]*$/u;
+
+// The last lines of a key body can be short: the rest of the data, then a checksum.
+const SHORT_KEY_LINES = 2;
+
+// A private key spans lines. Only runs that can be key data are masked, so a header without an end
+// cannot hide the prose after it.
+export const maskKeyBodies = (lines: string[]): string[] => {
+  const masked = [...lines];
+  let begin = -1;
+  for (const [index, line] of lines.entries()) {
+    if (begin !== -1) {
+      if (KEY_END.test(line)) {
+        for (let i = Math.max(begin + 1, index - SHORT_KEY_LINES); i < index; i++) {
+          if (LONE_KEY_RUN.test(masked[i]!)) masked[i] = MASK;
+        }
+        begin = -1;
+      } else masked[index] = line.replaceAll(KEY_RUN, MASK);
+    }
+    const header = KEY_BEGIN.exec(line);
+    if (header && !KEY_END.test(line.slice(header.index))) begin = index;
+  }
+  return masked;
 };
 
 export const DETAIL_LENGTH = 160;

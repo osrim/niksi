@@ -1,6 +1,8 @@
+import type { FilePatch } from "./patch.ts";
 import type { Scope } from "./paths.ts";
 import type { Leftover } from "./install/leftovers.ts";
 import { CRITICAL_EXIT, type Finding } from "./scan/index.ts";
+import type { CompareLink } from "./source/compare-link.ts";
 import type { Labelled } from "./source/revision.ts";
 
 // What an update wrote: no stat means the revision moved without file changes.
@@ -8,6 +10,8 @@ export interface Change {
   from: Labelled;
   to: Labelled;
   stat?: string;
+  patch?: FilePatch[];
+  compare?: CompareLink | undefined;
 }
 
 // `unchanged` counts an update's warn and critical findings that the installed copy already had.

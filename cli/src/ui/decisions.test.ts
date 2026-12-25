@@ -3,7 +3,7 @@ import * as p from "@clack/prompts";
 import type { Finding } from "../core/scan/index.ts";
 import { MODE_FILE } from "../core/skill/files.ts";
 import { captureOutput } from "../test-output.ts";
-import { reviewDecisions } from "./decisions.ts";
+import { ask, reviewDecisions } from "./decisions.ts";
 import * as pager from "./pager.ts";
 import * as picker from "./search-picker.ts";
 
@@ -95,18 +95,37 @@ describe("reviewDecisions", () => {
   });
 
   test("reading the files asks the same question again", async () => {
-    const select = spyOn(p, "select").mockResolvedValueOnce("read").mockResolvedValueOnce("skip");
+    const select = spyOn(p, "select").mockResolvedValueOnce("files").mockResolvedValueOnce("skip");
     const paged = spyOn(pager, "pageSkills").mockResolvedValue();
 
     expect(await reviewDecisions("Install").approve(skill, "critical", [finding("critical")])).toBe(
       false,
     );
 
-    expect(paged).toHaveBeenCalledWith([skill]);
+    expect(paged).toHaveBeenCalledWith([skill], "files");
     expect(select.mock.calls.map(([call]) => call.message)).toEqual([
       "demo has 1 critical finding. Install it?",
       "demo has 1 critical finding. Install it?",
     ]);
+  });
+
+  test("Update: the changes and all the files open on their own, and both return to the question", async () => {
+    const changed = { ...skill, diff: { stat: "", patch: "diff --git a/SKILL.md b/SKILL.md\n" } };
+    const select = spyOn(p, "select")
+      .mockResolvedValueOnce("changes")
+      .mockResolvedValueOnce("files")
+      .mockResolvedValueOnce("no");
+    const paged = spyOn(pager, "pageSkills").mockResolvedValue();
+
+    expect(await ask("Update 1 skill?", true, [skill, changed])).toBe(false);
+
+    expect(paged.mock.calls).toEqual([
+      [[skill, changed], "changes"],
+      [[skill, changed], "files"],
+    ]);
+    expect(select.mock.calls.map(labels)).toEqual(
+      Array.from({ length: 3 }, () => ["Yes", "No", "Read the changes…", "Read all files…"]),
+    );
   });
 
   test("Update: a critical question counts new findings, offers to keep the installed version, and Enter keeps it", async () => {
@@ -141,8 +160,8 @@ describe("reviewDecisions", () => {
     await reviewDecisions("Install").approve(skill, "warn", [finding("warn")]);
 
     const [{ options }] = select.mock.calls[0]!;
-    expect(options.find((option) => option.value === "read")).toEqual({
-      value: "read",
+    expect(options.find((option) => option.value === "files")).toEqual({
+      value: "files",
       label: "Read files…",
       hint: "the scan only matches known patterns. Press q to return",
     });

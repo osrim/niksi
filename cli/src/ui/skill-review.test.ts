@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { readPatch } from "../core/patch.ts";
 import { runScanners } from "../core/scan/index.ts";
 import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
+import { GITHUB_TOKEN } from "../core/scan/test-secrets.ts";
+import { diffFiles } from "../core/source/files-diff.ts";
+import { splitDiff } from "../core/source/git.ts";
 import {
   renderFrontmatter as frontmatter,
   renderSkillChange,
@@ -131,10 +135,67 @@ const STAT = [
   " 2 files changed, 6 insertions(+), 1 deletion(-)",
 ].join("\n");
 
+const RANGE = "v1.0.0 → v1.1.0";
+
 const changed = (name: string, files: SkillFile[]): string =>
   String(
-    renderSkillChange(name, { range: "v1.0.0 → v1.1.0", stat: STAT }, runScanners({ name, files })),
+    renderSkillChange(name, { range: RANGE, stat: STAT, patch: [] }, runScanners({ name, files })),
   );
+
+const edited = async (before: SkillFile[], after: SkillFile[]): Promise<string[]> => {
+  const { stat, patch } = splitDiff(await diffFiles(before, after));
+  const change = { range: RANGE, stat, patch: readPatch(patch, after) };
+  return String(renderSkillChange("alpha", change, [], { howToRead: "Read it there." })).split(
+    "\n",
+  );
+};
+
+const numbered = (count: number, word = "line"): string =>
+  Array.from({ length: count }, (_, i) => `${word} ${i}\n`).join("");
+
+test("a short change shows its lines under each file name", async () => {
+  expect(
+    await edited(
+      [file("SKILL.md", "same\nGroup by type.\n"), file("old.md", numbered(9))],
+      [
+        file("SKILL.md", "same\nGroup by type, and link each one.\n"),
+        file("new.md", numbered(9)),
+        file("logo.png", "\u0000"),
+      ],
+    ),
+  ).toEqual([
+    "alpha: v1.0.0 → v1.1.0, no findings",
+    "SKILL.md",
+    "- Group by type.",
+    "+ Group by type, and link each one.",
+    "logo.png (new file, binary file)",
+    "new.md (renamed from old.md)",
+  ]);
+});
+
+test("10 changed lines print in place, 11 print the stat and how to read the diff", async () => {
+  const ten = await edited([file("a.md", numbered(5))], [file("a.md", numbered(5, "row"))]);
+  expect(ten).toHaveLength(12);
+
+  const eleven = await edited([file("a.md", numbered(5))], [file("a.md", numbered(6, "row"))]);
+  expect(eleven).toEqual([
+    "alpha: v1.0.0 → v1.1.0, no findings",
+    " a.md | 11 ++++++-----",
+    " 1 file changed, 6 insertions(+), 5 deletions(-)",
+    "Too long to show here. Read it there.",
+  ]);
+});
+
+test("one very long changed line prints the stat", async () => {
+  const lines = await edited([file("a.js", "x\n")], [file("a.js", `${"y".repeat(5000)}\n`)]);
+  expect(lines[1]).toBe(" a.js | 2 +-");
+});
+
+test("a change shows no control characters and no secret", async () => {
+  const text = `\u001b[2J\r\u202e ${GITHUB_TOKEN}\n`;
+  const lines = await edited([], [file("bad\u001b\nname.md", text)]);
+  expect(lines.slice(1)).toEqual(["bad^[^Jname.md (new file)", "+ ^[[2J^M<U+202E> ghp_…4kVo"]);
+});
 
 test("a changed skill with no warn or critical finding shows its range, then its diff stat", () => {
   const files = [file("SKILL.md", "---\nname: alpha\n---\n"), ...notes(62)];

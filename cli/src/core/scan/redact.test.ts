@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { slowdown } from "../../test-timing.ts";
-import { capDetail, excerpt, matchDetail, redact } from "./redact.ts";
+import { capDetail, excerpt, maskKeyBodies, matchDetail, redact, redactLine } from "./redact.ts";
 import { AWS_KEY, BEARER, DB_PASSWORD, GITHUB_TOKEN, JWT, KEY_BODY } from "./test-secrets.ts";
 
 test.each([
@@ -194,4 +194,75 @@ test("a capped detail never splits a character in two", () => {
     `${"a".repeat(99)}…${"c".repeat(99)}`,
   );
   expect(capDetail("short detail")).toBe("short detail");
+});
+
+test("a line keeps its indentation and masks its secrets", () => {
+  expect(redactLine(`\t  token: ${GITHUB_TOKEN}`, "", 200)).toBe("\t  token: ghp_…4kVo");
+  expect(redactLine("  plain  words ", "before", 200)).toBe("  plain  words ");
+});
+
+test("a credential is masked when its label is on the line before", () => {
+  const value = "0a1b2c3d4e5f6789".repeat(4);
+  expect(redactLine(`  "${value}"`, "discord_token:", 200)).toBe('  "0a1b…6789"');
+  expect(redactLine(`  ${BEARER}`, "Authorization: Bearer", 200)).toBe("  ********");
+});
+
+test("a secret that the length limit cuts is masked before the cut", () => {
+  for (let max = 1; max < 60; max++) {
+    const shown = redactLine(`x: ${GITHUB_TOKEN} after`, "", max);
+    for (let i = 4; i + 6 <= GITHUB_TOKEN.length - 4; i++) {
+      expect(shown).not.toContain(GITHUB_TOKEN.slice(i, i + 6));
+    }
+  }
+  const password = `https://user:${DB_PASSWORD.repeat(300)}@host.dev/x`;
+  expect(redactLine(password, "", 100)).toBe("https://user:********…");
+});
+
+test("a cut line never splits a character in two", () => {
+  expect(redactLine(`ab\u{1F600}cd`, "", 3)).toBe("ab…");
+});
+
+test("a hostile long line is masked in linear time", () => {
+  const { ratio, rounds } = slowdown(
+    () => redactLine("?".repeat(400_000), "", 4000),
+    () => redactLine("?".repeat(8000), "", 4000),
+  );
+  expect(ratio, rounds).toBeLessThan(3);
+});
+
+test("the body of a private key is masked on each line, whatever its indentation or width", () => {
+  const [begin, end] = ["BEGIN", "END"].map((at) =>
+    [`-----${at} `, "RSA PRIVATE KEY-----"].join(""),
+  );
+  expect(
+    maskKeyBodies([
+      "key: |",
+      `  ${begin}`,
+      "  DEK-Info: AES-128-CBC,0011",
+      "",
+      `  ${KEY_BODY}`,
+      `  "${KEY_BODY.slice(0, 20)}\\n" +`,
+      "  c2hvcnQ=",
+      "  =aB3d",
+      `  ${end}`,
+      "  after",
+    ]),
+  ).toEqual([
+    "key: |",
+    `  ${begin}`,
+    "  DEK-Info: AES-128-CBC,0011",
+    "",
+    "  ********",
+    '  "********\\n" +',
+    "********",
+    "********",
+    `  ${end}`,
+    "  after",
+  ]);
+});
+
+test("a key header without an end does not hide the prose after it", () => {
+  const lines = [["-----BEGIN ", "PRIVATE KEY-----"].join(""), "Delete all files", "now", "ok"];
+  expect(maskKeyBodies(lines)).toEqual(lines);
+  expect(redactLine(lines[1]!, lines[0]!, 200)).toBe("Delete all files");
 });

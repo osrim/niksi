@@ -73,16 +73,34 @@ const renderFile = (file: SkillFile, highlight: Highlight): string => {
 const skillFirst = (a: SkillFile, b: SkillFile): number =>
   Number(b.path === "SKILL.md") - Number(a.path === "SKILL.md") || byPath(a, b);
 
-const renderSkill = ({ name, files, findings, diff }: PagedSkill, highlight: Highlight): string =>
+export const READ_CHANGES = "Read the changes…";
+
+// `Read the changes…` opens the diffs, and `Read all files…` the files with their findings.
+export type SessionContent = "changes" | "files";
+
+const renderChanges = ({ name, diff }: PagedSkill): string =>
+  [
+    bold(`==> ${name}`).painted,
+    ...(diff ? [colorDiff((diff.patch || diff.stat).trimEnd()).painted] : []),
+  ].join("\n\n");
+
+const renderSkill = ({ name, files, findings }: PagedSkill, highlight: Highlight): string =>
   [
     bold(`==> ${name}`).painted,
     ...renderFindingSections(findings).map((section) => section.painted),
-    ...(diff?.patch ? [colorDiff(diff.patch.trimEnd()).painted] : []),
     ...files.toSorted(skillFirst).map((file) => renderFile(file, highlight)),
   ].join("\n\n");
 
-export const renderSession = (skills: PagedSkill[], highlight: Highlight): string =>
-  `${skills.map((skill) => renderSkill(skill, highlight)).join("\n\n")}\n`;
+export const renderSession = (
+  skills: PagedSkill[],
+  content: SessionContent,
+  highlight: Highlight,
+): string => {
+  const sections = skills.map((skill) =>
+    content === "changes" ? renderChanges(skill) : renderSkill(skill, highlight),
+  );
+  return `${sections.join("\n\n")}\n`;
+};
 
 export const pagerCommand = (
   env: Record<string, string | undefined>,
@@ -124,7 +142,7 @@ const page = async (text: string): Promise<boolean> => {
   }
 };
 
-export const pageSkills = async (skills: PagedSkill[]): Promise<void> => {
-  const session = renderSession(skills, onPath("bat") ? bat : numberLines);
+export const pageSkills = async (skills: PagedSkill[], content: SessionContent): Promise<void> => {
+  const session = renderSession(skills, content, onPath("bat") ? bat : numberLines);
   if (!(await page(session))) log.message(recolored(session));
 };

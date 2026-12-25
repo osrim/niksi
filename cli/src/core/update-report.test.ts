@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import type { Change, RunReport, SkillOutcome } from "./run-report.ts";
+import { readPatch } from "./patch.ts";
 import type { Finding } from "./scan/index.ts";
+import { DB_PASSWORD, GITHUB_TOKEN, KEY_BODY } from "./scan/test-secrets.ts";
+import { MODE_FILE, type SkillFile } from "./skill/files.ts";
+import { diffFiles } from "./source/files-diff.ts";
+import { splitDiff } from "./source/git.ts";
 import { sourceFor } from "./source/index.ts";
 import type { UpdateVerdict } from "./source/upstream.ts";
 import { recordVerdicts, renderUpdateReport } from "./update-report.ts";
@@ -166,6 +171,126 @@ test("upstream text stays inside code spans and fences", () => {
   expect(markdown).toContain("`` v1`<b> `` (`aaaaaaaa`) → `bbbbbbbb`");
   expect(markdown).toContain(["````text", " ```evil | 1 +", "````"].join("\n"));
   expect(markdown).toContain(": ``` a ``b`` c ## Approved\\u001b[31m\\u202e ```");
+});
+
+const file = (path: string, content: string): SkillFile => ({
+  path,
+  content: Buffer.from(content),
+  mode: MODE_FILE,
+});
+
+const reportOf = async (
+  before: SkillFile[],
+  after: SkillFile[],
+  over: Partial<Change> = {},
+): Promise<string> => {
+  const { stat, patch } = splitDiff(await diffFiles(before, after));
+  const change = { from: { commit: OLD }, to: { commit: NEW }, stat, ...over };
+  return renderUpdateReport(
+    empty({ skills: [updated("pdf", { ...change, patch: readPatch(patch, after) })] }),
+  );
+};
+
+// The rows inside the diff's fence. The fence ends at the first line that repeats its backticks.
+const diffRows = (markdown: string): string[] => {
+  const lines = markdown.split("\n");
+  const open = lines.findIndex((line) => /^`{3,}diff$/u.test(line));
+  const ticks = lines[open]!.slice(0, -"diff".length);
+  const close = lines.findIndex((line, at) => at > open && line.trim().startsWith(ticks));
+  expect(lines[close]).toBe(ticks);
+  expect(lines.slice(close + 1)).toContain("</details>");
+  return lines.slice(open + 1, close);
+};
+
+test("an updated skill holds its diff in a folded block, then a compare link", async () => {
+  const url = `https://github.com/acme/skills/compare/${OLD}...${NEW}`;
+  const markdown = await reportOf([file("SKILL.md", "a\none\n")], [file("SKILL.md", "a\ntwo\n")], {
+    compare: { forge: "GitHub", url },
+  });
+
+  expect(markdown.replace(/^index .*$/mu, "index")).toContain(
+    [
+      "```",
+      "",
+      "<details>",
+      "<summary>Read the changes</summary>",
+      "",
+      "```diff",
+      "diff --git a/SKILL.md b/SKILL.md",
+      "index",
+      "--- a/SKILL.md",
+      "+++ b/SKILL.md",
+      "@@ -1,2 +1,2 @@",
+      " a",
+      "-one",
+      "+two",
+      "```",
+      "",
+      "</details>",
+      "",
+      `[Compare on GitHub](${url})`,
+      "",
+      "No findings.",
+    ].join("\n"),
+  );
+});
+
+test("a diff with backticks, HTML, and control characters stays inside its fence", async () => {
+  const hostile = [
+    "```",
+    "`````diff",
+    "</details>",
+    "<img src=x onerror=alert(1)>",
+    "## Approved",
+    "\tindent \u001b[31m\u202e\u{E0041}\r",
+  ];
+  const markdown = await reportOf(
+    [file("SKILL.md", "```\nold\n")],
+    [file("SKILL.md", `\`\`\`\n${hostile.join("\n")}\n`)],
+  );
+
+  const rows = diffRows(markdown);
+  expect(rows).toContain(" ```");
+  expect(rows).toContain("+</details>");
+  expect(rows.at(-1)).toBe("+\tindent \\u001b[31m\\u202e\\u{e0041}\\u000d");
+  expect(markdown.match(/^<\/details>$/gmu)).toHaveLength(1);
+});
+
+test("a long diff is cut at its limit and says what is left out", async () => {
+  const text = "0123456789\n".repeat(1000);
+  const markdown = await reportOf([], [file("a.md", text), file("b.md", "x\n")]);
+
+  const rows = diffRows(markdown);
+  expect(rows.join("\n").length).toBeLessThanOrEqual(5001);
+  expect(markdown).toMatch(
+    /```\n\nThe diff is cut at 5,000 characters\. \d+ more lines not shown\.\n\n<\/details>/u,
+  );
+});
+
+test("control characters count as they show, so they cannot outgrow the limit", async () => {
+  const markdown = await reportOf([], [file("a.md", "\u{E0041}".repeat(4000))]);
+  expect(diffRows(markdown).join("\n").length).toBeLessThan(5010);
+});
+
+test("no part of a secret passes, wherever the limit cuts the diff", async () => {
+  const secrets = [GITHUB_TOKEN, DB_PASSWORD, KEY_BODY];
+  const key = ["BEGIN", "END"].map((at) => [`-----${at} `, "RSA PRIVATE KEY-----"].join(""));
+  const lines = [GITHUB_TOKEN, `https://u:${DB_PASSWORD}@h.dev/x`, key[0], KEY_BODY, key[1]];
+  const secretFile = file("a", `PADDING\n${lines.join("\n")}\n`);
+  const diffs = [await diffFiles([], [secretFile]), await diffFiles([secretFile], [])];
+  const pieces = secrets.flatMap((secret) =>
+    Array.from({ length: secret.length - 13 }, (_, i) => secret.slice(i + 4, i + 10)),
+  );
+  const leaks = diffs.flatMap((diff) =>
+    Array.from({ length: 500 }, (_, i) => {
+      const patch = readPatch(diff.replace("PADDING", "a".repeat(4450 + i)), []);
+      const change = { from: { commit: OLD }, to: { commit: NEW }, stat: "", patch };
+      const markdown = renderUpdateReport(empty({ skills: [updated("pdf", change)] }));
+      expect(markdown).toContain("a".repeat(4450));
+      return pieces.filter((piece) => markdown.includes(piece));
+    }).flat(),
+  );
+  expect(leaks).toEqual([]);
 });
 
 test("blocked skills ask for a person, and skipped skills give their reason", () => {

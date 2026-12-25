@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readPatch } from "../core/patch.ts";
 import type { Finding } from "../core/scan/index.ts";
 import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
@@ -307,7 +308,11 @@ describe("reviewSkills", () => {
     const restoreTty = setInteractive(false);
     const skill = {
       ...scriptedSkill("delta"),
-      change: { range: "v1.0.0 → v1.1.0", stat: " run.sh | 1 +\n 1 file changed, 1 insertion(+)" },
+      change: {
+        range: "v1.0.0 → v1.1.0",
+        stat: " run.sh | 1 +\n 1 file changed, 1 insertion(+)",
+        patch: [],
+      },
     };
     try {
       const compact = captureOutput();
@@ -331,6 +336,33 @@ describe("reviewSkills", () => {
       restoreTty();
     }
   });
+
+  test.each([
+    [true, {}, "Choose Read the changes… to read the diff."],
+    [true, { yes: true }, "Pass --report <file> to save the diff."],
+    [false, { yes: true }, "Pass --report <file> to save the diff."],
+    [false, { yes: true, writesReport: true }, "Read the diff in the report."],
+    [false, {}, "Run nik update in a terminal to read the diff."],
+  ])(
+    "a long change says how to read it, terminal %p, options %p",
+    async (terminal, options, hint) => {
+      const restoreTty = setInteractive(terminal);
+      const output = captureOutput();
+      const files = [{ path: "a.md", content: Buffer.from(""), mode: MODE_FILE }];
+      const patch = readPatch(
+        `diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -0,0 +1,11 @@\n${"+x\n".repeat(11)}`,
+        files,
+      );
+      try {
+        const change = { range: "v1 → v2", stat: " a.md | 11 +", patch };
+        await reviewSkills([{ name: "alpha", files, change }], options, ADD);
+      } finally {
+        restoreTty();
+        output.restore();
+      }
+      expect(output.text()).toContain(`Too long to show here. ${hint}`);
+    },
+  );
 
   test.each([
     [true, "approved"],
@@ -428,7 +460,7 @@ const update = (
 ) => ({
   name,
   files: withFiles(name, upstream),
-  change: { range: "v1.0.0 → v1.1.0", stat: "" },
+  change: { range: "v1.0.0 → v1.1.0", stat: "", patch: [] },
   installed: {
     entry: {
       integrity: integrityOf(withFiles(name, installed)),

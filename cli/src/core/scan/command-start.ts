@@ -259,25 +259,33 @@ const spanReach = ({ text, index, commands }: Statement): { from: number; to: nu
   return { from: Math.min(second?.at ?? Infinity, calls === -1 ? Infinity : index + calls), to };
 };
 
-// How far back a code span is read for an open quote, so many statements in one span cost the same.
-const SPAN_REACH = 2000;
+// How far to each side a code span is read for an open quote, so a long span costs each statement in
+// it the same.
+const QUOTE_REACH = 1000;
 
 // Where the command starts whose quoted argument holds `index`, as in `curl -H "a; b" URL`: a code
-// span splits at a separator inside quotes too. Undefined when no quote is open there.
+// span splits at a separator inside quotes too. Undefined when no quote is open there, or the span
+// does not close it.
 const quotingCommand = (text: string, index: number): number | undefined => {
-  const from = Math.max(text.lastIndexOf("`", index - 1) + 1, index - SPAN_REACH);
-  if (text[from - 1] !== "`") return undefined;
+  const base = Math.max(0, index - QUOTE_REACH);
+  const near = text.slice(base, index + QUOTE_REACH);
+  const at = index - base;
+  const from = near.lastIndexOf("`", at - 1) + 1;
+  if (from === 0) return undefined;
   let start = from;
   let quote: string | undefined;
-  for (let i = from; i < index; i++) {
-    const ch = text[i]!;
-    if (quote !== undefined) quote = ch === quote ? undefined : quote;
-    else if (ch === '"' || ch === "'") quote = ch;
-    else if (/[;&|]/u.test(ch)) start = i + 1;
+  for (let i = from; i < near.length; i++) {
+    const ch = near[i]!;
+    if (ch === "`" || (i >= at && quote === undefined)) return undefined;
+    if (ch === "\\" && quote !== "'") i++;
+    else if (quote === undefined && ";&|".includes(ch)) start = i + 1;
+    else if (quote === undefined && "\"'".includes(ch)) quote = ch;
+    else if (ch === quote) {
+      if (i >= at) return "[{\"'".includes(near[start]!) ? undefined : base + start;
+      quote = undefined;
+    }
   }
-  if (quote === undefined || /[[{"']/u.test(text[start]!)) return undefined;
-  const closes = text.indexOf(quote, index);
-  return closes !== -1 && closes < text.indexOf("`", index) ? start : undefined;
+  return undefined;
 };
 
 // Where the command that holds a match in Markdown prose starts, for a rule that matches a path, a

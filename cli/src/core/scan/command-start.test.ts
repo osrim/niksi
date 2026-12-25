@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { lineShapes, slowdown } from "../../test-timing.ts";
-import { clauseStarts, commandStarts } from "./command-start.ts";
+import { clauseStarts, commandStarts, holderStarts } from "./command-start.ts";
 import { leadsCommand } from "./interpreter.ts";
 import { readText } from "./skill-text.ts";
 
@@ -98,4 +98,27 @@ test("a clause starts at a word of the sentence and after punctuation", () => {
     "(wget",
     "z",
   ]);
+});
+
+const spanOf = (commands: number) => {
+  const text = `\`${`cat ${"a".repeat(160)} FOUND; `.repeat(commands)}\``;
+  const file = readText("notes.md", text);
+  // Parsed before the clock starts, so the time is that of `holderStarts` alone.
+  expect(file.statements).toHaveLength(commands);
+  return { file, places: Array.from(text.matchAll(/FOUND/gu), ({ index }) => index) };
+};
+
+test("the commands of a long code span are found in linear time", () => {
+  const [whole, quarter] = [spanOf(8000), spanOf(2000)];
+  const find = ({ file, places }: typeof whole): void => {
+    const startOf = holderStarts(file);
+    for (const place of places) startOf(place);
+  };
+  const { ratio, rounds } = slowdown(
+    () => find(whole),
+    () => {
+      for (let i = 0; i < 4; i++) find(quarter);
+    },
+  );
+  expect(ratio, rounds).toBeLessThan(2.5);
 });

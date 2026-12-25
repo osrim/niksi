@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { findMentions, referrersTo } from "./deps.ts";
 import type { SkillFile } from "./files.ts";
+import { afterManyReferenceLinks } from "./test-reference-links.ts";
 
 const md = (path: string, content: string): SkillFile => ({
   path,
@@ -156,6 +157,11 @@ test("Markdown reference links cite the line that uses them, not the definition"
     { name: "research", path: "skills/research", file: "SKILL.md", line: 2 },
     { name: "tdd", path: "skills/tdd", file: "SKILL.md", line: 1 },
   ]);
+});
+
+test("a Markdown reference link after many others is a mention", () => {
+  const text = afterManyReferenceLinks("Read [the loop][loop].\n\n[loop]: ../tdd/SKILL.md");
+  expect(names([md("SKILL.md", text)])).toEqual(["tdd"]);
 });
 
 test("a Markdown reference definition alone, or a use without one, is not a mention", () => {

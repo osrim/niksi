@@ -89,16 +89,17 @@ type Readings = (text: string) => Reading;
 
 const placeOf = ({ line, label }: TextLink): string => `${line}\0${label}`;
 
-// The target is a map key of its own, never joined, because many links can share one long target.
+// Many links can share one long target. As a key of its own on an object, it is read in full once
+// for each string that holds it. Joined to the place, or as a `Map` key, it is read for every link.
 const linksOf = ([whole, body]: Blocks[]): TextLink[] => {
   if (!body) return whole!.links;
-  const known = new Map<string, Map<string, number>>();
+  const known: Record<string, Map<string, number>> = Object.create(null);
   for (const link of whole!.links) {
-    const places = known.get(link.href) ?? new Map<string, number>();
-    known.set(link.href, places.set(placeOf(link), (places.get(placeOf(link)) ?? 0) + 1));
+    const places = (known[link.href] ??= new Map<string, number>());
+    places.set(placeOf(link), (places.get(placeOf(link)) ?? 0) + 1);
   }
   const added = body.links.filter((link) => {
-    const places = known.get(link.href);
+    const places = known[link.href];
     const count = places?.get(placeOf(link)) ?? 0;
     if (count > 0) places!.set(placeOf(link), count - 1);
     return count === 0;

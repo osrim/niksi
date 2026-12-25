@@ -198,11 +198,15 @@ export class CredentialsError extends Error {
   }
 }
 
+// `user:password@host` without its `https://`.
+const PASSWORD_FIRST = /^[^/@:]+:[^/@]+@/u;
 const AUTHORITY = /^https?:\/\/([^/?#\\]*)/iu;
 
 // `https://user:pw@host@ref` is no URL, but splitting off the ref leaves one that holds the secret.
 const assertNoUserinfo = (raw: string): void => {
-  if (AUTHORITY.exec(raw)?.[1]?.includes("@")) throw new CredentialsError();
+  if (PASSWORD_FIRST.test(raw) || AUTHORITY.exec(raw)?.[1]?.includes("@")) {
+    throw new CredentialsError();
+  }
 };
 
 const assertSafeUrl = (raw: string): void => {
@@ -210,7 +214,6 @@ const assertSafeUrl = (raw: string): void => {
   try {
     url = new URL(raw);
   } catch {
-    assertNoUserinfo(raw);
     return;
   }
   if (url.protocol === "http:") {
@@ -239,6 +242,7 @@ export const parseCoordinate = (raw: string): Coordinate => {
   const input = raw.trim();
   if (!input) throw new Error("empty coordinate");
   if (input.includes("#")) throw usageError(HASH_REJECTED);
+  assertNoUserinfo(input);
 
   const { base, ref, scp } = splitRefPastAuthority(input);
   if (ref === "") throw new Error(`invalid coordinate "${raw}": empty ref after @`);

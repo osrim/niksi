@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { USAGE_ERROR } from "../usage.ts";
-import { friendlySource, parseCoordinate, parseSource, repoName, retypeFor } from "./coordinate.ts";
+import {
+  CredentialsError,
+  friendlySource,
+  parseCoordinate,
+  parseSource,
+  repoName,
+  retypeFor,
+} from "./coordinate.ts";
 
 test("owner/repo shorthand expands to a GitHub URL", () => {
   expect(parseCoordinate("owner/repo")).toEqual({
@@ -441,4 +448,18 @@ test("retypeFor leaves every other text to parseCoordinate", () => {
   ]) {
     expect(retypeFor(raw)).toBeUndefined();
   }
+});
+
+test("a password in a source without a scheme or a host is refused without repeating it", () => {
+  for (const raw of [
+    "user:FAKE@example.com/o/r",
+    "user:FAKE@example.com/o/r@v1",
+    "user:FAKE@",
+    "https://user:FAKE@",
+    "https://user:FAKE@@v1",
+  ]) {
+    expect(() => parseCoordinate(raw)).toThrow(CredentialsError);
+    expect(() => parseCoordinate(raw)).not.toThrow(/FAKE/u);
+  }
+  expect(parseCoordinate("git@example.com:o/r@v1")).toMatchObject({ ref: "v1" });
 });

@@ -67,7 +67,7 @@ The local scan may gain rules and widen existing ones. Every new or widened rule
 - A rule that judges prose is a `JudgedRule` ([Scan](architecture.md#scan)), and never lowers a severity, picks the strongest match, or words a finding itself. For each match it reports:
   - `index`, where the match starts, and `severity`, before a prohibition, a comment, or demoted prose lowers it
   - `command`, where the command starts that a prohibition would govern, such as `sudo` in "never run sudo dd …". `undefined` skips the prohibition check: when the rule ignores prohibitions, because the negation is the signal, or when the match spans several clauses, so no single command holds it.
-  - `quote`, the text to show and the offset `at` of the match in it, so a long line still shows the match. With a `length`, the finding shows only the words around the match, with the match in bold.
+  - `quote`, the text to show and the offset `at` of the match in it, so a long line still shows the match. With a `length`, the finding shows only the words around the match, with the match in bold. `phraseQuotes` makes such a quote.
   - `compared`, when `update` compares another text than the quote
 - A `JudgedRule` states whether a match in a comment drops one level (`comments`), and whether a line counts once or every match counts (`counts`). Add it to the table in `judged-finding.test.ts`.
 - It has an explanation in `core/scan/rule-list.ts`: `help` says what the rule saw, and `hint` says when that is normal and what to check, as in "Normal in a cleanup step. Check which files it changes." The hint fits one row of 80 columns. [rules.md](../rules.md) has a heading with the rule id and the same hint. `rule-list.test.ts` checks both.

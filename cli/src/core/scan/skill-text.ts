@@ -13,6 +13,7 @@ import { fileName, pathParts } from "./archive.ts";
 import { bundledPaths, bundledReference } from "./bundled-reference.ts";
 import type { LocalLink } from "./confusable-host.ts";
 import { proseJudge, type ProseJudge } from "./context.ts";
+import { maskExfilPaths } from "./exfil-host.ts";
 import { isMedia } from "./file-signature.ts";
 import { maskText } from "./redact.ts";
 import { proseSentences, sentences, type Sentence } from "./prose.ts";
@@ -29,7 +30,7 @@ export interface TextFile extends DecodedText, ProseJudge {
   // The SKILL.md that an agent loads.
   isEntry: boolean;
   isScript: boolean;
-  // The text with its secrets masked, also one that spans lines. Every line keeps its number, not its
+  // The text with its secrets masked, also one that spans lines, and the paths of webhooks. Every line keeps its number, not its
   // columns.
   readonly maskedText: string;
   // Plain prose is split as Markdown, but only Markdown prose is judged: `afterProhibition` and
@@ -122,7 +123,7 @@ const createReadings = (): Readings => {
     const reading = {
       // An equal text is the same string, so what is kept for one serves the other.
       masked: once(() => {
-        const masked = maskText(text);
+        const masked = maskExfilPaths(maskText(text));
         return masked === text ? text : masked;
       }),
       map,

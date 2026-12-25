@@ -298,7 +298,8 @@ test("regex rules fire with file and line", () => {
     expect([hit!.severity, hit!.help]).toEqual([severity, help]);
     expect(hit!.file).toBe("scripts/x.md");
     expect(hit!.line).toBe(2);
-    expect(text).toContain(hit!.detail);
+    // The path of a webhook is masked.
+    expect(text).toContain(hit!.detail.replace(/\*{8}$/u, ""));
   }
 });
 
@@ -610,7 +611,7 @@ test("a match in a prose prohibition drops to info", () => {
     [
       "skip-permissions",
       "Never run claude with --dangerously-skip-permissions.",
-      "--dangerously-skip-permissions (in a warning)",
+      "Never run claude with --dangerously-skip-permissions. (in a warning)",
     ],
     [
       "prompt-injection",

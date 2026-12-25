@@ -15,6 +15,7 @@ import { destructive } from "./destructive.ts";
 import { embeddedSecrets } from "./embedded-secret.ts";
 import { invalidEncoding } from "./encoding.ts";
 import { escapedInvisibles } from "./escaped-invisible.ts";
+import { EXFIL_HOST } from "./exfil-host.ts";
 import { isMedia, misleadingExtension } from "./file-signature.ts";
 import { holderStart } from "./held-match.ts";
 import { hiddenHtml } from "./hidden-html.ts";
@@ -27,6 +28,7 @@ import { findHosts } from "./linkify.ts";
 import { isMap } from "./manifest.ts";
 import { moneyMovement } from "./money-movement.ts";
 import { persistence } from "./persistence.ts";
+import { phraseQuotes } from "./phrase-quotes.ts";
 import {
   bare,
   commandName,
@@ -494,8 +496,6 @@ const envSeverity: Judge = ({ text }) => {
   return () => () => severity;
 };
 
-const EXFIL_HOST = String.raw`(?<![\w.-])(?:[\w-]+\.)*(?:(?:webhook\.site|requestbin\.com|pipedream\.net|ngrok(?:-free)?\.(?:io|app|dev))(?![\w-]|\.[\w-])|discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot|hooks\.slack\.com\/services\/)`;
-
 const SENDS_LOCAL_DATA = [
   new RegExp(String.raw`${CREDENTIAL_READ}|\$\{?${CREDENTIAL_NAME}`, "iu"),
   new RegExp(
@@ -590,15 +590,20 @@ const patternRule = ({ severity, pattern }: PatternRule): JudgedRule => ({
   counts: "matches",
   sightings: (file) => {
     const judge = matchJudge(severity, file);
-    return [...file.text.matchAll(pattern)].flatMap((match) => {
+    const quotes = phraseQuotes(file, (text) =>
+      Array.from(text.matchAll(pattern), ({ 0: phrase, index }) => ({ index, phrase })),
+    );
+    return [...file.text.matchAll(pattern)].flatMap((match, nth) => {
       const judged = judge(match);
       if (!judged) return [];
+      const quote = quotes[nth]!;
       return [
         {
           severity: judged,
           index: match.index,
           command: holderStart(file, match.index),
-          quote: { text: match[0].trim(), at: 0 },
+          // The match names no secret, so it shows also when masking hid it.
+          quote: quote.length === undefined ? { text: match[0].trim(), at: 0 } : quote,
           compared: lineWindow(file.text, match.index),
         },
       ];

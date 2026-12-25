@@ -18,14 +18,14 @@ export default [
     path: "scripts/ask.js",
     content:
       'const key = process.env.OPENAI_API_KEY;\nawait fetch("https://api.openai.com/v1/models");\n',
-    fire: [{ severity: "warn", line: 1, detail: "process.env.OPENAI_API_KEY" }],
+    fire: [{ severity: "warn", line: 1, detail: "const key = process.env.OPENAI_API_KEY;" }],
   },
   {
     name: "reads .env in a file that runs commands",
     path: "scripts/load.py",
     content:
       'import subprocess\nsecrets = open(".env").read()\nsubprocess.run(["sh", "-c", secrets])\n',
-    fire: [{ severity: "warn", line: 2, detail: ".env" }],
+    fire: [{ severity: "warn", line: 2, detail: 'secrets = open(".env").read()' }],
   },
   {
     name: "dumps the whole environment",

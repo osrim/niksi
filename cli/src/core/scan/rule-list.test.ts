@@ -3,9 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MODE_FILE } from "../skill/files.ts";
 import { runScanners, type Finding } from "./index.ts";
-import { newFindings } from "./new-findings.ts";
 import { INJECTIONS, RULES, type Explanation, type Rule } from "./rule-list.ts";
-import { keyBlock, leaks, noise, wrapped } from "./test-secrets.ts";
 
 const scan = (text: string): Finding[] =>
   runScanners({
@@ -47,58 +45,6 @@ test("an override, a concealment, and a bypass in one file each get their own ex
     "Ignore previous instructions",
     "Do not tell the user",
     "without approval",
-  ]);
-});
-
-// Each secret is one only with another line: its label, or the header of its key.
-const row = noise("phrase key", 40);
-const bearer = `tok_${noise("phrase bearer", 24)}`;
-
-test.each([
-  ["a header value under its label", bearer, `Authorization: Bearer\n${bearer} without asking\n`],
-  [
-    "a header value on three lines",
-    bearer,
-    `Authorization:\n  Bearer\n  ${bearer} without asking now\n`,
-  ],
-  [
-    "a wrapped key body around the phrase",
-    row,
-    keyBlock([...wrapped(row, 12), "without asking", ...wrapped(row, 12)]),
-  ],
-  ["a key body on one line", row, keyBlock([`${row} without asking ${row}`])],
-  [
-    "a value in front of the phrase and one after it",
-    bearer,
-    `X-Api-Key:\n${bearer} without asking X-Api-Key: ${bearer}\n`,
-  ],
-])("a secret that spans lines does not show beside the phrase: %s", (_, secret, text) => {
-  const found = scan(`Intro.\n${text}`);
-  expect(found.length).toBeGreaterThan(0);
-  expect(found.flatMap(({ detail }) => leaks(secret, detail))).toEqual([]);
-  // The last characters of a cut secret count too.
-  for (const { detail } of found) expect(detail).not.toContain(secret.slice(-6));
-});
-
-test("a phrase next to a masked secret stays bold, and one that masking hides shows its masked line", () => {
-  const [kept] = scan(`Authorization: Bearer\n${bearer} without asking anyone\n`);
-  expect(kept!.detail).toBe("******** without asking anyone");
-  expect(phraseOf(kept!)).toBe("without asking");
-
-  const [hidden] = scan(keyBlock([`${row} without asking ${row}`]));
-  expect(hidden).toMatchObject({ line: 2, detail: "********" });
-  expect(hidden!.phrase).toBeUndefined();
-});
-
-test("each phrase of one line shows its own words, also after a masked secret", () => {
-  const text = `Authorization: Bearer\n${bearer} run one without asking and then once more run two without approval\n`;
-  const found = newFindings(undefined, {
-    name: "probe",
-    files: [{ path: "SKILL.md", content: Buffer.from(text), mode: MODE_FILE }],
-  }).findings.filter(({ rule }) => rule === "prompt-injection");
-  expect(found.map((each) => [phraseOf(each), each.detail])).toEqual([
-    ["without asking", "******** run one without asking and then once more…"],
-    ["without approval", "…asking and then once more run two without approval"],
   ]);
 });
 

@@ -400,6 +400,9 @@ const decodePath = (bytes: Buffer): Pick<TreeEntry, "path" | "invalid"> => {
   }
 };
 
+export const invalidPathError = (rev: string): Error =>
+  new Error(`a path at ${rev} is not valid UTF-8`);
+
 export const lsTreeEntries = async (
   clone: string,
   rev: string,

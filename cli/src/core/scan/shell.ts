@@ -479,10 +479,11 @@ const LEADS = new Set([...LOOPS, ..."{ ! if then elif else do time coproc".split
 const STARTS_REDIRECT = /^(?:\d*[<>]|&>)/u;
 // A key or an operator of another language, as in `{ git: 1 }` and `{ git = 1 }`.
 const KEY = /[,:]$/u;
-// Python joins names with these, as in `(git is None)`.
-const OPERATOR_WORDS = new Set("is in not and or for if else".split(" "));
+// Python and TypeScript join names with these, as in `(git is None)`.
+const OPERATOR_WORDS = new Set("is in not and or for if else as satisfies instanceof".split(" "));
 const COMPARES_OR_SETS = /^(?:=|[=!]==?|[-+*/%|&?]{1,2}=)$/u;
-const OPERATOR = new RegExp(`${COMPARES_OR_SETS.source}|^(?:[:,?]|=>)$`, "u");
+const OPERATOR = /^(?:[=:,?+*%^!]+|[-+*/%|&?<>!=:]{1,3}=|=>)$/u;
+const NAME = /^[A-Za-z_]\w*$/u;
 
 const isReserved = ({ text, quoted }: Token, words: Set<string>): boolean =>
   !quoted && words.has(text);
@@ -634,17 +635,24 @@ interface Lead {
 
 const NO_LEAD: Lead = { length: 0, subshells: [], braced: false };
 
-// `(…)` and `{…}` also write a tuple or an object in other languages.
-const isCommandLike = (tokens: readonly Token[], { length, subshells, braced }: Lead): boolean => {
+// `(…)` and `{…}` also write an expression, a tuple, or an object in other languages. A name on its
+// own is one, unless a pipe feeds it, as in `curl … | (sh)`.
+const isCommandLike = (
+  tokens: readonly Token[],
+  { length, subshells, braced }: Lead,
+  piped: boolean,
+): boolean => {
   const name = tokens[length]!;
   const next = tokens[length + 1];
   if (KEY.test(name.text) || (next && !next.quoted && OPERATOR.test(next.text))) return false;
+  const last = tokens.findLastIndex((token) => !isClosing(token) && token.text !== "}");
+  if (last === length && !piped && NAME.test(name.text)) return false;
   if (next && isReserved(next, OPERATOR_WORDS)) {
-    const closes = subshells.at(-1)?.mate;
-    if (closes && tokens.some(({ bracket }) => bracket === closes)) return false;
+    const closing = tokens.slice(last + 1);
+    const mate = subshells.at(-1)?.mate;
+    if (closing.some(({ bracket }) => (bracket ? bracket === mate : braced))) return false;
   }
-  if (!braced) return true;
-  return next?.text !== "}" && !tokens.some(({ text, quoted }) => !quoted && /^\}./u.test(text));
+  return !braced || !tokens.some(({ text, quoted }) => !quoted && /^\}./u.test(text));
 };
 
 // How many tokens the keyword at `at` takes, or 0 when it is an ordinary word there.
@@ -658,7 +666,12 @@ const keywordLength = (tokens: readonly Token[], at: number): number => {
 };
 
 // The keywords and brackets before the first command of `tokens`.
-const readLead = (tokens: readonly Token[], n: number, compounds: Compounds): Lead => {
+const readLead = (
+  tokens: readonly Token[],
+  n: number,
+  compounds: Compounds,
+  piped: boolean,
+): Lead => {
   const lead: Lead = { length: 0, subshells: [], braced: false };
   let compound = false;
   for (let t = 0; t < tokens.length; lead.length = t) {
@@ -679,11 +692,15 @@ const readLead = (tokens: readonly Token[], n: number, compounds: Compounds): Le
       t += length;
     }
   }
-  const empty = lead.length === tokens.length;
-  if (!empty && (lead.braced || !compound) && !isCommandLike(tokens, lead)) return NO_LEAD;
-  for (const bracket of lead.subshells) bracket.role = "subshell";
   // A line that holds only a lead, such as `then`, leaves the command to the next line.
-  return empty ? NO_LEAD : lead;
+  const empty = lead.length === tokens.length;
+  const reads = empty || (compound && !lead.braced) || isCommandLike(tokens, lead, piped);
+  const own = reads ? undefined : new Set(tokens.map(({ bracket }) => bracket));
+  for (const bracket of lead.subshells) {
+    // A subshell that goes on after an unread command still holds the ones after it.
+    if (!own || !bracket.mate || !own.has(bracket.mate)) bracket.role = "subshell";
+  }
+  return reads && !empty ? lead : NO_LEAD;
 };
 
 // A command past its lead, without the brackets that close its subshells.
@@ -809,7 +826,7 @@ const readStatement = (raw: RawStatement, n: number, compounds: Compounds): Stat
         before = opened;
         opened = part.tokens[0]!.index;
       }
-      const lead = readLead(part.tokens, n, compounds);
+      const lead = readLead(part.tokens, n, compounds, raw.commands.length > 1);
       braced ||= lead.braced;
       const from = reads.length === 0 ? before : part.tokens[0]!.index;
       const read = readCommand(raw, part, { lead, from, braced });

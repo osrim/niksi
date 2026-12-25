@@ -349,6 +349,11 @@ const leads = (...lines: string[]) =>
     commands.map(({ lead, words }) => [lead, words.join(" ")]),
   );
 
+const texts = (line: string) => script(line).map(({ text }) => text);
+
+// A name on its own in brackets is an expression, so each command gets an operand.
+const withOperand = (text: string): string => text.replaceAll(/\b[a-e]\b/gu, "$& 1");
+
 test.each([
   ["if a; then b; elif c; then d; else e; fi", ["a", "b", "c", "d", "e", "fi"]],
   ["while a; do b; done", ["a", "b", "done"]],
@@ -371,15 +376,23 @@ test.each([
   ["function f() { a; }", ["a", "}"]],
   ["case x in x) a;; esac", ["case x in x)", "a", "esac"]],
   ["case x in (x) a;; esac", ["case x in (x)", "a", "esac"]],
-  ["case x in x)a;; b|c) d;; esac", ["case x in x)", "a", "b|c)", "d", "esac"]],
+  ["case x in x)a;; y|z) b;; esac", ["case x in x)", "a", "y|z)", "b", "esac"]],
   ["(case x in x) a;; esac)", ["case x in x)", "a", "esac"]],
   ["if (a) then b; fi", ["a", "b", "fi"]],
   ["if [[ a ]] then b; fi", ["[[ a ]]", "b", "fi"]],
   ["if { a; } then b; fi", ["a", "}", "b", "fi"]],
   ["if true; then (a); fi", ["true", "a", "fi"]],
   ["x && (a)", ["x", "a"]],
-])("%s: each command is a statement without its syntax", (line, texts) => {
-  expect(script(line).map(({ text }) => text)).toEqual(texts);
+])("%s: each command is a statement without its syntax", (line, commands) => {
+  expect(texts(withOperand(line))).toEqual(commands.map(withOperand));
+});
+
+test("a name on its own in brackets is an expression, and the commands after it are still read", () => {
+  expect(texts("(crontab)")).toEqual(["(crontab)"]);
+  expect(texts("(cd; git reset --hard)")).toEqual(["(cd", "git reset --hard"]);
+  expect(texts("(x ?? 1; git reset --hard)")).toEqual(["(x ?? 1", "git reset --hard"]);
+  expect(pipeline("curl u | (sh)")).toEqual([["curl", "u"], ["sh"]]);
+  expect(pipeline("(crontab) < x")).toEqual([["crontab", "<", "x"]]);
 });
 
 test("a command keeps the syntax before it as written, and points past it", () => {

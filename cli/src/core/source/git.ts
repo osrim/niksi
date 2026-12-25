@@ -142,18 +142,24 @@ export const sshAlternate = (repo: string): string | null => {
   return path ? `git@${url.hostname}:${path}` : null;
 };
 
+// Git's default format gives branches that differ only in case one file on a case-insensitive disk,
+// so every fetch after both moved fails. Git before 2.45 ignores the variable.
+const REF_FORMAT = { GIT_DEFAULT_REF_FORMAT: "reftable" };
+
 const cloneTo = async (repo: string, dest: string, sshBatch: boolean): Promise<GitResult> => {
   const args = ["clone", "--quiet", "--filter=blob:none", "--no-checkout"];
-  const httpsAttempt = await git(
-    [...args, "--", repo, dest],
-    undefined,
-    sshBatch ? sshBatchEnv() : {},
-  );
+  const httpsAttempt = await git([...args, "--", repo, dest], undefined, {
+    ...REF_FORMAT,
+    ...(sshBatch ? sshBatchEnv() : {}),
+  });
   const sshRepo = httpsAttempt.code === 0 ? null : sshAlternate(repo);
   if (!sshRepo) return httpsAttempt;
   await rm(dest, { recursive: true, force: true });
   // The automatic SSH retry must not request credentials or host-key approval.
-  const sshAttempt = await git([...args, "--", sshRepo, dest], undefined, sshBatchEnv());
+  const sshAttempt = await git([...args, "--", sshRepo, dest], undefined, {
+    ...REF_FORMAT,
+    ...sshBatchEnv(),
+  });
   return sshAttempt.code === 0 ? sshAttempt : httpsAttempt;
 };
 
@@ -168,6 +174,9 @@ const fetchClone = async (clone: string): Promise<boolean> => {
       [
         // Without it, a damaged clone makes Git fetch into a repository in a parent directory.
         "--git-dir=.git",
+        "-c",
+        // A reftable has one lock for all refs, and Git waits only 100 ms for it.
+        "reftable.lockTimeout=10000",
         "-c",
         "remote.origin.followRemoteHEAD=always",
         "fetch",

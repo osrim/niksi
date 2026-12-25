@@ -74,6 +74,7 @@ cli/src/
 - When a fetch into a clone fails, the run makes a new clone, then fetches into the old one once more. If that works, the failure was a short one, and the run deletes its own copy. If not, the new clone gets the next free name (`<key>.1`, `<key>.2`), and the highest number is the current clone.
 - A run deletes only the work directory it made itself. The replaced clones and the work directories of killed runs stay, because another run can still use them.
 - Git exits `1` when another run moved a ref during the fetch. `fetchClone` then fetches again, and doesn't count the source as unreachable.
+- A clone stores its refs as a [reftable](https://git-scm.com/docs/reftable), which keeps `Fix/login` and `fix/login` apart on a case-insensitive disk. Git before 2.45 makes a clone with one file per ref instead, and there a push that moves both branches gets the clone replaced. It also can't read a reftable clone, so it replaces one that a newer Git made.
 
 ## Scan
 

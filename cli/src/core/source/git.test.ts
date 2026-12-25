@@ -305,6 +305,38 @@ test("a short network failure does not replace the cached clone", async () => {
   expect(await readdir(dirname(clone))).toEqual([basename(clone)]);
 });
 
+const gitIsAtLeast = (major: number, minor: number): boolean => {
+  const [gitMajor = 0, gitMinor = 0] = /(\d+)\.(\d+)/u
+    .exec(Bun.spawnSync(["git", "--version"]).stdout.toString())!
+    .slice(1)
+    .map(Number);
+  return gitMajor > major || (gitMajor === major && gitMinor >= minor);
+};
+
+// Older versions have no ref format that keeps such names apart on a case-insensitive disk.
+test.skipIf(!gitIsAtLeast(2, 45))(
+  "branches that differ only in case do not replace the cached clone",
+  async () => {
+    const upstream = join(tmp, "case.git");
+    await $`git init -q --bare --object-format=sha1 --initial-branch=main ${upstream}`
+      .env({ ...process.env, GIT_DEFAULT_REF_FORMAT: "reftable" })
+      .quiet();
+    const push = (upper: string, lower: string) =>
+      $`git -C ${work} push -q -f ${upstream} ${lower}:refs/heads/main ${upper}:refs/heads/Fix/login ${lower}:refs/heads/fix/login`.quiet();
+    await push(firstSha, firstSha);
+    const clone = await cloneOrFetch(upstream);
+    const upper = await addSecondCommit();
+    await writeFile(join(work, "README.md"), "third\n");
+    const lower = await commit("third");
+    await push(upper, lower);
+
+    expect(await cloneOrFetch(upstream)).toBe(clone);
+
+    expect(await headCommit(clone, "Fix/login")).toBe(upper);
+    expect(await headCommit(clone, "fix/login")).toBe(lower);
+  },
+);
+
 const lookalikeSources = async (): Promise<{
   trusted: string;
   lookalike: string;
@@ -413,15 +445,7 @@ test("defaultBranch falls back to ls-remote when origin/HEAD is absent", async (
 });
 
 // Git before 2.48 ignores remote.<name>.followRemoteHEAD.
-const followsRemoteHead = (): boolean => {
-  const [major = 0, minor = 0] = /(\d+)\.(\d+)/u
-    .exec(Bun.spawnSync(["git", "--version"]).stdout.toString())!
-    .slice(1)
-    .map(Number);
-  return major > 2 || (major === 2 && minor >= 48);
-};
-
-test.skipIf(!followsRemoteHead())("a fetch follows a default branch renamed upstream", async () => {
+test.skipIf(!gitIsAtLeast(2, 48))("a fetch follows a default branch renamed upstream", async () => {
   const clone = await cloneOrFetch(remote);
   await $`git -C ${remote} branch -m main trunk`.quiet();
   await cloneOrFetch(remote);

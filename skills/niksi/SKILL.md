@@ -34,7 +34,7 @@ When `nik add` prints another `nik add` command for a skill the new one mentions
 3. Rerun with `--yes`, naming only the approved skills. Done when it exits `0`.
 4. Report each updated skill from the recap: the `Updated <old> → <new>:` lines name the revisions, and `Updated with findings` lists every finding to report.
 
-- `--all` holds back a revision younger than the cooldown (3 days, or `minimumReleaseAge` in `niksi.json`) and prints `waits for cooldown`. Naming the skill takes it, so name it only at the user's request.
+- `--all` holds back a revision younger than the cooldown (3 days, or `minimumReleaseAge` in `niksi.json`) and prints `waits for cooldown`. When an older tag is past the cooldown, `--all` takes that one and says when the newer one is due. Naming the skill takes the newest, so name it only at the user's request.
 - A skill with `track: pin` updates only when named.
 - Updating a `modified` skill replaces the user's edits, if there are any. Ask first.
 

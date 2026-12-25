@@ -349,6 +349,30 @@ export const listTags = async (clone: string): Promise<TagRef[]> => {
     });
 };
 
+// The committer date of each tagged commit that contains `commit`, by tag name. One call reads all.
+export const tagDatesSince = async (
+  clone: string,
+  commit: string,
+): Promise<Map<string, number>> => {
+  const result = await git(
+    [
+      "for-each-ref",
+      "refs/tags",
+      `--contains=${commit}`,
+      "--format=%(refname:short)%09%(committerdate:unix)%09%(*committerdate:unix)",
+    ],
+    clone,
+  );
+  const dates = new Map<string, number>();
+  if (result.code !== 0) return dates;
+  for (const line of result.out.split("\n")) {
+    const [name, date, taggedDate] = line.split("\t");
+    const seconds = Number.parseInt(taggedDate || date || "", 10);
+    if (name && !Number.isNaN(seconds)) dates.set(name, seconds);
+  }
+  return dates;
+};
+
 export const findRef = async (clone: string, ref: string): Promise<string | null> => {
   for (const candidate of [`origin/${ref}`, `refs/tags/${ref}^{commit}`, `${ref}^{commit}`]) {
     const result = await git(

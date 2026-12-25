@@ -4,7 +4,12 @@ import { nikCommand } from "../core/shell-word.ts";
 import type { Scope } from "../core/paths.ts";
 import type { PolicyViolation } from "../core/policy.ts";
 import { PROJECT_CONFIG_NAME } from "../core/project-config.ts";
-import { describeAge, describeWaiting } from "../core/source/release-age.ts";
+import {
+  describeAge,
+  describeDue,
+  describeNewer,
+  describeWaiting,
+} from "../core/source/release-age.ts";
 import { displayLabel, shortId } from "../core/source/revision.ts";
 import { otherScope, scopeFlag } from "../core/install/scope.ts";
 import {
@@ -25,6 +30,7 @@ import {
   skillName,
   tildify,
   widthOf,
+  wrapItems,
   type Printable,
   type SafeText,
 } from "./style.ts";
@@ -164,17 +170,23 @@ export const reportVerdicts = (
 const describeAhead = (verdict: OutdatedVerdict): string =>
   verdict.ahead > 0 ? `${plural(verdict.ahead, "new commit")}` : "content changed";
 
+const cooldownNotes = ({ waiting, newer }: OutdatedVerdict): string[] => [
+  ...(waiting ? ["waits for cooldown"] : []),
+  ...(newer ? [`${displayLabel(newer.revision)} waits for cooldown`] : []),
+];
+
 // A picker row leaves the revision range to its group line.
 export const describeCandidate = (verdict: UpdatableVerdict): string =>
   [
     verdict.kind === "moved" ? "no file changes" : describeAhead(verdict),
     ...(verdict.age === undefined ? [] : [describeAge(verdict.age)]),
-    ...(verdict.kind === "outdated" && verdict.waiting ? ["waits for cooldown"] : []),
+    ...(verdict.kind === "outdated" ? cooldownNotes(verdict) : []),
   ].join(", ");
 
 const ageNotes = (verdict: OutdatedVerdict): string[] => [
   ...(verdict.age === undefined ? [] : [describeAge(verdict.age)]),
-  ...(verdict.waiting ? ["waits for cooldown"] : []),
+  ...cooldownNotes(verdict),
+  ...(verdict.newer ? [describeDue(verdict.newer.dueIn)] : []),
 ];
 
 // A local source has no revision labels, so its row says what changed instead.
@@ -253,6 +265,30 @@ export const reportWaiting = (verdict: UpdatableVerdict, scope: Scope): void => 
   log.info(
     safe`${skillName(skill.name)}: ${describeWaiting(displayLabel(upstream), age)}\nRun ${dim(nikCommand("update", [skill.name], [scopeFlag(scope).trim()]))} to update it now.`,
   );
+};
+
+// Skills that move to an older release because a newer one still waits, one line per newer release.
+export const reportNewer = (verdicts: UpdatableVerdict[], scope: Scope): void => {
+  const held = verdicts.flatMap((verdict) =>
+    verdict.kind === "outdated" && verdict.newer
+      ? [{ name: verdict.skill.name, source: verdict.skill.source, newer: verdict.newer }]
+      : [],
+  );
+  const groups = Map.groupBy(held, ({ source, newer }) =>
+    JSON.stringify([source, newer.revision.commit]),
+  );
+  for (const items of groups.values()) {
+    const { revision, dueIn } = items[0]!.newer;
+    const names = items.map(({ name }) => name);
+    const flag = scopeFlag(scope);
+    const [command, them] =
+      names.length === 1
+        ? [nikCommand("update", names, [flag.trim()]), "it"]
+        : [`nik update <skill>${flag}`, "one"];
+    log.info(
+      safe`${wrapItems(`${describeNewer(displayLabel(revision), dueIn)}:`, names.map(skillName))}\nRun ${dim(command)} to update ${them} to ${displayLabel(revision)} now.`,
+    );
+  }
 };
 
 export const revisionRange = (verdict: UpdatableVerdict): string => {

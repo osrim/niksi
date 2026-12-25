@@ -13,6 +13,8 @@ export interface Change {
   stat?: string;
   patch?: FilePatch[];
   compare?: CompareLink | undefined;
+  // A newer release that still waits for the cooldown, and the seconds until it is due.
+  newer?: { to: Labelled; dueIn: number };
 }
 
 // `unchanged` counts an update's warn and critical findings that the installed copy already had.

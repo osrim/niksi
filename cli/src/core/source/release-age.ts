@@ -1,3 +1,4 @@
+import { plural } from "../plural.ts";
 import { usageError } from "../usage.ts";
 
 export const DEFAULT_MIN_RELEASE_AGE = 3;
@@ -39,6 +40,8 @@ export const unixNow = (): number => Math.floor(Date.now() / 1000);
 export const waitsForCooldown = (age: number, days: number): boolean =>
   days > 0 && age < days * DAY;
 
+export const cooldownLeft = (age: number, days: number): number => days * DAY - age;
+
 const ageText = (n: number, unit: string): string => `${n} ${unit}${n === 1 ? "" : "s"} old`;
 
 export const describeAge = (seconds: number): string => {
@@ -50,3 +53,15 @@ export const describeAge = (seconds: number): string => {
 
 export const describeWaiting = (label: string, age: number): string =>
   `${label} available, ${describeAge(age)}, waits for cooldown`;
+
+const dueText = (seconds: number): string => {
+  if (seconds >= DAY) return plural(Math.ceil(seconds / DAY), "day");
+  if (seconds > HOUR) return plural(Math.ceil(seconds / HOUR), "hour");
+  return "less than an hour";
+};
+
+// Rounded up, so the release never waits longer than the text says.
+export const describeDue = (dueIn: number): string => `due in ${dueText(dueIn)}`;
+
+export const describeNewer = (label: string, dueIn: number): string =>
+  `${label} waits for cooldown, ${describeDue(dueIn)}`;

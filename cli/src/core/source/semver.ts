@@ -16,20 +16,29 @@ export const parseSemver = (input: string): SemVer | null => {
   };
 };
 
-const latestStableTag = (tags: TagRef[], prefixes: string[]): TagRef | null => {
-  let bestTag: TagRef | null = null;
-  let bestVersion: SemVer | null = null;
-  for (const tag of tags) {
-    const prefix = prefixes.find((candidate) => tag.name.startsWith(candidate));
-    if (prefix === undefined) continue;
-    const version = parseSemver(tag.name.slice(prefix.length));
-    if (!version || version.prerelease) continue;
-    if (!bestVersion || Bun.semver.order(version.version, bestVersion.version) > 0) {
-      bestTag = tag;
-      bestVersion = version;
-    }
-  }
-  return bestTag;
+interface Release {
+  tag: TagRef;
+  version: string;
+}
+
+const versionOf = (name: string, prefixes: string[]): SemVer | null => {
+  const prefix = prefixes.find((candidate) => name.startsWith(candidate));
+  return prefix === undefined ? null : parseSemver(name.slice(prefix.length));
+};
+
+const newestFirst = (tags: TagRef[], prefixes: string[]): Release[] =>
+  tags
+    .flatMap((tag) => {
+      const version = versionOf(tag.name, prefixes);
+      return version && !version.prerelease ? [{ tag, version: version.version }] : [];
+    })
+    .toSorted((a, b) => Bun.semver.order(b.version, a.version));
+
+const scopedPrefixes = (repoName: string): string[] => [`${repoName}@`, `${repoName}-v`];
+
+const stableReleases = (tags: TagRef[], repoName: string): Release[] => {
+  const scoped = newestFirst(tags, scopedPrefixes(repoName));
+  return scoped.length > 0 ? scoped : newestFirst(tags, [""]);
 };
 
 export const isNewerVersion = (candidate: string, current: string): boolean => {
@@ -44,4 +53,20 @@ export const isNewerVersion = (candidate: string, current: string): boolean => {
 };
 
 export const pickLatestTag = (tags: TagRef[], repoName: string): TagRef | null =>
-  latestStableTag(tags, [`${repoName}@`, `${repoName}-v`]) ?? latestStableTag(tags, [""]);
+  stableReleases(tags, repoName)[0]?.tag ?? null;
+
+// The stable tags with a higher version than the installed tag, newest first. An installed tag
+// without a version compares with nothing, so no tag counts as newer.
+export const newerTags = (
+  tags: TagRef[],
+  repoName: string,
+  installed: string | undefined,
+): TagRef[] => {
+  const releases = stableReleases(tags, repoName);
+  if (installed === undefined) return releases.map(({ tag }) => tag);
+  const current = versionOf(installed, [...scopedPrefixes(repoName), ""]);
+  if (!current) return [];
+  return releases
+    .filter(({ version }) => Bun.semver.order(version, current.version) > 0)
+    .map(({ tag }) => tag);
+};

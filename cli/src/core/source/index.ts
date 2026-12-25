@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { projectRoot, type Scope } from "../paths.ts";
 import type { DiscoveredSkill } from "./discover.ts";
 import type { SourceKind, Coordinate, RefNamespace } from "./coordinate.ts";
+import type { Cooldown } from "./release-age.ts";
 import type { Revision } from "./revision.ts";
 import type { FilePatch } from "../patch.ts";
 import type { SkillFile } from "../skill/files.ts";
@@ -20,6 +21,8 @@ export interface Upstream {
   gone: boolean;
   ahead: number;
   committedAt?: number;
+  // Names the content of the skill at this revision. A local source has none.
+  tree?: string;
 }
 
 export interface Changes {
@@ -50,6 +53,8 @@ export interface Source {
   forScope(scope: Scope): Anchored;
   resolve(userRef?: string): Promise<Revision>;
   upstream(skill: InstalledSkill): Promise<Upstream>;
+  // The newest release past the cooldown that is newer than the installed one.
+  upstreamPastCooldown(skill: InstalledSkill, cooldown: Cooldown): Promise<Upstream | undefined>;
   committedAt(rev: Revision): Promise<number | undefined>;
   discover(rev: string | undefined, root?: string): Promise<DiscoveredSkill[]>;
   splitTree(segments: string[], namespace?: RefNamespace): Promise<{ ref?: string; dir: string }>;

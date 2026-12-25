@@ -17,6 +17,7 @@ import {
   logSourceBlocked,
   reportVerdicts,
   refuseViolations,
+  reportNewer,
   reportOutdated,
   reportWaiting,
   revisionRange,
@@ -50,6 +51,14 @@ const NONE = { paths: [] };
 
 const verdict = (kind: UpdatableVerdict["kind"]): UpdatableVerdict => ({ kind, ...base() });
 
+const withNewer = (name: string, tag = "v1.3.0"): UpdatableVerdict => ({
+  kind: "outdated",
+  ...base(name, { tag: "v1.1.0" }, { tag: "v1.2.0" }),
+  age: 21 * 86_400,
+  waiting: false,
+  newer: { revision: { commit: tag, tag, track: "auto" }, dueIn: 2 * 86_400 },
+});
+
 describe("describeCandidate", () => {
   test("a moved skill is hinted no file changes", () => {
     expect(describeCandidate(verdict("moved"))).toBe("no file changes");
@@ -71,6 +80,12 @@ describe("describeCandidate", () => {
   test("a waiting candidate says it waits for the cooldown", () => {
     expect(describeCandidate({ kind: "outdated", ...base(), age: 86_400, waiting: true })).toBe(
       "2 new commits, 1 day old, waits for cooldown",
+    );
+  });
+
+  test("a candidate with a newer release inside the cooldown names that release", () => {
+    expect(describeCandidate(withNewer("tdd"))).toBe(
+      "2 new commits, 21 days old, v1.3.0 waits for cooldown",
     );
   });
 
@@ -123,6 +138,41 @@ describe("reportWaiting", () => {
     expect(output.text()).toContain(
       "tdd: v2.0.0 available, 1 day old, waits for cooldown\n│  Run nik update tdd -g to update it now.",
     );
+  });
+});
+
+describe("reportNewer", () => {
+  let output: CapturedOutput;
+
+  beforeEach(() => {
+    output = captureOutput();
+  });
+
+  afterEach(() => {
+    output.restore();
+  });
+
+  test("names the release that waits, when it is due, and how to take it now", () => {
+    reportNewer([withNewer("tdd")], "global");
+    expect(output.text()).toContain(
+      "v1.3.0 waits for cooldown, due in 2 days: tdd\n│  Run nik update tdd -g to update it to v1.3.0 now.",
+    );
+  });
+
+  test("skills that share the release share the line", () => {
+    reportNewer(
+      [withNewer("alpha"), withNewer("bravo"), withNewer("charlie", "v2.0.0"), verdict("outdated")],
+      "project",
+    );
+    expect(output.text()).toContain(
+      "v1.3.0 waits for cooldown, due in 2 days: alpha, bravo\n│  Run nik update <skill> to update one to v1.3.0 now.",
+    );
+    expect(output.text()).toContain("v2.0.0 waits for cooldown, due in 2 days: charlie\n");
+  });
+
+  test("prints nothing when no newer release waits", () => {
+    reportNewer([verdict("outdated"), verdict("moved")], "project");
+    expect(output.text()).toBe("");
   });
 });
 
@@ -273,6 +323,13 @@ describe("reportOutdated", () => {
       "5 moved without file changes: epsilon, kappa, lambda, theta, zeta\n",
     );
     expect(output.text()).not.toContain("epsilon  ");
+  });
+
+  test("a row names the newer release that waits and when it is due", () => {
+    reportOutdated([withNewer("tdd")]);
+    expect(output.text()).toContain(
+      "tdd  v1.1.0 → v1.2.0  21 days old, v1.3.0 waits for cooldown, due in 2 days",
+    );
   });
 
   test("in an 80-column terminal, a 20-character name that waits for cooldown wraps under the age", () => {

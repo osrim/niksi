@@ -994,6 +994,112 @@ test("--all --yes keeps a skill whose new release is inside the cooldown, and th
   expect(report).toContain(") available, 1 day old, waits for cooldown");
 });
 
+interface HeldFixture extends UpdateFixture {
+  offered: string;
+}
+
+// v1.0.0 is installed, v1.1.0 is past the cooldown, and v1.2.0 is one day old.
+const setupHeld = async (name: string, skills: string[]): Promise<HeldFixture> => {
+  const fixture = await setupUpdate(name, skills, skills);
+  for (const skill of skills) await makeSkill(fixture.repo, skill, "version three\n");
+  const released = Math.floor(Date.now() / 1000) - DAY;
+  const upstreamCommit = await commitAll(fixture.repo, "version three", released);
+  await tagHead(fixture.repo, "v1.2.0");
+  return { ...fixture, offered: fixture.upstreamCommit, upstreamCommit };
+};
+
+test("--all takes the newest tag past the cooldown and names the newer one, and a named skill takes the newest", async () => {
+  const fixture = await setupHeld("held-all", ["alpha", "bravo"]);
+
+  const all = await runCli(fixture.project, "update", "--all", "--yes", "--report", "update.md");
+
+  expect(all.exitCode).toBe(0);
+  const after = await readSkills(fixture.lockPath);
+  for (const name of ["alpha", "bravo"]) {
+    expect(after[name]).toMatchObject({ commit: fixture.offered, tag: "v1.1.0" });
+    await expectInstalled(fixture, name, "version two");
+  }
+  expect(all.stdout).toContain("v1.2.0 waits for cooldown, due in 2 days: alpha, bravo");
+  expect(all.stdout).toContain("Run nik update <skill> to update one to v1.2.0 now.");
+  expect(all.stdout).toContain("+ version two");
+  expect(all.stdout).not.toContain("version three");
+  expect(all.stdout).toContain("Updated v1.0.0 → v1.1.0: alpha, bravo");
+  const report = await readFile(join(fixture.project, "update.md"), "utf8");
+  expect(report).toContain("`v1.2.0` (");
+  expect(report).toContain(") waits for cooldown, due in 2 days.");
+  expect(report).toContain("+version two");
+  expect(report).not.toContain("version three");
+
+  const again = await runCli(fixture.project, "update", "--all", "--yes");
+  expect(again.exitCode).toBe(0);
+  expect(await readSkills(fixture.lockPath)).toEqual(after);
+  expect(again.stdout).toContain("alpha: v1.2.0 available, 1 day old, waits for cooldown");
+
+  const named = await runCli(fixture.project, "update", "alpha", "--yes");
+  expect(named.exitCode).toBe(0);
+  expect((await readSkills(fixture.lockPath)).alpha).toMatchObject({
+    commit: fixture.upstreamCommit,
+    tag: "v1.2.0",
+  });
+  await expectInstalled(fixture, "alpha", "version three");
+});
+
+test("--min-release-age 0 takes the newest tag over an older one past the cooldown", async () => {
+  const fixture = await setupHeld("held-off", ["alpha"]);
+
+  const result = await runCli(
+    fixture.project,
+    "update",
+    "--all",
+    "--yes",
+    "--min-release-age",
+    "0",
+  );
+
+  expect(result.exitCode).toBe(0);
+  expect((await readSkills(fixture.lockPath)).alpha?.commit).toBe(fixture.upstreamCommit);
+  expect(result.stdout).not.toContain("cooldown");
+});
+
+test("the picker offers the newest tag past the cooldown, and picking the row takes it", async () => {
+  const fixture = await setupHeld("held-picker", ["alpha"]);
+
+  const result = await runTerminal(
+    fixture.project,
+    [{ on: "Select skills to update", send: " \r" }],
+    "update",
+    "--yes",
+  );
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("v1.0.0 → v1.1.0");
+  expect(result.stdout).toContain("v1.2.0 waits for cooldown");
+  expect((await readSkills(fixture.lockPath)).alpha?.commit).toBe(fixture.offered);
+});
+
+test("--check shows the tag that --all takes and when the newer one is due, and --json has the first", async () => {
+  const fixture = await setupHeld("held-check", ["alpha"]);
+
+  const check = await runCli(fixture.project, "update", "--check");
+  expect(check.exitCode).toBe(1);
+  expect(check.stdout).toMatch(
+    /alpha {2}v1\.0\.0 → v1\.1\.0 {2}\d+ days old, v1\.2\.0 waits for cooldown, due in 2 days\n/u,
+  );
+
+  const json = await runCli(fixture.project, "update", "--check", "--json");
+  expect(json.exitCode).toBe(1);
+  const { recorded, ...checked } = JSON.parse(json.stdout).skills[0];
+  expect(recorded).toEqual({ commit: fixture.before.alpha!.commit!, tag: "v1.0.0" });
+  expect(checked).toEqual({
+    name: "alpha",
+    source: pathToFileURL(fixture.repo).href,
+    path: "alpha",
+    track: "auto",
+    verdict: "outdated",
+    upstream: { commit: fixture.offered, tag: "v1.1.0" },
+  });
+});
+
 test("a tag more than 365 days older than the branch head gives way to the head in update and add", async () => {
   const fixture = await setupUpdate("abandoned-tag", ["kept"], []);
   await makeSkill(fixture.repo, "kept", "version two\n");

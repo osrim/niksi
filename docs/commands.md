@@ -276,7 +276,7 @@ nik update --check [-g|-p] [--json]
 
 - Without names, `--all`, or `--source`, it opens a picker of every skill with an available update. Nothing starts selected. Skills are grouped by source, and a group line shows the revision range its skills share. When the list is taller than the terminal, the picker says how many skills are above or below. After you confirm, it prints how many you selected, such as `12 of 13 selected`.
 - Pinned skills update only when named. A run without names lists the pinned skills that have an update on one line, as in `2 pinned skills have updates: alpha, bravo. Run nik update <skill> to update one.`
-- `--all` and `--source` leave out a changed skill whose upstream revision is younger than the [cooldown](#cooldown). The picker lists it unselected.
+- `--all` and `--source` take the newest tag that is past the [cooldown](#cooldown), and leave out a changed skill when only a younger revision exists. The picker offers the same revisions.
 - `--source <coordinate>` selects the skills from one source as `--all` selects them from the scope. It leaves out pinned skills. `update` checks only that source upstream. The coordinate is `owner/repo`, a Git URL, or a local path. A local path selects every recorded skill in that directory or below it. `--source local` selects every local source. To select a directory named `local`, pass `./local`. `--all` with `--source` selects the same skills as `--source` alone.
 - `--source` exits `2` when you pass it twice, pass it with skill names, or give it a coordinate with a skill segment, a forge URL path, or `@ref`. A source with no recorded skills exits `1`.
 - Every update candidate goes through the same selection and confirmation. Skills whose revision moved without file changes skip the review and fold into one line that names them, as in `No file changes: bravo, charlie`.
@@ -356,17 +356,25 @@ To switch, remove the old one, then add the new one:
 
 ### Cooldown
 
-An upstream revision that changes a skill's files waits 3 days before `update` takes it on its own, so a tag pushed from a hijacked maintainer account doesn't reach every `nik update --all --yes` the same day. The age is the Git committer date of the revision `update` would move to: the commit of the latest stable tag, or the head of the branch (see [Tag or branch](#tag-or-branch)). A commit dated in the past passes at once; see [security-scan.md](security-scan.md#limits). When a skill follows the branch and the branch gets a commit at least every few days, a changed skill from it can keep waiting under `--all`, because each new commit is young. Run `nik update <skill>` to update it.
+An upstream revision that changes a skill's files waits 3 days before `update` takes it on its own, so a tag pushed from a hijacked maintainer account doesn't reach every `nik update --all --yes` the same day. The age comes from the Git committer date of the revision: the commit of a stable tag, or the head of the branch (see [Tag or branch](#tag-or-branch)). The date of an annotated tag does not count. A commit dated in the past passes at once; see [security-scan.md](security-scan.md#limits). When a skill follows the branch and the branch gets a commit at least every few days, a changed skill from it can keep waiting under `--all`, because each new commit is young. Run `nik update <skill>` to update it.
 
-- `--all` and `--source` leave a waiting skill at its recorded revision and print why:
+- When the latest stable tag waits, `--all`, `--source`, and the picker offer the newest stable tag that is past the cooldown. The review, the diff, and the report are about that tag. `update` names the newer one and says when it is due:
+
+  ```text
+  v1.3.0 waits for cooldown, due in 2 days: tdd
+  Run nik update tdd to update it to v1.3.0 now.
+  ```
+
+- `update` never offers an older tag that would move the skill back. The tag must have a higher version than the installed one, and its commit must contain the installed commit. When the newest such tag past the cooldown has the same files as the installed skill, or lacks the skill, the skill waits for the latest tag. `update` doesn't go further back, because that tag may have taken a change back.
+- `--all` and `--source` leave a skill with nothing older to offer at its recorded revision and print why:
 
   ```text
   tdd: v2.0.0 available, 1 day old, waits for cooldown
   Run nik update tdd to update it now.
   ```
 
-- The picker shows each candidate's age and marks a waiting one with `waits for cooldown`. Pick it to update it now. A waiting skill you leave unpicked prints the same lines.
-- Naming a skill updates it now: `nik update tdd`. So does an explicit ref in `nik add owner/repo/tdd@v2`.
+- The picker shows each candidate's age and marks a waiting one with `waits for cooldown`. Pick it to update it now. A row that offers an older tag names the newer one, as in `v1.3.0 waits for cooldown`, and picking it takes the older tag. A waiting skill you leave unpicked prints the same lines.
+- Naming a skill updates it to the latest revision now: `nik update tdd`. So does an explicit ref in `nik add owner/repo/tdd@v2`.
 - `--yes` accepts confirmations, not upstream revisions. A waiting skill keeps waiting.
 - A skill whose revision moved without file changes has no cooldown. `--all` and `--source` take it at once, and the picker doesn't mark it as waiting.
 - Pinned skills and local sources have no cooldown.
@@ -379,7 +387,7 @@ An upstream revision that changes a skill's files waits 3 days before `update` t
 
 The report has these sections. A section with no skills is left out. When you name skills, the report lists only those skills, and each skill whose source the project policy doesn't allow.
 
-- **Updated**: each written skill with its old and new revision, the diff stat, its diff in a folded block, a compare link, its new warn and critical findings under `New critical:` and `New warn:`, its `info` findings, and the count of the others, as in `2 findings unchanged since install.` A moved revision, or one that changed only files that `niksi` does not install, shows `No file changes.` instead.
+- **Updated**: each written skill with its old and new revision, the diff stat, its diff in a folded block, a compare link, its new warn and critical findings under `New critical:` and `New warn:`, its `info` findings, and the count of the others, as in `2 findings unchanged since install.` A moved revision, or one that changed only files that `niksi` does not install, shows `No file changes.` instead. A skill that took an older tag because the latest one waits for the cooldown names the latest one and when it is due.
 - **Needs a person**: each skill that critical findings blocked, or warn findings under `policy.denyWarn`, with the same detail and the `nik update` command to run in a terminal. Then each skill whose source the project policy doesn't allow, with its source.
 - **Not updated**: each other skill and its reason: declined at review, write not confirmed, update available but not selected, waiting for the cooldown with the upstream revision's age, write failed, pinned, pinned ref rewritten, no longer in the source, no upstream, or disabled. A skill that its source no longer has comes with the [commands to switch or remove it](#moved-and-deleted-skills).
 - **Up to date**: the names of the checked skills that had no update.
@@ -413,9 +421,9 @@ Run nik update to choose which updates to install.
 Checked 9 skills (project). 1 up to date, 5 moved, 3 outdated.
 ```
 
-- It checks the same upstream revision as `update`: the latest stable tag, or the head of the branch (see [Tag or branch](#tag-or-branch)). A pinned skill shows the revision that `nik update <skill>` would move it to.
+- It checks the same upstream revision as `update`: the latest stable tag, the newest one past the [cooldown](#cooldown) while the latest waits, or the head of the branch (see [Tag or branch](#tag-or-branch)). A pinned skill shows the revision that `nik update <skill>` would move it to.
 - It lists the skills whose files changed under their source, one row each, with the revision range and the age of the upstream revision. A local source has no revisions, so its row says `content changed`.
-- A skill whose upstream revision is younger than the [cooldown](#cooldown) says `waits for cooldown`, because `nik update --all` would leave it out. It still counts as outdated.
+- A skill whose upstream revision is younger than the [cooldown](#cooldown) says `waits for cooldown`, because `nik update --all` would leave it out. It still counts as outdated. When `nik update --all` would take an older tag instead, the row shows that tag and ends with the newer one, as in `v1.3.0 waits for cooldown, due in 2 days`.
 - It names the skills whose revision moved without file changes on one line, and the pinned skills that have an update on another.
 - The last line counts each verdict, worst last. When the policy leaves skills out, it reads `Checked 8 of 9 skills (project).` and ends with `1 blocked`.
 - A skill that its source no longer has comes with the commands to switch to the skill that has its name now, or to remove it. See [Moved and deleted skills](#moved-and-deleted-skills).
@@ -451,7 +459,7 @@ Checked 9 skills (project). 1 up to date, 5 moved, 3 outdated.
 }
 ```
 
-`recorded` is the revision in `niksi-lock.json`. `upstream` is the revision that the skill would move to. Each one carries `commit`, `tag`, and `pinnedAs` when it has them, with the meaning they have in the lockfile (see [lockfile.md](lockfile.md#entry-fields)). A local source has no commit or tag, so both objects are empty. `upstream` is empty for an `unreachable` skill. For a `gone` skill, it is the revision that no longer has the skill. For a `rewritten` skill, it is the latest upstream revision, and `update` doesn't move the skill there. `track` is `auto` or `pin`.
+`recorded` is the revision in `niksi-lock.json`. `upstream` is the revision that the skill would move to. When the latest tag waits for the [cooldown](#cooldown) and `nik update --all` would take an older one, `upstream` is the older one, and the JSON doesn't name the latest. Each one carries `commit`, `tag`, and `pinnedAs` when it has them, with the meaning they have in the lockfile (see [lockfile.md](lockfile.md#entry-fields)). A local source has no commit or tag, so both objects are empty. `upstream` is empty for an `unreachable` skill. For a `gone` skill, it is the revision that no longer has the skill. For a `rewritten` skill, it is the latest upstream revision, and `update` doesn't move the skill there. `track` is `auto` or `pin`.
 
 `verdict` is one of these values:
 
@@ -816,7 +824,7 @@ git push -u origin skill-updates
 gh pr create --title "chore: update skills" --body-file "$report"
 ```
 
-The report is written outside the repository, so `git add -A` does not commit it. A changed skill whose upstream revision is inside the [cooldown](#cooldown) waits for a later run, and the report lists it under **Not updated**. When critical findings block every update, nothing changes and the script exits `3`, so the job fails instead of hiding the findings.
+The report is written outside the repository, so `git add -A` does not commit it. A changed skill whose upstream revision is inside the [cooldown](#cooldown) waits for a later run when no older tag is past it, and the report lists it under **Not updated**. When critical findings block every update, nothing changes and the script exits `3`, so the job fails instead of hiding the findings.
 
 ## Exit codes
 

@@ -7,7 +7,7 @@ import { nikCommand } from "./shell-word.ts";
 import type { Blocked, Change, RunReport, SkillOutcome } from "./run-report.ts";
 import type { Finding, Severity } from "./scan/index.ts";
 import { redact, shownPlace } from "./scan/redact.ts";
-import { describeWaiting } from "./source/release-age.ts";
+import { describeNewer, describeWaiting } from "./source/release-age.ts";
 import { shortId, type Labelled } from "./source/revision.ts";
 import type { UpdateVerdict } from "./source/upstream.ts";
 
@@ -136,6 +136,9 @@ const renderChange = ({ name, change, findings, unchanged = 0 }: Reported): stri
         "",
         `${revision(change.from)} → ${revision(change.to)}`,
         "",
+        ...(change.newer
+          ? [`${describeNewer(revision(change.newer.to), change.newer.dueIn)}.`, ""]
+          : []),
         ...(!change.stat
           ? ["No file changes.", ""]
           : [

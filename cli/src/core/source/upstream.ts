@@ -1,9 +1,9 @@
 import type { InstalledSkill } from "../install/destination.ts";
 import type { Revision } from "./revision.ts";
 import type { CloneOptions } from "./git.ts";
-import { sourceFor, type Source } from "./index.ts";
+import { sourceFor, type Source, type Upstream } from "./index.ts";
 import { namesakeFinder, type FindNamesakes, type Namesakes } from "./namesakes.ts";
-import { waitsForCooldown, type Cooldown } from "./release-age.ts";
+import { cooldownLeft, waitsForCooldown, type Cooldown } from "./release-age.ts";
 
 interface Verdict {
   skill: InstalledSkill;
@@ -38,9 +38,16 @@ export interface MovedVerdict extends Verdict {
   kind: "moved";
 }
 
+// A release newer than the offered one. `dueIn` is the number of seconds until its cooldown ends.
+export interface WaitingRelease {
+  revision: Revision;
+  dueIn: number;
+}
+
 export interface OutdatedVerdict extends Verdict {
   kind: "outdated";
   waiting?: boolean;
+  newer?: WaitingRelease;
 }
 
 export type UpdatableVerdict = MovedVerdict | OutdatedVerdict;
@@ -103,7 +110,8 @@ const classify = async (
   { names, cooldown, findNamesakes }: CheckContext,
 ): Promise<UpdateVerdict> => {
   const named = names.has(skill.name);
-  const { revision: upstream, committedAt, ...flags } = await source.upstream(skill);
+  const newest = await source.upstream(skill);
+  const { revision: upstream, committedAt, ...flags } = newest;
   const verdict = {
     skill,
     source,
@@ -119,7 +127,33 @@ const classify = async (
   if (!flags.outdated && !flags.moved) return { kind: "up-to-date", ...verdict };
   if (skill.track === "pin" && !named) return { kind: "pinned", ...verdict };
   if (flags.moved) return { kind: "moved", ...verdict };
-  return { kind: "outdated", ...verdict, waiting: waits(verdict, named, cooldown.days) };
+  const waiting = waits(verdict, named, cooldown.days);
+  const offered = waiting ? await olderRelease(skill, source, newest, cooldown) : undefined;
+  return offered ?? { kind: "outdated", ...verdict, waiting };
+};
+
+// Tags only: a skill that follows the branch waits for its head.
+const olderRelease = async (
+  skill: InstalledSkill,
+  source: Source,
+  newest: Upstream,
+  cooldown: Cooldown,
+): Promise<OutdatedVerdict | undefined> => {
+  if (newest.revision.tag === undefined || newest.committedAt === undefined) return undefined;
+  const older = await source.upstreamPastCooldown(skill, cooldown);
+  if (!older?.outdated) return undefined;
+  const dueIn = cooldownLeft(cooldown.now - newest.committedAt, cooldown.days);
+  return {
+    kind: "outdated",
+    skill,
+    source,
+    upstream: older.revision,
+    ahead: older.ahead,
+    ...ageSince(older.committedAt, cooldown.now),
+    waiting: false,
+    // With the same files as the offered release, the newest one is a move, which never waits.
+    ...(older.tree === newest.tree ? {} : { newer: { revision: newest.revision, dueIn } }),
+  };
 };
 
 export const holdsBack = (verdict: UpdatableVerdict, names: string[]): boolean =>

@@ -7,8 +7,10 @@ import {
   isBranch,
   listTags,
   resolveRef,
+  tagDatesSince,
 } from "./git.ts";
-import { pickLatestTag } from "./semver.ts";
+import { waitsForCooldown, type Cooldown } from "./release-age.ts";
+import { newerTags, pickLatestTag } from "./semver.ts";
 import { repoName } from "./coordinate.ts";
 
 export interface Revision {
@@ -83,6 +85,26 @@ export const resolveUpstream = async (
     (await isAbandoned(clone, latest.commit, head)) ||
     (await leavesBranch(clone, installed, latest.commit));
   return followsHead ? { commit: head } : tagged;
+};
+
+// The newest tag that `installed` can move to without waiting. It has a higher version than the
+// installed tag and contains the installed commit, so it never moves a skill back.
+export const resolvePastCooldown = async (
+  clone: string,
+  repo: string,
+  installed: Installed,
+  { days, now }: Cooldown,
+): Promise<{ commit: string; tag: string } | undefined> => {
+  if (installed.commit === undefined) return undefined;
+  const [tags, dates] = await Promise.all([
+    listTags(clone),
+    tagDatesSince(clone, installed.commit),
+  ]);
+  const found = newerTags(tags, repoName(repo), installed.tag).find(({ name }) => {
+    const committedAt = dates.get(name);
+    return committedAt !== undefined && !waitsForCooldown(now - committedAt, days);
+  });
+  return found && { commit: found.commit, tag: found.name };
 };
 
 export const resolveRevision = async (

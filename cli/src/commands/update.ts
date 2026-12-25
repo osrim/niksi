@@ -69,6 +69,7 @@ import {
   logSourceBlocked,
   reportDisabled,
   reportModified,
+  reportNewer,
   reportOutdated,
   reportVerdicts,
   reportWaiting,
@@ -322,6 +323,7 @@ const chooseUpdates = async (
       report.skills.push({ kind: "not-selected", name: verdict.skill.name });
     }
   }
+  reportNewer(selected, report.scope);
   return { selected, asked: selection.needsPrompt };
 };
 
@@ -416,13 +418,14 @@ const updateName = (item: UpdateAction): string =>
   item.kind === "moved" ? item.verdict.skill.name : item.updated.verdict.skill.name;
 
 const reportedChange = ({ verdict, diff }: ReadUpdate, integrity: string): Change => {
-  const { skill, upstream } = verdict;
+  const { skill, upstream, newer } = verdict;
   return {
     from: skill,
     to: { ...upstream, integrity },
     stat: diff.stat,
     patch: diff.files,
     compare: compareLink(skill.source, skill.commit, upstream.commit),
+    ...(newer ? { newer: { to: newer.revision, dueIn: newer.dueIn } } : {}),
   };
 };
 

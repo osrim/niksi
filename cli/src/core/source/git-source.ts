@@ -17,7 +17,13 @@ import { diffFiles, noDiff } from "./files-diff.ts";
 import { MODE_GITLINK, isSkillContent, type SkillFile } from "../skill/files.ts";
 import { discoverSkills, type DiscoveredSkill } from "./discover.ts";
 import { repoName, type RefNamespace } from "./coordinate.ts";
-import { resolveRevision, resolveUpstream, type Revision } from "./revision.ts";
+import type { Cooldown } from "./release-age.ts";
+import {
+  resolvePastCooldown,
+  resolveRevision,
+  resolveUpstream,
+  type Revision,
+} from "./revision.ts";
 import type { InstalledSkill } from "../install/destination.ts";
 import type { Scope } from "../paths.ts";
 import type { Anchored, Changes, PastContent, Upstream, Source } from "./index.ts";
@@ -75,9 +81,26 @@ export class GitSource implements Source {
 
   async upstream(skill: InstalledSkill): Promise<Upstream> {
     const clone = await this.clone();
+    const target = await resolveUpstream(clone, this.id, branchOf(skill), skill);
+    return this.compare(clone, skill, target);
+  }
+
+  async upstreamPastCooldown(
+    skill: InstalledSkill,
+    cooldown: Cooldown,
+  ): Promise<Upstream | undefined> {
+    const clone = await this.clone();
+    const target = await resolvePastCooldown(clone, this.id, skill, cooldown);
+    return target && this.compare(clone, skill, target);
+  }
+
+  private async compare(
+    clone: string,
+    skill: InstalledSkill,
+    upstream: { commit: string; tag?: string },
+  ): Promise<Upstream> {
     const commit = commitOf(skill);
     const branch = branchOf(skill);
-    const upstream = await resolveUpstream(clone, this.id, branch, skill);
     const baseOid = await subtreeOid(clone, commit, skill.path);
     const headOid = await subtreeOid(clone, upstream.commit, skill.path);
     const manifest = skill.path ? `${skill.path}/SKILL.md` : "SKILL.md";
@@ -106,6 +129,7 @@ export class GitSource implements Source {
       moved,
       gone,
       ahead,
+      ...(headOid === null ? {} : { tree: headOid }),
       ...(outdated || moved ? { committedAt: await commitTime(clone, upstream.commit) } : {}),
     };
   }

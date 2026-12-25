@@ -18,7 +18,7 @@ import { skillPath } from "../install/link.ts";
 import { applySkill } from "../install/apply.ts";
 import { emptyLock } from "../install/lockfile.ts";
 import { sourceFor } from "./index.ts";
-import { commitAll as commitAt } from "../../test-cli.ts";
+import { commitAll as commitAt, initRepo, tagHead } from "../../test-cli.ts";
 import type { Cooldown } from "./release-age.ts";
 
 const NO_COOLDOWN: Cooldown = { days: 0, now: 0 };
@@ -392,6 +392,216 @@ describe("cooldown", () => {
     const [verdict] = await computeVerdicts([local], [], { days: 3, now: TAGGED });
     expect(verdict).toMatchObject({ kind: "outdated", waiting: false });
     expect(verdict!.age).toBeUndefined();
+  });
+});
+
+const waitsFor = (tag: string) => ({ kind: "outdated", waiting: true, upstream: { tag } });
+
+describe("the newest tag waits for the cooldown", () => {
+  const DAY = 86_400;
+  const NOW = 1_700_000_000;
+  const COOLDOWN: Cooldown = { days: 3, now: NOW };
+
+  interface Release {
+    body: string;
+    age: number;
+    tag?: string;
+  }
+
+  const releases = async (name: string, ...list: Release[]) => {
+    const repo = join(tmp, name);
+    const file = join(repo, "skills", "demo", "SKILL.md");
+    await mkdir(join(repo, "skills", "demo"), { recursive: true });
+    await initRepo(repo);
+    const made: string[] = [];
+    for (const [index, { body, age, tag }] of list.entries()) {
+      await writeFile(file, body);
+      await writeFile(join(repo, "README.md"), `release ${index}\n`);
+      made.push(await commitAt(repo, `release ${index}`, NOW - age * DAY));
+      if (tag) await tagHead(repo, tag);
+    }
+    const installed = async (index: number): Promise<InstalledSkill> => ({
+      name: "demo",
+      source: repo,
+      branch: "main",
+      path: "skills/demo",
+      commit: made[index]!,
+      integrity: integrityOf(await sourceFor(repo).fetchFiles(made[index], "skills/demo")),
+      track: "auto",
+      ...(list[index]!.tag ? { tag: list[index]!.tag } : {}),
+    });
+    return { repo, commits: made, installed };
+  };
+
+  const check = async (installed: InstalledSkill, names: string[] = [], cooldown = COOLDOWN) =>
+    (await computeVerdicts([installed], names, cooldown))[0]!;
+
+  const V1 = { body: "one\n", age: 60, tag: "v1.1.0" };
+  const V2 = { body: "two\n", age: 21, tag: "v1.2.0" };
+  const V3 = { body: "three\n", age: 1, tag: "v1.3.0" };
+
+  let first: InstalledSkill;
+  let commits: string[];
+
+  beforeAll(async () => {
+    const three = await releases("three-tags", V1, V2, V3);
+    commits = three.commits;
+    first = await three.installed(0);
+  });
+
+  test("the newest tag past the cooldown is offered, and the newer one is named with its due time", async () => {
+    const verdict = await check(first);
+    expect(verdict).toMatchObject({
+      kind: "outdated",
+      waiting: false,
+      age: 21 * DAY,
+      ahead: 1,
+      upstream: { commit: commits[1], tag: "v1.2.0", branch: "main", track: "auto" },
+      newer: { revision: { commit: commits[2], tag: "v1.3.0" }, dueIn: 2 * DAY },
+    });
+  });
+
+  test("a named skill and a cooldown of 0 take the newest tag", async () => {
+    for (const verdict of [
+      await check(first, ["demo"]),
+      await check(first, [], { days: 0, now: NOW }),
+    ]) {
+      expect(verdict).toMatchObject({ kind: "outdated", waiting: false });
+      expect(verdict.upstream.tag).toBe("v1.3.0");
+      expect(verdict).not.toHaveProperty("newer");
+    }
+  });
+
+  test("a pinned skill still names the newest tag", async () => {
+    const pinned = { ...first, track: "pin" as const, pinnedAs: "v1.1.0" };
+    expect(await check(pinned)).toMatchObject({ kind: "pinned", upstream: { tag: "v1.3.0" } });
+  });
+
+  test("an installed tag that is itself inside the cooldown is never moved back", async () => {
+    const { installed } = await releases(
+      "young-installed",
+      V1,
+      V2,
+      { body: "three\n", age: 2, tag: "v1.3.0" },
+      { body: "four\n", age: 1, tag: "v1.4.0" },
+    );
+    expect(await check(await installed(2))).toMatchObject(waitsFor("v1.4.0"));
+  });
+
+  test("two tags inside the cooldown leave the skill waiting for the newest", async () => {
+    const { installed } = await releases("all-young", V1, { ...V2, age: 2 }, V3);
+    expect(await check(await installed(0))).toMatchObject(waitsFor("v1.3.0"));
+  });
+
+  test("a tag exactly as old as the cooldown is offered, one second younger is not", async () => {
+    const { installed } = await releases("edge", V1, { ...V2, age: 3 }, V3);
+    const edge = await installed(0);
+    expect((await check(edge)).upstream.tag).toBe("v1.2.0");
+    expect(await check(edge, [], { days: 3, now: NOW - 1 })).toMatchObject(waitsFor("v1.3.0"));
+  });
+
+  test("a tag dated in the future is not offered", async () => {
+    const { installed } = await releases("future", V1, { ...V2, age: -400 }, V3);
+    expect(await check(await installed(0))).toMatchObject(waitsFor("v1.3.0"));
+  });
+
+  test("an annotated tag counts from its commit, not from the date of the tag", async () => {
+    const { repo, installed } = await releases("annotated", V1, { ...V2, tag: "" }, V3);
+    await $`git -C ${repo} -c tag.gpgSign=false -c user.email=t@t -c user.name=t tag -a v1.2.0 -m release HEAD~1`
+      .env({ ...process.env, GIT_COMMITTER_DATE: `@${NOW} +0000` })
+      .quiet();
+    expect(await check(await installed(0))).toMatchObject({
+      upstream: { tag: "v1.2.0" },
+      age: 21 * DAY,
+    });
+  });
+
+  test("an old tag moved to a young commit waits again, and the tag before it is offered", async () => {
+    const { repo, installed } = await releases(
+      "moved-tag",
+      V1,
+      { body: "between\n", age: 30, tag: "v1.1.5" },
+      V2,
+      V3,
+    );
+    await $`git -C ${repo} -c tag.gpgSign=false tag -f v1.2.0 HEAD`.quiet();
+    expect((await check(await installed(0))).upstream.tag).toBe("v1.1.5");
+  });
+
+  test("a tag that does not contain the installed commit is not offered", async () => {
+    const { repo, installed } = await releases("other-line", V1, V3);
+    await $`git -C ${repo} checkout -q --orphan old-line`.quiet();
+    await writeFile(join(repo, "skills", "demo", "SKILL.md"), "older content\n");
+    await commitAt(repo, "other line", NOW - 21 * DAY);
+    await tagHead(repo, "v1.2.0");
+    await $`git -C ${repo} checkout -q main`.quiet();
+    expect(await check(await installed(0))).toMatchObject(waitsFor("v1.3.0"));
+  });
+
+  test("a lower version that contains the installed commit is not offered", async () => {
+    const { installed } = await releases("lower", V1, { ...V2, tag: "v1.0.9" }, V3);
+    expect(await check(await installed(0))).toMatchObject(waitsFor("v1.3.0"));
+  });
+
+  test("a prerelease and a tag without a version are not offered", async () => {
+    const { installed } = await releases(
+      "not-stable",
+      V1,
+      { body: "two\n", age: 21, tag: "v1.2.0-rc.1" },
+      { body: "two and a half\n", age: 20, tag: "stable" },
+      V3,
+    );
+    expect(await check(await installed(0))).toMatchObject(waitsFor("v1.3.0"));
+  });
+
+  test("a tag without file changes is not offered, and neither is one before it", async () => {
+    const { installed } = await releases(
+      "reverted",
+      V1,
+      { body: "bad\n", age: 30, tag: "v1.1.5" },
+      { ...V1, age: 21, tag: "v1.2.0" },
+      V3,
+    );
+    expect(await check(await installed(0))).toMatchObject(waitsFor("v1.3.0"));
+  });
+
+  test("a tag that lacks the skill is not offered", async () => {
+    const { repo, installed } = await releases("absent", V1);
+    const file = join(repo, "skills", "demo", "SKILL.md");
+    await rm(file);
+    await commitAt(repo, "drop", NOW - 21 * DAY);
+    await tagHead(repo, "v1.2.0");
+    await mkdir(join(repo, "skills", "demo"), { recursive: true });
+    await writeFile(file, "back\n");
+    await commitAt(repo, "restore", NOW - DAY);
+    await tagHead(repo, "v1.3.0");
+    expect(await check(await installed(0))).toMatchObject(waitsFor("v1.3.0"));
+  });
+
+  test("a newer tag with the same files as the offered one is not named as waiting", async () => {
+    const { installed } = await releases("same-files", V1, V2, { ...V2, age: 1, tag: "v1.3.0" });
+    const verdict = await check(await installed(0));
+    expect(verdict.upstream.tag).toBe("v1.2.0");
+    expect(verdict).not.toHaveProperty("newer");
+  });
+
+  test("a skill that follows the branch waits for the head, with no older commit offered", async () => {
+    const branch = await releases(
+      "branch",
+      { body: "one\n", age: 60 },
+      { body: "two\n", age: 21 },
+      { body: "three\n", age: 1 },
+    );
+    expect(await check(await branch.installed(0))).toMatchObject({
+      kind: "outdated",
+      waiting: true,
+      upstream: { commit: branch.commits[2] },
+    });
+  });
+
+  test("a skill on an untagged commit is offered the newest old enough tag that contains it", async () => {
+    const { installed } = await releases("untagged", { body: "one\n", age: 60 }, V2, V3);
+    expect((await check(await installed(0))).upstream.tag).toBe("v1.2.0");
   });
 });
 

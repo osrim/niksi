@@ -34,7 +34,9 @@ import {
   readBlobs,
   sshAlternate,
   subtreeOid,
+  tagDatesSince,
 } from "./git.ts";
+import { commitAll, initRepo, tagHead } from "../../test-cli.ts";
 import { captureEnv } from "../../test-env.ts";
 
 let template: string;
@@ -479,6 +481,31 @@ test("commitTime reads the committer date, and rejects a commit the clone lacks"
   await expect(commitTime(clone, "f".repeat(40))).rejects.toThrow(
     `cannot read the date of ffffffff`,
   );
+});
+
+test("tagDatesSince dates each tag by its commit, and lists only tags that contain the given commit", async () => {
+  const repo = join(tmp, "dated-tags");
+  await mkdir(repo, { recursive: true });
+  await initRepo(repo);
+  const release = async (tag: string, time: number): Promise<string> => {
+    await writeFile(join(repo, "file"), tag);
+    const tagged = await commitAll(repo, tag, time);
+    await tagHead(repo, tag);
+    return tagged;
+  };
+  await release("before", 1_600_000_000);
+  const start = await release("start", 1_650_000_000);
+  await release("light", 1_700_000_000);
+  await $`git -C ${repo} -c tag.gpgSign=false -c user.email=t@t -c user.name=t tag -a annotated -m later`
+    .env({ ...process.env, GIT_COMMITTER_DATE: "@1800000000 +0000" })
+    .quiet();
+
+  expect(Object.fromEntries(await tagDatesSince(repo, start))).toEqual({
+    start: 1_650_000_000,
+    light: 1_700_000_000,
+    annotated: 1_700_000_000,
+  });
+  expect((await tagDatesSince(repo, "f".repeat(40))).size).toBe(0);
 });
 
 test("commitTime reads a signed commit's date when log.showSignature is on", async () => {

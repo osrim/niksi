@@ -207,6 +207,15 @@ const diffRows = (markdown: string): string[] => {
   return lines.slice(open + 1, close);
 };
 
+test("an updated skill names the newer release that waits for the cooldown", async () => {
+  const markdown = await reportOf([file("SKILL.md", "one\n")], [file("SKILL.md", "two\n")], {
+    newer: { to: { tag: "v1.3.0", commit: "c".repeat(40) }, dueIn: 2 * 86_400 },
+  });
+  expect(markdown).toContain(
+    "\n\n`v1.3.0` (`cccccccc`) waits for cooldown, due in 2 days.\n\n```text\n",
+  );
+});
+
 test("an updated skill holds its diff in a folded block, then a compare link", async () => {
   const url = `https://github.com/acme/skills/compare/${OLD}...${NEW}`;
   const markdown = await reportOf([file("SKILL.md", "a\none\n")], [file("SKILL.md", "a\ntwo\n")], {

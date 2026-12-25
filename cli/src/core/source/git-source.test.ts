@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { $ } from "bun";
 import { integrityOf, integrityOfDir } from "../skill/integrity.ts";
+import { commitAll, initRepo, tagHead } from "../../test-cli.ts";
 import { captureEnv } from "../../test-env.ts";
 import { GitSource } from "./git-source.ts";
 
@@ -191,6 +192,61 @@ test("a source fetched once in a run is reused by later calls and other instance
 
   expect((await source.resolve("main")).commit).toBe(rev.commit!);
   expect((await new GitSource(repo).resolve("main")).commit).toBe(rev.commit!);
+});
+
+test("a release past the cooldown is found with the same number of git calls, however many tags wait", async () => {
+  const DAY = 86_400;
+  const NOW = 1_700_000_000;
+  const callsWith = async (young: number): Promise<{ calls: number; fetches: number }> => {
+    const tagged = join(tmp, `tagged-${young}`);
+    await mkdir(tagged, { recursive: true });
+    await initRepo(tagged);
+    await $`git -C ${tagged} config uploadpack.allowFilter true`.quiet();
+    const release = async (body: string, age: number, tag: string): Promise<string> => {
+      await writeFile(join(tagged, "SKILL.md"), body);
+      const commit = await commitAll(tagged, tag, NOW - age * DAY);
+      await tagHead(tagged, tag);
+      return commit;
+    };
+    const commit = await release("one\n", 60, "v1.0.0");
+    await release("two\n", 21, "v1.1.0");
+    for (let index = 0; index < young; index++) await release(`${index}\n`, 1, `v2.${index}.0`);
+    const source = new GitSource(pathToFileURL(tagged).href);
+    await source.resolve();
+    const trace = join(tmp, `tagged-${young}.json`);
+    const restoreEnv = captureEnv("GIT_TRACE2_EVENT");
+    process.env.GIT_TRACE2_EVENT = trace;
+    try {
+      const offered = await source.upstreamPastCooldown(
+        {
+          name: "tagged",
+          source: source.id,
+          branch: "main",
+          path: "",
+          commit,
+          integrity: "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          track: "auto",
+          tag: "v1.0.0",
+        },
+        { days: 3, now: NOW },
+      );
+      expect(offered).toMatchObject({ revision: { tag: "v1.1.0" }, outdated: true });
+    } finally {
+      restoreEnv();
+    }
+    const fetches = (await readFile(trace, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { event?: string; argv?: string[] })
+      .filter(({ event, argv }) => event === "start" && argv?.includes("fetch")).length;
+    return { calls: await skiGitProcesses(trace), fetches };
+  };
+
+  const [one, many] = [await callsWith(1), await callsWith(12)];
+
+  expect(many).toEqual(one);
+  // The SKILL.md of the offered release.
+  expect(many.fetches).toBeLessThanOrEqual(1);
 });
 
 test("upstream counts commits ahead without reading a dash-prefixed commit as an option", async () => {

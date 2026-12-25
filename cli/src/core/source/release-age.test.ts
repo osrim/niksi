@@ -3,6 +3,8 @@ import { USAGE_ERROR } from "../usage.ts";
 import {
   checkReleaseAgeArgs,
   describeAge,
+  describeDue,
+  describeNewer,
   describeWaiting,
   minReleaseAge,
   waitsForCooldown,
@@ -94,4 +96,19 @@ describe("describeAge", () => {
   ])("%p seconds reads as %p", (seconds, text) => {
     expect(describeAge(seconds)).toBe(text);
   });
+});
+
+test.each([
+  [2 * DAY, "due in 2 days"],
+  [2 * DAY - 5, "due in 2 days"],
+  [DAY, "due in 1 day"],
+  [DAY - 5, "due in 24 hours"],
+  [HOUR + 1, "due in 2 hours"],
+  [HOUR, "due in less than an hour"],
+])("%p seconds left reads %p", (seconds, text) => {
+  expect(describeDue(seconds)).toBe(text);
+});
+
+test("describeNewer names the release that waits and when it is due", () => {
+  expect(describeNewer("v1.3.0", 2 * DAY)).toBe("v1.3.0 waits for cooldown, due in 2 days");
 });

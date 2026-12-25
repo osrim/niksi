@@ -73,6 +73,7 @@ import {
   revisionRange,
 } from "../ui/status.ts";
 import { block, dim, joinText, safe, skillName, wrapItems, type Printable } from "../ui/style.ts";
+import { refuseUnknownSkills } from "../ui/unknown-skills.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "../ui/log.ts";
 
@@ -192,7 +193,7 @@ const updateScope = async (
   const { scope } = report;
   const scoped = fromSource(loaded.lock, selection.source);
   if (Object.keys(scoped.skills).length === 0) return emptyScopeMessage(scope);
-  const skills = checkedSkills(scoped, selection, report);
+  const skills = await checkedSkills(scoped, selection, report);
   if (skills.length === 0) return "Nothing to update.";
 
   const edited = await editedSkills(skills, scope);
@@ -226,20 +227,27 @@ const updateScope = async (
   return writeUpdates(prepared, loaded, options, report);
 };
 
-const checkedSkills = (
+const checkedSkills = async (
   scoped: Lockfile,
   { names, policy }: Selection,
   report: RunReport,
-): InstalledSkill[] => {
+): Promise<InstalledSkill[]> => {
   const { scope } = report;
   const { enabled, disabled } = splitDisabled(scoped);
   const skills = installedSkills(enabled);
   const disabledNames = Object.keys(disabled.skills).toSorted();
   refuseDisabled(names, disabledNames, scope);
+  const installed = skills.map((skill) => skill.name);
+  await refuseUnknownSkills({
+    command: "update",
+    scope,
+    lock: scoped,
+    typed: names.filter((name) => !installed.includes(name)),
+    installed,
+  });
   reportDisabled(disabledNames, scope);
   report.skills.push(...disabledNames.map((name) => ({ kind: "disabled" as const, name })));
   if (skills.length === 0) return [];
-  refuseUnknown(names, skills);
   return blockSources(skills, policy, report);
 };
 
@@ -275,14 +283,6 @@ const refuseDisabled = (names: string[], disabledNames: string[], scope: Scope):
       named.map((name) => safe`${skillName(name)}: disabled`),
       "\n",
     )}\nRun \`${nikCommand("enable", named, [scopeFlag(scope).trim()])}\` first.`,
-  );
-};
-
-const refuseUnknown = (names: string[], skills: InstalledSkill[]): void => {
-  const unknown = names.filter((name) => !skills.some((skill) => skill.name === name));
-  if (unknown.length === 0) return;
-  fail(
-    safe`Not installed: ${unknown.join(", ")}\nInstalled: ${joinText(skills.map((skill) => skillName(skill.name)))}`,
   );
 };
 

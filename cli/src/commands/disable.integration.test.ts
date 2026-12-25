@@ -306,7 +306,7 @@ test("disable without names or a terminal, or with a skill coordinate, exits 2",
 
   const unknown = await runCli(project, "disable", "owner/repo", "-y");
   expect(unknown.exitCode).toBe(1);
-  expect(unknown.stderr).toContain("Not recorded: owner/repo");
+  expect(unknown.stderr).toContain("Not installed (project): owner/repo");
   expect((await readLockJson(project))["alpha"]!["disabled"]).toBeUndefined();
 });
 

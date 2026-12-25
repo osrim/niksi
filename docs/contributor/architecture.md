@@ -124,6 +124,8 @@ Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFi
 
 `adopt` does not use `applySkill`. `core/install/unmanaged.ts` finds skill directories in agent skills directories that the lockfile does not record. `core/source/provenance.ts` reads where `gh skill` and `npx skills` say a skill came from, and `core/source/match.ts` compares the files with the past contents of that source from `Source.history`. `adoptSkill` in `core/install/adopt.ts` records an agent copy entry for the directories on disk. It writes a file only to replace the `SKILL.md` of a `gh skill` copy.
 
+`ui/unknown-skills.ts` words the refusal of a name that the scope does not have, for `remove`, `update`, `disable`, and `enable`. It looks in the lockfile of the other scope and for untracked folders in both. A lookup that fails never replaces the refusal.
+
 `core/install/install-record.ts` owns `installed/<skill>.json`, the record of what niksi last wrote in this checkout. `applySkill` and `adoptSkill` record a skill, and `removeInstalledSkill` forgets it, or `endProofs` when `remove` keeps the files, so every command that writes keeps the record true. Each skill has its own file, so parallel runs need no lock.
 
 The record holds one proof for each directory and link that niksi wrote: its real path, its inode number and birth time, and the integrity of a directory. `replaceDir` and `linkSkill` return the identity of what they made. A place keeps its proof until niksi writes it again. A link that already works is left as it is and gets no proof.

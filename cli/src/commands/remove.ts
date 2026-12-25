@@ -20,10 +20,11 @@ import { countLine } from "../ui/recap.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { pickRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
-import { askSelect, fail, intro, outro, noteInFrame, requireTTY } from "../ui/prompt.ts";
+import { askSelect, intro, outro, noteInFrame, requireTTY } from "../ui/prompt.ts";
 import { logWarn } from "../ui/report.ts";
 import { emptyScopeMessage, reportModified } from "../ui/status.ts";
 import { joinText, safe, skillName, type SafeText } from "../ui/style.ts";
+import { refuseUnknownSkills } from "../ui/unknown-skills.ts";
 
 export const help: CommandHelp = {
   description:
@@ -155,12 +156,13 @@ export const run = async (args: string[], options: RemoveOptions): Promise<void>
   const locations = await locationsOf(skills, scope);
   const names = [...new Set(args)];
 
-  const unknown = names.filter((name) => !installed.includes(name));
-  if (unknown.length > 0) {
-    fail(
-      safe`Not installed: ${unknown.join(", ")}\nInstalled: ${joinText(installed.map(skillName))}`,
-    );
-  }
+  await refuseUnknownSkills({
+    command: "remove",
+    scope,
+    lock: loaded.lock,
+    typed: names.filter((name) => !installed.includes(name)),
+    installed,
+  });
 
   let selection = names;
   if (selection.length === 0 && options.all) selection = installed;

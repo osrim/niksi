@@ -41,6 +41,7 @@ import {
   unstruck,
   type SafeText,
 } from "./style.ts";
+import { refuseUnknownSkills } from "./unknown-skills.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "./log.ts";
 
@@ -393,30 +394,36 @@ const parseSourceOrFail = (raw: string): Coordinate => {
   }
 };
 
-const expandSources = (args: string[], lock: Lockfile, recorded: string[]): string[] => {
-  const names: string[] = [];
-  const unknown: string[] = [];
-  for (const arg of args) {
-    if (!arg.includes("/")) {
-      if (!recorded.includes(arg)) unknown.push(arg);
-      names.push(arg);
-      continue;
-    }
-    const coordinate = parseSourceOrFail(arg);
-    const matched = recorded.filter((name) => sourceMatches(lock.skills[name]!, coordinate));
-    if (matched.length === 0) unknown.push(arg);
-    names.push(...matched);
-  }
-  if (unknown.length > 0) {
-    fail(safe`Not recorded: ${unknown.join(", ")}\nRecorded: ${joinText(recorded.map(skillName))}`);
-  }
-  return [...new Set(names)];
+// An argument with a slash names a source, and selects every skill recorded from it.
+const selectArgument = (arg: string, lock: Lockfile): string[] => {
+  if (!arg.includes("/")) return lock.skills[arg] === undefined ? [] : [arg];
+  const coordinate = parseSourceOrFail(arg);
+  return Object.keys(lock.skills)
+    .toSorted()
+    .filter((name) => sourceMatches(lock.skills[name]!, coordinate));
+};
+
+const expandSources = async (
+  args: string[],
+  { command, scope, lock }: Pick<RecordedSelection, "command" | "scope" | "lock">,
+): Promise<string[]> => {
+  const selected = args.map((arg) => ({ arg, names: selectArgument(arg, lock) }));
+  await refuseUnknownSkills({
+    command,
+    scope,
+    lock,
+    typed: selected.filter(({ names }) => names.length === 0).map(({ arg }) => arg),
+    installed: Object.keys(lock.skills).toSorted(),
+    select: selectArgument,
+  });
+  return [...new Set(selected.flatMap(({ names }) => names))];
 };
 
 const REQUESTED_STATE = { disable: "disabled", enable: "enabled" } as const;
 
 interface RecordedSelection {
   command: keyof typeof REQUESTED_STATE;
+  scope: Scope;
   lock: Lockfile;
   locations: Map<string, Location>;
   offered: string[];
@@ -425,10 +432,9 @@ interface RecordedSelection {
 
 export const selectRecorded = async (
   args: string[],
-  { command, lock, locations, offered, all }: RecordedSelection,
+  { command, scope, lock, locations, offered, all }: RecordedSelection,
 ): Promise<{ names: string[]; asked: boolean }> => {
-  const recorded = Object.keys(lock.skills).toSorted();
-  let requested = expandSources(args, lock, recorded);
+  let requested = await expandSources(args, { command, scope, lock });
   if (requested.length === 0 && all) requested = offered;
   if (requested.length === 0) {
     if (offered.length === 0) return { names: [], asked: false };

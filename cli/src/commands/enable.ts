@@ -43,6 +43,7 @@ export const run = async (args: string[], options: EnableOptions): Promise<void>
   const skills = installedSkills(splitDisabled(loaded.lock).disabled);
   const { names, asked } = await selectRecorded(args, {
     command: "enable",
+    scope,
     lock: loaded.lock,
     locations: await locationsOf(skills, scope),
     offered: skills.map((skill) => skill.name),

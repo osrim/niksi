@@ -73,10 +73,12 @@ const classify = async (name: string, found: Found[]): Promise<UnmanagedSkill | 
 export const findUnmanaged = async (
   scope: Scope,
   lock: Lockfile,
+  only?: string[],
 ): Promise<{ skills: UnmanagedSkill[]; skipped: SkippedSkill[] }> => {
   const byName = new Map<string, Found[]>();
   for (const agent of AGENT_IDS) {
     for (const name of await entriesOf(scope, agent)) {
+      if (only !== undefined && !only.includes(name)) continue;
       if (name.startsWith(".") || !isLockfileName(name) || lock.skills[name] !== undefined) {
         continue;
       }

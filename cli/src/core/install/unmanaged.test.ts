@@ -85,6 +85,13 @@ test("findUnmanaged lists skill directories that no lockfile entry or niksi link
   ]);
 });
 
+test("findUnmanaged looks only at the names it is given", async () => {
+  const { skills, skipped } = await findUnmanaged("global", emptyLock(), ["npx", "drift", "nope"]);
+
+  expect(skills.map(({ name }) => name)).toEqual(["npx"]);
+  expect(skipped.map(({ name }) => name)).toEqual(["drift"]);
+});
+
 test("findUnmanaged finds nothing when no skills directory exists", async () => {
   const restore = captureEnv("HOME", "CLAUDE_HOME");
   process.env.HOME = join(tmp, "empty-home");

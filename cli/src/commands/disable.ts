@@ -46,6 +46,7 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
   const locations = await locationsOf(skills, scope);
   const { names, asked } = await selectRecorded(args, {
     command: "disable",
+    scope,
     lock: loaded.lock,
     locations,
     offered: skills.map((skill) => skill.name),

@@ -321,6 +321,15 @@ test.each([
   expect(ratio, rounds).toBeLessThan(2.5);
 });
 
+test("many matches compare as fast in an unchanged file as in a changed one", () => {
+  const text = "https://webhook.site/abc ".repeat(32_000);
+  const { ratio, rounds } = slowdown(
+    () => compare(skill({ "run.js": text }), skill({ "run.js": text, "a.sh": "echo a\n" })),
+    compareText(text),
+  );
+  expect(ratio, rounds).toBeLessThan(2);
+});
+
 test("a command inside shell syntax is one unchanged match in a skill whose files did not change", () => {
   const files = skill({
     "run.sh": "if x; then (git reset --hard); fi\ncase y in y) crontab x.cron;; esac\n",

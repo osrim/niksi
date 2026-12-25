@@ -152,7 +152,7 @@ test("a modified canonical copy is replaced in place", async () => {
   await writeFile(join(canonicalPath("owned", "global"), "SKILL.md"), "edited\n");
   await writeFile(join(canonicalPath("owned", "global"), "notes.md"), "mine\n");
 
-  await applySkill(plan, { kind: "link", scope: "global", agents: ["claude"] });
+  await applySkill(plan, { kind: "link", scope: "global", agents: ["claude"], managed: true });
   expect(await readFile(join(canonicalPath("owned", "global"), "SKILL.md"), "utf8")).toBe(
     "hello\n",
   );
@@ -843,3 +843,32 @@ test.skipIf(asRoot)(
     });
   },
 );
+
+test("a write that the lockfile does not cover leaves what is in the canonical place", async () => {
+  await inProject("untracked-canonical", async (root) => {
+    const canonical = join(root, ".niksi", "skills", "demo");
+    const elsewhere = join(root, "elsewhere");
+    await mkdir(dirname(canonical), { recursive: true });
+    await mkdir(elsewhere);
+    await writeFile(join(elsewhere, "SKILL.md"), "mine\n");
+    const occupants = {
+      file: () => writeFile(canonical, "mine\n"),
+      "dangling link": () => symlink("../../nowhere", canonical),
+      "link to other files": () => symlink(elsewhere, canonical),
+      "empty directory": () => mkdir(canonical),
+    };
+    for (const [what, occupy] of Object.entries(occupants)) {
+      await occupy();
+      const before = await identityOf(canonical);
+
+      const refused = await applySkill(PLAN, linkTo("claude")).catch((e: Error) => e.message);
+
+      expect(refused, what).toBe(
+        "niksi skipped this skill because .niksi/skills/demo exists but is unmanaged.\nRun `mv .niksi/skills/demo .niksi/skills/demo.old` to keep its files, or delete it. Then run the command again.",
+      );
+      expect(await identityOf(canonical), what).toEqual(before!);
+      expect(existsSync(join(root, ".claude", "skills", "demo")), what).toBe(false);
+      await rm(canonical, { recursive: true });
+    }
+  });
+});

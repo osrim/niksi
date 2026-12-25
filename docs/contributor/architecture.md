@@ -160,7 +160,7 @@ The device number is not part of a proof, because it changes with the order in w
 
 The record is untrusted input, because a repository can commit one. It never names a path to delete: each path comes from the skill name, and the recorded path is only compared with it. A symlinked `.niksi`, `.niksi/skills`, `.niksi/installed`, or record file counts as no record. A file in an unknown format is never written or deleted. Neither is a record of the other scope, because `NIKSI_HOME` can make both scopes use one folder.
 
-`refuseForeignLinks` in `apply.ts` refuses to replace a broken link into niksi's folder that niksi did not make.
+`refuseForeignLinks` in `apply.ts` refuses to replace a broken link into niksi's folder that niksi did not make. `refuseUntrackedCanonical` refuses to replace a canonical copy that no lockfile entry tracks (`managed` on the link destination), unless it has the same integrity or is `unchanged`. `replaceDir` checks the old directory again after it moved it aside.
 
 `core/install/apply.ts` refuses unmanaged targets and ensures that a store entry exists. It then applies the destination's placement.
 

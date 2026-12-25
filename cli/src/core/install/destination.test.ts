@@ -264,14 +264,23 @@ test("addDestination treats a copy entry's agents as managed and records the ent
     ...dest,
     managed: [],
   });
-  expect(addDestination(entry("fresh"), { ...dest, copy: false })).toEqual(link);
-  expect(addDestination(undefined, { ...dest, copy: false })).toEqual(link);
+  expect(addDestination(entry("fresh"), { ...dest, copy: false })).toEqual({
+    ...link,
+    managed: true,
+  });
+  expect(addDestination(undefined, { ...dest, copy: false })).toEqual({ ...link, managed: false });
+  expect(
+    addDestination({ ...entry("fresh"), copy: true, copyPath: "docs" }, { ...dest, copy: false }),
+  ).toEqual({ ...link, managed: false });
   expect(addDestination(entry("fresh", ["claude"]), { ...dest, copy: false })).toEqual({
     kind: "agent-copy",
     ...dest,
     managed: ["claude"],
   });
-  expect(addDestination(entry("fresh"), { ...dest, copy: true })).toEqual(link);
+  expect(addDestination(entry("fresh"), { ...dest, copy: true })).toEqual({
+    ...link,
+    managed: true,
+  });
 });
 
 test("updateDestination rewrites the held agents, else the default cover", async () => {
@@ -291,12 +300,12 @@ test("updateDestination rewrites the held agents, else the default cover", async
 
   await linkInto("linked-up", "opencode");
   expect(await updateDestination(entry("linked-up"), "global", lock)).toEqual({
-    destination: { kind: "link", scope: "global", agents: ["opencode"], lock },
+    destination: { kind: "link", scope: "global", agents: ["opencode"], lock, managed: true },
     defaulted: false,
   });
 
   expect(await updateDestination(entry("nowhere"), "global", lock)).toEqual({
-    destination: { kind: "link", scope: "global", agents: ["claude"], lock },
+    destination: { kind: "link", scope: "global", agents: ["claude"], lock, managed: true },
     defaulted: true,
   });
 });
@@ -316,6 +325,7 @@ test("installDestination writes only missing and modified copies, and links wher
     kind: "link",
     scope: "global",
     agents: ["claude", "universal"],
+    managed: true,
   });
 });
 
@@ -342,7 +352,7 @@ const recordedLink = (name: string, agents: AgentId[]): LockEntry & { name: stri
 test("installDestination links a link entry to its recorded agents, not the chosen ones", async () => {
   expect(
     await installDestination(recordedLink("inst-recorded", ["universal"]), "global", ["claude"]),
-  ).toEqual({ kind: "link", scope: "global", agents: ["universal"] });
+  ).toEqual({ kind: "link", scope: "global", agents: ["universal"], managed: true });
 });
 
 test("updateDestination relinks the recorded agents and the agents linked on disk", async () => {
@@ -351,7 +361,13 @@ test("updateDestination relinks the recorded agents and the agents linked on dis
   expect(
     await updateDestination(recordedLink("up-recorded", ["universal"]), "global", lock),
   ).toEqual({
-    destination: { kind: "link", scope: "global", agents: ["universal", "opencode"], lock },
+    destination: {
+      kind: "link",
+      scope: "global",
+      agents: ["universal", "opencode"],
+      lock,
+      managed: true,
+    },
     defaulted: false,
   });
 });

@@ -94,6 +94,7 @@ When a skill mentions a name that several skills in the source share, the depend
   selected agent directory. When it counts, `add` names that scope. Path copies
   do not count as other-scope dependencies, and exports with `--path` do not use
   other-scope dependencies.
+- `add` doesn't replace files that are not in `niksi-lock.json`: a skill directory you made, or a folder in `.niksi/skills` that [`remove`](#skills-with-no-other-source) or [`install`](#skills-your-team-removed) kept. It skips the skill, names the folder, adds the other skills, and exits `1`. For a folder in `.niksi/skills`, it prints the `mv` command that sets the folder aside. `add` still writes there when the folder already holds the same files, or when the [install record](configuration.md#install-record) shows that `niksi` wrote it and nobody changed it.
 - `--copy` writes a real directory instead of a link. To switch a skill between link and copy, remove it and add it again.
 - In project scope, a local directory outside the project root, or a symlink to one, is recorded by a path that other machines cannot resolve. `add` warns and asks right after the scope, before it picks agents. `-y` answers yes. Use `--copy` to put the files in the project, or `-g` to install for this machine only.
 - `--path <directory>` writes each selected skill to `<directory>/<skill name>`. It requires `--copy` and selects project scope. It skips agent selection.
@@ -526,7 +527,7 @@ In a terminal without `--yes`, `remove` shows the folders and asks:
 
 When you also selected skills with another source, `remove` asks about them in a second question. Each answer holds only for the skills that its question names.
 
-Your agent still loads a skill whose files stay. A later `nik install` leaves the files alone.
+Your agent still loads a skill whose files stay. A later `nik install` leaves the files alone, and `nik add` doesn't replace them.
 
 ### Before it confirms
 

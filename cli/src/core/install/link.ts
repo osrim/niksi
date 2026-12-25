@@ -14,6 +14,7 @@ import { skillsDir, SKILLS_DIRS, type AgentId } from "./agents.ts";
 import type { SkillFile } from "../skill/files.ts";
 import { integrityOfDir } from "../skill/integrity.ts";
 import { canonicalDir, childPath, dataDir, storeDir, tildify, type Scope } from "../paths.ts";
+import { shellWord } from "../shell-word.ts";
 import { checkOf, replaceDir, type PreviousCheck, type Written } from "./replace.ts";
 import { identityOf, isInside, present, realpathOrNearest, unmanagedError } from "./target.ts";
 
@@ -149,6 +150,22 @@ export const refuseUnmanaged = async (
 
 export const refusePresent = (path: string): void => {
   if (present(path)) throw unmanagedError(displayPath(path));
+};
+
+// `displayPath` for a command to paste, where a quoted `~` would not expand.
+const typedPath = (path: string): string => {
+  const rel = relative(process.cwd(), path);
+  return shellWord(rel.startsWith("..") ? path : rel);
+};
+
+// niksi's own folder is hidden, so the way out is a command to paste.
+export const untrackedCanonicalError = (name: string, scope: Scope): Error => {
+  const path = canonicalPath(name, scope);
+  let free = `${path}.old`;
+  for (let n = 2; present(free); n++) free = `${path}.old-${n}`;
+  return new Error(
+    `niksi skipped this skill because ${displayPath(path)} exists but is unmanaged.\nRun \`mv ${typedPath(path)} ${typedPath(free)}\` to keep its files, or delete it. Then run the command again.`,
+  );
 };
 
 export const linkedAgents = async (name: string, scope: Scope): Promise<AgentId[]> => {

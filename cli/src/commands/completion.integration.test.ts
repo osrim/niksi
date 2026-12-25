@@ -43,6 +43,12 @@ test("the bash script completes real commands and skill names from the lockfile"
   });
 
   expect(await complete("dis")).toEqual(["disable"]);
+  expect(await complete("un")).toEqual(["uninstall"]);
+  expect(await complete("upg")).toEqual(["upgrade"]);
+  expect(await complete("i")).toEqual(["install"]);
+  expect(await complete("uninstall", "")).toEqual(["grilling", "pdf", "tdd"]);
+  expect(await complete("upgrade", "")).toEqual(["grilling", "tdd"]);
+  expect(await complete("help", "un")).toEqual(["uninstall"]);
   expect(await complete("up", "--rep")).toEqual(["--report"]);
   expect(await complete("enable", "")).toEqual(["pdf"]);
   expect(await complete("disable", "")).toEqual(["grilling", "tdd"]);

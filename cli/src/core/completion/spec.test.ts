@@ -18,6 +18,7 @@ const fixtureCli = () => {
   cli.command("adopt [...skills]", "Record skills already in agent directories");
   cli.command("completion <shell>", "Print a completion script");
   cli.command("prune", "Delete store entries");
+  cli.command("help [command]", "Show help");
   cli.help();
   cli.version("1.0.0");
   return cli;
@@ -42,6 +43,7 @@ test("the first positional decides what the command completes", () => {
   expect(command("remove").positional).toBe("skills");
   expect(command("completion").positional).toBe("shells");
   expect(command("prune").positional).toBe("none");
+  expect(command("help").positional).toBe("commands");
   expect(command("adopt").positional).toBe("none");
 });
 

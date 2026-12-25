@@ -1,4 +1,5 @@
 import {
+  offeredNames,
   SHELLS,
   type CompletionCommand,
   type CompletionFlag,
@@ -26,14 +27,24 @@ const valueArms = (command: CompletionCommand, agents: string[]): string[] =>
     return [];
   });
 
-const positionalLines = (command: CompletionCommand): string[] => {
+const commandWords = (spec: CompletionSpec): string =>
+  spec.commands.flatMap(offeredNames).join(" ");
+
+const firstArgument = (words: string): string[] => [
+  `      words="${words}"`,
+  `      for word in "\${COMP_WORDS[@]:at+1:COMP_CWORD-at-1}"; do [[ $word == -* ]] || words=""; done`,
+];
+
+const positionalLines = (command: CompletionCommand, spec: CompletionSpec): string[] => {
   switch (command.positional) {
     case "skills":
       return [
         `      [[ $cur == -* ]] || { _nik_skills ${command.name} "\${COMP_WORDS[@]:1:at-1}" "\${COMP_WORDS[@]:at+1:COMP_CWORD-at-1}"; return; }`,
       ];
     case "shells":
-      return [`      words="${SHELLS.join(" ")}"`];
+      return firstArgument(SHELLS.join(" "));
+    case "commands":
+      return firstArgument(commandWords(spec));
     case "files":
       return [`      [[ $cur == -* ]] || { _nik_files -f; return; }`];
     case "none":
@@ -41,13 +52,13 @@ const positionalLines = (command: CompletionCommand): string[] => {
   }
 };
 
-const commandArm = (command: CompletionCommand, agents: string[]): string => {
-  const values = valueArms(command, agents);
+const commandArm = (command: CompletionCommand, spec: CompletionSpec): string => {
+  const values = valueArms(command, spec.agents);
   return [
     `    ${[command.name, ...command.aliases].join("|")})`,
     ...(values.length > 0 ? ["      case $prev in", ...values, "      esac"] : []),
     `      flags="${flagWords(command.flags)}"`,
-    ...positionalLines(command),
+    ...positionalLines(command, spec),
     "      ;;",
   ].join("\n");
 };
@@ -74,7 +85,7 @@ _nik_skills() {
 
 _nik() {
   local cur=\${COMP_WORDS[COMP_CWORD]} prev=\${COMP_WORDS[COMP_CWORD-1]}
-  local i at=0 command="" flags="" words=""
+  local i at=0 command="" flags="" words="" word
   # Bash breaks words at =, so --flag=value arrives as --flag, =, value.
   [[ $prev == = ]] && prev=\${COMP_WORDS[COMP_CWORD-2]}
   for ((i = 1; i < COMP_CWORD; i++)); do
@@ -87,9 +98,9 @@ _nik() {
   case $command in
     "")
       flags="${flagWords(spec.rootFlags)}"
-      words="${spec.commands.map((command) => command.name).join(" ")}"
+      words="${commandWords(spec)}"
       ;;
-${spec.commands.map((command) => commandArm(command, spec.agents)).join("\n")}
+${spec.commands.map((command) => commandArm(command, spec)).join("\n")}
   esac
   if [[ $cur == -* ]]; then
     COMPREPLY=($(compgen -W "$flags" -- "$cur"))

@@ -27,3 +27,20 @@ export const nearest = (input: string, candidates: string[]): string | undefined
   }
   return best;
 };
+
+const OPPOSITES: Record<string, string> = { install: "uninstall", enable: "disable" };
+
+// A typo of `uninstall` can be nearer to `install`. A close call names both, and a tie names the
+// opposite, which asks before it removes anything.
+export const suggestCommands = (input: string, names: string[]): string[] => {
+  const best = nearest(input, names);
+  if (best === undefined) return [];
+  const opposite = OPPOSITES[best];
+  if (opposite === undefined) return [best];
+  const gap = editDistance(input, opposite) - editDistance(input, best);
+  if (gap === 0) return [opposite];
+  const hintsAtOpposite = [...input].some(
+    (letter) => opposite.includes(letter) && !best.includes(letter),
+  );
+  return gap === 1 || hintsAtOpposite ? [best, opposite] : [best];
+};

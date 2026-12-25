@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
 
-import { cac, type CAC } from "cac";
+import { cac, type CAC, type Command } from "cac";
+import { parseWords } from "./core/command-line.ts";
 import { completeSkills, SKILLS_HELPER } from "./core/completion/skills.ts";
 import { checkReleaseAgeArgs } from "./core/source/release-age.ts";
-import { nearest } from "./core/suggest.ts";
+import { suggestCommands } from "./core/suggest.ts";
 import { startUpdateCheck } from "./core/update-check.ts";
 import type { ErrorContext } from "./ui/errors.ts";
 import { applyCommandHelp, applyRootHelp, type CommandHelp } from "./ui/help.ts";
@@ -24,6 +25,7 @@ const LOADERS = {
   enable: () => import("./commands/enable.ts"),
   prune: () => import("./commands/prune.ts"),
   completion: () => import("./commands/completion.ts"),
+  help: () => import("./commands/help.ts"),
 };
 
 type CommandName = keyof typeof LOADERS;
@@ -33,11 +35,35 @@ const isCommandName = (name: string | undefined): name is CommandName =>
 
 let matchedHelp: CommandHelp | undefined;
 
-// cac keeps the words after `--` apart, and they are skill names too.
-const operands = (skills: string[], options: { "--"?: string[] }): string[] => [
-  ...skills,
-  ...(options["--"] ?? []),
-];
+const showHelp = async (cli: CAC, command: Command | undefined): Promise<void> => {
+  if (isCommandName(command?.name)) matchedHelp = (await LOADERS[command.name]()).help;
+  (command ?? cli.globalCommand).outputHelp();
+};
+
+const suggestionFor = (cli: CAC, typo: string, prefix: string): string => {
+  const guesses = suggestCommands(typo, [
+    ...cli.commands.map((command) => command.name),
+    ...cli.commands.flatMap((command) => command.aliasNames),
+  ]);
+  if (typo === "true" || typo === "false") return "Flags such as `--json` take no value.";
+  if (guesses.length === 0) return "Run `nik --help` for the command list.";
+  return `Did you mean ${guesses.map((guess) => `\`${prefix} ${guess}\``).join(" or ")}?`;
+};
+
+const refuseUnknownCommand: (cli: CAC, name: string, prefix: string) => never = (
+  cli,
+  name,
+  prefix,
+) => {
+  if (name === "search") {
+    printError(
+      "niksi has no search.\nIf you know the repository, run `nik add owner/repo` to pick from its skills.",
+    );
+    process.exit(2);
+  }
+  printError(safe`Unknown command: ${name}\n${suggestionFor(cli, name, prefix)}`);
+  process.exit(2);
+};
 
 const buildCli = (): CAC => {
   const cli = cac("nik");
@@ -63,7 +89,7 @@ const buildCli = (): CAC => {
       "Warn when the release is younger than this many days. Default 3, or minimumReleaseAge in niksi.json. 0 turns it off",
     )
     .action(async (coordinate, skills, options) =>
-      (await LOADERS.add()).run(coordinate, operands(skills, options), options),
+      (await LOADERS.add()).run(coordinate, skills, options),
     );
   cli
     .command("adopt [...skills]", "Record skills already in agent skills directories")
@@ -74,9 +100,7 @@ const buildCli = (): CAC => {
     .option("--dangerous-skip-critical-approval", "Skip approval for critical findings. Dangerous.")
     .option("--verbose", "List every file and every info finding of each skill")
     .option("--source <coordinate>", "Match the skills against one source")
-    .action(async (skills, options) =>
-      (await LOADERS.adopt()).run(operands(skills, options), options),
-    );
+    .action(async (skills, options) => (await LOADERS.adopt()).run(skills, options));
   cli
     .command("install", "Restore skills from niksi-lock.json")
     .alias("i")
@@ -92,6 +116,7 @@ const buildCli = (): CAC => {
   cli
     .command("update [...skills]", "Update skills from upstream")
     .alias("up")
+    .alias("upgrade")
     .option("-g, --global", "Use global scope")
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all outdated skills")
@@ -109,19 +134,16 @@ const buildCli = (): CAC => {
     )
     .option("--check", "Only show which skills have updates. Never ask, install, or record")
     .option("--json", "With --check, write JSON")
-    .action(async (skills, options) =>
-      (await LOADERS.update()).run(operands(skills, options), options),
-    );
+    .action(async (skills, options) => (await LOADERS.update()).run(skills, options));
   cli
     .command("remove [...skills]", "Remove installed skills")
     .alias("rm")
+    .alias("uninstall")
     .option("-g, --global", "Use global scope")
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all installed skills")
     .option("-y, --yes", "Confirm removal")
-    .action(async (skills, options) =>
-      (await LOADERS.remove()).run(operands(skills, options), options),
-    );
+    .action(async (skills, options) => (await LOADERS.remove()).run(skills, options));
   cli
     .command("list", "Show installed skills")
     .alias("ls")
@@ -142,9 +164,7 @@ const buildCli = (): CAC => {
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all enabled skills")
     .option("-y, --yes", "Confirm disabling")
-    .action(async (skills, options) =>
-      (await LOADERS.disable()).run(operands(skills, options), options),
-    );
+    .action(async (skills, options) => (await LOADERS.disable()).run(skills, options));
   cli
     .command("enable [...skills]", "Restore disabled skills from niksi-lock.json")
     .option("-g, --global", "Use global scope")
@@ -155,9 +175,7 @@ const buildCli = (): CAC => {
       "--agent <id>",
       "Agents to link to: universal, claude, opencode, kiro, cline, qwen. Agent names such as cursor or codex are accepted. Repeatable",
     )
-    .action(async (skills, options) =>
-      (await LOADERS.enable()).run(operands(skills, options), options),
-    );
+    .action(async (skills, options) => (await LOADERS.enable()).run(skills, options));
   cli
     .command("prune", "Delete unrecorded store entries")
     .option("-y, --yes", "Confirm deletion")
@@ -165,6 +183,13 @@ const buildCli = (): CAC => {
   cli
     .command("completion <shell>", "Print a shell completion script: bash, zsh, or fish")
     .action(async (shell) => (await LOADERS.completion()).run(shell, cli));
+  cli
+    .command("help [command]", "Show help for nik or one command")
+    .action(async (name: string | undefined) => {
+      const command = cli.commands.find((entry) => name !== undefined && entry.isMatched(name));
+      if (name !== undefined && !command) refuseUnknownCommand(cli, name, "nik help");
+      await showHelp(cli, command);
+    });
 
   cli.help((sections) => {
     if (matchedHelp) applyCommandHelp(sections, matchedHelp);
@@ -175,12 +200,6 @@ const buildCli = (): CAC => {
   cli.showVersionOnExit = false;
   return cli;
 };
-
-const suggestCommand = (cli: CAC, typo: string): string | undefined =>
-  nearest(typo, [
-    ...cli.commands.map((command) => command.name),
-    ...cli.commands.flatMap((command) => command.aliasNames),
-  ]);
 
 const errorContext = (cli: CAC | undefined): ErrorContext => {
   const command = cli?.matchedCommand;
@@ -210,7 +229,7 @@ try {
   }
   checkReleaseAgeArgs(argv);
   cli = buildCli();
-  cli.parse(argv, { run: false });
+  const typed = parseWords(cli, argv.slice(2));
   const notice = startUpdateCheck(
     pkg.version,
     Boolean(cli.options.json) || cli.matchedCommand?.name === "audit",
@@ -223,28 +242,22 @@ try {
   }
 
   if (cli.options.help) {
-    if (isCommandName(cli.matchedCommand?.name))
-      matchedHelp = (await LOADERS[cli.matchedCommand.name]()).help;
-    cli.outputHelp();
+    await showHelp(cli, cli.matchedCommand);
     if (!matchedHelp) await printNotice(notice);
     process.exit(0);
   }
 
   if (!cli.matchedCommand) {
-    const typo = argv.length > 2 && !argv[2]!.startsWith("-") ? argv[2]! : null;
-    if (typo === null) {
+    if (typed === undefined) {
       cli.globalCommand.checkUnknownOptions();
       cli.outputHelp();
       await printNotice(notice);
       process.exit(0);
     }
-    const guess = suggestCommand(cli, typo);
-    printError(
-      safe`Unknown command: ${typo}\n${guess ? `Did you mean \`nik ${guess}\`?` : "Run `nik --help` for the command list."}`,
-    );
-    process.exit(2);
+    refuseUnknownCommand(cli, typed, "nik");
   }
 
+  cli.matchedCommand.checkUnknownOptions();
   if (cli.matchedCommand.name === "install" && cli.args.length > 0) {
     printError(
       safe`nik install takes no arguments.\nTo add ${cli.args[0]!}, run \`nik add ${cli.args.join(" ")}\`.`,
@@ -258,7 +271,7 @@ try {
   }
 
   await cli.runMatchedCommand();
-  await printNotice(notice);
+  if (!matchedHelp) await printNotice(notice);
 } catch (e) {
   const [{ describeError }, { exitWithError }] = await Promise.all([
     import("./ui/errors.ts"),

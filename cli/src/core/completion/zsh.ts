@@ -1,4 +1,5 @@
 import {
+  offeredNames,
   SHELLS,
   type CompletionCommand,
   type CompletionFlag,
@@ -30,6 +31,7 @@ const commandFlagSpec = (flag: CompletionFlag, agents: string[]): string =>
 const POSITIONALS: Record<CompletionCommand["positional"], (name: string) => string[]> = {
   skills: (name) => [quote(`*: :_nik_skills ${name}`)],
   shells: () => [quote(`1:shell:(${SHELLS.join(" ")})`)],
+  commands: () => [quote("1: :_nik_commands")],
   files: () => [quote("*: :_files")],
   none: () => [],
 };
@@ -61,19 +63,23 @@ _nik_skills() {
   compadd "\${@[1,-2]}" -a skills
 }
 
+_nik_commands() {
+  local -a commands=(
+${spec.commands.flatMap((command) => offeredNames(command).map((name) => `    ${quote(`${name}:${command.description}`)}`)).join("\n")}
+  )
+  _describe -t commands 'nik command' commands
+}
+
 _nik() {
   local curcontext=$curcontext state line
   local -a _nik_words=(\${words[2,CURRENT-1]})
-  local -a commands=(
-${spec.commands.map((command) => `    ${quote(`${command.name}:${command.description}`)}`).join("\n")}
-  )
   _arguments -C \\
 ${spec.rootFlags.map((flag) => `    ${flagSpec(flag, "(- *)")} \\`).join("\n")}
     '1: :->command' \\
     '*:: :->argument'
   case $state in
     command)
-      _describe -t commands 'nik command' commands
+      _nik_commands
       ;;
     argument)
       while [[ $words[1] == -* ]] && (( CURRENT > 1 )); do
@@ -81,7 +87,7 @@ ${spec.rootFlags.map((flag) => `    ${flagSpec(flag, "(- *)")} \\`).join("\n")}
         (( CURRENT-- ))
       done
       if (( CURRENT == 1 )); then
-        _describe -t commands 'nik command' commands
+        _nik_commands
         return
       fi
       case $words[1] in

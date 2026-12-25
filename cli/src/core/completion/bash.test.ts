@@ -27,7 +27,8 @@ afterAll(() => rm(tmp, { recursive: true, force: true }));
 let complete: (...words: string[]) => Promise<string[]>;
 
 test("completes command names and root flags", async () => {
-  expect(await complete("")).toEqual(["add", "remove", "completion", "prune"]);
+  expect(await complete("")).toEqual(["add", "remove", "uninstall", "completion", "prune", "help"]);
+  expect(await complete("r")).toEqual(["remove"]);
   expect(await complete("pr")).toEqual(["prune"]);
   expect(await complete("--v")).toEqual(["--version"]);
 });
@@ -91,4 +92,21 @@ test("completes shells, files for a coordinate, and nothing where no argument fi
   expect(await complete("completion", "")).toEqual(["bash", "zsh", "fish"]);
   expect((await complete("add", "skills-")).toSorted()).toEqual(["skills-dir", "skills-file"]);
   expect(await complete("prune", "")).toEqual([]);
+});
+
+test("completes skill names after a spelled-out alias, and command names after help", async () => {
+  expect(await complete("uninstall", "gr")).toEqual(["grilling"]);
+  expect((await readFile(stub.argsFile, "utf8")).split("\n")).toEqual([
+    "__complete-skills",
+    "remove",
+    "",
+  ]);
+  expect(await complete("help", "un")).toEqual(["uninstall"]);
+  expect(await complete("-h", "help", "un")).toEqual(["uninstall"]);
+});
+
+test("offers one argument to help and completion, which take one", async () => {
+  expect(await complete("help", "add", "un")).toEqual([]);
+  expect(await complete("completion", "bash", "z")).toEqual([]);
+  expect(await complete("help", "add", "--h")).toEqual(["--help"]);
 });

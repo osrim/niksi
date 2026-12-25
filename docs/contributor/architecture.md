@@ -26,7 +26,7 @@ cli/src/
   test-output.ts     output capture and fake terminal, tests only
   test-color.ts      fresh-process probe for color output, tests only
   test-timing.ts     slowdown against a same-size linear baseline, tests only
-  commands/          add, adopt, install, update, remove, list, audit, disable, enable, prune, completion, scan-source
+  commands/          add, adopt, install, update, remove, list, audit, disable, enable, prune, completion, help, scan-source
   ui/                prompts and the frame, error messages, review, gate, decisions, pager, reports, help, status, destination choices
   core/
     completion/      completion spec from the registered commands, bash, zsh, and fish scripts, skill names for the helper
@@ -36,6 +36,7 @@ cli/src/
     paths.ts         XDG roots, project root, lockfile path
     policy.ts        lockfile entries and sources checked against the project policy
     project-config.ts niksi.json: project cooldown and project policy, read in project scope only
+    command-line.ts  the typed words split into command, names, and flags before cac parses the flags
     suggest.ts       command and option typo suggestions
     update-check.ts  latest release version check
     update-report.ts Markdown report of an update run

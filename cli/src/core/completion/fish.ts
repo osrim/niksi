@@ -1,4 +1,5 @@
 import {
+  offeredNames,
   SHELLS,
   type CompletionCommand,
   type CompletionFlag,
@@ -21,19 +22,34 @@ const flagLine = (condition: string, flag: CompletionFlag, agents: string[]): st
   return `complete -c nik -n ${quote(condition)}${short} -l ${flag.long}${VALUES[flag.value](agents)} -d ${quote(flag.description)}`;
 };
 
-const POSITIONALS: Record<CompletionCommand["positional"], (name: string) => string> = {
-  skills: (name) => `-a '(__nik_skills ${name})'`,
-  shells: () => `-a ${quote(SHELLS.join(" "))}`,
-  files: () => "-F",
-  none: () => "",
+const commandNames = (spec: CompletionSpec): string[] =>
+  spec.commands.flatMap((command) =>
+    offeredNames(command).map((name) => `-a ${name} -d ${quote(command.description)}`),
+  );
+
+const POSITIONALS: Record<
+  CompletionCommand["positional"],
+  (name: string, spec: CompletionSpec) => string[]
+> = {
+  skills: (name) => [`-a '(__nik_skills ${name})'`],
+  shells: () => [`-a ${quote(SHELLS.join(" "))}`],
+  commands: (_, spec) => commandNames(spec),
+  files: () => ["-F"],
+  none: () => [],
 };
 
-const commandLines = (command: CompletionCommand, agents: string[]): string[] => {
+const TAKES_ONE = new Set<CompletionCommand["positional"]>(["shells", "commands"]);
+
+const commandLines = (command: CompletionCommand, spec: CompletionSpec): string[] => {
   const condition = `__nik_using ${[command.name, ...command.aliases].join(" ")}`;
-  const positional = POSITIONALS[command.positional](command.name);
+  const argumentCondition = TAKES_ONE.has(command.positional)
+    ? `${condition}; and __nik_needs_argument`
+    : condition;
   return [
-    ...command.flags.map((flag) => flagLine(condition, flag, agents)),
-    ...(positional ? [`complete -c nik -n ${quote(condition)} ${positional}`] : []),
+    ...command.flags.map((flag) => flagLine(condition, flag, spec.agents)),
+    ...POSITIONALS[command.positional](command.name, spec).map(
+      (positional) => `complete -c nik -n ${quote(argumentCondition)} ${positional}`,
+    ),
   ];
 };
 
@@ -64,6 +80,11 @@ function __nik_using
     contains -- "$command" $argv
 end
 
+function __nik_needs_argument
+    set -l words (string match -v -- '-*' (__nik_tokens)[2..-1])
+    test (count $words) -eq 1
+end
+
 function __nik_skills
     set -l words
     set -l found
@@ -79,6 +100,8 @@ end
 
 complete -c nik -f
 ${spec.rootFlags.map((flag) => flagLine("__nik_needs_command", flag, spec.agents)).join("\n")}
-${spec.commands.map((command) => `complete -c nik -n __nik_needs_command -a ${command.name} -d ${quote(command.description)}`).join("\n")}
-${spec.commands.flatMap((command) => commandLines(command, spec.agents)).join("\n")}
+${commandNames(spec)
+  .map((names) => `complete -c nik -n __nik_needs_command ${names}`)
+  .join("\n")}
+${spec.commands.flatMap((command) => commandLines(command, spec)).join("\n")}
 `;

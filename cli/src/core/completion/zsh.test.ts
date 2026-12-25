@@ -60,12 +60,15 @@ test.skipIf(!Bun.which("zsh"))(
   async () => {
     const steps: Step[] = [
       { type: "nik pr", shows: "nik prune " },
-      { type: "nik ", shows: "completion  -- Print a completion script" },
+      { type: "nik ", shows: "-- Print a completion script" },
       { type: "nik add --rep", shows: "nik add --report " },
       { type: "nik add x --agent qw", shows: "--agent qwen " },
       { type: "nik completion ", shows: "bash  fish  zsh" },
       { type: "nik rm -g g", shows: "nik rm -g grilling " },
       { type: "nik rm th", shows: "nik rm the\\ writing\\ whip " },
+      { type: "nik un", shows: "nik uninstall " },
+      { type: "nik uninstall gr", shows: "nik uninstall grilling " },
+      { type: "nik help un", shows: "nik help uninstall " },
       { type: "nik -g pr", shows: "nik -g prune " },
       { type: "nik -g rm gr", shows: "nik -g rm grilling " },
     ];

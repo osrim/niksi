@@ -7,16 +7,19 @@ Commands, flags, aliases, and exit codes are compatibility contracts. Paths, env
 | `add <coordinate> [...skills]` | | Fetch, review, and add skills. |
 | `adopt [...skills]` | | Record skills that are already in agent skills directories. |
 | `install` | `i` | Restore every enabled skill in `niksi-lock.json`. |
-| `update [...skills]` | `up` | Check upstream and update skills. `--check` only shows which skills have updates. |
-| `remove [...skills]` | `rm` | Remove installed skills. |
+| `update [...skills]` | `up`, `upgrade` | Check upstream and update skills. `--check` only shows which skills have updates. |
+| `remove [...skills]` | `rm`, `uninstall` | Remove installed skills. |
 | `list` | `ls` | Show installed skills. |
 | `audit` | | Scan installed skills with the current rules. |
 | `disable [...skills\|source]` | | Remove skills from disk and mark them disabled in `niksi-lock.json`. |
 | `enable [...skills\|source]` | | Restore disabled skills from `niksi-lock.json`. |
 | `prune` | | Delete unrecorded store entries. |
 | `completion <shell>` | | Print a shell completion script. |
+| `help [command]` | | Show help for `nik` or one command. |
 
-`nik --help` and `nik <command> --help` print usage. `nik --version` prints the version, platform, and Bun version.
+`nik --help` and `nik <command> --help` print usage. `nik help` and `nik help <command>` print the same text. `nik --version` prints the version, platform, and Bun version.
+
+Flags mean the same before the command, after it, and after the skill names. A flag that takes no value never reads the next word as one, so `nik remove -g false` removes the global skill named `false`. `--json=true` and `--json=false` exit `2`: to leave a flag off, leave it out.
 
 Words after `--` are skill names, so a name that starts with a dash reads as a name, as in `nik update -p -- --sample`. A command that `nik` prints for you to paste puts such a name after `--`.
 
@@ -674,7 +677,7 @@ source <(nik completion zsh)
 nik completion fish > ~/.config/fish/completions/nik.fish
 ```
 
-The script completes command names, flags, `--agent` values, and file paths for `add`, `--path`, `--report`, and `--source`. For `update`, `remove`, `disable`, and `enable` it completes recorded skill names from the lockfile of the scope the command would use, so `-g` and `-p` on the command line count:
+The script completes command names, including `uninstall` and `upgrade`, flags, `--agent` values, and file paths for `add`, `--path`, `--report`, and `--source`. For `update`, `remove`, `disable`, and `enable` it completes recorded skill names from the lockfile of the scope the command would use, so `-g` and `-p` on the command line count:
 
 | command | completes |
 | --- | --- |

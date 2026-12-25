@@ -41,6 +41,13 @@ const finding = (fields: Partial<Finding>): Finding => ({
   ...fields,
 });
 
+const paged = (patch: string): string =>
+  renderSession(
+    [{ name: "alpha", files: [], findings: [], diff: { stat: "", patch } }],
+    "changes",
+    numberLines,
+  );
+
 describe("renderSession", () => {
   test("starts a flagged skill with its findings, before its files", () => {
     const session = renderSession(
@@ -186,6 +193,11 @@ describe("renderSession", () => {
         "",
       ].join("\n"),
     );
+  });
+
+  test("the changes keep the spaces and the line ending of the last line", () => {
+    expect(plain(paged("-a\n+a  \n"))).toBe("==> alpha\n\n-a\n+a  \n");
+    expect(plain(paged("-a\r\n+b\r\n"))).toBe("==> alpha\n\n-a^M\n+b^M\n");
   });
 
   test("escapes control characters before the highlighter and in the diff", () => {

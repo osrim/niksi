@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { SkillFile } from "../skill/files.ts";
 import { lineShapes, quarterSlowdown, slowdown } from "../../test-timing.ts";
-import { runScanners, type Finding } from "./index.ts";
+import { factsOf, runScanners, type Finding } from "./index.ts";
 
 const file = (path: string, text: string | Buffer, mode = "100644"): SkillFile => ({
   path,
@@ -57,6 +57,42 @@ test("executable, symlink, binary, and archive files are flagged", () => {
   expect(
     scan(file("nested/link", "/etc/passwd", "120000")).some((f) => f.severity === "critical"),
   ).toBe(true);
+});
+
+test("the content of a file stays out of the detail, which update and audit compare", () => {
+  const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x00]);
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+  const found = scan(
+    file("a/x.7z", elf),
+    file("a/x.ttf", elf, "100755"),
+    file("a/y.tar.gz", "\u001f\u008b\0"),
+    file("a/y.bin", png, "100755"),
+    file("notes.md", "echo hi\n", "100755"),
+  ).filter(({ rule }) => rule !== "misleading-extension" && rule !== "archive-contents");
+  expect(
+    found.map(({ file: path, detail, about }) => {
+      return [path, detail, about];
+    }),
+  ).toEqual([
+    ["a/x.7z", "archive file", { program: "ELF executable", traits: [] }],
+    ["a/x.ttf", "executable file", { program: "ELF executable", traits: ["ELF executable"] }],
+    [
+      "a/x.ttf",
+      "binary file",
+      { program: "ELF executable", traits: ["ELF executable", "executable"] },
+    ],
+    ["a/y.tar.gz", "archive file", { traits: [] }],
+    ["a/y.bin", "executable file", { traits: ["PNG image"] }],
+    ["a/y.bin", "binary file", { traits: ["PNG image", "executable"] }],
+    ["notes.md", "executable file", { traits: [] }],
+  ]);
+  for (const each of found) expect(factsOf(each)).not.toHaveProperty("about");
+});
+
+test("a file inside an archive is known as its member, and a name with ! is not", () => {
+  const member = Object.assign(file("t.zip!a.bin", "\0"), { chain: ["t.zip", "a.bin"] });
+  const found = scan(member, file("a!one.bin", "\0"));
+  expect(found.map(({ about }) => about?.member)).toEqual([true, undefined]);
 });
 
 const skill = (...lines: string[]) => file("SKILL.md", `---\n${lines.join("\n")}\n---\nbody\n`);

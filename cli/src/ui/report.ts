@@ -1,6 +1,6 @@
 import prettyBytes from "pretty-bytes";
 import { isSymlink, type SkillFile } from "../core/skill/files.ts";
-import { byExplanation, type Finding, type Severity } from "../core/scan/index.ts";
+import { byExplanation, type AboutFile, type Finding, type Severity } from "../core/scan/index.ts";
 import { maskPath, shownPlace } from "../core/scan/redact.ts";
 import { rulePage } from "../core/scan/rule-list.ts";
 import { plural } from "../core/plural.ts";
@@ -21,6 +21,7 @@ import {
   type Printable,
   type SafeText,
 } from "./style.ts";
+import { foldedLine, foldKey } from "./fold.ts";
 import { log } from "./log.ts";
 
 export const logError = (message: Printable): void =>
@@ -62,25 +63,47 @@ const sentenceOf = ({ detail, phrase }: Finding): SafeText => {
   return safe`${block(detail.slice(0, start))}${bold(block(detail.slice(start, end)))}${block(detail.slice(end))}`;
 };
 
+// What the scan knows of the file beside the detail.
+const contentOf = ({ program, notReal, traits }: AboutFile = { traits: [] }): string => {
+  if (!program && notReal) return `, not a real ${notReal}`;
+  const known = program ? [program] : traits;
+  return known.length > 0 ? ` (${known.join(", ")})` : "";
+};
+
 const detailOf = (finding: Finding, section: Severity): SafeText => {
   const marks = [
     ...(finding.severity === section ? [] : [finding.severity]),
     ...(finding.confidence === "low" ? ["low confidence"] : []),
     ...(finding.accepted ? ["accepted"] : []),
   ];
-  const detail = sentenceOf(finding);
+  const detail = safe`${sentenceOf(finding)}${contentOf(finding.about)}`;
   return marks.length > 0 ? safe`${detail}${dim(` (${marks.join(", ")})`)}` : detail;
 };
 
-const renderRuleGroup = (group: Finding[], section: Severity): SafeText[] => {
+export interface RenderOptions {
+  // Print ordinary binary files of a directory as one line, which points to `--verbose`.
+  fold?: boolean;
+}
+
+type FoldKey = (finding: Finding) => string | undefined;
+
+const renderRuleGroup = (group: Finding[], section: Severity, keyOf: FoldKey): SafeText[] => {
   const { rule, help, hint } = group[0]!;
   const lines = [safe`  ${bold(rule)}: ${help}`];
-  const width = group.reduce(
-    (widest, finding) => Math.max(widest, widthOf(shownPlace(finding))),
+  const rows = [...Map.groupBy(group, (finding) => keyOf(finding) ?? finding).values()];
+  const width = rows.reduce(
+    (widest, [finding, ...more]) =>
+      more.length > 0 ? widest : Math.max(widest, widthOf(shownPlace(finding!))),
     0,
   );
   let previous: Finding | undefined;
-  for (const finding of group) {
+  for (const [first, ...more] of rows) {
+    const finding = first!;
+    if (more.length > 0) {
+      lines.push(safe`    ${foldedLine(finding.file!, more.length + 1)}`);
+      previous = undefined;
+      continue;
+    }
     const where = shownPlace(finding);
     const repeated = finding.file === previous?.file && finding.line === previous?.line;
     const shown = repeated ? "" : where;
@@ -91,24 +114,36 @@ const renderRuleGroup = (group: Finding[], section: Severity): SafeText[] => {
   return [...lines, safe`    ${hint}`, safe`    ${dim(`Learn more: ${rulePage(rule)}`)}`];
 };
 
-export const renderFindingSections = (findings: Finding[]): SafeText[] =>
-  (["critical", "warn", "info"] as const).flatMap((severity) => {
+export const renderFindingSections = (
+  findings: Finding[],
+  { fold = false }: RenderOptions = {},
+): SafeText[] => {
+  const byFile = Map.groupBy(byExplanation(findings).flat(), ({ file }) => file);
+  const keyOf: FoldKey = (finding) =>
+    fold ? foldKey(finding, byFile.get(finding.file)!.length) : undefined;
+  return (["critical", "warn", "info"] as const).flatMap((severity) => {
     const bucket = findings.filter((finding) => finding.severity === severity);
     if (bucket.length === 0) return [];
     const heading = bold(SEVERITY_COLOR[severity](sectionTitle(severity, bucket)));
-    return [
-      joinText(
-        [heading, ...byExplanation(bucket).flatMap((group) => renderRuleGroup(group, severity))],
-        "\n",
-      ),
-    ];
+    const groups = byExplanation(bucket).flatMap((group) =>
+      renderRuleGroup(group, severity, keyOf),
+    );
+    return [joinText([heading, ...groups], "\n")];
   });
+};
 
-export const renderFindings = (name: string, findings: Finding[]): SafeText =>
+export const renderFindings = (
+  name: string,
+  findings: Finding[],
+  options: RenderOptions = {},
+): SafeText =>
   findings.length === 0
     ? safe`${skillName(name)}: no findings`
     : joinText(
-        [safe`${skillName(name)}: ${bold("security scan")}`, ...renderFindingSections(findings)],
+        [
+          safe`${skillName(name)}: ${bold("security scan")}`,
+          ...renderFindingSections(findings, options),
+        ],
         "\n\n",
       );
 

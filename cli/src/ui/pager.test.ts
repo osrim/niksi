@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import pkg from "../../package.json" with { type: "json" };
-import type { Finding } from "../core/scan/index.ts";
+import { runScanners, type Finding } from "../core/scan/index.ts";
 import { MODE_FILE, MODE_SYMLINK, type SkillFile } from "../core/skill/files.ts";
 import { probe } from "../test-color.ts";
 import { captureEnv } from "../test-env.ts";
 import { captureOutput } from "../test-output.ts";
 import { numberLines, pageSkills, pagerCommand, renderSession, type Highlight } from "./pager.ts";
+import { renderFindings } from "./report.ts";
 
 const ESC = "\u001B";
 
@@ -54,6 +55,17 @@ const paged = (patch: string): string =>
   );
 
 describe("renderSession", () => {
+  test("lists every finding of files that the review folds into one line", () => {
+    const files = ["a", "b", "c"].map((name) => file(`data/${name}.bin`, "\0"));
+    const findings = runScanners({ name: "alpha", files });
+    expect(String(renderFindings("alpha", findings, { fold: true }))).toContain("3 .bin files in");
+
+    const session = plain(
+      renderSession([{ name: "alpha", files, findings }], "files", numberLines),
+    );
+    for (const { path } of files) expect(session).toContain(`${path}  binary file`);
+  });
+
   test("starts a flagged skill with its findings, before its files", () => {
     const session = renderSession(
       [

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { runScanners } from "../core/scan/index.ts";
+import { newFindings } from "../core/scan/new-findings.ts";
 import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
 import { GITHUB_TOKEN, KEY_BODY, keyBlock } from "../core/scan/test-secrets.ts";
 import { diffFiles } from "../core/source/files-diff.ts";
@@ -97,7 +98,7 @@ test("a flagged skill shows its findings, its info line, its notable files, then
   expect(at("1 link to 1 host: github.com")).toBeGreaterThan(at("references/setup.md:4"));
   expect(at("description: Sets up the project")).toBeGreaterThan(at("1 link to 1 host"));
   expect(lines.slice(-4)).toEqual([
-    "references/setup.md (34 B)",
+    "",
     "scripts/a.sh (7 B)",
     "scripts/b.sh (7 B)",
     "and 57 more files (list them with --verbose)",
@@ -105,7 +106,7 @@ test("a flagged skill shows its findings, its info line, its notable files, then
   expect(lines.join("\n")).not.toContain("note-1.md");
 });
 
-test("a flagged skill lists scripts, binaries, and flagged files, and folds other text files into the count", () => {
+test("a flagged skill lists scripts and binaries, and folds other text files into the count", () => {
   const files = [
     file("SKILL.md", "---\nname: golf\n---\n"),
     file("references/setup.md", "Fix it:\n\n```sh\nchmod 777 /etc\n```\n"),
@@ -114,17 +115,79 @@ test("a flagged skill lists scripts, binaries, and flagged files, and folds othe
     file("scripts/run.py", "print('hi')\n"),
     {
       path: "assets/icon.png",
-      content: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]),
+      content: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]),
       mode: MODE_FILE,
     },
   ];
 
   expect(review("golf", files).split("\n").slice(-4)).toEqual([
-    "references/setup.md (34 B)",
+    "",
     "scripts/run.py (12 B)",
-    "assets/icon.png (8 B)",
+    "assets/icon.png (9 B)",
     "and 3 more files (list them with --verbose)",
   ]);
+});
+
+test("a file that a finding names is not listed again", () => {
+  const wipe = "chmod 777 /etc\n";
+  const files = [
+    file("SKILL.md", "---\nname: hotel\n---\n"),
+    file("scripts/a.sh", wipe),
+    file("scripts/b.sh", "echo b\n"),
+  ];
+
+  const both = review("hotel", files);
+  expect(both.match(/scripts\/a\.sh/gu)).toHaveLength(1);
+  expect(both).toEndWith("\n\nscripts/b.sh (7 B)\nand 1 more file (list them with --verbose)");
+  expect(review("hotel", files.slice(0, 2))).toEndWith(
+    "\n\n1 more file (list them with --verbose)",
+  );
+  expect(
+    review("hotel", [file("SKILL.md", `---\nname: hotel\n---\n\`${wipe.trim()}\`\n`)]),
+  ).toEndWith("docs/rules.md#destructive");
+});
+
+const bins = (count: number): SkillFile[] =>
+  Array.from({ length: count }, (_, i) => ({
+    path: `data/${i}.bin`,
+    content: Buffer.from([0, i]),
+    mode: MODE_FILE,
+  }));
+
+test("54 unknown binaries take one line, are not listed again, and keep their count", () => {
+  const files = [file("SKILL.md", "---\nname: india\n---\n"), ...bins(54)];
+
+  expect(review("india", files).split("\n")).toEqual([
+    "india: security scan",
+    "",
+    "54 warn findings",
+    "  binary: ships a file that is not plain text",
+    "    54 .bin files in data/ (list them with --verbose)",
+    "    Normal for images and fonts. Check what any other file is, and does.",
+    expect.stringContaining("Learn more: "),
+    "",
+    "1 more file (list them with --verbose)",
+  ]);
+});
+
+test("a program without the executable bit stays visible next to a fold", () => {
+  const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x00]);
+  const program = (path: string) => ({ path, content: elf, mode: MODE_FILE });
+  const text = review("india", [...bins(9), program("data/x.bin"), program("data/y.bin")]);
+
+  expect(text).toContain("\n11 warn findings\n");
+  expect(text).toContain("\n    9 .bin files in data/ (");
+  expect(text).toContain("\n    data/x.bin  binary file (ELF executable)\n");
+  expect(text).toContain("\n    data/y.bin  binary file (ELF executable)\n");
+});
+
+test("a file with the wrong content stays visible next to a fold", () => {
+  const fake = { path: "data/fake.ttf", content: Buffer.from([0, 9]), mode: MODE_FILE };
+  const text = review("india", [file("SKILL.md", "---\nname: india\n---\n"), ...bins(9), fake]);
+
+  expect(text).toContain("\n10 warn findings\n");
+  expect(text).toContain("\n    9 .bin files in data/ (");
+  expect(text).toContain("\n    data/fake.ttf  binary file, not a real .ttf\n");
 });
 
 const STAT = [
@@ -275,6 +338,36 @@ test("a flagged changed skill shows its range, its diff stat, then its findings,
   for (const left of ["scripts/a.sh", "note-1.md", "more files", "description:"]) {
     expect(lines.join("\n")).not.toContain(left);
   }
+});
+
+test("an update that only sets the executable bit names each program", () => {
+  const bytes = { "elf.bin": [0x7f, 0x45, 0x4c, 0x46, 0], "mach.bin": [0xcf, 0xfa, 0xed, 0xfe, 0] };
+  const files = (mode: string): SkillFile[] =>
+    Object.entries(bytes).map(([path, content]) => ({ path, content: Buffer.from(content), mode }));
+  const { findings, unchanged } = newFindings(files(MODE_FILE), {
+    name: "india",
+    files: files(MODE_EXEC),
+  });
+  const change = { range: RANGE, stat: STAT, patch: [] };
+  const text = String(renderSkillChange("india", change, findings, { unchanged }));
+
+  expect(text).toContain("\n    elf.bin   executable file (ELF executable)\n");
+  expect(text).toContain("\n    mach.bin  executable file (Mach-O executable)\n");
+  expect(text).toContain("2 findings unchanged since install");
+});
+
+test("an update folds equal file-type findings, and --verbose lists every one", () => {
+  const change = { range: RANGE, stat: STAT, patch: [] };
+  const findings = runScanners({ name: "india", files: bins(54) });
+
+  const short = String(renderSkillChange("india", change, findings));
+  expect(short).toContain("    54 .bin files in data/ (list them with --verbose)");
+  expect(short).not.toContain("data/7.bin");
+
+  const listed = { verbose: true, unchanged: findings };
+  const full = String(renderSkillChange("india", change, findings, listed));
+  expect(full).not.toContain("54 .bin files");
+  expect(full.match(/data\/\d+\.bin/gu)).toHaveLength(108);
 });
 
 const renderFrontmatter = (files: SkillFile[]): string[] => frontmatter(files).map(String);

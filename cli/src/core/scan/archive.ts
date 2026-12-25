@@ -145,6 +145,15 @@ const checksumMatches = (header: Buffer): boolean => {
   return sum === octal(header, 148, 8);
 };
 
+export const startsTar = (content: Buffer): boolean => {
+  if (content.length < BLOCK) return false;
+  try {
+    return checksumMatches(content.subarray(0, BLOCK));
+  } catch {
+    return false;
+  }
+};
+
 const PAX_PATH = /(?:^|\n)\d+ path=([^\n]*)\n/u;
 const PAX_LINK = /(?:^|\n)\d+ linkpath=([^\n]*)\n/u;
 

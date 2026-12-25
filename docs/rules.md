@@ -60,7 +60,7 @@ What matches: [Text patterns](security-scan.md#text-patterns).
 
 ## binary
 
-The skill holds a file that is not plain text, or a text file with NUL bytes, which an editor can show differently from what an agent reads. The scan cannot tell what a binary file does.
+The skill holds a file that is not plain text, or a text file with NUL bytes, which an editor can show differently from what an agent reads. The scan cannot tell what a binary file does. On screen, the finding names a format that it knows by the content, such as `(ELF executable)`, whatever the file is called and with or without the executable bit. `not a real .ttf` means that the content is not what the extension says, or that the font is cut short.
 
 Normal for images and fonts. Check what any other file is, and does.
 

@@ -205,7 +205,7 @@ describe("reviewSkills", () => {
     }
   });
 
-  test("a batch of 6 clean, 2 warn, and 1 critical skill: one line per clean skill, findings above files", async () => {
+  test("a batch of 6 clean, 2 warn, and 1 critical skill: one line per clean skill, findings above the file count", async () => {
     const output = captureOutput();
     const restoreTty = setInteractive(false);
     try {
@@ -241,11 +241,11 @@ describe("reviewSkills", () => {
         ["hooked", "hooks.json"],
       ] as const) {
         const head = lines.findIndex((line) => line.endsWith(`${name}: security scan`));
-        const listed = lines.findIndex((line, i) => i > head && line.includes(`${file} (`));
+        const count = lines.findIndex((line, i) => i > head && line.includes("1 more file ("));
         const found = lines.findIndex((line, i) => i > head && line.includes(`${file}  `));
         expect(head).toBeGreaterThan(-1);
         expect(found).toBeGreaterThan(head);
-        expect(listed).toBeGreaterThan(found);
+        expect(count).toBeGreaterThan(found);
       }
     } finally {
       restoreTty();

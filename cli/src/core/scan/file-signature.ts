@@ -1,5 +1,7 @@
 import { extname } from "node:path";
 import { hasTextExtension, type SkillFile } from "../skill/files.ts";
+import { startsTar } from "./archive.ts";
+import { isOpenType, isWoff, isWoff2 } from "./font.ts";
 import type { Finding } from "./index.ts";
 
 type Format =
@@ -52,6 +54,8 @@ const MEDIA: Record<string, Format> = {
   ".ico": "ICO icon",
 };
 
+const OPENTYPE_EXTS = new Set([".ttf", ".otf", ".ttc"]);
+
 const EXPECTED: Record<string, Format> = {
   ...MEDIA,
   ".zip": "ZIP archive",
@@ -64,9 +68,13 @@ const MEDIA_EXTS = ".png .jpg .jpeg .gif .webp .ico .bmp .svg .tif .tiff .avif .
 const AUDIO_VIDEO_EXTS = ".mp3 .mp4 .m4a .wav .ogg .flac .webm .mov .avi .mkv";
 const FONT_EXTS = ".woff .woff2 .ttf .otf .eot";
 const DOCUMENT_EXTS = ".pdf .doc .docx .xls .xlsx .ppt .pptx .odt .rtf .epub";
-const DISGUISES = new Set(
-  [MEDIA_EXTS, AUDIO_VIDEO_EXTS, FONT_EXTS, DOCUMENT_EXTS, ".md"].join(" ").split(" "),
-);
+const TYPED_EXTS = [MEDIA_EXTS, AUDIO_VIDEO_EXTS, FONT_EXTS, DOCUMENT_EXTS].join(" ").split(" ");
+const DISGUISES = new Set([...TYPED_EXTS, ".md"]);
+
+export const ARCHIVE_EXTS = new Set([".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"]);
+
+const NAMES_A_FORMAT = new Set([...TYPED_EXTS, ...ARCHIVE_EXTS, ...OPENTYPE_EXTS]);
+const ZIP_INSIDE = new Set([".epub", ".odt"]);
 
 const BINARY_EXECUTABLES = new Set<Format>([
   "ELF executable",
@@ -111,7 +119,9 @@ const sniff = (content: Buffer): Format | undefined => {
 const extension = (file: SkillFile): string => extname(file.path).toLowerCase();
 
 export const isMedia = (file: SkillFile): boolean => {
-  const expected = MEDIA[extension(file)];
+  const ext = extension(file);
+  if (OPENTYPE_EXTS.has(ext)) return isOpenType(file.content);
+  const expected = MEDIA[ext];
   return expected !== undefined && sniff(file.content) === expected;
 };
 
@@ -130,4 +140,42 @@ export const misleadingExtension = (
     return { severity: "warn", detail };
   }
   return undefined;
+};
+
+// What the content of a file says beside its finding, for a reader only.
+export interface FileContent {
+  // The format, when the first bytes tell it.
+  format?: string;
+  program?: true;
+  // The extension, when the content does not match it.
+  notReal?: string;
+}
+
+const isWholeFont = (ext: string, content: Buffer): boolean => {
+  if (ext === ".woff") return isWoff(content);
+  if (ext === ".woff2") return isWoff2(content);
+  return !OPENTYPE_EXTS.has(ext) || isOpenType(content);
+};
+
+// Wider than `misleadingExtension`: also a `.png` with unknown bytes, or a PNG named `.mp3`.
+const breaksExtension = (file: SkillFile, format: string | undefined): boolean => {
+  const ext = extension(file);
+  if (!isWholeFont(ext, file.content) || misleadingExtension(file)) return true;
+  if (!format) return ext in MEDIA;
+  if (OPENTYPE_EXTS.has(ext)) return false;
+  if (ext in EXPECTED) return format !== EXPECTED[ext];
+  // A tar starts with the name of its first member, which can look like a format.
+  if (ext === ".tar" && startsTar(file.content)) return false;
+  if (format === "ZIP archive" && ZIP_INSIDE.has(ext)) return false;
+  return NAMES_A_FORMAT.has(ext);
+};
+
+export const readContent = (file: SkillFile): FileContent => {
+  const known = sniff(file.content);
+  const format = known ?? (isOpenType(file.content) ? "OpenType font" : undefined);
+  return {
+    ...(format && { format }),
+    ...(known && BINARY_EXECUTABLES.has(known) && { program: true }),
+    ...(breaksExtension(file, format) && { notReal: extension(file) }),
+  };
 };

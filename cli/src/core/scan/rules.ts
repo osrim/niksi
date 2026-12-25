@@ -3,7 +3,7 @@ import { isSymlink, MODE_EXEC, startsWithShebang, type SkillFile } from "../skil
 import { asText, parseFrontmatter } from "../skill/frontmatter.ts";
 import { isValidSkillName, slugifySkillName } from "../skill/name.ts";
 import { lineAt, lineWindow, type Fence } from "../skill/text.ts";
-import { fileName } from "./archive.ts";
+import { fileName, pathParts } from "./archive.ts";
 import { base64Exec } from "./base64-exec.ts";
 import { combine, nearest } from "./combine.ts";
 import { clauseStarts } from "./command-start.ts";
@@ -16,11 +16,11 @@ import { embeddedSecrets } from "./embedded-secret.ts";
 import { invalidEncoding } from "./encoding.ts";
 import { escapedInvisibles } from "./escaped-invisible.ts";
 import { EXFIL_HOST } from "./exfil-host.ts";
-import { isMedia, misleadingExtension } from "./file-signature.ts";
+import { ARCHIVE_EXTS, isMedia, misleadingExtension, readContent } from "./file-signature.ts";
 import { holderStart } from "./held-match.ts";
 import { hiddenHtml } from "./hidden-html.ts";
 import { invisibleCharacters } from "./invisible.ts";
-import type { Confidence, Detected, RawFinding, Scanner, Severity } from "./index.ts";
+import type { AboutFile, Confidence, Detected, RawFinding, Scanner, Severity } from "./index.ts";
 import { installHook } from "./install-hook.ts";
 import { judgedFinding, judgedLines, type JudgedRule, type Place } from "./judged-finding.ts";
 import { linkMismatch } from "./link-mismatch.ts";
@@ -70,7 +70,28 @@ export const finding = (rule: Rule, fields: Fields): RawFinding => {
   return { ...found, severity: gated(found.severity, found.confidence) };
 };
 
-export const ARCHIVE_EXTS = new Set([".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"]);
+type FileTypeRule = "archive" | "binary" | "executable";
+
+// What a reader sees of a file beside the detail, which `update` and `audit --json` compare.
+const aboutFile = (rule: FileTypeRule, file: SkillFile): AboutFile => {
+  const { format, program, notReal } = readContent(file);
+  return {
+    ...(pathParts(file).length > 1 && { member: true }),
+    ...(program ? { program: format! } : notReal && { notReal }),
+    traits: [
+      ...(format && rule !== "archive" ? [format] : []),
+      ...(file.mode === MODE_EXEC && rule !== "executable" ? ["executable"] : []),
+    ],
+  };
+};
+
+const fileTypeFinding = (rule: FileTypeRule, file: SkillFile): RawFinding =>
+  finding(rule, {
+    severity: "warn",
+    file: file.path,
+    detail: `${rule} file`,
+    about: aboutFile(rule, file),
+  });
 
 const AGENT_CONFIG_FILES = new Set([
   "plugin.json",
@@ -81,14 +102,17 @@ const AGENT_CONFIG_FILES = new Set([
   "opencode.jsonc",
 ]);
 
-const binaryFinding = (file: SkillFile): RawFinding =>
-  isMedia(file)
-    ? finding("binary", {
-        severity: "info",
-        file: file.path,
-        detail: `media file (${extname(file.path).toLowerCase()})`,
-      })
-    : finding("binary", { severity: "warn", file: file.path, detail: "binary file" });
+const binaryFinding = (file: SkillFile): RawFinding => {
+  if (!isMedia(file)) return fileTypeFinding("binary", file);
+  const about = aboutFile("binary", file);
+  return finding("binary", {
+    severity: "info",
+    file: file.path,
+    detail: `media file (${extname(file.path).toLowerCase()})`,
+    // The detail names the format of a whole file.
+    ...(about.notReal && { about }),
+  });
+};
 
 // `normalize` joins with the native separator, so only that one starts a parent segment.
 const climbsOut = (path: string): boolean => path === ".." || path.startsWith(`..${sep}`);
@@ -112,19 +136,18 @@ const fileFlags: Scanner = ({ files, textOf }) => {
     }
     if (file.mode === MODE_EXEC) {
       // The scan reads a script's text, so only an opaque executable needs a look.
-      const script = startsWithShebang(file);
       findings.push(
-        finding("executable", {
-          severity: script ? "info" : "warn",
-          file: file.path,
-          detail: script ? "executable script" : "executable file",
-        }),
+        startsWithShebang(file)
+          ? finding("executable", {
+              severity: "info",
+              file: file.path,
+              detail: "executable script",
+            })
+          : fileTypeFinding("executable", file),
       );
     }
     if (ARCHIVE_EXTS.has(extname(file.path).toLowerCase())) {
-      findings.push(
-        finding("archive", { severity: "warn", file: file.path, detail: "archive file" }),
-      );
+      findings.push(fileTypeFinding("archive", file));
     } else {
       const read = textOf(file);
       if (!read) {

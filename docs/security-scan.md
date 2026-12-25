@@ -71,21 +71,41 @@ charlie: 4 links to 1 host: github.com, 3 other info findings (12 files)
 
 A skill with a warn or critical finding is a block, in this order:
 
-1. Every warn and critical finding in full: the rule and what it saw, file and line, detail. Below them, one line says when the finding is normal and what to check, and one links to [rules.md](rules.md).
+1. Every warn and critical finding: the rule and what it saw, file and line, detail. Ordinary binary files fold into one line (see below). Below the findings of a rule, one line says when the finding is normal and what to check, and one links to [rules.md](rules.md).
 2. Its `info` findings as one line, in the form above.
 3. The `description` and `allowed-tools` values from the `SKILL.md` frontmatter.
-4. Its notable files, each with its size. A notable file is a script, an executable, a binary, an archive, or a symlink, plus any file with a warn or critical finding. Other text files, such as Markdown, JSON, YAML, or SVG, are left out.
-5. `and 58 more files (list them with --verbose)`, when files were left out.
+4. Its notable files, each with its size. A notable file is a script, an executable, a binary, an archive, or a symlink that no warn or critical finding names. Other text files, such as Markdown, JSON, YAML, or SVG, are left out.
+5. `and 58 more files (list them with --verbose)`, when files were left out. Files that a finding names or counts are not part of this number.
 
-`update` shows the change in place of the files. A changed skill's line or block starts with its name and revision range, then its changed lines under each file name. A change of more than 10 lines, or of more than 4,000 characters, shows its diff stat instead, each changed file with its line counts, and says how to read the diff. A file that is new, deleted, renamed, or binary, or whose executable bit changed, says so after its name. Secrets in these lines and in file names are [masked](#masked-secrets). A space at the end of a changed line shows as `·`. When only files that `niksi` does not install changed, the change reads `No file changes.` A skill with no new warn or critical finding adds its `info` line to the range, as in `alpha: v1.0.0 → v1.1.0, no findings` or `bravo: v1.0.0 → v1.1.0, no new findings, 2 findings unchanged since install`, and gets no question. A flagged skill's block then lists every new warn and critical finding in full, its `info` line, and the count of unchanged findings, with no frontmatter values and no file list. Skills whose revision moved without file changes fold into one line, as in `No file changes: bravo, charlie`.
+Ordinary binary files share one line, with their number, extension, and directory. The count of findings, in the heading and in the question, stays the same.
 
-`--verbose` lists every file of every skill, with the frontmatter values above the paths, and every `info` finding. In `update`, it lists them for each changed skill, above its range and changed lines.
+```text
+54 warn findings
+  binary: ships a file that is not plain text
+    54 .bin files in data/ (list them with --verbose)
+```
+
+Two or more files share a line only when all of this holds:
+
+- Each one has a `binary` warn finding, and no other finding.
+- The scan knows nothing else about them: they have no format that it recognizes, no executable bit, and no content that contradicts the extension.
+- They are files of the skill, not members of an archive.
+- Their paths are plain: ASCII letters, digits, spaces, and `. _ - @ +`, with an extension, and no hidden file or directory.
+- They have the same directory and the same extension.
+
+Every other file has its own line, as in `data/tool.bin  binary file (ELF executable)` or `data/logo.ttf  binary file, not a real .ttf`.
+
+`nik audit` folds the same lines. `--verbose`, `Read files…`, `nik audit --json`, and `nik update --report` list every file. What the scan reads from the content is for a reader only: it does not make a finding new in an update, and `--json` leaves it out. The report of `nik update` names the format of a program.
+
+`update` shows the change in place of the files. A changed skill's line or block starts with its name and revision range, then its changed lines under each file name. A change of more than 10 lines, or of more than 4,000 characters, shows its diff stat instead, each changed file with its line counts, and says how to read the diff. A file that is new, deleted, renamed, or binary, or whose executable bit changed, says so after its name. Secrets in these lines and in file names are [masked](#masked-secrets). A space at the end of a changed line shows as `·`. When only files that `niksi` does not install changed, the change reads `No file changes.` A skill with no new warn or critical finding adds its `info` line to the range, as in `alpha: v1.0.0 → v1.1.0, no findings` or `bravo: v1.0.0 → v1.1.0, no new findings, 2 findings unchanged since install`, and gets no question. A flagged skill's block then lists every new warn and critical finding in the form above, its `info` line, and the count of unchanged findings, with no frontmatter values and no file list. Skills whose revision moved without file changes fold into one line, as in `No file changes: bravo, charlie`.
+
+`--verbose` lists every file of every skill, with the frontmatter values above the paths, and every finding on its own line, `info` findings included. In `update`, it lists them for each changed skill, above its range and changed lines.
 
 ## Reading files
 
 A warn or critical question and the final write confirmation offer `Read files…`. In `update`, they offer `Read the changes…` and `Read all files…` instead. Each opens one pager session, then asks the same question again. From a warn or critical question, the session holds that skill. From the write confirmation, it holds every approved skill in the batch, in review order.
 
-`Read the changes…` shows the full diff of each skill, and nothing else. It shows the text as it is, with any secret in it. `Read files…` and `Read all files…` show the files. Each skill's section starts with its findings, in the same form as in the review. A skill with no findings has no findings section. Then the section shows `SKILL.md`, then the other files by path. Each file starts with its path and size, and its lines are numbered. A symlink shows its target. A binary file shows its size. A text file shows the text the scan reads: without NUL bytes, and decoded from UTF-16 or UTF-32 when it starts with a byte-order mark.
+`Read the changes…` shows the full diff of each skill, and nothing else. It shows the text as it is, with any secret in it. `Read files…` and `Read all files…` show the files. Each skill's section starts with its findings, each on its own line. A skill with no findings has no findings section. Then the section shows `SKILL.md`, then the other files by path. Each file starts with its path and size, and its lines are numbered. A symlink shows its target. A binary file shows its size. A text file shows the text the scan reads: without NUL bytes, and decoded from UTF-16 or UTF-32 when it starts with a byte-order mark.
 
 Control characters in files and diffs show as caret markers, for example `^[` for ESC. Other control and format characters, such as a bidi override, show as their code point, for example `<U+202E>`. Skill names, file paths, and finding details show the same way in the file list, the findings, and the session, so a skill cannot hide text or change the screen with escape codes. The same holds for everything else that `niksi` prints for a person, whatever supplied it: a skill, a source, `niksi-lock.json`, a Git ref, or an error message from Git. Output for a program, such as `--json`, is not changed. A finding shortens a long line, with `…` where text is cut, and the session shows the whole line, with any secret in it. Files are syntax-colored when `bat` is on `PATH`. The session goes to `$PAGER`, else `less`. When `LESS` is unset, `niksi` sets `LESS=R`, so `less` opens on the alternate screen. Press `q` to leave the pager: the screen is as it was, the question sits under its findings, and nothing you paged through stays in the scrollback. A `PAGER` or `LESS` you set is used as it is. If the pager does not start or exits nonzero, `niksi` prints the session inline.
 
@@ -104,9 +124,10 @@ A file is text when its extension is `.md`, `.txt`, `.sh`, `.bash`, `.zsh`, `.py
 | Symlink that points outside the skill directory | `critical` |
 | Symlink inside the skill directory | `warn` |
 | Text file that contains a NUL byte | `critical` |
-| Executable that does not start with `#!`, binary, or archive file | `warn` |
+| Executable that does not start with `#!`, binary, or archive file. | `warn` |
 | Executable that starts with `#!`. The scan reads its text. | `info` |
 | Binary PNG, JPEG, GIF, WebP, PDF, WOFF, WOFF2, or ICO file whose first bytes match its extension | `info` |
+| Whole TTF, OTF, or TTC font: its table directory is complete, and each table is inside the file. A font that is cut short is a binary file like any other. | `info` |
 | `SKILL.md` that is not UTF-8. The finding names the byte offset of the first invalid sequence. | `critical` |
 | Other Markdown file or script (`.sh`, `.bash`, `.zsh`, `.py`, `.js`, `.mjs`, `.cjs`, `.ts`, or a file that starts with `#!`) that is not UTF-8 | `warn` |
 | Other text file that is not UTF-8 | `info` |

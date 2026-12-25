@@ -43,6 +43,18 @@ export interface Match {
   confidence?: Confidence;
 }
 
+// What the scan knows of a file beside the detail of its finding, for a reader only.
+export interface AboutFile {
+  // The file is inside an archive.
+  member?: true;
+  // The format of a program, by its content.
+  program?: string;
+  // The extension that the content does not match.
+  notReal?: string;
+  // What else the scan saw: another known format, the executable bit.
+  traits: string[];
+}
+
 // What one kind of match adds to a finding, for a reader only.
 export interface Kind extends Explanation {
   severity: Severity;
@@ -50,6 +62,7 @@ export interface Kind extends Explanation {
   line?: number;
   detail: string;
   phrase?: Span;
+  about?: AboutFile;
 }
 
 export interface Finding {
@@ -66,6 +79,7 @@ export interface Finding {
   // Each kind of match, when the rule found several. The finding itself is their strongest, and it
   // alone decides, counts, and is accepted.
   kinds?: Kind[];
+  about?: AboutFile;
   accepted?: true;
   deniedBy?: "policy.denyWarn";
   raw?: never;
@@ -120,7 +134,7 @@ export const markDenyWarn = (findings: Finding[], denyWarn: boolean | undefined)
 
 // A finding as a reader sees it: once for each kind.
 const shownAs = (found: Finding): Finding[] => {
-  const { kinds, phrase: _phrase, line: _line, ...shared } = found;
+  const { kinds, phrase: _phrase, line: _line, about: _about, ...shared } = found;
   return kinds?.map((kind) => Object.assign({}, shared, kind)) ?? [found];
 };
 
@@ -129,8 +143,9 @@ export const factsOf = ({
   hint: _hint,
   phrase: _phrase,
   kinds: _kinds,
+  about: _about,
   ...facts
-}: Finding): Omit<Finding, "hint" | "phrase" | "kinds"> => facts;
+}: Finding): Omit<Finding, "hint" | "phrase" | "kinds" | "about"> => facts;
 
 // Beside the findings and not in them, because a key can hold what a finding must not show.
 const keys = new WeakMap<Finding, () => string>();
@@ -148,7 +163,7 @@ export const mergeCopies = (copies: Finding[][]): Finding[] =>
     const [found] = same as [Finding];
     const shown = new Map(
       same.flatMap(shownAs).map((each) => [
-        JSON.stringify([each.help, each.line, each.detail]),
+        JSON.stringify([each.help, each.line, each.detail, each.about]),
         {
           severity: each.severity,
           confidence: each.confidence,
@@ -157,6 +172,7 @@ export const mergeCopies = (copies: Finding[][]): Finding[] =>
           detail: each.detail,
           ...(each.line !== undefined && { line: each.line }),
           ...(each.phrase && { phrase: each.phrase }),
+          ...(each.about && { about: each.about }),
         } satisfies Kind,
       ]),
     );

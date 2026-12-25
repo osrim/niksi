@@ -455,6 +455,41 @@ test("a hint for a source in a directory with a space pastes into a shell", asyn
   expect(existsSync(join(project, ".claude/skills/mate/SKILL.md"))).toBe(true);
 });
 
+test.each([
+  ["the skill picker", "Select skills to add", []],
+  ["the dependency prompt", "Add these dependencies?", ["primary"]],
+])("in %s, a path finds a skill that its shared name also selects", async (_, on, names) => {
+  const project = await mkdtemp(join(tmp, "twin-path-"));
+  await mkdir(join(project, ".git"));
+  await makeSkill(join(project, "src"), "primary", "Use /twin.\n");
+  await makeSkill(join(project, "src"), "twin");
+  await mkdir(join(project, "src", "twin-old"));
+  await writeFile(
+    join(project, "src", "twin-old", "SKILL.md"),
+    "---\nname: twin\ndescription: test\n---\n",
+  );
+
+  const added = await runTerminal(
+    project,
+    [
+      { on, send: "src/twin \r" },
+      { on: `Add ${names.length + 1} skill`, send: "\r" },
+    ],
+    "add",
+    "./src",
+    ...names,
+    "-p",
+    "--agent",
+    "claude",
+  );
+
+  expect(added.exitCode).toBe(0);
+  expect(added.stdout).toMatch(/twin {2}src\/twin {2}/u);
+  expect(added.stdout).toContain("twin  src/twin-old");
+  const lock = JSON.parse(await readFile(join(project, "niksi-lock.json"), "utf8"));
+  expect(lock.skills.twin).toMatchObject({ path: "src/twin" });
+});
+
 test("an interactive add offers each skill of a shared name by its path, and adds the picked one", async () => {
   const { project, source } = await twinSource("twin-pick");
 
@@ -473,8 +508,8 @@ test("an interactive add offers each skill of a shared name by its path, and add
   );
 
   expect(added.exitCode).toBe(0);
-  expect(added.stdout).toContain("twin  a/twin");
-  expect(added.stdout).toContain("twin  b/twin");
+  expect(added.stdout).toMatch(/twin {2}\S+\/a\/twin /u);
+  expect(added.stdout).toMatch(/twin {2}\S+\/b\/twin /u);
   expect(added.stdout).toContain("Added 2 skills (project).");
   const lock = JSON.parse(await readFile(join(project, "niksi-lock.json"), "utf8"));
   expect(Object.keys(lock.skills)).toEqual(["primary", "twin"]);

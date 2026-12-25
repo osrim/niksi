@@ -693,7 +693,7 @@ An unknown shell exits `2`.
 └
 ```
 
-- Typing filters by name. When no name matches, it filters by the rest of the row, including the part the row cuts off: the path and the description of a skill, or in `adopt` the agents that have it.
+- Typing filters by name. When no name matches, it filters by everything else the row shows, including the part the row cuts off: the path of a skill that shares its name, and the description, or in `adopt` the agents that have it.
 - Pasted text only searches when the terminal marks a paste (bracketed paste), as most terminals do. In a terminal that doesn't, pasted text works like typed keys: a space in it selects the current row, and a line break confirms.
 - Skills that share a name show their paths. When the current row cuts a path short, the whole path shows under it.
 - Space selects the current row, and does nothing when the terminal is too small to show that row. Ctrl+A selects every row that matches the filter, and clears them when all of them are selected.

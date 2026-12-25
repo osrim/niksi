@@ -1,7 +1,7 @@
 import { S_WARN } from "@clack/prompts";
 import { join } from "node:path";
 import type { AgentId } from "../core/install/agents.ts";
-import type { ListedSkill, Listing } from "../core/source/listing.ts";
+import { sharedNames, type ListedSkill, type Listing } from "../core/source/listing.ts";
 import { occupiedAgents } from "../core/install/link.ts";
 import {
   locationDisplayPath,
@@ -73,7 +73,7 @@ const offerableRow = (skill: ListedSkill, scope: Scope, agents: AgentId[]): Pick
   return row;
 };
 
-export const skillOption = (row: PickerRow): Choice<string> => {
+export const skillOption = (row: PickerRow, isNameShared = false): Choice<string> => {
   const reason = row.why ?? row.mark ?? (row.held === true ? "installed" : undefined);
   const hint = [reason, oneLine(row.skill.description)].filter(Boolean).join(" • ");
   const name = row.held === true ? row.skill.name : skillName(row.skill.name);
@@ -81,8 +81,8 @@ export const skillOption = (row: PickerRow): Choice<string> => {
   return {
     value: row.skill.selector,
     label: safe`${name}${glyph}`,
-    // A skill that its name does not select shows its path.
-    ...(row.skill.selector === row.skill.name ? {} : { detail: row.skill.path }),
+    // A name can select one of the skills that share it, so that skill shows its path too.
+    ...(isNameShared || row.skill.selector !== row.skill.name ? { detail: row.skill.path } : {}),
     ...(hint === "" ? {} : { hint }),
     ...(row.held === true ? { disabled: true } : {}),
   };
@@ -90,10 +90,11 @@ export const skillOption = (row: PickerRow): Choice<string> => {
 
 const pickFrom = async (source: string, offered: PickerRow[]): Promise<ListedSkill[]> => {
   requireTTY("nik add needs to know which skills", COORDINATE_REMEDY);
+  const shared = sharedNames(offered.map((row) => row.skill));
   const picked = new Set(
     await askMultiselect({
       message: "Select skills to add",
-      options: offered.map(skillOption),
+      options: offered.map((row) => skillOption(row, shared.has(row.skill.name))),
       noun: "skill",
       required: true,
     }),

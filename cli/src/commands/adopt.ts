@@ -90,7 +90,8 @@ interface Resolved {
 
 interface Renamed {
   from: string;
-  target: AddTarget;
+  source: string;
+  target?: AddTarget;
 }
 
 const SOURCE_REMEDY = "Pass the source alone: owner/repo, a Git URL, or a local path.";
@@ -376,11 +377,23 @@ interface Resolving {
   taken: Set<string>;
 }
 
+const renamedOf = async (
+  { source, path, pinned }: UpstreamHint,
+  from: string,
+  taken: Set<string>,
+): Promise<Renamed> => {
+  const git = new GitSource(source, { sshBatch: true });
+  const target = await addTarget(git, { name: from, path, pinned }).catch(() => undefined);
+  const usable = target && !taken.has(target.name) && !holdsControl(target.selector);
+  return { from, source, ...(usable ? { target } : {}) };
+};
+
 const resolveOne = async (
   skill: UnmanagedSkill,
-  { scope, from, policy }: Resolving,
+  resolving: Resolving,
   hints: Map<string, UpstreamHint>,
 ): Promise<Resolved> => {
+  const { scope, from, policy } = resolving;
   const hint = from ? undefined : (ghSkillHint(skill.files) ?? skillsLockHint(hints, skill));
   // A hint comes from a file on disk, so its ssh clone must not stop at a prompt.
   const source = from ?? (hint ? new GitSource(hint.source, { sshBatch: true }) : undefined);
@@ -390,36 +403,30 @@ const resolveOne = async (
   const match = await matchSkill(source, { name: skill.name, files: skill.files, ...hint });
   if (!match) {
     const local = asLocal(skill, scope, `no match in ${friendlySource(source.display)}`);
-    if (hint?.renamedFrom === undefined) return local;
-    const firstName = hint.renamedFrom;
-    const target = await addTarget(source, { ...hint, name: firstName }, scope).catch(
-      (): AddTarget => ({ coordinate: hint.source }),
-    );
-    return { ...local, renamed: { from: firstName, target } };
+    return hint?.renamedFrom === undefined
+      ? local
+      : { ...local, renamed: await renamedOf(hint, hint.renamedFrom, resolving.taken) };
   }
   return asMatched(skill, source.forScope(scope), match, hint);
 };
 
 const NO_UPDATES = "A skill recorded without its source gets no updates.";
 
-const renamedRemedy = ({ from, target }: Renamed, { scope, taken }: Resolving): SafeText => {
-  const { coordinate, skill } = target;
-  const known = skill !== undefined && !holdsControl(skill.selector) ? skill : undefined;
-  const command = nikCommand(`add ${shellWord(coordinate)}`, known ? [known.selector] : [], [
-    scope === "global" ? "-g" : "-p",
-  ]);
-  if (known === undefined)
-    return safe`To get updates, run \`${command}\` and pick ${from} if it is listed.`;
-  return taken.has(known.name)
-    ? safe`A skill named ${known.name} is already here. To get updates, remove that one, then run \`${command}\`.`
-    : safe`To get updates, add ${known.name} from its source: \`${command}\`.`;
+const renamedRemedy = ({ from, source, target }: Renamed, scope: Scope): SafeText => {
+  if (!target) return safe`To get updates, look for ${from} in ${friendlySource(source)}.`;
+  const command = nikCommand(
+    `add ${shellWord(target.coordinate)}`,
+    [target.selector],
+    [scope === "global" ? "-g" : "-p"],
+  );
+  return safe`To get updates, add ${from} from its source: \`${command}\`.`;
 };
 
-const warnRenamed = (resolved: Resolved[], resolving: Resolving): void => {
+const warnRenamed = (resolved: Resolved[], scope: Scope): void => {
   for (const { skill, renamed } of resolved) {
     if (!renamed) continue;
     logWarn(
-      safe`${skillName(skill.name)}: npx skills renamed it from ${renamed.from}, so it does not match its source\n${NO_UPDATES} ${renamedRemedy(renamed, resolving)}`,
+      safe`${skillName(skill.name)}: npx skills renamed it from ${renamed.from}, so it does not match its source\n${NO_UPDATES} ${renamedRemedy(renamed, scope)}`,
     );
   }
 };
@@ -458,7 +465,7 @@ const resolveAll = async (
     logSkillError(name, error);
     report.skills.push({ kind: "failed", name, error: errorText(error) });
   }
-  warnRenamed(resolved, resolving);
+  warnRenamed(resolved, scope);
   return resolved;
 };
 

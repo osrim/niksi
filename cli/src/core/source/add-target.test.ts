@@ -1,16 +1,17 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { $ } from "bun";
 import { commitAll, initRepo, tagHead } from "../../test-cli.ts";
 import { captureEnv } from "../../test-env.ts";
 import { addTarget, type WantedSkill } from "./add-target.ts";
 import { GitSource } from "./git-source.ts";
+import { matchSkill } from "./match.ts";
 
 let tmp: string;
 let source: GitSource;
 let rootSource: GitSource;
-let commit: string;
 const restoreEnv = captureEnv("XDG_CACHE_HOME");
 
 const repoWith = async (name: string, skills: Record<string, string>): Promise<string> => {
@@ -34,7 +35,7 @@ beforeAll(async () => {
     "plugins/x/skills/base": "Base Skill",
     ".claude/skills/hidden": "hidden",
   });
-  commit = await commitAll(repo, "skills");
+  await commitAll(repo, "skills");
   await tagHead(repo, "v1.0.0");
   await tagHead(repo, "release/1");
   source = new GitSource(`file://${repo}`);
@@ -48,47 +49,74 @@ afterAll(async () => {
   await rm(tmp, { recursive: true, force: true });
 });
 
-const typed = async (from: GitSource, wanted: WantedSkill): Promise<[string, string?]> => {
-  const { coordinate, skill } = await addTarget(from, wanted, "project");
-  return skill === undefined ? [coordinate] : [coordinate, skill.selector];
+const typed = async (from: GitSource, wanted: WantedSkill): Promise<string[] | undefined> => {
+  const target = await addTarget(from, wanted);
+  return target && [target.coordinate, target.selector, target.name];
 };
 
-test("addTarget names a skill by the selector that nik add accepts", async () => {
+test("addTarget selects a skill by its path, and a root skill by its name", async () => {
   const { id } = source;
-  expect(await typed(source, { name: "Base Skill", path: "skills/base" })).toEqual([
-    id,
+  const base = { name: "Base Skill", path: "skills/base" };
+  expect(await typed(source, base)).toEqual([id, "skills/base", "base-skill"]);
+  expect(await typed(source, { ...base, pinned: "v1.0.0" })).toEqual([
+    `${id}@v1.0.0`,
+    "skills/base",
     "base-skill",
   ]);
-  expect(await typed(source, { name: "Base Skill" })).toEqual([id, "base-skill"]);
-  expect(await typed(source, { name: "Twin", path: "skills/two" })).toEqual([id, "skills/two"]);
-  expect(await typed(source, { name: "Base Skill", path: "plugins/x/skills/base" })).toEqual([
+  expect(await typed(source, { name: "Twin", path: "skills/two" })).toEqual([
     id,
-    "plugins/x/skills/base",
+    "skills/two",
+    "twin",
   ]);
   expect(await typed(rootSource, { name: "Root Skill", path: "" })).toEqual([
     rootSource.id,
     "root-skill",
+    "root-skill",
   ]);
 });
 
-test("addTarget pins the ref, or its commit when the ref cannot follow @", async () => {
-  const wanted = { name: "Base Skill", path: "skills/base" };
-  expect(await typed(source, { ...wanted, pinned: "v1.0.0" })).toEqual([
-    `${source.id}@v1.0.0`,
-    "base-skill",
-  ]);
-  expect(await typed(source, { ...wanted, pinned: "release/1" })).toEqual([
-    `${source.id}@${commit}`,
-    "base-skill",
-  ]);
-});
-
-test("addTarget gives the source alone when nothing selects the skill for sure", async () => {
+test("addTarget is undefined unless the path, the name, and the ref all hold", async () => {
   for (const wanted of [
-    { name: "Twin" },
+    { name: "Base Skill" },
+    { name: "Other", path: "skills/base" },
     { name: "gone", path: "skills/gone" },
     { name: "hidden", path: ".claude/skills/hidden" },
+    { name: "Base Skill", path: "skills/base", pinned: "release/1" },
   ]) {
-    expect(await typed(source, wanted)).toEqual([source.id]);
+    expect(await typed(source, wanted)).toBeUndefined();
   }
+});
+
+test("after matchSkill, addTarget reads the clone alone", async () => {
+  const repo = await repoWith("partial", { "skills/one": "one", "skills/unrelated": "unrelated" });
+  await commitAll(repo, "skills");
+  await $`git -C ${repo} config uploadpack.allowFilter true`.quiet();
+  const partial = new GitSource(`file://${repo}`);
+  const wanted = { name: "one", path: "skills/one" };
+  expect(await matchSkill(partial, { ...wanted, files: [] })).toBeUndefined();
+
+  const trace = join(tmp, "trace.json");
+  const restoreTrace = captureEnv("GIT_TRACE2_EVENT");
+  process.env.GIT_TRACE2_EVENT = trace;
+  try {
+    expect(await addTarget(partial, wanted)).toMatchObject({ selector: "skills/one" });
+  } finally {
+    restoreTrace();
+  }
+  const commands = (await readFile(trace, "utf8"))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { event: string; name?: string })
+    .filter(({ event }) => event === "cmd_name")
+    .map(({ name }) => name);
+  // Four to resolve the revision, then the tree, the skill's tree, and its files.
+  expect(commands).toEqual([
+    "symbolic-ref",
+    "rev-parse",
+    "for-each-ref",
+    "rev-parse",
+    "ls-tree",
+    "ls-tree",
+    "cat-file",
+  ]);
 });

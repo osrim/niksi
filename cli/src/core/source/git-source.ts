@@ -15,7 +15,7 @@ import {
 } from "./git.ts";
 import { diffFiles, noDiff } from "./files-diff.ts";
 import { MODE_GITLINK, isSkillContent, type SkillFile } from "../skill/files.ts";
-import { discoverSkills, type DiscoveredSkill } from "./discover.ts";
+import { discoverPaths, discoverSkills, type DiscoveredSkill } from "./discover.ts";
 import { repoName, type RefNamespace } from "./coordinate.ts";
 import { resolveRevision, resolveUpstream, type Revision } from "./revision.ts";
 import type { InstalledSkill } from "../install/destination.ts";
@@ -116,6 +116,10 @@ export class GitSource implements Source {
 
   async discover(rev: string | undefined, root = ""): Promise<DiscoveredSkill[]> {
     return discoverSkills(await this.clone(), requireCommit(rev), repoName(this.id), root);
+  }
+
+  async skillPaths(rev: string | undefined): Promise<string[]> {
+    return discoverPaths(await this.clone(), requireCommit(rev));
   }
 
   async splitTree(

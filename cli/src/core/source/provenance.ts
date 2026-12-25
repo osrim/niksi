@@ -47,7 +47,7 @@ const optional = <K extends string>(
 ): Partial<Record<K, string>> =>
   (value === undefined ? {} : { [key]: value }) as Partial<Record<K, string>>;
 
-const readSkillMd = (files: SkillFile[]): Record<string, unknown> => {
+export const readSkillMd = (files: SkillFile[]): Record<string, unknown> => {
   const skill = files.find((file) => file.path === "SKILL.md");
   if (!skill) return {};
   try {

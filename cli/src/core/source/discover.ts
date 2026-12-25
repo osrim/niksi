@@ -1,6 +1,6 @@
 import { basename, dirname } from "node:path";
 import { Glob } from "bun";
-import { lsTreeEntries, readBlobs } from "./git.ts";
+import { lsTreeEntries, readBlobs, type TreeEntry } from "./git.ts";
 import { MODE_GITLINK } from "../skill/files.ts";
 import { parseFrontmatter } from "../skill/frontmatter.ts";
 import { isValidSkillName, slugifySkillName } from "../skill/name.ts";
@@ -106,15 +106,20 @@ export const discoverIn = async (
   return skills.toSorted((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
 };
 
+const listFiles = async (clone: string, rev: string, root = ""): Promise<TreeEntry[]> =>
+  (await lsTreeEntries(clone, rev, root)).filter((entry) => entry.mode !== MODE_GITLINK);
+
+// Where discovery finds skills, from the tree alone: no manifest is read.
+export const discoverPaths = async (clone: string, rev: string): Promise<string[]> =>
+  skillDirs((await listFiles(clone, rev)).map((entry) => entry.path));
+
 export const discoverSkills = async (
   clone: string,
   rev: string,
   repoName: string,
   root = "",
 ): Promise<DiscoveredSkill[]> => {
-  const entries = (await lsTreeEntries(clone, rev, root)).filter(
-    (entry) => entry.mode !== MODE_GITLINK,
-  );
+  const entries = await listFiles(clone, rev, root);
   const oidByPath = new Map(entries.map((entry) => [entry.path, entry.oid]));
   return discoverIn(
     entries.map((entry) => entry.path),

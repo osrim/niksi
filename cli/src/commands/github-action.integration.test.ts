@@ -378,9 +378,10 @@ const warnFinding: Finding = {
   detail: "do not tell the user",
 };
 
-// A report of `count` skills whose diffs each fill the limit of a skill, and one blocked skill.
-const reportOf = async (count: number, findings = 1): Promise<string> => {
-  const text = `<details>\n</details>\n${"0123456789 é\n".repeat(1000)}`;
+const LONG_CHANGE = `<details>\n</details>\n${"0123456789 é\n".repeat(1000)}`;
+
+// A report of `count` updated skills with one warning each, then a blocked and a failed skill.
+const reportOf = async (count: number, text = LONG_CHANGE, findings = 1): Promise<string> => {
   const after = [{ path: "a.md", content: Buffer.from(text), mode: MODE_FILE }];
   const { stat, files } = await diffFiles([], after);
   const change = {
@@ -398,6 +399,16 @@ const reportOf = async (count: number, findings = 1): Promise<string> => {
   skills.push({ kind: "blocked", name: "risky", findings: [warnFinding], retry: "", change });
   skills.push({ kind: "failed", name: "broken", error: "disk full" });
   return renderUpdateReport(report);
+};
+
+const fit = (report: string, limit: number): string => {
+  const page = Bun.spawnSync(
+    ["awk", "-v", `limit=${limit}`, "-f", join(actionDir, "fit-report.awk")],
+    { stdin: Buffer.from(report), env: { ...process.env, LC_ALL: "C" } },
+  );
+  expect(page.stderr.toString()).toBe("");
+  expect(page.stdout.length).toBeLessThanOrEqual(limit);
+  return page.stdout.toString();
 };
 
 // Runs update mode with a `nik` that updates one skill and then writes `report` as its report.
@@ -432,19 +443,44 @@ const expectOutcomes = (page: string, skills: number): void => {
   expect(page).toContain("- `broken`: write failed: `disk full`");
 };
 
-test("update mode leaves diffs out of a pull request body that has no room for them", async () => {
+test("a page with little room leaves diffs out and says so under each skill", async () => {
   const report = await reportOf(13);
-  expect(Buffer.byteLength(report)).toBeGreaterThan(BODY_LIMIT);
+  expect(fit(report, report.length * 2)).toBe(report);
 
-  const { exitCode, body, summary } = await runWithReport("limit-body", report);
+  const page = fit(report, 60_000);
 
-  expect(exitCode).toBe(0);
-  expect(summary).toBe(report);
-  expect(Buffer.byteLength(body)).toBeLessThan(BODY_LIMIT);
-  expectOutcomes(body, 13);
-  expect(count(body, DIFF)).toBeGreaterThan(5);
-  expect(count(body, DIFF) + count(body, LEFT_OUT)).toBe(14);
-  expect(body).toContain(RUN_URL);
+  expectOutcomes(page, 13);
+  expect(count(page, DIFF)).toBeGreaterThan(5);
+  expect(count(page, DIFF) + count(page, LEFT_OUT)).toBe(14);
+});
+
+test("notices for left out diffs never push out an outcome or a finding", async () => {
+  const skills = 60;
+  const report = await reportOf(skills, "one line\n");
+  const outcomes = report
+    .replaceAll(/^<details>\n[^]*?^<\/details>\n\n/gmu, "")
+    .replaceAll(/^```text\n[^]*?^```\n\n/gmu, "")
+    .replaceAll(/^\[Compare on .*\n\n/gmu, "");
+  const least = Buffer.byteLength(outcomes) + 100;
+  const notices = (skills + 1) * (LEFT_OUT.length + 2);
+
+  for (let limit = least; limit < least + 2 * notices; limit += Math.ceil(notices / 8)) {
+    const page = fit(report, limit);
+    expectOutcomes(page, skills);
+    const kept = count(page, DIFF);
+    const single = /^(\d+) diffs? left out: this page has no room for them all\.$/mu.exec(page);
+    expect(single ? Number(single[1]) : count(page, LEFT_OUT)).toBe(skills + 1 - kept);
+    expect(single !== null && page.includes(LEFT_OUT)).toBe(false);
+  }
+});
+
+test("a page that findings alone overfill is cut and says how much is left", async () => {
+  const page = fit(await reportOf(30, "one line\n", 40), 60_000);
+
+  expect(page).toStartWith(
+    "31 diffs left out: this page has no room for them all.\n\n## nik update",
+  );
+  expect(page).toMatch(/\n\d+ more lines do not fit on this page\.\n$/u);
 });
 
 test("update mode writes a summary that GitHub accepts, with every outcome and finding", async () => {
@@ -463,16 +499,6 @@ test("update mode writes a summary that GitHub accepts, with every outcome and f
   expect(body).toContain(RUN_URL);
   const kept = /report=(.+)/u.exec(outputs)![1]!;
   expect(await readFile(kept, "utf8")).toBe(report);
-});
-
-test("update mode cuts a page that findings alone fill, and says so", async () => {
-  const { body, summary } = await runWithReport("limit-findings", await reportOf(300, 40));
-
-  expect(Buffer.byteLength(summary)).toBeLessThan(SUMMARY_LIMIT);
-  expect(summary).toMatch(/\n\d+ more lines do not fit on this page\.\n$/u);
-  expect(Buffer.byteLength(body)).toBeLessThan(BODY_LIMIT);
-  expect(body).toMatch(/\n\d+ more lines do not fit on this page\.\n$/u);
-  expect(body).toContain(RUN_URL);
 });
 
 test("update mode ignores a report left by an earlier step", async () => {

@@ -6,7 +6,7 @@ import { lineAt, lineWindow, type Fence } from "../skill/text.ts";
 import { fileName } from "./archive.ts";
 import { base64Exec } from "./base64-exec.ts";
 import { combine, nearest } from "./combine.ts";
-import { clauseStarts, holderStarts } from "./command-start.ts";
+import { clauseStarts } from "./command-start.ts";
 import { credentialDisclosure } from "./credential-disclosure.ts";
 import { credentialPaths } from "./credential-paths.ts";
 import { confusableHost } from "./confusable-host.ts";
@@ -16,6 +16,7 @@ import { embeddedSecrets } from "./embedded-secret.ts";
 import { invalidEncoding } from "./encoding.ts";
 import { escapedInvisibles } from "./escaped-invisible.ts";
 import { isMedia, misleadingExtension } from "./file-signature.ts";
+import { holderStart } from "./held-match.ts";
 import { hiddenHtml } from "./hidden-html.ts";
 import { invisibleCharacters } from "./invisible.ts";
 import type { Confidence, Detected, Finding, Scanner, Severity } from "./index.ts";
@@ -651,7 +652,6 @@ const patternRule = ({ severity, pattern }: PatternRule): JudgedRule => ({
   counts: "matches",
   sightings: (file) => {
     const judge = matchJudge(severity, file);
-    const startOf = holderStarts(file);
     return [...file.text.matchAll(pattern)].flatMap((match) => {
       const judged = judge(match);
       if (!judged) return [];
@@ -659,7 +659,7 @@ const patternRule = ({ severity, pattern }: PatternRule): JudgedRule => ({
         {
           severity: judged,
           index: match.index,
-          command: startOf(match.index),
+          command: holderStart(file, match.index),
           quote: { text: match[0].trim(), at: 0 },
           compared: lineWindow(file.text, match.index),
         },

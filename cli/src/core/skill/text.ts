@@ -1,5 +1,5 @@
-import MarkdownIt from "markdown-it";
 import { splitFrontmatter } from "./frontmatter.ts";
+import { markdownParser } from "./markdown-parser.ts";
 
 export const lineStarts = (text: string): number[] => {
   const starts = [0];
@@ -38,7 +38,7 @@ export const lineWindow = (text: string, index: number, reach = 160): string => 
   return before.slice(before.lastIndexOf("\n") + 1) + (end === -1 ? after : after.slice(0, end));
 };
 
-const markdown = new MarkdownIt();
+const markdown = markdownParser();
 
 type Token = ReturnType<typeof markdown.parse>[number];
 

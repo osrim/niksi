@@ -12,6 +12,11 @@ const escapesByHand = {
   message: "Output functions escape plain strings. Use safe`...` or block() from ui/style.ts.",
 };
 
+const readsPartOfTheLinks = {
+  name: "markdown-it",
+  message: "Parse through core/skill/markdown-parser.ts, which reads every link.",
+};
+
 export default defineConfig({
   categories: {
     correctness: "error",
@@ -19,7 +24,7 @@ export default defineConfig({
   },
   rules: {
     "func-style": ["error", "expression"],
-    "eslint/no-restricted-imports": ["error", { paths: [printsRaw], patterns: [escapesByHand] }],
+    "eslint/no-restricted-imports": ["error", { paths: [printsRaw, readsPartOfTheLinks], patterns: [escapesByHand] }],
     "eslint/require-await": "error",
     "eslint/require-unicode-regexp": "error",
     "eslint/no-loop-func": "error",
@@ -36,7 +41,16 @@ export default defineConfig({
         "src/ui/pager.ts",
         "**/*.test.ts",
       ],
-      rules: { "eslint/no-restricted-imports": "off" },
+      rules: { "eslint/no-restricted-imports": ["error", { paths: [readsPartOfTheLinks] }] },
+    },
+    {
+      files: ["src/core/skill/markdown-parser.ts"],
+      rules: {
+        "eslint/no-restricted-imports": [
+          "error",
+          { paths: [printsRaw], patterns: [escapesByHand] },
+        ],
+      },
     },
   ],
 });

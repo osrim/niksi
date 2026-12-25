@@ -35,7 +35,16 @@ const labelHost = (label: string): string | undefined => {
 const related = (a: string, b: string): boolean =>
   a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
 
-const linkText = ({ label, href }: TextLink): string => `${label.trim()} → ${href}`;
+// Past what a finding shows of a target, with room to mask a secret in it.
+const SHOWN_TARGET = 2048;
+
+const linkText = ({ label, href }: TextLink): string =>
+  `${label.trim()} → ${href.slice(0, SHOWN_TARGET)}`;
+
+interface Target {
+  host: string | undefined;
+  dangerous: boolean;
+}
 
 interface Mismatch extends TextLink {
   severity: Severity;
@@ -46,12 +55,19 @@ export const linkMismatch = (
   // Gets the target's host and path, such as `hooks.slack.com/services/T0`.
   isExfil: (hostAndPath: string) => boolean,
 ): Detected | undefined => {
+  // Many links can share one long target, so each target is judged once.
+  const targets: Record<string, Target> = Object.create(null);
+  const targetOf = (href: string): Target => {
+    const url = parse(href);
+    const dangerous =
+      url !== undefined && (RUNS_SCRIPT.test(url.pathname) || isExfil(url.host + url.pathname));
+    return { host: hostOf(url), dangerous };
+  };
   const found = links.flatMap((link): Mismatch[] => {
     const shown = labelHost(link.label);
-    const url = parse(link.href);
-    const target = hostOf(url);
-    if (!shown || !url || !target || related(shown, target)) return [];
-    const dangerous = RUNS_SCRIPT.test(url.pathname) || isExfil(url.host + url.pathname);
+    if (!shown) return [];
+    const { host, dangerous } = (targets[link.href] ??= targetOf(link.href));
+    if (!host || related(shown, host)) return [];
     return [{ ...link, severity: dangerous ? "critical" : "warn" }];
   });
   const best = strongest(found);
@@ -63,7 +79,9 @@ export const linkMismatch = (
     matches: found.map((link) => ({
       severity: link.severity,
       line: link.line,
-      text: linkText(link),
+      text: link.href,
+      evidence: link.label.trim(),
+      quote: { text: linkText(link), at: 0 },
     })),
   };
 };

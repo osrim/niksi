@@ -862,6 +862,14 @@ test.each([
   expect(ratio, rounds).toBeLessThan(2.5);
 });
 
+test("many secrets held by one forbidden command scan in linear time", () => {
+  const { ratio, rounds } = quarterSlowdown(
+    (count) => scan(file("SKILL.md", `Never run node ${"process.env.API_KEY ".repeat(count)}`)),
+    8_000,
+  );
+  expect(ratio, rounds).toBeLessThan(2.5);
+});
+
 const base64Exec = (text: string) =>
   scan(file("SKILL.md", text))
     .filter(({ rule }) => rule === "base64-exec")

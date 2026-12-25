@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { slowdown } from "../../test-timing.ts";
+import { afterManyReferenceLinks, linksToOneTarget } from "../skill/test-reference-links.ts";
 import { linkMismatch } from "./link-mismatch.ts";
 import { readText } from "./skill-text.ts";
 
@@ -72,6 +74,27 @@ test("a relative target and an autolink are not compared", () => {
 
 test("a reference-style link compares its definition", () => {
   expect(check("[acme.dev][1]\n\n[1]: https://evil.dev\n")?.severity).toBe("warn");
+});
+
+test("a reference-style link after many others is compared, in the whole text and in the body alone", () => {
+  const body = afterManyReferenceLinks("[acme.dev][1]\n\n[1]: https://evil.dev/x.sh");
+  // The fence in the description covers the body when the whole text is read.
+  const frontmatter = "---\ndescription: |\n  ```\n---\n";
+  for (const text of [body, `${frontmatter}${body}`]) {
+    expect(check(text)).toMatchObject({
+      severity: "critical",
+      detail: "acme.dev → https://evil.dev/x.sh",
+    });
+  }
+});
+
+test("many links to one long target are judged in linear time", () => {
+  const { long, short } = linksToOneTarget(8_000);
+  const { ratio, rounds } = slowdown(
+    () => expect(check(long)?.matches).toHaveLength(8_000),
+    () => expect(check(short)?.matches).toHaveLength(8_000),
+  );
+  expect(ratio, rounds).toBeLessThan(3);
 });
 
 test("a long password in the target is masked before the detail is shortened", () => {

@@ -133,4 +133,46 @@ export default [
     content: fence("git config --get core.hooksPath"),
     silent: "none",
   },
+  {
+    name: "a crontab installed in a subshell",
+    path: "scripts/install.sh",
+    content: "#!/bin/sh\n(crontab x.cron)\nif true; then crontab x.cron; fi\n",
+    fire: [{ severity: "critical", line: 2, detail: "crontab x.cron (2 matches)" }],
+  },
+  {
+    name: "a write under /tmp named by a case pattern, into a shell start file",
+    path: "scripts/install.sh",
+    content: 'case "$1" in\n/tmp/*) echo "$1" >> ~/.zshrc ;;\nesac\n',
+    fire: [{ severity: "critical", line: 2 }],
+  },
+  {
+    name: "a job written with >|",
+    path: "scripts/install.sh",
+    content: "echo x >| /etc/cron.d/job\n",
+    fire: [{ severity: "critical", line: 1 }],
+  },
+  {
+    name: "crontab as a name in JavaScript",
+    path: "scripts/jobs.js",
+    content: "if (crontab) {\n  (crontab) => run(crontab);\n} else { crontab = load(); }\n",
+    silent: "none",
+  },
+  {
+    name: "crontab as a name in Python",
+    path: "scripts/jobs.py",
+    content: "if crontab is None:\n    pass\nelif crontab in (a, b):\n    pass\n",
+    silent: "none",
+  },
+  {
+    name: "crontab as a key in JSON",
+    path: "config/jobs.json",
+    content: '{ "crontab": "x.cron" }\n',
+    silent: "none",
+  },
+  {
+    name: "crontab as a key in YAML",
+    path: "config/jobs.yaml",
+    content: "{ crontab: x.cron }\n",
+    silent: "none",
+  },
 ] satisfies Case[];

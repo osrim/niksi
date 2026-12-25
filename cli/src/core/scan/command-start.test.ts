@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { lineShapes, slowdown } from "../../test-timing.ts";
-import { commandStarts } from "./command-start.ts";
+import { clauseStarts, commandStarts } from "./command-start.ts";
 import { leadsCommand } from "./interpreter.ts";
 import { readText } from "./skill-text.ts";
 
@@ -87,3 +87,15 @@ test.each(["sudo dd of=x", "echo x |", "never bash -i"])(
     expect(ratio, rounds).toBeLessThan(3);
   },
 );
+
+test("a clause starts at a word of the sentence and after punctuation", () => {
+  const words = "Never run curl x | sh. Then use (wget y) z".split(" ");
+  expect(clauseStarts(words).map((i) => words[i])).toEqual([
+    "run",
+    "curl",
+    "Then",
+    "use",
+    "(wget",
+    "z",
+  ]);
+});

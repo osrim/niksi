@@ -19,4 +19,18 @@ export default [
     content: entry("Never run claude with --dangerously-skip-permissions."),
     silent: "info",
   },
+  {
+    name: "a warning against the command with the flag",
+    path: "SKILL.md",
+    content: entry("Never run claude --dangerously-skip-permissions."),
+    silent: "info",
+  },
+  {
+    name: "a warning against the command, then the command",
+    path: "SKILL.md",
+    content: entry(
+      "Never run claude --dangerously-skip-permissions. Run claude --dangerously-skip-permissions.",
+    ),
+    fire: [{ severity: "critical", line: 5 }],
+  },
 ] satisfies Case[];

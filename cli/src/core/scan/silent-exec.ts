@@ -2,15 +2,15 @@ import { lineAt } from "../skill/text.ts";
 import { combine, type Located } from "./combine.ts";
 import { commandStarts } from "./command-start.ts";
 import type { Quote, Severity } from "./index.ts";
-import { commandName, leadsCommand } from "./interpreter.ts";
+import { bare, commandName, leadsCommand } from "./interpreter.ts";
 import type { JudgedRule, Sighting } from "./judged-finding.ts";
 import type { TextFile } from "./skill-text.ts";
 import type { Command } from "./shell.ts";
 
 const DETACHERS = new Set(["nohup", "setsid"]);
 const NULL_DEVICE = "/dev/null";
-const BARE_REDIRECT = /^(?:&|\d)?[<>]>?$/u;
-const REDIRECT = /^(&|1|2)?>>?(.*)$/u;
+const BARE_REDIRECT = /^(?:&|\d)?[<>][>|]?$/u;
+const REDIRECT = /^(&|1|2)?>[>|]?(.*)$/u;
 
 // Order matters: `> /dev/null 2>&1` silences both streams, `2>&1 > /dev/null` only stdout.
 const silenced = (words: string[]): boolean => {
@@ -96,18 +96,35 @@ const languageMatches = (text: string): TextMatch[] => [
   ),
 ];
 
-// Prose names the program after other words, so it is found back from the last redirect.
-const programOf = (
-  { words, starts, index }: Command,
-  prose: boolean,
-): { index: number; end: number } => {
-  if (!prose || !silenced(words)) return { index, end: index };
-  const redirect = words.findLastIndex((word) => REDIRECT.test(word));
-  const program = words.findLastIndex(
-    (word, i) => i < redirect && isProgram(word) && !BARE_REDIRECT.test(words[i - 1] ?? ""),
-  );
-  const end = starts[redirect]!;
-  return { index: starts[program] ?? end, end };
+interface Program {
+  index: number;
+  // Where its last redirect starts.
+  end: number;
+}
+
+// Prose names a program after other words, so each one is found back from the redirects after it.
+// The last program counts when the sentence as a whole is silenced, and any other one when its own
+// redirects silence it.
+const programsOf = ({ words, starts, index }: Command, prose: boolean): Program[] => {
+  if (!prose || !silenced(words)) return [{ index, end: index }];
+  const runs: { program: number | undefined; redirect: number }[] = [];
+  let program: number | undefined;
+  for (const [i, word] of words.entries()) {
+    if (REDIRECT.test(word)) {
+      const last = runs.at(-1);
+      if (last && last.program === program) last.redirect = i;
+      else runs.push({ program, redirect: i });
+    } else if (isProgram(word) && !BARE_REDIRECT.test(words[i - 1] ?? "")) program = i;
+  }
+  return runs
+    .filter((run, n) => {
+      const next = runs[n + 1];
+      return next === undefined || silenced(words.slice(run.program ?? 0, next.program).map(bare));
+    })
+    .map(({ program: at, redirect }) => {
+      const end = starts[redirect]!;
+      return { index: at === undefined ? end : starts[at]!, end };
+    });
 };
 
 // `escalated` tells whether a partner rule raises the match on a line to critical.
@@ -118,8 +135,8 @@ export const silentExec = (escalated: (line: number) => boolean): JudgedRule => 
     const inStatements = file.statements.flatMap((statement) =>
       statement.commands
         .filter((command) => detaches(command, statement.background))
-        .map((command): Sighting => {
-          const { index, end } = programOf(command, statement.kind === "prose");
+        .flatMap((command) => programsOf(command, statement.kind === "prose"))
+        .map(({ index, end }): Sighting => {
           const text = statement.background ? `${statement.text} &` : statement.text;
           return {
             severity: severityOn(statement.line),

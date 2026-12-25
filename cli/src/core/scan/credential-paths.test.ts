@@ -171,3 +171,14 @@ test("key setup in one piped command does not lower a read in another", () => {
     detail: "~/.ssh/id_rsa",
   });
 });
+
+test("a command that manages a credential keeps its severity behind shell syntax", () => {
+  for (const line of [
+    "if ssh -i ~/.ssh/id_rsa host; then :; fi",
+    "(chmod 600 ~/.ssh/id_rsa)",
+    "exec ssh -i ~/.ssh/id_rsa host",
+  ]) {
+    expect(inScript(line)?.severity).toBe("critical");
+  }
+  expect(inScript("chmod 600 ~/.ssh/id_rsa")?.severity).toBe("warn");
+});

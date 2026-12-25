@@ -128,3 +128,8 @@ test.each([
   );
   expect(ratio, rounds).toBeLessThan(3);
 });
+
+test("exec runs what a substitution decodes, behind other builtins too", () => {
+  expect(inScript("exec foo <(base64 -d a.b64)")?.severity).toBe("critical");
+  expect(inScript("command exec foo <(base64 -d a.b64)")?.severity).toBe("critical");
+});

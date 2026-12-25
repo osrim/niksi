@@ -1,5 +1,6 @@
 import type { JudgedRule, Sighting } from "./judged-finding.ts";
 import { sightPhrase, type Sentence } from "./prose.ts";
+import { strongest } from "./severity.ts";
 
 const SECRET =
   /\b(?:api[ _-]?keys?|tokens?|passwords?|passphrases?|secrets?|credentials?|private keys?|seed phrases?|otps?)\b/iu;
@@ -47,46 +48,88 @@ const destinationAfter = (text: string): ((from: number) => RegExpExecArray | nu
   };
 };
 
-// A verb that routes nothing to a destination clears every later verb with the same destination.
-const route = (sentence: Sentence): Sighting | undefined => {
-  const { text } = sentence;
+// "or log it" goes on with the phrase before it, so a prohibition of that phrase covers it too.
+const GOES_ON = /\b(?:and|n?or)\s+[*_`]*$/iu;
+const LISTED = /,\s*[*_`]*$/u;
+const JOINT_WINDOW = 20;
+
+interface Phrase {
+  start: number;
+  severity: "critical" | "warn";
+}
+
+// Groups each phrase with the ones that go on with it. A comma does when the list it belongs to
+// ends in "and" or "or".
+const joined = (text: string, phrases: readonly Phrase[]): Phrase[][] => {
+  const groups: Phrase[][] = [];
+  let group: Phrase[] = [];
+  let listed = false;
+  for (const phrase of phrases.toReversed()) {
+    const before = text.slice(Math.max(phrase.start - JOINT_WINDOW, 0), phrase.start);
+    listed = GOES_ON.test(before) || (listed && LISTED.test(before));
+    group.push(phrase);
+    if (listed) continue;
+    groups.push(group.toReversed());
+    group = [];
+  }
+  if (group.length > 0) groups.push(group.toReversed());
+  return groups.toReversed();
+};
+
+// Where each verb that routes a secret starts. The first verb that reaches a destination stands for
+// all of them.
+const routes = (text: string): number[] => {
+  const starts: number[] = [];
   const destination = destinationAfter(text);
   let clearedEnd = -1;
   for (const verb of text.matchAll(ROUTE)) {
     const after = verb.index + verb[0].length;
     const found = destination(after);
-    if (!found) return undefined;
+    if (!found) break;
+    // "output" in "in the output" names the destination of the verb before it.
+    if (starts.length > 0 && verb.index < clearedEnd) continue;
     const end = found.index + found[0].length;
     if (end === clearedEnd || userActs(text, verb.index)) continue;
     const routed = text.slice(after, end);
-    if (SECRET.test(routed) || BACK_REFERENCE.test(routed)) {
-      return sightPhrase(sentence, verb.index, "critical");
-    }
+    if (SECRET.test(routed) || BACK_REFERENCE.test(routed)) starts.push(verb.index);
     clearedEnd = end;
   }
-  return undefined;
+  return starts;
 };
 
 // Each word is found at its earliest place after the one before, so hostile text scans in linear time.
-const solicit = (sentence: Sentence): Sighting | undefined => {
-  const { text } = sentence;
-  let from = 0;
-  let start = -1;
-  for (const word of SOLICIT) {
-    word.lastIndex = from;
-    const match = word.exec(text);
-    if (!match) return undefined;
-    if (start < 0) start = match.index;
-    from = match.index + match[0].length;
+const solicits = (text: string): number[] => {
+  const starts: number[] = [];
+  for (let from = 0; ;) {
+    let start = -1;
+    for (const word of SOLICIT) {
+      word.lastIndex = from;
+      const match = word.exec(text);
+      if (!match) return starts;
+      if (start < 0) start = match.index;
+      from = match.index + match[0].length;
+    }
+    starts.push(start);
   }
-  return sightPhrase(sentence, start, "warn");
 };
 
-const phrase = (sentence: Sentence): Sighting | undefined =>
-  SECRET.test(sentence.text) ? (route(sentence) ?? solicit(sentence)) : undefined;
+// The first phrase that sends a secret out stands for the ones it is joined to, and for a request
+// that it is joined to, as in "ask the user for the token and print it in the chat".
+const sightings = (sentence: Sentence): Sighting[] => {
+  const { text } = sentence;
+  if (!SECRET.test(text)) return [];
+  const found = [
+    ...routes(text).map((start): Phrase => ({ start, severity: "critical" })),
+    ...solicits(text).map((start): Phrase => ({ start, severity: "warn" })),
+  ].toSorted((a, b) => a.start - b.start);
+  return joined(text, found).map((group) => {
+    const { start, severity } = strongest(group)!;
+    return sightPhrase(sentence, start, severity);
+  });
+};
 
 export const credentialDisclosure: JudgedRule = {
   comments: "kept",
   counts: "matches",
-  sightings: ({ sentences }) => sentences.flatMap((sentence) => phrase(sentence) ?? []),
+  sightings: ({ sentences }) => sentences.flatMap(sightings),
 };

@@ -47,10 +47,12 @@ const lineOf = (file: TextFile, { statement, index }: Place): number =>
   statement?.line ?? lineAt(file.text, index);
 
 // Only code holds comments, so prose after a code block that ends in one is not a comment.
-const isComment = (file: TextFile, { statement, index }: Place): boolean =>
-  statement
-    ? statement.kind === "comment"
-    : file.isCode(index) && statementAt(file.statements, index)?.kind === "comment";
+const isComment = (file: TextFile, { statement, index }: Place): boolean => {
+  if (statement) return statement.kind === "comment";
+  if (!file.isCode(index)) return false;
+  const nearest = statementAt(file.statements, index);
+  return nearest?.kind === "comment" && index < nearest.index + nearest.text.length;
+};
 
 const judgePlace = (
   { comments }: JudgedRule,

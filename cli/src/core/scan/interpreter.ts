@@ -14,11 +14,17 @@ const SHELL_CODE_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/u;
 const SHELL_STDIN_FLAG = /^-[a-zA-Z]*s[a-zA-Z]*$/u;
 const CODE_FLAG = /^-(?:c|e|m|r|p|-eval|-print|command)$/iu;
 
-export const bare = (word: string): string =>
-  word
-    .replace(/^[(!"'`]+/u, "")
-    .replace(/[,:;!?)"'`]+$/u, "")
-    .replace(/(?<=.)\.$/u, "");
+const TRAILING = new Set(",:;!?)\"'`");
+
+// Without the quotes, the sentence punctuation, and the brackets around a word of prose. A regex
+// anchored with `$` would retry a long run of brackets from each of its positions.
+export const bare = (word: string): string => {
+  const text = word.replace(/^[(!"'`]+/u, "");
+  let end = text.length;
+  while (end > 0 && TRAILING.has(text[end - 1]!)) end--;
+  if (end > 1 && text[end - 1] === ".") end--;
+  return text.slice(0, end);
+};
 
 export const commandName = (word: string): string => bare(word).replace(/^.*\//u, "") || bare(word);
 
@@ -31,10 +37,15 @@ export const leadsCommand = (word: string): boolean => {
 export const isCodeFlag = (name: string, word: string): boolean =>
   (SHELL.test(name) ? SHELL_CODE_FLAG : CODE_FLAG).test(word);
 
-// `bun run x.ts` and `deno run -A x.ts` name the script after the `run` subcommand.
+const WRITES = /^[\d&]?>/u;
+const WRITES_NEXT = /^[\d&]?>[>|&]?$/u;
+
+// `bun run x.ts` and `deno run -A x.ts` name the script after the `run` subcommand. A redirect of
+// the output, such as `> log` or `2>&1`, names none.
 export const scriptOperand = (name: string, args: string[]): string | undefined =>
   (RUN_SUBCOMMAND.test(name) && args[0] === "run" ? args.slice(1) : args).find(
-    (arg) => !arg.startsWith("-"),
+    (arg, i, all) =>
+      !arg.startsWith("-") && !WRITES.test(arg) && !WRITES_NEXT.test(all[i - 1] ?? ""),
   );
 
 // Prose words after an interpreter are not arguments unless they look like a path.

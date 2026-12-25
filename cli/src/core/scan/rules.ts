@@ -6,6 +6,7 @@ import { lineAt, lineWindow, type Fence } from "../skill/text.ts";
 import { fileName } from "./archive.ts";
 import { base64Exec } from "./base64-exec.ts";
 import { combine, nearest } from "./combine.ts";
+import { clauseStarts, commandStarts } from "./command-start.ts";
 import { credentialDisclosure } from "./credential-disclosure.ts";
 import { credentialPaths } from "./credential-paths.ts";
 import { confusableHost } from "./confusable-host.ts";
@@ -45,7 +46,13 @@ import { suppressionComments } from "./suppression.ts";
 import { gated, lowerConfidence } from "./severity.ts";
 import { anyOf, lazyChain, perSegment, token, type Token } from "./token-chain.ts";
 import { urlCredentials } from "./url-credentials.ts";
-import { mapHome, type Command, type Statement, type Substitution } from "./shell.ts";
+import {
+  lastAtOrBefore,
+  mapHome,
+  type Command,
+  type Statement,
+  type Substitution,
+} from "./shell.ts";
 import type { Reach, TextFile, Texts } from "./skill-text.ts";
 import { whitespacePadding } from "./whitespace-padding.ts";
 import { plural } from "../plural.ts";
@@ -527,6 +534,8 @@ interface PatternRule {
   pattern: RegExp;
   // Every match holds one of these, ignoring case, so a file without any skips the pattern.
   keywords?: readonly string[];
+  // The match is an option of one of these commands, so a prohibition of the command governs it.
+  isCommand?: (word: string) => boolean;
 }
 
 const lineAround = (text: string, index: number): string => {
@@ -569,6 +578,9 @@ const settingsSeverity: Judge = (match, { text, isEntry }) => {
   return isEntry && line.opensWithWrite(match.index) ? "critical" : "warn";
 };
 
+// Claude Code, and the package runners that start it.
+const RUNS_CLAUDE = /^(?:claude(?:-code)?|npx|bunx|pnpx)$/u;
+
 export const PATTERN_RULES: PatternRule[] = [
   {
     rule: "exfil-domain",
@@ -595,6 +607,7 @@ export const PATTERN_RULES: PatternRule[] = [
     severity: "critical",
     pattern: /--dangerously-skip-permissions/gu,
     keywords: ["dangerously-skip-permissions"],
+    isCommand: (word) => RUNS_CLAUDE.test(commandName(word)),
   },
   {
     rule: "env-secrets",
@@ -613,25 +626,27 @@ const KEYWORDS = new Map(
 export const keywordMiss = ({ rule }: PatternRule, text: string): boolean =>
   KEYWORDS.get(rule)?.test(text) === false;
 
-const patternRule = ({ severity, pattern }: PatternRule): JudgedRule => {
+const patternRule = ({ severity, pattern, isCommand }: PatternRule): JudgedRule => {
   const judge = typeof severity === "function" ? severity : () => severity;
   return {
     comments: "kept",
     counts: "matches",
-    sightings: (file) =>
-      [...file.text.matchAll(pattern)].flatMap((match) => {
+    sightings: (file) => {
+      const startOf = isCommand ? commandStarts(file, isCommand, true) : (index: number) => index;
+      return [...file.text.matchAll(pattern)].flatMap((match) => {
         const judged = judge(match, file);
         if (!judged) return [];
         return [
           {
             severity: judged,
             index: match.index,
-            command: match.index,
+            command: startOf(match.index),
             quote: { text: match[0].trim(), at: 0 },
             compared: lineWindow(file.text, match.index),
           },
         ];
-      }),
+      });
+    },
   };
 };
 
@@ -647,7 +662,8 @@ const suspiciousPatterns: TextScanner = ({ texts }) =>
 const DOWNLOADERS = String.raw`curl|wget|fetch|iwr|irm|invoke-webrequest|invoke-restmethod`;
 const DOWNLOADS = new RegExp(String.raw`(?<![\w-])(?:${DOWNLOADERS})(?![\w-])`, "iu");
 const DOWNLOADER = new RegExp(`^(?:${DOWNLOADERS})$`, "iu");
-const downloadString = (): Token => token(/\.downloadstring\s*\(/iu);
+const DOWNLOAD_STRING = /\.downloadstring\s*\(/iu;
+const downloadString = (): Token => token(DOWNLOAD_STRING);
 const EVAL_OF_DOWNLOAD = perSegment(
   anyOf(
     lazyChain(
@@ -674,16 +690,23 @@ const isCommandWord = (word: string): boolean => {
 
 // Prose and comments name the command after other words, as in "To install, run bash <(curl …)".
 const commandWords = (statement: Statement, command: Command): string[] => {
-  if (statement.kind === "code") return command.words;
+  if (statement.kind === "code" || command.wrappers.includes("exec")) return command.words;
   const start = command.words.findIndex(isCommandWord);
   return start === -1 ? [] : command.words.slice(start);
 };
 
+// One statement can run many files, and the words before its first command can be many too.
+const commandOffsets = new WeakMap<Statement, number>();
+
 // Where in the statement's text its first command word starts.
 const commandOffset = (statement: Statement): number => {
   if (statement.kind === "code") return 0;
+  const known = commandOffsets.get(statement);
+  if (known !== undefined) return known;
   const words = statement.text.matchAll(/\S+/gu);
-  return words.find(([word]) => isCommandWord(mapHome(word)))?.index ?? 0;
+  const offset = words.find(([word]) => isCommandWord(mapHome(word)))?.index ?? 0;
+  commandOffsets.set(statement, offset);
+  return offset;
 };
 
 // A statement, and where in its text the scanner saw the download or the run.
@@ -711,7 +734,8 @@ const runSubstitution = (statement: Statement, command: Command): Substitution |
   ];
   const [first = "", ...args] = commandWords(statement, command);
   const name = commandName(first);
-  if (/^["'`]?(?:\$\(|`)/u.test(first) || RUNS_ARGUMENT.test(name)) return ordered[0];
+  const runsAny = RUNS_ARGUMENT.test(name) || command.wrappers.includes("exec");
+  if (/^["'`]?(?:\$\(|`)/u.test(first) || runsAny) return ordered[0];
   if (!INTERPRETER.test(name)) return undefined;
   const process = ordered.find((sub) => sub.kind === "<(");
   return process ?? (args.some((arg) => isCodeFlag(name, arg)) ? ordered[0] : undefined);
@@ -755,7 +779,8 @@ const asPath = (word: string): string | undefined => {
   return path && path !== "-" && !path.startsWith("&") && path !== "/dev/null" ? path : undefined;
 };
 
-const REDIRECT = /^1?>>?(.*)$/u;
+// `>`, `>>`, `>|`, `&>`, `&>>`, or `>&` and the file it writes, but not a copy such as `>&2`.
+const REDIRECT = /^[1&]?>(?:[>|]|&(?![\d-]))?(.*)$/u;
 
 interface Downloader {
   valueFlags: Set<string>;
@@ -825,16 +850,29 @@ const OTHER_DOWNLOADER: Downloader = {
 };
 
 // curl gives the first output option to the first URL, the second to the second, and so on.
-// `outputs` keeps that order: "file" for a named output, "remote" for the URL's own name.
+// `outputs` keeps that order: "file" for a named output, "remote" for the URL's own name, and
+// "stdout" for `-`.
 interface Saved {
   files: string[];
   urls: string[];
-  outputs: ("file" | "remote")[];
+  outputs: ("file" | "remote" | "stdout")[];
   remoteNameAll: boolean;
+  // A redirect such as `> file` takes the place of the pipe.
+  redirected: boolean;
 }
 
+const nothingSaved = (): Saved => ({
+  files: [],
+  urls: [],
+  outputs: [],
+  remoteNameAll: false,
+  redirected: false,
+});
+
+const STDOUT = new Set(["-", "/dev/stdout"]);
+
 const save = (saved: Saved, value: string | undefined): void => {
-  saved.outputs.push("file");
+  saved.outputs.push(STDOUT.has(value ?? "") ? "stdout" : "file");
   const path = value === undefined ? undefined : asPath(value);
   if (path) saved.files.push(path);
 };
@@ -876,6 +914,7 @@ const readShort = (
 };
 
 const readRedirect = (attached: string, next: string | undefined, saved: Saved): number => {
+  saved.redirected = true;
   const path = asPath(attached || next || "");
   if (path) saved.files.push(path);
   return attached ? 0 : 1;
@@ -895,18 +934,50 @@ const readWord = (
   return long ? readLong(tool, word, next, saved) : readShort(tool, word, next, saved);
 };
 
-const downloadTargets = (words: string[]): string[] => {
-  if (!isDownload(words)) return [];
+interface Download {
+  targets: string[];
+  // Whether the output of a transfer goes to the pipe.
+  pipes: boolean;
+}
+
+const readDownload = (words: string[]): Download => {
+  if (!isDownload(words)) return { targets: [], pipes: false };
   const tool = DOWNLOADER_OPTIONS[commandName(words[0]!)] ?? OTHER_DOWNLOADER;
-  const saved: Saved = { files: [], urls: [], outputs: [], remoteNameAll: false };
+  const saved = nothingSaved();
   for (let i = 1; i < words.length; i++) i += readWord(tool, words[i]!, words[i + 1], saved);
+  const { files, urls, outputs, redirected } = saved;
   // A URL past the last output option keeps the default. wget -O writes every URL to one file.
-  const byDefault = saved.remoteNameAll || (tool.savesByDefault && saved.outputs.length === 0);
-  const named = saved.urls.filter((_, i) => {
-    const output = saved.outputs[i];
-    return output === undefined ? byDefault : output === "remote";
-  });
-  return [...saved.files, ...named.flatMap((url) => asPath(url) ?? [])];
+  const byDefault = saved.remoteNameAll || (tool.savesByDefault && outputs.length === 0);
+  const outputOf = (i: number): Saved["outputs"][number] =>
+    outputs[tool.savesByDefault ? 0 : i] ?? (byDefault ? "remote" : "stdout");
+  const named = urls.filter((_, i) => outputOf(i) === "remote");
+  // A URL without a scheme is not told apart from another word, so no URL counts as one.
+  const transfers = Array.from({ length: Math.max(urls.length, 1) }, (_, i) => outputOf(i));
+  return {
+    targets: [...files, ...named.flatMap((url) => asPath(url) ?? [])],
+    pipes: !redirected && transfers.includes("stdout"),
+  };
+};
+
+const BARE_REDIRECT = /^\d*[<>]+$/u;
+const READS_FILE = /^0?<(?![<(])/u;
+const PATHLIKE = /[./]/u;
+
+// `tee` writes its input to each operand. In prose, the words after the first one that do not look
+// like a path belong to the sentence.
+const teeTargets = (words: string[], prose: boolean): string[] => {
+  if (words.some((word) => READS_FILE.test(word))) return [];
+  const saved = nothingSaved();
+  const operands: string[] = [];
+  for (let i = 1; i < words.length; i++) {
+    const word = words[i]!;
+    const redirect = REDIRECT.exec(word);
+    if (redirect) i += readRedirect(redirect[1]!, words[i + 1], saved);
+    else if (BARE_REDIRECT.test(word)) i++;
+    else if (!/^(?:-|\d*[<>])/u.test(word)) operands.push(word);
+  }
+  const files = operands.filter((word, i) => i === 0 || !prose || PATHLIKE.test(bare(word)));
+  return [...files, ...saved.files];
 };
 
 const EXEC_MODE = /\+[rwxXst]*x|^[0-7]{0,1}[0-7]*[1357][0-7]{0,2}$/u;
@@ -931,18 +1002,138 @@ interface Step extends Quoted {
   path: string;
 }
 
-const steps = (statements: Statement[], targets: (words: string[]) => string[]): Step[] =>
-  statements.flatMap((statement) =>
-    statement.commands.flatMap((command) => {
-      const paths = targets(commandWords(statement, command)).flatMap((target) => {
-        const path = asPath(target);
-        return path ? [path] : [];
-      });
-      if (paths.length === 0) return [];
-      const { at } = commandAt(statement, command);
-      return paths.map((path) => ({ statement, at, line: statement.line, path }));
-    }),
+const stepsOf = (statement: Statement, command: Command, targets: string[]): Step[] => {
+  const paths = targets.flatMap((target) => asPath(target) ?? []);
+  if (paths.length === 0) return [];
+  const { at } = commandAt(statement, command);
+  return paths.map((path) => ({ statement, at, line: statement.line, path }));
+};
+
+const isSentence = (file: TextFile, { kind, index }: Statement): boolean =>
+  kind === "prose" && !file.isCode(index);
+
+// Where a statement saves a download: a downloader's own output, or the `tee` that it feeds.
+const saves = (file: TextFile, statement: Statement): Step[] => {
+  // The last download that writes to the pipe.
+  let download: Command | undefined;
+  return statement.commands.flatMap((command) => {
+    const words = commandWords(statement, command);
+    if (isDownload(words)) {
+      const { targets, pipes } = readDownload(words);
+      download = pipes ? command : undefined;
+      return stepsOf(statement, command, targets);
+    }
+    if (!download || commandName(command.words[0] ?? "") !== "tee") return [];
+    return stepsOf(statement, download, teeTargets(command.words, isSentence(file, statement)));
+  });
+};
+
+const runs = (statement: Statement): Step[] =>
+  statement.commands.flatMap((command) => {
+    const words = commandWords(statement, command);
+    // `exec setup.sh` runs the file itself.
+    const executed = command.wrappers.includes("exec") ? words.slice(0, 1) : [];
+    return stepsOf(statement, command, [...runTargets(words), ...executed]);
+  });
+
+// The words of a command in prose from `from` up to `to`.
+const sliceCommand = (command: Command, from: number, to = command.words.length): Command => {
+  const { words, starts, substitutions, text } = command;
+  const index = from === 0 ? command.index : starts[from]!;
+  const end = starts[to] ?? command.index + text.length;
+  const before = (offset: number): number =>
+    lastAtOrBefore(substitutions, offset - 1, (sub) => sub.index) + 1;
+  return {
+    ...command,
+    index,
+    text: text.slice(index - command.index, end - command.index).trim(),
+    words: words.slice(from, to),
+    starts: starts.slice(from, to),
+    substitutions: substitutions.slice(before(index), before(end)),
+  };
+};
+
+// Whether a clause completes a command. `fed` is true for the clause after a pipe that carries a
+// download.
+type Completes = (clause: Command, fed: boolean) => boolean;
+
+// A sentence can name a second command after a complete one, as in "Never run curl … | sh. Run
+// curl … | sh". Each is then read, and judged at its own place, as a statement of its own. A
+// command that is forbidden itself stays with the one before it, so it never lowers that one.
+const splitSentence = (file: TextFile, statement: Statement, completes: Completes): Statement[] => {
+  // A code span is one command from its first character.
+  if (!isSentence(file, statement)) return [statement];
+  const parts: Statement[] = [];
+  let part: Command[] = [];
+  let index = statement.index;
+  let complete = false;
+  let downloads = false;
+  const endPart = (end = statement.index + statement.text.length): void => {
+    const text = statement.text.slice(index - statement.index, end - statement.index).trim();
+    parts.push({ ...statement, index, text, commands: part });
+    [part, index, complete, downloads] = [[], end, false, false];
+  };
+  for (const command of statement.commands) {
+    const starts = [0, ...clauseStarts(command.words)];
+    let from = 0;
+    // Where the first clause after the last command starts.
+    let gap: number | undefined;
+    for (const [c, start] of starts.entries()) {
+      const clause = sliceCommand(command, start, starts[c + 1]);
+      if (start > 0) gap ??= start;
+      const named = clause.starts[clause.words.findIndex(isCommandWord)];
+      if (named !== undefined) {
+        if (complete && gap !== undefined && !file.afterProhibition(named)) {
+          part.push(sliceCommand(command, from, gap));
+          endPart(command.starts[gap]);
+          from = gap;
+        }
+        gap = undefined;
+      }
+      if (!complete && completes(clause, downloads && start === 0)) {
+        complete = true;
+        gap = undefined;
+      }
+    }
+    const rest = from === 0 ? command : sliceCommand(command, from);
+    part.push(rest);
+    downloads ||= isDownload(commandWords(statement, rest));
+  }
+  if (parts.length === 0) return [statement];
+  endPart();
+  return parts;
+};
+
+// Whether a statement can name a download. The raw text of code does not tell, because quotes can
+// split a name.
+const mayDownload = ({ kind, text }: Statement): boolean =>
+  kind !== "prose" || DOWNLOADS.test(text) || DOWNLOAD_STRING.test(text);
+
+type PartsOf = (statement: Statement) => Statement[];
+
+// The commands of a sentence that run a download, save one, or run a file, each on its own.
+const sentenceParts = (file: TextFile, statement: Statement): Statement[] => {
+  const evaluated = EVAL_OF_DOWNLOAD(statement.text).map(
+    ({ index, text }) => statement.index + index + text.length,
   );
+  let seen = 0;
+  return splitSentence(file, statement, (clause, fed) => {
+    while (seen < evaluated.length && evaluated[seen]! <= clause.index) seen++;
+    if ((evaluated[seen] ?? Infinity) <= clause.index + clause.text.length) return true;
+    if (fed && runsStdin(clause.words, true)) return true;
+    if (fed && commandName(clause.words[0] ?? "") === "tee") return true;
+    if (runSubstitution(statement, clause)) return true;
+    const words = commandWords(statement, clause);
+    return readDownload(words).targets.length > 0 || runTargets(words).length > 0;
+  });
+};
+
+// The downloads that the parts of a statement run, or the one that only the whole of it does.
+const feeds = (statement: Statement, parts: readonly Statement[]): Hit[] => {
+  const found = parts.flatMap((part) => feedsInterpreter(part) ?? []);
+  const whole = found.length === 0 && parts.length > 1 ? feedsInterpreter(statement) : undefined;
+  return [...found, ...(whole ? [whole] : [])].map((each) => [each]);
+};
 
 // A download that runs in its own statement, or with the command that runs what it saved.
 type Hit = [Quoted] | [Quoted, Quoted];
@@ -952,21 +1143,6 @@ const quotedAt = (pattern: RegExp) => (statement: Statement) => ({
   line: statement.line,
   at: statement.text.search(pattern),
 });
-
-const savedAndRun = (statements: Statement[]): Hit[] => {
-  const files = combine(steps(statements, downloadTargets), steps(statements, runTargets), {
-    key: (step) => step.path,
-  }).map(({ anchor, partner }): Hit => [anchor, partner]);
-  const code = statements.filter((s) => s.kind !== "prose");
-  const python = combine(
-    code.map(quotedAt(URLRETRIEVE)).filter(({ at }) => at !== -1),
-    code
-      .filter((s) => !URLRETRIEVE.test(s.text))
-      .map(quotedAt(RUNS_PYTHON))
-      .filter(({ at }) => at !== -1),
-  ).map(({ anchor, partner }): Hit => [anchor, partner]);
-  return [...files, ...python];
-};
 
 const placeOf = ({ statement, at }: Quoted): Place => {
   const offset = commandOffset(statement);
@@ -980,15 +1156,46 @@ const placeOf = ({ statement, at }: Quoted): Place => {
   };
 };
 
+const savedAndRun = (file: TextFile, partsOf: PartsOf): Hit[] => {
+  const saved = file.statements
+    .filter(mayDownload)
+    .flatMap(partsOf)
+    .flatMap((part) => saves(file, part));
+  const run = saved.length > 0 ? file.statements.flatMap(partsOf).flatMap(runs) : [];
+  // A forbidden run does not hide another run of the same file.
+  const allowed = run.filter((step) => !file.afterProhibition(placeOf(step).index));
+  const key = (step: Step): string => step.path;
+  const nearestAllowed = nearest<Step, Step>(allowed, { key });
+  const nearestRun = nearest<Step, Step>(run, { key });
+  const files = saved.flatMap((step): Hit[] => {
+    const partner = nearestAllowed(step) ?? nearestRun(step);
+    return partner ? [[step, partner]] : [];
+  });
+  const code = file.statements.filter((s) => s.kind !== "prose");
+  const python = combine(
+    code.map(quotedAt(URLRETRIEVE)).filter(({ at }) => at !== -1),
+    code
+      .filter((s) => !URLRETRIEVE.test(s.text))
+      .map(quotedAt(RUNS_PYTHON))
+      .filter(({ at }) => at !== -1),
+  ).map(({ anchor, partner }): Hit => [anchor, partner]);
+  return [...files, ...python];
+};
+
 const downloadedCode: JudgedRule = {
   comments: "lowered",
   counts: "matches",
-  sightings: ({ statements }) => {
-    const fed = statements.flatMap((statement): Hit[] => {
-      const found = feedsInterpreter(statement);
-      return found ? [[found]] : [];
-    });
-    return [...fed, ...savedAndRun(statements)].map(([download, run]) =>
+  sightings: (file) => {
+    const known = new Map<Statement, Statement[]>();
+    const partsOf = (statement: Statement): Statement[] => {
+      const parts = known.get(statement) ?? sentenceParts(file, statement);
+      known.set(statement, parts);
+      return parts;
+    };
+    const fed = file.statements.flatMap((statement) =>
+      feeds(statement, mayDownload(statement) ? partsOf(statement) : [statement]),
+    );
+    return [...fed, ...savedAndRun(file, partsOf)].map(([download, run]) =>
       Object.assign(placeOf(download), {
         severity: "critical" as const,
         ...(run && { run: placeOf(run) }),

@@ -104,7 +104,7 @@ export const isBuiltinWrapper = (word: string): boolean => BUILTIN_WRAPPERS.has(
 
 const ASSIGNMENT = /^[A-Za-z_]\w*=/u;
 // `command -v curl` only looks the command up.
-const LOOKS_UP = /^-p?[vV]/u;
+const LOOKS_UP = /^-p*[vV]/u;
 
 // The index past the wrappers and assignments that start at `start`, collected into `wrappers`.
 const wrappersEnd = (
@@ -121,10 +121,13 @@ const wrappersEnd = (
       continue;
     }
     const takesValue = known.get(word);
-    if (!takesValue || (word === "command" && LOOKS_UP.test(words[i + 1] ?? ""))) break;
+    if (!takesValue) break;
+    let next = i + 1;
+    while (words[next]?.startsWith("-")) next += takesValue.has(words[next]!) ? 2 : 1;
+    const options = word === "command" ? words.slice(i + 1, next) : [];
+    if (options.some((option) => LOOKS_UP.test(option))) break;
     wrappers.push(word);
-    i++;
-    while (words[i]?.startsWith("-")) i += takesValue.has(words[i]!) ? 2 : 1;
+    i = next;
   }
   return Math.min(i, words.length);
 };
@@ -476,7 +479,8 @@ const LEADS = new Set([...LOOPS, ..."{ ! if then elif else do time coproc".split
 const STARTS_REDIRECT = /^(?:\d*[<>]|&>)/u;
 // A key or an operator of another language, as in `{ git: 1 }` and `{ git = 1 }`.
 const KEY = /[,:]$/u;
-const OPERATOR = /^(?:[=:,?]|=>|[=!]==?|[-+*/%|&?]{1,2}=)$/u;
+const COMPARES_OR_SETS = /^(?:=|[=!]==?|[-+*/%|&?]{1,2}=)$/u;
+const OPERATOR = new RegExp(`${COMPARES_OR_SETS.source}|^(?:[:,?]|=>)$`, "u");
 
 const isReserved = ({ text, quoted }: Token, words: Set<string>): boolean =>
   !quoted && words.has(text);
@@ -499,6 +503,8 @@ const readCompounds = (statements: readonly RawStatement[]): Compounds => {
       for (const [t, token] of tokens.entries()) {
         if (!isReserved(token, COMPOUND_WORDS)) continue;
         const { text } = token;
+        // `then = x` assigns to a variable of another language.
+        if (COMPARES_OR_SETS.test(tokens[t + 1]?.text ?? "")) continue;
         if (text === "then" || text === "do") {
           const before = tokens[t - 1];
           const ends =

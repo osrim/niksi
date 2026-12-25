@@ -14,6 +14,9 @@ test("an interpreter reads stdin unless it runs a script or a code flag", () => 
   expect(runsStdin(["python3", "-c", "print(1)"], false)).toBe(false);
   expect(runsStdin(["bun", "run", "x.ts"], false)).toBe(false);
   expect(runsStdin(["iex"], false)).toBe(true);
+  expect(runsStdin(["sh", ">", "log", "2>&1"], false)).toBe(true);
+  expect(runsStdin(["sh", ">log", "run.sh"], false)).toBe(false);
+  expect(runsStdin(["sh", "<", "run.sh"], false)).toBe(false);
   expect(runsStdin(["cat"], false)).toBe(false);
 });
 

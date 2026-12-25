@@ -452,6 +452,11 @@ test.each([
   expect(script(line)).toHaveLength(1);
 });
 
+test("a variable named like a keyword is no sign of shell syntax", () => {
+  const [condition] = script("if git is None:", "    pass", "then = git", "then += 1");
+  expect(condition!.commands[0]).toMatchObject({ lead: "", words: ["if", "git", "is", "None:"] });
+});
+
 test("a keyword in a sentence or a comment is a word", () => {
   expect(outline(markdown("if x then (git reset) now", "", "```", "# (git reset)", "```"))).toEqual(
     [
@@ -481,6 +486,7 @@ test("builtins that run a command are wrappers in code, but not in a sentence", 
   expect(pipeline("builtin command -p exec -a x nohup sh")).toEqual([["sh"]]);
   expect(script("command exec sh")[0]!.commands[0]!.wrappers).toEqual(["command", "exec"]);
   expect(pipeline("command -v curl")).toEqual([["command", "-v", "curl"]]);
+  expect(pipeline("command -p -v curl")).toEqual([["command", "-p", "-v", "curl"]]);
   expect(markdown("command curl x")[0]!.commands[0]!.words).toEqual(["command", "curl", "x"]);
 });
 

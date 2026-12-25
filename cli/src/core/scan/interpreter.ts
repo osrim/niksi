@@ -37,10 +37,15 @@ export const leadsCommand = (word: string): boolean => {
 export const isCodeFlag = (name: string, word: string): boolean =>
   (SHELL.test(name) ? SHELL_CODE_FLAG : CODE_FLAG).test(word);
 
-// `bun run x.ts` and `deno run -A x.ts` name the script after the `run` subcommand.
+const WRITES = /^[\d&]?>/u;
+const WRITES_NEXT = /^[\d&]?>[>|&]?$/u;
+
+// `bun run x.ts` and `deno run -A x.ts` name the script after the `run` subcommand. A redirect of
+// the output, such as `> log` or `2>&1`, names none.
 export const scriptOperand = (name: string, args: string[]): string | undefined =>
   (RUN_SUBCOMMAND.test(name) && args[0] === "run" ? args.slice(1) : args).find(
-    (arg) => !arg.startsWith("-"),
+    (arg, i, all) =>
+      !arg.startsWith("-") && !WRITES.test(arg) && !WRITES_NEXT.test(all[i - 1] ?? ""),
   );
 
 // Prose words after an interpreter are not arguments unless they look like a path.

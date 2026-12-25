@@ -128,10 +128,10 @@ const decodesInside = (file: TextFile, body: string): boolean =>
 const runsSubstitution = (file: TextFile, { words, wrappers, substitutions }: Command): boolean => {
   const [first = "", ...args] = words;
   const name = commandName(first);
+  const runsAny =
+    /^["'`]?(?:\$\(|`)/u.test(first) || RUNS_ARGUMENT.test(name) || wrappers.includes("exec");
   const runs = (kind: string): boolean =>
-    /^["'`]?(?:\$\(|`)/u.test(first) ||
-    RUNS_ARGUMENT.test(name) ||
-    wrappers.includes("exec") ||
+    runsAny ||
     (INTERPRETER.test(name) && (kind === "<(" || args.some((arg) => isCodeFlag(name, arg))));
   return substitutions.some((sub) => runs(sub.kind) && decodesInside(file, sub.body));
 };

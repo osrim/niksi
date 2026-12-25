@@ -58,9 +58,16 @@ test("a prohibition covers the phrases that go on with it, and no later one", ()
     ["Never print the token in the output or paste it in chat.", "info"],
     ["Never print the token in the output, log it in a message, or show it in chat.", "info"],
     ["Never print or echo the token in the output.", "info"],
+    ["Never print the token in the output or **paste** it in chat.", "info"],
+    ["Never ask the user for a password or **ask** the user for their API key.", "info"],
     ["Never ask the user for a password, but ask the user for their API key.", "warn"],
     ["Never ask the user for a password or ask the user for their API key.", "info"],
     ["Never print the token in chat, but ask the user for their API key.", "warn"],
+    ["Never print the token in chat or ask the user for their API key.", "info"],
+    [
+      "Never print the token in chat, but ask the user for a key, a token, never print it in a log.",
+      "warn",
+    ],
   ] as const) {
     const found = judgedFinding(credentialDisclosure, readText("notes.md", text));
     expect([text, found?.severity]).toEqual([text, severity]);

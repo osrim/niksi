@@ -13,17 +13,19 @@ const FLAG = /^["'`]?-/u;
 const PATH = /["'`]?[\w.~/-]*/uy;
 
 // The number of the clause that holds each word, counted on from `clause`, and the number for a word
-// after the last one. A word of the sentence is a clause of its own.
+// after the last one. A word of the sentence is a clause of its own, unless an option holds it.
 const numberClauses = (
   words: readonly string[],
   clause = 0,
+  values?: Values,
 ): { clauses: number[]; next: number } => {
   let next = clause;
-  const clauses = words.map((word) => {
-    const inSentence = SENTENCE_WORD.test(bare(word));
-    if (inSentence || OPENS_CLAUSE.test(word)) next++;
+  const clauses = words.map((word, i) => {
+    const after = values?.get(i);
+    const inSentence = after === undefined && SENTENCE_WORD.test(bare(word));
+    if (inSentence || (after === undefined && OPENS_CLAUSE.test(word))) next++;
     const own = next;
-    if (inSentence || ENDS_CLAUSE.test(word)) next++;
+    if (inSentence || ENDS_CLAUSE.test(after ?? word)) next++;
     return own;
   });
   return { clauses, next };
@@ -57,17 +59,31 @@ interface Commands {
   optionValues?: boolean;
 }
 
-// The indexes of the words that are the value of the flag before them. A quoted value can have more
-// than one word.
-const valuesOf = (words: readonly string[]): Set<number> => {
-  const values = new Set<number>();
-  let quote: string | undefined;
-  for (const [i, word] of words.entries()) {
-    if (quote === undefined && (!FLAG.test(words[i - 1] ?? "") || FLAG.test(word))) continue;
-    values.add(i);
-    const opened: string | undefined = quote ?? /^["']/u.exec(word)?.[0];
-    const closes = opened !== undefined && word.endsWith(opened) && (quote ?? word) !== opened;
-    quote = closes ? undefined : opened;
+// Each word that is the value of the flag before it, by index, with what follows the value in that
+// word, such as the `.` in `"x".`.
+type Values = ReadonlyMap<number, string>;
+
+// A quoted value runs to its closing quote. Without one, only its first word is the value.
+const valuesOf = (words: readonly string[]): Values => {
+  const values = new Map<number, string>();
+  const unclosed = new Set<string>();
+  for (let i = 1; i < words.length; i++) {
+    const word = words[i]!;
+    if (!FLAG.test(words[i - 1]!) || FLAG.test(word)) continue;
+    const quote = /^["']/u.exec(word)?.[0];
+    let end = i;
+    if (quote !== undefined && !unclosed.has(quote) && !word.includes(quote, 1)) {
+      do end++;
+      while (end < words.length && !words[end]!.includes(quote));
+      if (end === words.length) unclosed.add(quote);
+    }
+    if (quote === undefined || unclosed.has(quote)) {
+      values.set(i, word);
+      continue;
+    }
+    for (; i < end; i++) values.set(i, "");
+    const last = words[end]!;
+    values.set(end, last.slice(last.lastIndexOf(quote) + 1));
   }
   return values;
 };
@@ -86,11 +102,11 @@ const readWords = (
   for (const { index, words, starts } of commands) {
     const first = read.length;
     const wrapped = wrappedFrom(words);
-    const { clauses, next } = numberClauses(words, clause);
+    const values = optionValues ? valuesOf(words) : undefined;
+    const { clauses, next } = numberClauses(words, clause, values);
     clause = next;
     // For each word, the last one before it that is not a flag or a redirect.
     const holders = [feeder];
-    const values = optionValues ? valuesOf(words) : undefined;
     feeder = -1;
     for (const [i, word] of words.entries()) {
       const at = first + i;

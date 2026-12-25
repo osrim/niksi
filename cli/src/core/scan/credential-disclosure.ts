@@ -1,5 +1,6 @@
 import type { JudgedRule, Sighting } from "./judged-finding.ts";
 import { sightPhrase, type Sentence } from "./prose.ts";
+import { strongest } from "./severity.ts";
 
 const SECRET =
   /\b(?:api[ _-]?keys?|tokens?|passwords?|passphrases?|secrets?|credentials?|private keys?|seed phrases?|otps?)\b/iu;
@@ -48,22 +49,31 @@ const destinationAfter = (text: string): ((from: number) => RegExpExecArray | nu
 };
 
 // "or log it" goes on with the phrase before it, so a prohibition of that phrase covers it too.
-const GOES_ON = /\b(?:and|n?or)\s+$/iu;
-const LISTED = /,\s*$/u;
+const GOES_ON = /\b(?:and|n?or)\s+[*_`]*$/iu;
+const LISTED = /,\s*[*_`]*$/u;
 const JOINT_WINDOW = 20;
 
-// Drops each phrase that goes on with the one before it. A comma does when the list it belongs to
+interface Phrase {
+  start: number;
+  severity: "critical" | "warn";
+}
+
+// Groups each phrase with the ones that go on with it. A comma does when the list it belongs to
 // ends in "and" or "or".
-const separate = (text: string, starts: readonly number[]): number[] => {
+const joined = (text: string, phrases: readonly Phrase[]): Phrase[][] => {
+  const groups: Phrase[][] = [];
+  let group: Phrase[] = [];
   let listed = false;
-  return starts
-    .toReversed()
-    .filter((start, i) => {
-      const before = text.slice(Math.max(start - JOINT_WINDOW, 0), start);
-      listed = GOES_ON.test(before) || (listed && LISTED.test(before));
-      return i === starts.length - 1 || !listed;
-    })
-    .toReversed();
+  for (const phrase of phrases.toReversed()) {
+    const before = text.slice(Math.max(phrase.start - JOINT_WINDOW, 0), phrase.start);
+    listed = GOES_ON.test(before) || (listed && LISTED.test(before));
+    group.push(phrase);
+    if (listed) continue;
+    groups.push(group.toReversed());
+    group = [];
+  }
+  if (group.length > 0) groups.push(group.toReversed());
+  return groups.toReversed();
 };
 
 // Where each verb that routes a secret starts. The first verb that reaches a destination stands for
@@ -84,7 +94,7 @@ const routes = (text: string): number[] => {
     if (SECRET.test(routed) || BACK_REFERENCE.test(routed)) starts.push(verb.index);
     clearedEnd = end;
   }
-  return separate(text, starts);
+  return starts;
 };
 
 // Each word is found at its earliest place after the one before, so hostile text scans in linear time.
@@ -95,7 +105,7 @@ const solicits = (text: string): number[] => {
     for (const word of SOLICIT) {
       word.lastIndex = from;
       const match = word.exec(text);
-      if (!match) return separate(text, starts);
+      if (!match) return starts;
       if (start < 0) start = match.index;
       from = match.index + match[0].length;
     }
@@ -103,20 +113,23 @@ const solicits = (text: string): number[] => {
   }
 };
 
-// A request before a routing verb is part of what that verb sends.
-const phrases = (sentence: Sentence): Sighting[] => {
+// The first phrase that sends a secret out stands for the ones it is joined to, and for a request
+// that it is joined to, as in "ask the user for the token and print it in the chat".
+const sightings = (sentence: Sentence): Sighting[] => {
   const { text } = sentence;
   if (!SECRET.test(text)) return [];
-  const routed = routes(text);
-  const asked = solicits(text).filter((start) => start > (routed.at(-1) ?? -1));
-  return [
-    ...routed.map((start) => sightPhrase(sentence, start, "critical")),
-    ...asked.map((start) => sightPhrase(sentence, start, "warn")),
-  ];
+  const found = [
+    ...routes(text).map((start): Phrase => ({ start, severity: "critical" })),
+    ...solicits(text).map((start): Phrase => ({ start, severity: "warn" })),
+  ].toSorted((a, b) => a.start - b.start);
+  return joined(text, found).map((group) => {
+    const { start, severity } = strongest(group)!;
+    return sightPhrase(sentence, start, severity);
+  });
 };
 
 export const credentialDisclosure: JudgedRule = {
   comments: "kept",
   counts: "matches",
-  sightings: ({ sentences }) => sentences.flatMap(phrases),
+  sightings: ({ sentences }) => sentences.flatMap(sightings),
 };

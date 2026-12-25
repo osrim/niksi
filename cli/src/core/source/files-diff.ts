@@ -41,8 +41,9 @@ const DIFF = [
 // ignore rules, filters, or line-ending settings.
 const compare = async (before: SkillFile[], after: SkillFile[]): Promise<GitResult> => {
   const repo = await mkdtemp(join(tmpdir(), "niksi-diff-"));
+  // With `safe.bareRepository=explicit`, Git uses a bare repository only when it is named.
   const inRepo = (args: string[], input?: Buffer): Promise<GitResult> =>
-    git(args, repo, undefined, input);
+    git(["--git-dir=.", ...args], repo, undefined, input);
   try {
     const created = await git(["init", "--quiet", "--bare", "--template=", repo]);
     if (created.code !== 0) return created;

@@ -123,3 +123,11 @@ test("changes ignores a user's external diff tool, text converter, order file, c
   expect(patch).not.toContain("CONVERTED");
   expect(patch).not.toContain("\u001b[");
 });
+
+test("changes shows the diff when Git uses only the bare repositories it is told to", async () => {
+  const { stat, files } = await changesUnder("[safe]\n\tbareRepository = explicit\n");
+
+  expect(files.map(({ path }) => path)).toEqual(["SKILL.md", "run.sh"]);
+  expect(stat).toStartWith(" SKILL.md | 2 +-\n");
+  expect(stat).not.toContain(tmpdir());
+});

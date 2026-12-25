@@ -103,12 +103,38 @@ test("an interrupted clone is deleted after 2 weeks, and a clone in progress is 
   expect(await readdir(repos)).toEqual([basename(inProgress)]);
 });
 
-test("a sweep leaves files it does not know, and accepts a missing cache", async () => {
+test("an unfinished clone of an older niksi is deleted after 2 weeks", async () => {
+  const current = await addClone("current");
+  await mkdir(`${current}.new`);
+  await age(`${current}.new`, 15);
+
   await sweepClones();
 
-  const unknown = join(repos, "notes");
-  await mkdir(unknown, { recursive: true });
-  await age(unknown, 100);
+  expect(await readdir(repos)).toEqual([basename(current)]);
+});
+
+test("a sweep accepts a missing cache", async () => {
   await sweepClones();
-  expect(await readdir(repos)).toEqual(["notes"]);
+  expect(await readdir(tmp)).toEqual([]);
+});
+
+test("a sweep leaves every name that niksi does not create", async () => {
+  const key = basename(await addClone("current"));
+  const unknown = [
+    "notes",
+    `${key}.0`,
+    `${key}.01`,
+    `${key}.99999999999999999999999`,
+    `${key}.new-backup-not-niksi`,
+    `${key}.new-`,
+    `${key}.newer`,
+    `${key}.old`,
+  ];
+  for (const name of unknown) await mkdir(join(repos, name));
+  for (const name of [key, ...unknown]) await age(join(repos, name), 15);
+
+  await sweepClones();
+
+  expect((await readdir(repos)).toSorted()).toEqual([key, ...unknown].toSorted());
+  expect((await cacheSlot(REPO)).current).toBe(join(repos, key));
 });

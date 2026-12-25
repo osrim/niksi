@@ -6,7 +6,8 @@ import { cacheDir } from "../paths.ts";
 // `<key>` holds the first clone of a source, `<key>.1` its replacement, and so on. A replacement
 // takes a new name because another run can still read the clone it replaces.
 const CLONE = /^([0-9a-f]{64})(?:\.(\d+))?$/u;
-const WORK = /^[0-9a-f]{64}\.new/u;
+// The random part is what `mkdtemp` adds. niksi 0.5 and older use `<key>.new` alone.
+const WORK = /^[0-9a-f]{64}\.new(?:-[A-Za-z0-9]{6})?$/u;
 
 // The grace period after which `git gc` also takes it that no running process needs an object.
 const UNUSED_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
@@ -33,7 +34,9 @@ const generationsIn = (names: string[]): Map<string, number[]> => {
     const match = CLONE.exec(name);
     if (!match) continue;
     const key = match[1]!;
-    generations.set(key, [...(generations.get(key) ?? []), Number(match[2] ?? 0)]);
+    const generation = Number(match[2] ?? 0);
+    if (cloneName(key, generation) !== name) continue;
+    generations.set(key, [...(generations.get(key) ?? []), generation]);
   }
   for (const list of generations.values()) list.sort((a, b) => a - b);
   return generations;

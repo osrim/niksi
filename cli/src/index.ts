@@ -6,6 +6,7 @@ import { completeSkills, SKILLS_HELPER } from "./core/completion/skills.ts";
 import { checkReleaseAgeArgs } from "./core/source/release-age.ts";
 import { suggestCommands } from "./core/suggest.ts";
 import { startUpdateCheck } from "./core/update-check.ts";
+import { usageError } from "./core/usage.ts";
 import type { ErrorContext } from "./ui/errors.ts";
 import { applyCommandHelp, applyRootHelp, type CommandHelp } from "./ui/help.ts";
 import { enforceColorPolicy, printError, safe } from "./ui/style.ts";
@@ -211,7 +212,11 @@ const buildCli = (): CAC => {
     .action(async (shell) => (await LOADERS.completion()).run(shell, cli));
   cli
     .command("help [command]", "Show help for nik or one command")
-    .action(async (name: string | undefined) => {
+    .action(async (typed: string | undefined, options) => {
+      const [name, ...extra] = operands(typed === undefined ? [] : [typed], options);
+      if (extra.length > 0) {
+        throw usageError(`Unused args: ${extra.map((word) => `\`${word}\``).join(", ")}`);
+      }
       const command = cli.commands.find((entry) => name !== undefined && entry.isMatched(name));
       if (name !== undefined && !command) refuseUnknownCommand(cli, name, "nik help");
       await showHelp(cli, command);

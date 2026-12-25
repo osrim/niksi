@@ -88,6 +88,7 @@ test.each([
   { typed: ["help"], same: ["--help"] },
   { typed: ["help", "add"], same: ["add", "--help"] },
   { typed: ["help", "rm"], same: ["remove", "--help"] },
+  { typed: ["help", "--", "add"], same: ["add", "--help"] },
   { typed: ["-p", "remove", "help", "--help"], same: ["remove", "--help"] },
   { typed: ["help", "help"], same: ["help", "--help"] },
   { typed: ["uninstall", "--help"], same: ["remove", "--help"] },
@@ -198,6 +199,9 @@ test.each([
   { args: ["ninstall", "demo"], message: "Did you mean `nik uninstall`?" },
   { args: ["unstall", "demo"], message: "Did you mean `nik install` or `nik uninstall`?" },
   { args: ["-p", "uninstal", "demo"], message: "Did you mean `nik uninstall`?" },
+  { args: ["help", "--", "nope"], message: "Unknown command: nope" },
+  { args: ["help", "add", "--", "list"], message: "Unused args: `list`\nSee `nik help --help`." },
+  { args: ["help", "--", "add", "list"], message: "Unused args: `list`" },
   { args: ["upgrad"], message: "Did you mean `nik upgrade`?" },
   {
     args: ["search", "foo"],

@@ -58,12 +58,14 @@ export const run = async (args: string[], options: EnableOptions): Promise<void>
   const agents = await restoreAgents(selected, options, scope);
   warnLinkCollisions(selected, scope, agents);
 
-  const unreachable = await fetchForRestore(selected, scope, agents);
+  const fetched = await fetchForRestore(selected, scope, agents);
   await landAndClose({
     items: selected,
     name: ({ name }) => name,
     apply: async (entry) => {
-      const applied = await restoreSkill(entry, scope, agents, { unreachable });
+      const applied = await restoreSkill(entry, scope, agents, {
+        fetched: fetched.get(entry.name),
+      });
       const recorded = loaded.lock.skills[entry.name]!;
       recordLinkAgents(recorded, agents);
       delete recorded.disabled;

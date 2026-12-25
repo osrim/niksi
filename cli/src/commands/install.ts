@@ -124,14 +124,17 @@ const installSkills = async (
 ): Promise<SkillOutcome[]> => {
   const outcomes: SkillOutcome[] = [];
   const record = await readRecord(scope);
-  const unreachable = await fetchForRestore(skills, scope, agents);
+  const fetched = await fetchForRestore(skills, scope, agents);
   await land({
     items: skills,
     name: ({ name }) => name,
     apply: async (entry) => {
       const alreadyPresent = await skillInPlace(entry, scope, agents);
       const discardEdits = edited.has(entry.name);
-      const applied = await restoreSkill(entry, scope, agents, { discardEdits, unreachable });
+      const applied = await restoreSkill(entry, scope, agents, {
+        discardEdits,
+        fetched: fetched.get(entry.name),
+      });
       outcomes.push({
         kind: "landed",
         name: entry.name,

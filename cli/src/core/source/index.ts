@@ -42,6 +42,9 @@ export interface SkillContent {
   path: string;
 }
 
+// The files of one skill, or why they can't be read. A commit or a path that is gone has no files.
+export type SkillRead = SkillFile[] | Error;
+
 export interface Anchored {
   source: Source;
   root: string;
@@ -58,12 +61,13 @@ export interface Source {
   committedAt(rev: Revision): Promise<number | undefined>;
   discover(rev: string | undefined, root?: string): Promise<DiscoveredSkill[]>;
   splitTree(segments: string[], namespace?: RefNamespace): Promise<{ ref?: string; dir: string }>;
-  // Downloads in one request what `fetchFiles` and `changes` read for these contents.
-  prefetch(contents: SkillContent[], onProgress?: FetchProgress): Promise<void>;
+  // Reads many skills with one request, in the order asked. One broken skill fails only itself.
+  readSkills(contents: SkillContent[], onProgress?: FetchProgress): Promise<SkillRead[]>;
   fetchFiles(rev: string | undefined, path: string): Promise<SkillFile[]>;
   history(rev: Revision, path: string): Promise<PastContent[]>;
-  // What `after` changes. `installed` is the directory of the installed copy.
-  changes(from: InstalledSkill, after: SkillFile[], installed: string): Promise<Changes>;
+  // What `after` changes. A Git source compares it with the files of the recorded commit, `before`,
+  // and a local source with the directory of the installed copy.
+  changes(before: SkillRead | undefined, after: SkillFile[], installed: string): Promise<Changes>;
 }
 
 export const sourceFor = (id: string, base?: string, clone?: CloneOptions): Source => {

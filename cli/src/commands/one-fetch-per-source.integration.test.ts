@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import {
+  chmod,
   cp,
   mkdir,
   mkdtemp,
@@ -16,6 +17,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { $ } from "bun";
 import {
+  cli,
+  cliEnv,
   cliRunner,
   commitAll,
   initRepo,
@@ -82,10 +85,13 @@ const tracedCalls = async (trace: string): Promise<string[][]> => {
 };
 
 interface Counted extends RunResult {
+  processes: number;
   clones: number;
   // A fetch of blobs names them on stdin, and a fetch of refs does not.
   fetches: number;
 }
+
+const isBlobFetch = (argv: string[]): boolean => argv.includes("fetch") && argv.includes("--stdin");
 
 const counting = async (
   home: string,
@@ -97,15 +103,17 @@ const counting = async (
   const calls = await tracedCalls(trace);
   return {
     ...result,
+    processes: calls.length,
     clones: calls.filter((argv) => argv.includes("clone")).length,
-    fetches: calls.filter((argv) => argv.includes("fetch") && argv.includes("--stdin")).length,
+    fetches: calls.filter(isBlobFetch).length,
   };
 };
 
-// A Git that loses the network when it fetches blobs from `repo`, and logs each attempt.
+// A Git that fails like `message` when it fetches blobs from `repo`, and logs each attempt.
 const losingNetwork = async (
   name: string,
   repo: string,
+  message = `echo "fatal: unable to access 'https://example.com/': Could not resolve host: example.com"`,
 ): Promise<{ env: Record<string, string>; attempts: () => Promise<number> }> => {
   const bin = join(tmp, `${name}-bin`);
   const log = join(bin, "attempts.log");
@@ -116,7 +124,7 @@ const losingNetwork = async (
 case " $* " in *" --stdin "*)
   if [ "$('${Bun.which("git")}' -C "$2" remote get-url origin)" = '${pathToFileURL(repo).href}' ]; then
     echo attempt >> '${log}'
-    echo "fatal: unable to access 'https://example.com/': Could not resolve host: example.com" >&2
+    { ${message}; } >&2
     exit 128
   fi;;
 esac
@@ -150,7 +158,7 @@ test("add --all fetches the files of every skill at once and prints one line", a
   const project = await makeProject("add-project");
   const url = pathToFileURL(repo).href;
 
-  const result = await counting("add-home", (cli) => cli(project, "add", url, ...ADD));
+  const result = await counting("add-home", (run) => run(project, "add", url, ...ADD));
 
   expect(result.exitCode).toBe(0);
   // One for the SKILL.md files that name the skills, one for the rest of their files.
@@ -172,7 +180,7 @@ test("a fresh install fetches once per source, also for entries at different com
   await addAll(origin, "install-origin-home", one, two);
   const project = await makeProject("install-project", origin);
 
-  const result = await counting("install-home", (cli) => cli(project, ...INSTALL));
+  const result = await counting("install-home", (run) => run(project, ...INSTALL));
 
   expect(result.exitCode).toBe(0);
   expect(result.fetches).toBe(2);
@@ -193,7 +201,7 @@ test("install lands the skills of one source when the other is gone", async () =
   const project = await makeProject("gone-project", origin);
   await rm(gone, { recursive: true });
 
-  const result = await counting("gone-home", (cli) => cli(project, ...INSTALL));
+  const result = await counting("gone-home", (run) => run(project, ...INSTALL));
 
   expect(result.exitCode).toBe(1);
   expect(result.fetches).toBe(1);
@@ -262,7 +270,7 @@ test("install uses the store without the network, and fetches only what the stor
   await rename(repo, `${repo}-offline`);
 
   const offline = await makeProject("store-offline", origin);
-  const full = await counting("store-home", (cli) => cli(offline, ...INSTALL));
+  const full = await counting("store-home", (run) => run(offline, ...INSTALL));
 
   expect(full.exitCode).toBe(0);
   expect(full.fetches).toBe(0);
@@ -276,7 +284,7 @@ test("install uses the store without the network, and fetches only what the stor
   const beta = (await readdir(join(store, source!))).find((entry) => entry.startsWith("beta@"));
   await rm(join(store, source!, beta!), { recursive: true });
   const partial = await makeProject("store-partial", origin);
-  const some = await counting("store-home", (cli) => cli(partial, ...INSTALL));
+  const some = await counting("store-home", (run) => run(partial, ...INSTALL));
 
   expect(some.exitCode).toBe(0);
   expect(some.fetches).toBe(1);
@@ -299,7 +307,7 @@ test("install needs no network for a path copy in place, also without the store"
   expect(added.exitCode).toBe(0);
   await rm(repo, { recursive: true });
 
-  const result = await counting("copy-other-home", (cli) => cli(project, "install", "-y"));
+  const result = await counting("copy-other-home", (run) => run(project, "install", "-y"));
 
   expect(result.exitCode).toBe(0);
   expect(result.fetches).toBe(0);
@@ -318,8 +326,8 @@ test("enable fetches the files of every skill at once", async () => {
   );
   expect(disabled.exitCode).toBe(0);
 
-  const result = await counting("enable-home", (cli) =>
-    cli(project, "enable", "--all", "--agent", "claude", "-y"),
+  const result = await counting("enable-home", (run) =>
+    run(project, "enable", "--all", "--agent", "claude", "-y"),
   );
 
   expect(result.exitCode).toBe(0);
@@ -334,7 +342,7 @@ test("update fetches the old and new files of changed and moved skills at once",
   await writeSkills(repo, SKILLS, "two");
   await commitAll(repo, "two");
 
-  const result = await counting("update-home", (cli) => cli(project, "update", "--all", "-y"));
+  const result = await counting("update-home", (run) => run(project, "update", "--all", "-y"));
 
   expect(result.exitCode).toBe(0);
   expect(result.fetches).toBe(1);
@@ -349,8 +357,8 @@ test("add checks every installed skill of a source with one fetch", async () => 
   const project = await makeProject("again-project");
   await addAll(project, "again-origin-home", repo);
 
-  const result = await counting("again-home", (cli) =>
-    cli(project, "add", pathToFileURL(repo).href, ...ADD),
+  const result = await counting("again-home", (run) =>
+    run(project, "add", pathToFileURL(repo).href, ...ADD),
   );
 
   expect(result.exitCode).toBe(0);
@@ -402,8 +410,8 @@ test("parallel installs that share one clone cache all land", async () => {
   const results = await Promise.all(
     runs.map(async (run) => {
       const project = await makeProject(`parallel-project-${run}`, origin);
-      const cli = cliRunner(join(tmp, `parallel-home-${run}`), { XDG_CACHE_HOME: cache });
-      return { project, result: await cli(project, ...INSTALL) };
+      const runCli = cliRunner(join(tmp, `parallel-home-${run}`), { XDG_CACHE_HOME: cache });
+      return { project, result: await runCli(project, ...INSTALL) };
     }),
   );
 
@@ -413,4 +421,166 @@ test("parallel installs that share one clone cache all land", async () => {
     for (const skill of SKILLS)
       expect(await installed(project, skill)).toBe(`${skill} notes one\n`);
   }
+});
+
+// A shell that allows 256 open files, as macOS does by default.
+const limitedRunner =
+  (home: string, trace: string) =>
+  async (cwd: string, ...args: string[]): Promise<RunResult> => {
+    const child = Bun.spawn(
+      ["sh", "-c", 'ulimit -n 256; exec "$0" "$@"', process.execPath, cli, ...args],
+      {
+        cwd,
+        env: { ...cliEnv(join(tmp, home)), GIT_TRACE2_EVENT: trace },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [exitCode, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    return { exitCode, stdout, stderr };
+  };
+
+const runLimited = async (home: string, cwd: string, ...args: string[]) => {
+  const trace = await mkdtemp(join(tmp, "trace-"));
+  const result = await limitedRunner(home, trace)(cwd, ...args);
+  return { ...result, calls: await tracedCalls(trace) };
+};
+
+test("several hundred skills need few Git processes and few open files", async () => {
+  const many = Array.from({ length: 300 }, (_, index) => `skill-${index}`);
+  const repo = await makeSource("many-source", many);
+  const project = await makeProject("many-project");
+  const url = pathToFileURL(repo).href;
+  const added = await runLimited("many-home", project, "add", url, ...ADD);
+  expect(added.stderr).toBe("");
+  expect(added.exitCode).toBe(0);
+  expect(added.calls.filter(isBlobFetch)).toHaveLength(2);
+  expect(added.calls.length).toBeLessThan(60);
+
+  const fresh = await makeProject("many-fresh", project);
+  const restored = await runLimited("many-other-home", fresh, ...INSTALL);
+  expect(restored.exitCode).toBe(0);
+  expect(restored.calls.filter(isBlobFetch)).toHaveLength(1);
+  expect(restored.calls.length).toBeLessThan(60);
+
+  const again = await runLimited("many-other-home", project, "add", url, ...ADD);
+  expect(again.exitCode).toBe(0);
+  expect(again.stdout).toContain("Checked 300 installed skills");
+}, 60_000);
+
+test("add --all fetches changed, unchanged, and new skills of a source at once", async () => {
+  const repo = await makeSource("mixed-source", ["alpha", "beta"]);
+  const project = await makeProject("mixed-project");
+  await addAll(project, "mixed-origin-home", repo);
+  await writeSkills(repo, ["alpha", "beta", "gamma", "delta"], "two");
+  await commitAll(repo, "two");
+  const url = pathToFileURL(repo).href;
+
+  for (const [home, selection] of [
+    ["mixed-all-home", ["--all"]],
+    ["mixed-names-home", ["alpha", "beta", "gamma", "delta"]],
+  ] as const) {
+    const copy = await makeProject(`${home}-project`, project);
+    const result = await counting(home, (run) =>
+      run(copy, "add", url, ...selection, "-p", "--agent", "claude", "-y"),
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(result.fetches).toBe(2);
+    for (const skill of ["alpha", "beta", "gamma", "delta"]) {
+      expect(await installed(copy, skill)).toBe(`${skill} notes two\n`);
+    }
+  }
+});
+
+test("a commit the source lost is looked up once, and fails only its own skills", async () => {
+  const repo = await makeSource("rewritten-source");
+  const origin = await makeProject("rewritten-origin");
+  await addAll(origin, "rewritten-origin-home", repo);
+  await rm(join(repo, ".git"), { recursive: true });
+  await initRepo(repo);
+  await $`git -C ${repo} config uploadpack.allowFilter true`.quiet();
+  await writeSkills(repo, ["delta"], "one");
+  await commitAll(repo, "unrelated");
+  await cliRunner(join(tmp, "rewritten-origin-home"))(
+    origin,
+    "add",
+    pathToFileURL(repo).href,
+    "delta",
+    "-p",
+    "--agent",
+    "claude",
+    "-y",
+  );
+  const lock = JSON.parse(await readFile(join(origin, "niksi-lock.json"), "utf8"));
+  expect(lock.skills.delta.commit).not.toBe(lock.skills.alpha.commit);
+  const lookups = async (skills: string[]) => {
+    const name = `rewritten-${skills.length}`;
+    const project = await makeProject(name);
+    const kept = Object.fromEntries(skills.map((skill) => [skill, lock.skills[skill]]));
+    await writeFile(join(project, "niksi-lock.json"), JSON.stringify({ ...lock, skills: kept }));
+    return { project, ...(await counting(`${name}-home`, (run) => run(project, ...INSTALL))) };
+  };
+
+  const one = await lookups(["alpha", "delta"]);
+  const three = await lookups(["alpha", "beta", "gamma", "delta"]);
+
+  expect(three.exitCode).toBe(1);
+  expect(three.fetches).toBe(one.fetches);
+  expect(three.stdout).toContain("Fetched 1 of 4 skills");
+  expect(await installed(three.project, "delta")).toBe("delta notes one\n");
+  for (const skill of SKILLS) {
+    expect(three.stdout + three.stderr).toContain(
+      `${skill}: nothing to install: skill has no files`,
+    );
+  }
+});
+
+test("a file the source cannot read fails only its own skill, and is asked for once more", async () => {
+  const repo = await makeSource("unreadable-source");
+  const origin = await makeProject("unreadable-origin");
+  await addAll(origin, "unreadable-origin-home", repo);
+  const project = await makeProject("unreadable-project", origin);
+  const oid = (await $`git -C ${repo} rev-parse HEAD:skills/beta/notes.md`.text()).trim();
+  await chmod(join(repo, ".git", "objects", oid.slice(0, 2), oid.slice(2)), 0o000);
+
+  const result = await counting("unreadable-home", (run) => run(project, ...INSTALL));
+
+  expect(result.exitCode).toBe(1);
+  // The batch, then one for each skill alone.
+  expect(result.fetches).toBe(4);
+  expect(result.stdout).toContain("Fetched 2 of 3 skills");
+  expect(result.stdout + result.stderr).toContain("beta: cannot fetch blobs");
+  expect(result.stdout + result.stderr).not.toContain("authentication failed");
+  expect(await installed(project, "alpha")).toBe("alpha notes one\n");
+  expect(await installed(project, "gamma")).toBe("gamma notes one\n");
+});
+
+test.each([
+  ["LC_ALL", { LC_ALL: "fr_FR.UTF-8" }],
+  ["LANGUAGE", { LANG: "en_US.UTF-8", LANGUAGE: "fr" }],
+])("a source is tried once under a translated %s", async (name, locale) => {
+  const cut = await makeSource(`translated-${name}`);
+  const origin = await makeProject(`translated-${name}-origin`);
+  await addAll(origin, `translated-${name}-origin-home`, cut);
+  const project = await makeProject(`translated-${name}-project`, origin);
+  // Answers in French unless the caller fixed the locale, as Git with its translations does.
+  const { env, attempts } = await losingNetwork(
+    `translated-${name}`,
+    cut,
+    `if [ "$LC_ALL" = C ]; then echo "fatal: unable to connect to example.com:"; else echo "fatal : impossible de se connecter à example.com :"; fi`,
+  );
+
+  const result = await cliRunner(join(tmp, `translated-${name}-home`), { ...env, ...locale })(
+    project,
+    ...INSTALL,
+  );
+
+  expect(result.exitCode).toBe(1);
+  expect(await attempts()).toBe(1);
+  expect(result.stdout + result.stderr).toContain("alpha: cannot fetch blobs (connection failed)");
 });

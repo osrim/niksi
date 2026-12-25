@@ -126,13 +126,13 @@ test("a deleted skill directory reports gone, not an error", async () => {
 test("local changes diff the installed store entry against the directory", async () => {
   const source = sourceForCoordinate({ repo: dir, kind: "local" });
   const before = await readDirFiles(join(dir, "skills", "beta"));
-  const { entry, integrity } = await materialize(source.id, "beta", before);
+  const { entry } = await materialize(source.id, "beta", before);
 
   await writeFile(join(dir, "skills", "beta", "SKILL.md"), "---\nname: beta\n---\nedited\n");
   await writeFile(join(dir, "skills", "beta", "extra.md"), "new file\n");
 
   const changes = await source.changes(
-    installed("beta", "skills/beta", integrity, source.id),
+    undefined,
     await source.fetchFiles(undefined, "skills/beta"),
     entry,
   );

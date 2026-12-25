@@ -8,7 +8,7 @@ Human output goes to stdout inside a Clack frame. Runtime warnings, errors, and 
 
 A command checks its flags, `niksi-lock.json`, and `niksi.json` before it opens the frame. An error found then is one plain block on stderr and stdout stays empty: the first line says what happened and why, the next says what to do. A usage error ends with `` See `nik <command> --help`. ``, and an unknown option first suggests the nearest option of that command. A `niksi.json` error links to the configuration docs instead. A note from those checks, such as `Home directory. Using global scope.`, prints once the frame opens. An error after the frame opens goes to stderr, and the frame closes on stdout with `Stopped.`, so stdout never holds an open frame.
 
-A pipe can take less than a run prints, and `process.exit` drops the rest. `waitForReaders` in `ui/style.ts` makes every write to a pipe wait for its reader, so a command can exit right after it prints.
+A pipe can take less than a run prints, and `process.exit` drops the rest. So only `exitAfterOutput` in `ui/exit.ts` ends a run, after both streams are written. To stop a command, call `fail` or `exitWithError`: they throw `RunEnded`, which `index.ts` catches. A `catch` around code that can stop the run must rethrow it. A cancelled prompt exits at once, since it needs a terminal.
 
 ```text
 Unknown option `--chek`

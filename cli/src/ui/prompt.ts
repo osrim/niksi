@@ -4,6 +4,7 @@ import { ReadStream } from "node:tty";
 import { isAccessible } from "@clack/core";
 import * as p from "@clack/prompts";
 import { noTerminalExitCode, type RunReport } from "../core/run-report.ts";
+import { RunEnded } from "./exit.ts";
 import { logError, logInfo } from "./report.ts";
 import { closingText, log, withGutter } from "./log.ts";
 import { searchPicker, type Choice, type SearchPickerConfig } from "./search-picker.ts";
@@ -40,7 +41,7 @@ export const unwrap = <T>(value: T | typeof p.CANCEL_SYMBOL): T => {
   return value as T;
 };
 
-export const exitWithError = (message: Printable, exitCode: number): never => {
+export const printFailure = (message: Printable): void => {
   if (frameOpen) {
     logError(message);
     frameOpen = false;
@@ -48,7 +49,11 @@ export const exitWithError = (message: Printable, exitCode: number): never => {
   } else {
     process.stderr.write(`${[...heldNotes.splice(0), message].map(render).join("\n")}\n`);
   }
-  process.exit(exitCode);
+};
+
+export const exitWithError = (message: Printable, exitCode: number): never => {
+  printFailure(message);
+  throw new RunEnded(exitCode);
 };
 
 export const fail = (message: Printable): never => exitWithError(message, 1);

@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { DiscoveredSkill } from "../core/source/discover.ts";
 import { GitSource } from "../core/source/git-source.ts";
 import { listingWith } from "../test-cli.ts";
@@ -10,16 +10,11 @@ const SOURCE = new GitSource("https://github.com/o/r");
 const at = (path: string): DiscoveredSkill => ({ name: path.split("/").at(-1)!, path });
 
 const refusalOf = (run: () => unknown): string => {
-  const exit = spyOn(process, "exit").mockImplementation(() => {
-    throw new Error("exit");
-  });
   const output = captureOutput();
   try {
-    expect(run).toThrow("exit");
-    expect(exit).toHaveBeenCalledWith(1);
+    expect(run).toThrow("exit 1");
     return output.text();
   } finally {
-    exit.mockRestore();
     output.restore();
   }
 };

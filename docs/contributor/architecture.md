@@ -27,7 +27,7 @@ cli/src/
   test-color.ts      fresh-process probe for color output, tests only
   test-timing.ts     slowdown against a same-size linear baseline, tests only
   commands/          add, adopt, install, update, remove, list, audit, disable, enable, prune, completion, help, scan-source
-  ui/                prompts and the frame, error messages, review, gate, decisions, pager, reports, help, status, destination choices
+  ui/                prompts and the frame, the end of a run, error messages, review, gate, decisions, pager, reports, help, status, destination choices
   core/
     completion/      completion spec from the registered commands, bash, zsh, and fish scripts, skill names for the helper
     config.ts        remembered scope and agent choices

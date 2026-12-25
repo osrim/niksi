@@ -248,9 +248,6 @@ describe("pickSkillsToAdd", () => {
   });
 
   test("--all with two skills of one name stops the run and names both paths", async () => {
-    const exit = spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("exit");
-    });
     const output = captureOutput();
     try {
       await expect(
@@ -264,10 +261,9 @@ describe("pickSkillsToAdd", () => {
           agents: ["claude"],
           options: { all: true, copy: false },
         }),
-      ).rejects.toThrow("exit");
+      ).rejects.toThrow("exit 1");
       expect(output.text()).toInclude("Cannot install two skills named auto: a/auto and b/auto");
     } finally {
-      exit.mockRestore();
       output.restore();
     }
   });
@@ -441,9 +437,6 @@ describe("pickSkillsToAdd", () => {
       { name: "tdd", ...entry, revision: rev, files: () => Promise.resolve(files) },
       { kind: "link", scope: "global", agents: ["claude"], lock },
     );
-    const exit = spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("exit");
-    });
     const output = captureOutput();
     try {
       await expect(
@@ -454,10 +447,9 @@ describe("pickSkillsToAdd", () => {
           agents: ["claude"],
           options: { copy: false },
         }),
-      ).rejects.toThrow("exit");
+      ).rejects.toThrow("exit 1");
       return output.text();
     } finally {
-      exit.mockRestore();
       output.restore();
     }
   };

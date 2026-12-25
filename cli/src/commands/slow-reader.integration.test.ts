@@ -67,6 +67,34 @@ test("the list of add without a terminal reaches a slow reader whole, and the ru
   expect(stdout).toEndWith("└  Stopped.\n\n");
 });
 
+test("the list of add --list reaches a slow reader whole, and the run exits 0", async () => {
+  const { exitCode, stdout } = await readLate("add", "./long", "--list");
+
+  expect(exitCode).toBe(0);
+  const rows = stdout.split("\n").filter((line) => line.startsWith("│    skill-"));
+  expect(rows).toHaveLength(SKILLS);
+  expect(rows.at(-1) === `│    ${nameOf(SKILLS - 1)}  ${LONG}`).toBeTrue();
+  expect(stdout).toEndWith("`.\n\n");
+});
+
+test("a long error reaches a slow reader whole", async () => {
+  const child = Bun.spawn(
+    ["sh", "-c", '"$@" 2>&1 >/dev/null | { sleep 2; cat; }', "sh", process.execPath, cli].concat([
+      "add",
+      "./long",
+      `nope-${"x".repeat(200_000)}`,
+      "-p",
+      "--agent",
+      "claude",
+    ]),
+    { cwd: project, env: cliEnv(tmp), stdout: "pipe", stderr: "ignore" },
+  );
+  const stderr = await new Response(child.stdout).text();
+
+  expect(stderr.length).toBeGreaterThan(200_000);
+  expect(stderr.trimEnd()).toEndWith(nameOf(SKILLS - 1));
+});
+
 test("the review of a preview run reaches a slow reader whole, and the run exits 2", async () => {
   const flags = ["--all", "-p", "--agent", "claude", "--verbose"];
   const { exitCode, stdout, stderr } = await readLate("add", "./wide", ...flags);

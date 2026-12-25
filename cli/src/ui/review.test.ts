@@ -1,13 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  spyOn,
-  test,
-} from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -241,20 +232,12 @@ describe("reviewNewSkills", () => {
   });
 
   test("picking two skills of one name stops the run before either is reviewed", async () => {
-    const exit = spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("exit");
-    });
-    try {
-      const pick = ["pair-a/twin", "pair-b/twin"];
-      await expect(review(["names-twin"], { script: { pick } })).rejects.toThrow("exit");
-      expect(exit).toHaveBeenCalledWith(1);
-      expect(output.text()).toContain(
-        "Cannot install two skills named twin: pair-a/twin and pair-b/twin.",
-      );
-      expect(output.text()).not.toContain("Fetched 2 skills");
-    } finally {
-      exit.mockRestore();
-    }
+    const pick = ["pair-a/twin", "pair-b/twin"];
+    await expect(review(["names-twin"], { script: { pick } })).rejects.toThrow("exit 1");
+    expect(output.text()).toContain(
+      "Cannot install two skills named twin: pair-a/twin and pair-b/twin.",
+    );
+    expect(output.text()).not.toContain("Fetched 2 skills");
   });
 
   test("a mention is offered once, even when a later dependency repeats it", async () => {

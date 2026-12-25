@@ -443,6 +443,23 @@ test.each([".claude", ".claude/skills"])(
   },
 );
 
+test("list says that an old copy differs from the lockfile, not that someone changed it", async () => {
+  const root = await checkout("list", "path copy");
+  await pull(root, "path copy", "v2");
+
+  const listed = await runCli(root, "list");
+
+  expect(listed.exitCode).toBe(0);
+  expect(listed.stderr).toContain("2 skills differ from niksi-lock.json: alpha, bravo");
+  expect(listed.stdout).toContain("2 skills installed (project); 2 differ from niksi-lock.json.");
+  expect(listed.stdout + listed.stderr).not.toContain("modified");
+  const { skills } = JSON.parse(await succeed(root, "list", "--json"));
+  expect(skills).toMatchObject([
+    { name: "alpha", state: "modified", modified: true },
+    { name: "bravo", state: "modified", modified: true },
+  ]);
+});
+
 test("install leaves a record in a format it does not know as it is", async () => {
   const root = await checkout("newer-record", "path copy");
   const files = await Array.fromAsync(

@@ -1,6 +1,7 @@
 import { extname } from "node:path";
 import type { Finding } from "../core/scan/index.ts";
-import type { FilePatch, PatchLine } from "../core/patch.ts";
+import { masksChange, type FilePatch, type PatchLine } from "../core/patch.ts";
+import { MASK } from "../core/scan/redact.ts";
 import { plural } from "../core/plural.ts";
 import { ARCHIVE_EXTS } from "../core/scan/rules.ts";
 import { asText, parseFrontmatter } from "../core/skill/frontmatter.ts";
@@ -165,8 +166,24 @@ const renderFilePatch = ({ path, notes, hunks }: FilePatch): SafeText[] => [
   ...hunks.flatMap(({ lines }) => lines.filter(({ sign }) => sign !== " ")).map(renderLine),
 ];
 
-const renderEdits = ({ stat, patch }: SkillChange, howToRead: string): SafeText[] => {
-  if (patch.length > 0 && isShort(patch)) return patch.flatMap(renderFilePatch);
+// Where to read what the changed lines leave out.
+interface ReadingHints {
+  // A change that is too long to show.
+  howToRead: string;
+  // The text under a mask. The report masks it too.
+  howToReadMasked: string;
+}
+
+const renderEdits = (
+  { stat, patch }: SkillChange,
+  { howToRead, howToReadMasked }: ReadingHints,
+): SafeText[] => {
+  if (patch.length > 0 && isShort(patch)) {
+    return [
+      ...patch.flatMap(renderFilePatch),
+      ...(masksChange(patch) ? [safe`${MASK} hides changed text. ${howToReadMasked}`] : []),
+    ];
+  }
   return [
     stat === "" ? dim("No file changes.") : colorStat(stat),
     ...(patch.length === 0 ? [] : [dim(`Too long to show here. ${howToRead}`)]),
@@ -176,22 +193,20 @@ const renderEdits = ({ stat, patch }: SkillChange, howToRead: string): SafeText[
 export const unchangedLine = (count: number): string =>
   `${plural(count, "finding")} unchanged since install`;
 
-interface ChangeParts {
+interface ChangeParts extends ReadingHints {
   stops: Finding[];
   summary: string | undefined;
   unchanged: Finding[];
   listUnchanged: boolean;
-  // Where to read a change that is too long to show.
-  howToRead: string;
 }
 
 // An update shows the change in place of the inventory: range and changed lines, no file list.
 const renderChange = (
   name: string,
   change: SkillChange,
-  { stops, summary, unchanged, listUnchanged, howToRead }: ChangeParts,
+  { stops, summary, unchanged, listUnchanged, ...hints }: ChangeParts,
 ): SafeText => {
-  const edits = renderEdits(change, howToRead);
+  const edits = renderEdits(change, hints);
   const head = safe`${skillName(name)}: ${change.range}`;
   const fold = unchanged.length === 0 ? undefined : unchangedLine(unchanged.length);
   if (stops.length === 0 && (fold === undefined || !listUnchanged)) {
@@ -214,21 +229,16 @@ export const renderSkillChange = (
   name: string,
   change: SkillChange,
   findings: Finding[],
-  { verbose = false, unchanged = [] as Finding[], howToRead = "" } = {},
+  { verbose = false, unchanged = [] as Finding[], howToRead = "", howToReadMasked = "" } = {},
 ): SafeText => {
+  const shared = { unchanged, howToRead, howToReadMasked };
   if (verbose) {
-    const parts = {
-      stops: findings,
-      summary: undefined,
-      unchanged,
-      listUnchanged: true,
-      howToRead,
-    };
+    const parts = { stops: findings, summary: undefined, listUnchanged: true, ...shared };
     return renderChange(name, change, parts);
   }
   const summary = infoSummary(findings.filter((finding) => finding.severity === "info"));
   const stops = findings.filter((finding) => finding.severity !== "info");
-  return renderChange(name, change, { stops, summary, unchanged, listUnchanged: false, howToRead });
+  return renderChange(name, change, { stops, summary, listUnchanged: false, ...shared });
 };
 
 export const renderSkillReview = (

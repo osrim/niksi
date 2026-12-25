@@ -1,22 +1,28 @@
-import { maskCredentials, maskKeyBlocks } from "./secret-patterns.ts";
+import { KEY_BODY_LENGTH, maskHeaderValues, maskKeyBlocks, maskTokens } from "./secret-patterns.ts";
 
 export const MASK = "********";
 
 const SECRET_QUERY_KEY = /^(.*token|.*key|.*secret|sig|signature|password|pass|auth)$/iu;
 
-// A scheme has a length limit, and a query key stops at "?", so a long run is read once.
-const URL_PASSWORD = /(\b[a-z][\w+.-]{0,40}:\/\/[^\s/?#@:]*:)[^\s/?#@]+@/giu;
+// Each pattern reads a long run once: a URL starts at its "://", and a query key stops at "?".
+const URL_PASSWORD = /(:\/\/[^\s/?#@:]*:)[^\s/?#@]+@/gu;
 const QUERY_VALUE = /([?&])([^\s=&#?]+)=([^\s&#]+)/gu;
 
 const maskValues = (text: string): string =>
-  maskCredentials(text, MASK)
+  maskHeaderValues(text, MASK)
     .replace(URL_PASSWORD, `$1${MASK}@`)
     .replace(QUERY_VALUE, (all, sep: string, key: string) =>
       SECRET_QUERY_KEY.test(key) ? `${sep}${key}=${MASK}` : all,
     )
     .replace(/\bbot(\d+):[\w-]+/gu, `bot$1:${MASK}`);
 
-export const redact = (detail: string): string => maskValues(maskKeyBlocks(detail, MASK));
+// Tokens go first, because a key block ends at the first "-" and a token can hold one. Values go
+// last, because a value can run into a key header and hide it.
+const maskAround = (text: string, maskKeyData: (text: string) => string): string =>
+  maskValues(maskKeyData(maskTokens(text)));
+
+export const redact = (detail: string): string =>
+  maskAround(detail, (text) => maskKeyBlocks(text, MASK));
 
 // The window holds the longest token a rule masks, a 1019-character PyPI token, past the cut.
 const WINDOW_MARGIN = 1024;
@@ -149,54 +155,44 @@ export const excerptPhrase = (text: string, at: number, length: number): Excerpt
 };
 
 const KEY_MARK = /-----(BEGIN|END) [ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----/gu;
-const KEY_RUN = /[A-Za-z0-9+/=]{16,}/gu;
-const WORD = /^[^\p{L}\p{N}]*\p{L}?\p{Ll}{2,}[^\p{L}\p{N}]*$/u;
+const LONG_RUN = /[A-Za-z0-9+/=]{16,}/gu;
 
-// Key data can be split at any width, and its parts almost never look like words.
-const isSentence = (line: string): boolean => {
-  const parts = line.match(/\S+/gu) ?? [];
-  return parts.length >= 3 && parts.filter((part) => WORD.test(part)).length > parts.length / 2;
-};
-
-// Up to its END line, a key hides every line but a sentence, so text cannot pass for a key.
-const maskKeyBody = (body: string): string =>
-  body
-    .split("\n")
-    .map((line) =>
-      isSentence(line) || !/[\w+/=]/u.test(line) ? line : line.replace(/\S(?:[\s\S]*\S)?/u, MASK),
-    )
-    .join("\n");
-
-// Without an END line, only long runs before the first sentence can be key data.
-const maskOpenKey = (body: string): string => {
-  const lines = body.split("\n");
-  const sentence = lines.findIndex(isSentence);
-  const end = sentence === -1 ? lines.length : sentence;
-  return lines
-    .map((line, index) => (index < end ? line.replaceAll(KEY_RUN, MASK) : line))
-    .join("\n");
-};
-
-const maskKeys = (text: string): string => {
+const mapKeyBodies = (text: string, change: (body: string, hasEnd: boolean) => string): string => {
   const marks = [...text.matchAll(KEY_MARK)];
-  let shown = text.slice(0, marks[0]?.index);
+  let changed = text.slice(0, marks[0]?.index);
   for (const [index, mark] of marks.entries()) {
     const next = marks[index + 1];
     const body = text.slice(mark.index + mark[0].length, next?.index);
-    const mask = mark[1] === "END" ? String : next?.[1] === "END" ? maskKeyBody : maskOpenKey;
-    shown += mark[0] + mask(body);
+    changed += mark[0] + (mark[1] === "BEGIN" ? change(body, next?.[1] === "END") : body);
   }
-  return shown;
+  return changed;
 };
+
+// Data split at random places can read as words, so a body as long as the scan needs for a key hides
+// every line. A shorter one is no key, and shows what it says.
+const maskWholeKeys = (text: string): string =>
+  mapKeyBodies(text, (body, hasEnd) =>
+    hasEnd && body.replaceAll(/\s/gu, "").length >= KEY_BODY_LENGTH
+      ? body.replaceAll(/[^\s][^\n]*/gu, (line) =>
+          /[\w+/=]/u.test(line) ? MASK + line.slice(line.trimEnd().length) : line,
+        )
+      : body,
+  );
+
+// The start of a key that is cut off. A path of 16 characters rarely has letters of both cases.
+const maskKeyRuns = (text: string): string =>
+  mapKeyBodies(text, (body) =>
+    body.replaceAll(LONG_RUN, (run) => (/[a-z]/u.test(run) && /[A-Z]/u.test(run) ? MASK : run)),
+  );
 
 const GAP = /\s+/gu;
 
 // A whole file with its secrets masked. Findings read a secret and its label on one line, so this
 // does too, then puts the line breaks back: every line keeps its number.
 export const maskText = (text: string): string => {
-  const open = maskKeys(text);
+  const open = maskWholeKeys(text);
   const gaps = open.match(GAP) ?? [];
-  return maskValues(open.replaceAll(GAP, " "))
+  return maskAround(open.replaceAll(GAP, " "), maskKeyRuns)
     .split(" ")
     .map((part, index) => part + (gaps[index] ?? ""))
     .join("");

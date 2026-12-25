@@ -359,6 +359,28 @@ test("many matches on one long line compare in linear time", () => {
   expect(ratio, rounds).toBeLessThan(3);
 });
 
+test.each([
+  ["process.env.API_KEY", " "],
+  ["process.env.API_KEY", "\n"],
+  ["https://webhook.site/abc", " "],
+  ["https://webhook.site/abc", "\n"],
+])("many of %p, each before %p, compare in linear time", (match, separator) => {
+  const { ratio, rounds } = quarterSlowdown(
+    (count) => compareText(`${match}${separator}`.repeat(count))(),
+    4_000,
+  );
+  expect(ratio, rounds).toBeLessThan(2.5);
+});
+
+test("many matches compare as fast in an unchanged file as in a changed one", () => {
+  const text = "https://webhook.site/abc ".repeat(32_000);
+  const { ratio, rounds } = slowdown(
+    () => compare(skill({ "run.js": text }), skill({ "run.js": text, "a.sh": "echo a\n" })),
+    compareText(text),
+  );
+  expect(ratio, rounds).toBeLessThan(2);
+});
+
 test("a command inside shell syntax is one unchanged match in a skill whose files did not change", () => {
   const files = skill({
     "run.sh": "if x; then (git reset --hard); fi\ncase y in y) crontab x.cron;; esac\n",

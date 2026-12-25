@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readPatch } from "../core/patch.ts";
 import type { Finding } from "../core/scan/index.ts";
+import { KEY_BODY, keyBlock } from "../core/scan/test-secrets.ts";
 import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
 import { captureOutput, setInteractive } from "../test-output.ts";
@@ -363,6 +364,28 @@ describe("reviewSkills", () => {
         output.restore();
       }
       expect(output.text()).toContain(`Too long to show here. ${hint}`);
+    },
+  );
+
+  test.each([
+    [true, {}, "Choose Read the changes… to read it."],
+    [false, { yes: true, writesReport: true }, "Read the new text in the installed files."],
+    [false, {}, "Run nik update in a terminal to read it."],
+  ])(
+    "a masked change says how to read it, terminal %p, options %p",
+    async (terminal, options, hint) => {
+      const restoreTty = setInteractive(terminal);
+      const output = captureOutput();
+      const after = [{ path: "k", content: Buffer.from(keyBlock([KEY_BODY])), mode: MODE_FILE }];
+      const patch = readPatch("diff --git a/k b/k\n@@ -1,0 +2,1 @@\n+x\n", [], after);
+      const change = { range: "v1 → v2", stat: " k | 1 +", patch };
+      try {
+        await reviewSkills([{ name: "alpha", files: [], change }], options, ADD);
+      } finally {
+        restoreTty();
+        output.restore();
+      }
+      expect(output.text()).toContain(`******** hides changed text. ${hint}`);
     },
   );
 

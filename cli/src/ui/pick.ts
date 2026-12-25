@@ -1,7 +1,7 @@
 import { S_WARN } from "@clack/prompts";
 import { join } from "node:path";
 import type { AgentId } from "../core/install/agents.ts";
-import type { ListedSkill, Listing } from "../core/source/listing.ts";
+import { sharedNames, type ListedSkill, type Listing } from "../core/source/listing.ts";
 import { occupiedAgents } from "../core/install/link.ts";
 import {
   locationDisplayPath,
@@ -61,10 +61,6 @@ export interface PickerRow {
   mark?: string;
 }
 
-// A skill that its name does not select shows its path.
-const pathLabel = (skill: ListedSkill): string =>
-  skill.selector === skill.name ? "" : `  ${skill.path}`;
-
 const unmanagedMark = (skill: ListedSkill, scope: Scope, agents: AgentId[]): string | undefined => {
   const where = occupiedAgents(skill.name, scope).filter((agent) => agents.includes(agent));
   return where.length === 0 ? undefined : `unmanaged in ${where.join(", ")}`;
@@ -77,14 +73,16 @@ const offerableRow = (skill: ListedSkill, scope: Scope, agents: AgentId[]): Pick
   return row;
 };
 
-export const skillOption = (row: PickerRow): Choice<string> => {
+export const skillOption = (row: PickerRow, isNameShared = false): Choice<string> => {
   const reason = row.why ?? row.mark ?? (row.held === true ? "installed" : undefined);
   const hint = [reason, oneLine(row.skill.description)].filter(Boolean).join(" • ");
   const name = row.held === true ? row.skill.name : skillName(row.skill.name);
   const glyph = row.mark === undefined ? "" : safe`  ${softOrange(S_WARN)}`;
   return {
     value: row.skill.selector,
-    label: safe`${name}${pathLabel(row.skill)}${glyph}`,
+    label: safe`${name}${glyph}`,
+    // A name can select one of the skills that share it, so that skill shows its path too.
+    ...(isNameShared || row.skill.selector !== row.skill.name ? { detail: row.skill.path } : {}),
     ...(hint === "" ? {} : { hint }),
     ...(row.held === true ? { disabled: true } : {}),
   };
@@ -92,10 +90,11 @@ export const skillOption = (row: PickerRow): Choice<string> => {
 
 const pickFrom = async (source: string, offered: PickerRow[]): Promise<ListedSkill[]> => {
   requireTTY("nik add needs to know which skills", COORDINATE_REMEDY);
+  const shared = sharedNames(offered.map((row) => row.skill));
   const picked = new Set(
     await askMultiselect({
       message: "Select skills to add",
-      options: offered.map(skillOption),
+      options: offered.map((row) => skillOption(row, shared.has(row.skill.name))),
       noun: "skill",
       required: true,
     }),

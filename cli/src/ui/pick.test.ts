@@ -103,9 +103,10 @@ describe("skillOption", () => {
     for (const held of [false, true]) {
       const option = skillOption({ skill: shared, held });
       expect(option.value).toBe("a/t\tdd");
-      expect(String(option.label)).toStartWith("tdd  lib/a/t^Idd");
+      expect(String(option.label)).toBe("tdd");
+      expect(option.detail).toBe("lib/a/t\tdd");
     }
-    expect(String(skillOption({ skill: skill() }).label)).toBe("tdd");
+    expect(skillOption({ skill: skill() })).not.toHaveProperty("detail");
     expect(String(skillOption({ skill: skill({ name: "t\tdd" }), held: true }).label)).toStartWith(
       "t^Idd",
     );

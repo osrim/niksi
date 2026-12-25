@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isPlaceholder, maskCredentials, maskKeyBlocks } from "./secret-patterns.ts";
+import { isPlaceholder, maskHeaderValues, maskKeyBlocks, maskTokens } from "./secret-patterns.ts";
 import { BEARER, GITHUB_TOKEN, PRIVATE_KEY } from "./test-secrets.ts";
 
 test("placeholders are variables, templates, and filler words", () => {
@@ -10,12 +10,12 @@ test("placeholders are variables, templates, and filler words", () => {
 });
 
 test("tokens show their ends, and key bodies and header literals are masked", () => {
-  expect(maskCredentials(`export GH=${GITHUB_TOKEN}`, "***")).toBe("export GH=ghp_…4kVo");
+  expect(maskTokens(`export GH=${GITHUB_TOKEN}`)).toBe("export GH=ghp_…4kVo");
   expect(maskKeyBlocks(PRIVATE_KEY.replaceAll("\n", " "), "***")).toBe(
     "-----BEGIN OPENSSH PRIVATE KEY----- ***-----END OPENSSH PRIVATE KEY-----",
   );
-  expect(maskCredentials(`-H "X-Api-Key: ${BEARER}"`, "***")).toBe('-H "X-Api-Key: ***"');
-  expect(maskCredentials('-H "Authorization: Bearer $TOKEN"', "***")).toBe(
+  expect(maskHeaderValues(`-H "X-Api-Key: ${BEARER}"`, "***")).toBe('-H "X-Api-Key: ***"');
+  expect(maskHeaderValues('-H "Authorization: Bearer $TOKEN"', "***")).toBe(
     '-H "Authorization: Bearer $TOKEN"',
   );
 });

@@ -78,6 +78,7 @@ export const restoreSkill = async (
   entry: InstalledSkill,
   scope: Scope,
   agents: AgentId[],
+  { discardEdits = false } = {},
 ): Promise<Applied> => {
   const destination = await installDestination(entry, scope, agents);
   const source = sourceFor(entry.source);
@@ -95,7 +96,7 @@ export const restoreSkill = async (
     integrity: entry.integrity,
     files: () => source.fetchFiles(entry.commit, entry.path),
   };
-  return applySkill(plan, destination);
+  return applySkill(plan, { ...destination, keepEdits: !discardEdits });
 };
 
 const restoreFailure = (entry: InstalledSkill, scope: Scope, error: unknown): RestoreFailure => {

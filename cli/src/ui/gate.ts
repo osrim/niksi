@@ -102,9 +102,21 @@ const renderNote = (files: SkillFile[]): SafeText => {
   );
 };
 
+// Without --yes a run asks at least for the confirmation.
+const asksAbout = (findings: Finding[], options: ReviewOptions): boolean =>
+  !options.yes || stopsOn(findings, options) !== null;
+
+const howToReadMasked = (findings: Finding[], options: ReviewOptions): string => {
+  if (!asksAbout(findings, options)) return "Read the new text in the installed files.";
+  return isInteractive()
+    ? `Choose ${READ_CHANGES} to read it.`
+    : "Run nik update in a terminal to read it.";
+};
+
 const howToRead = (findings: Finding[], options: ReviewOptions): string => {
-  const asks = !options.yes || stopsOn(findings, options) !== null;
-  if (asks && isInteractive()) return `Choose ${READ_CHANGES} to read the diff.`;
+  if (asksAbout(findings, options) && isInteractive()) {
+    return `Choose ${READ_CHANGES} to read the diff.`;
+  }
   // Without --yes, a run with no terminal stops at the confirmation and writes no report.
   if (!options.yes) return "Run nik update in a terminal to read the diff.";
   return options.writesReport
@@ -119,7 +131,12 @@ const showSkill = (entry: Reviewable, scan: Scan, options: ReviewOptions): void 
   if (verbose) note(renderNote(files), safe`${skillName(name)}: ${plural(files.length, "file")}`);
   for (const warning of entry.warnings ?? []) logWarn(safe`${warning}`);
   if (change) {
-    const shown = { verbose, unchanged, howToRead: howToRead(findings, options) };
+    const shown = {
+      verbose,
+      unchanged,
+      howToRead: howToRead(findings, options),
+      howToReadMasked: howToReadMasked(findings, options),
+    };
     logBySeverity(renderSkillChange(name, change, findings, shown), findings);
   } else if (verbose) logFindings(name, findings);
   else logBySeverity(renderSkillReview(entry, findings), findings);

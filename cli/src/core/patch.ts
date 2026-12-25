@@ -207,3 +207,12 @@ export const readPatch = (patch: string, before: SkillFile[], after: SkillFile[]
   const [old, current] = [byName(before), byName(after)];
   return readFiles(patch).map((file) => maskFile(file, old, current));
 };
+
+// Whether a mask that could stand for any text is on a changed line. A person has to read that text
+// before they accept it, because it can be an instruction that only looks like a secret.
+export const masksChange = (files: FilePatch[]): boolean =>
+  files.some(({ hunks }) =>
+    hunks.some(({ lines }) =>
+      lines.some(({ sign, text }) => (sign === "+" || sign === "-") && text.includes(MASK)),
+    ),
+  );

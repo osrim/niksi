@@ -56,7 +56,7 @@ interface Opened {
 const pathInRoot = (root: string, path: string): string =>
   root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
 
-const sharedNames = (skills: DiscoveredSkill[]): Set<string> =>
+export const sharedNames = (skills: DiscoveredSkill[]): Set<string> =>
   new Set(
     [...Map.groupBy(skills, (skill) => skill.name)]
       .filter(([, group]) => group.length > 1)

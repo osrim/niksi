@@ -10,7 +10,7 @@ import {
   writeFiles,
   type SkillFile,
 } from "./files.ts";
-import { integrityHex, integrityOf, integrityOfDir } from "./integrity.ts";
+import { holdsOnly, integrityHex, integrityOf, integrityOfDir } from "./integrity.ts";
 import { readDoc } from "../../test-docs.ts";
 
 let dir: string;
@@ -108,4 +108,23 @@ test("integrityOf matches the worked example in docs/lockfile.md", async () => {
   const documented = /The integrity is `(sha256-[^`]+)`/u.exec(example)?.[1];
   expect(files.map((f) => f.path)).toEqual(["SKILL.md", "scripts/hello.sh"]);
   expect(integrityOf(files)).toBe(documented!);
+});
+
+test("holdsOnly rejects a directory that holds something integrity skips", async () => {
+  const files = [file("SKILL.md", "hello\n"), file("scripts/run.sh", "echo hi\n")];
+  const integrity = integrityOf(files);
+  const copy = join(dir, "holds-only");
+  await writeFiles(copy, files);
+
+  expect(await holdsOnly(copy, integrity)).toBe(true);
+  await symlink(copy, join(dir, "holds-only-link"));
+  expect(await holdsOnly(join(dir, "holds-only-link"), integrity)).toBe(false);
+  for (const extra of ["node_modules", "scripts/.git", "output"]) {
+    await mkdir(join(copy, extra));
+    expect(await integrityOfDir(copy)).toBe(integrity);
+    expect(await holdsOnly(copy, integrity)).toBe(false);
+    await rm(join(copy, extra), { recursive: true });
+  }
+  await writeFile(join(copy, "SKILL.md"), "edited\n");
+  expect(await holdsOnly(copy, integrity)).toBe(false);
 });

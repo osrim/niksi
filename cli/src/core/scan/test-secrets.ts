@@ -61,6 +61,25 @@ export const keyBlock = (rows: string[]): string =>
 export const wrapped = (body: string, width: number): string[] =>
   body.match(new RegExp(`.{1,${width}}`, "gu")) ?? [];
 
+// The same sequence of numbers from 0 to 1 on every run.
+export const seeded = (seed: number): (() => number) => {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) & 0x7f_ff_ff_ff;
+    return state / 0x80_00_00_00;
+  };
+};
+
+const GAPS = [" ", "  ", "\t", "\n", "\n  ", "\r\n", "\n\n"];
+
+// A secret with whitespace at random places, from a few long parts to many short ones.
+export const splitAtRandom = (secret: string, next: () => number): string => {
+  const chance = next();
+  return [...secret]
+    .map((char) => (next() < chance ? char + GAPS[Math.floor(next() * GAPS.length)]! : char))
+    .join("");
+};
+
 const jwtPart = (value: object): string => Buffer.from(JSON.stringify(value)).toString("base64url");
 
 export const longJwt = (label: string, length: number): string =>

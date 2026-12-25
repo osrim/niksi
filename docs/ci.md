@@ -75,7 +75,7 @@ When `pull-request` is `true`, the default, the action then manages one pull req
 
 GitHub limits a pull request body to 65,536 characters and a job summary to 1 MiB. When the report is longer than 60,000 bytes in the body, or 1,000,000 bytes in the summary, the page leaves out what does not fit:
 
-1. It leaves out diffs, and says so under each skill that lost one.
+1. It leaves out diffs, and says so under each skill that lost one. When that many lines would push out an outcome or a finding, one line at the top counts the diffs instead.
 2. When there is still no room, it leaves out the lines that say what to check, then the diff stats and the compare links.
 3. The outcomes and the findings stay. When they alone don't fit, the page ends with the number of lines left out.
 

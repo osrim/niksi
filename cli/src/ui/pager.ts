@@ -81,7 +81,7 @@ export type SessionContent = "changes" | "files";
 const renderChanges = ({ name, diff }: PagedSkill): string =>
   [
     bold(`==> ${name}`).painted,
-    ...(diff ? [colorDiff((diff.patch || diff.stat).trimEnd()).painted] : []),
+    ...(diff ? [colorDiff((diff.patch || diff.stat).replace(/\n$/u, "")).painted] : []),
   ].join("\n\n");
 
 const renderSkill = ({ name, files, findings }: PagedSkill, highlight: Highlight): string =>

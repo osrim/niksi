@@ -101,8 +101,8 @@ const scripted = ({ approve = [], pick = [] }: Script = {}) => {
       return Promise.resolve(approve.includes(skill.name));
     },
     pickDependencies: (offers) => {
-      offered.push(offers.map((offer) => offer.label));
-      const picked = offers.filter((offer) => pick.includes(offer.label));
+      offered.push(offers.map((offer) => offer.detail ?? offer.label));
+      const picked = offers.filter((offer) => pick.includes(offer.detail ?? offer.label));
       return Promise.resolve(picked.map((offer) => offer.selector));
     },
   };
@@ -233,10 +233,10 @@ describe("reviewNewSkills", () => {
   });
 
   test("a mention of a shared name offers each skill by its path, and adds the picked one", async () => {
-    const result = await review(["names-twin"], { script: { pick: ["twin  pair-b/twin"] } });
+    const result = await review(["names-twin"], { script: { pick: ["pair-b/twin"] } });
 
     expect(result.approved).toEqual(["names-twin", "pair-b/twin"]);
-    expect(result.offered).toEqual([["twin  pair-a/twin", "twin  pair-b/twin"]]);
+    expect(result.offered).toEqual([["pair-a/twin", "pair-b/twin"]]);
   });
 
   test("picking two skills of one name stops the run before either is reviewed", async () => {
@@ -244,7 +244,7 @@ describe("reviewNewSkills", () => {
       throw new Error("exit");
     });
     try {
-      const pick = ["twin  pair-a/twin", "twin  pair-b/twin"];
+      const pick = ["pair-a/twin", "pair-b/twin"];
       await expect(review(["names-twin"], { script: { pick } })).rejects.toThrow("exit");
       expect(exit).toHaveBeenCalledWith(1);
       expect(output.text()).toContain(

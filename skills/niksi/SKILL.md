@@ -55,7 +55,7 @@ Read each skill's findings and act on the worst one. A run with `--yes` can exit
 - `disabled` (`disabled: true`): `nik enable <name> -p` restores it.
 - `modified`: the files differ from the lockfile. Either the user edited them, or the lockfile moved, as after `git pull`. `nik install -p` updates the skills nobody edited, and lists the edited ones under `Kept your edits` with exit `1`.
 
-Read `modified` apart from `state`: a `missing` link whose canonical copy has edits carries `modified: true`. `nik install -p --yes` also restores the skills under `Kept your edits` and drops their edits, so run `nik install -p` first, list what it kept, and ask. `nik install` also removes unedited skills that `niksi-lock.json` no longer has, and names them in a `Removed` line: report it.
+Read `modified` apart from `state`: a `missing` link whose canonical copy has edits carries `modified: true`. `nik install -p --yes` also restores the skills under `Kept your edits` and drops their edits, so run `nik install -p` first, list what it kept, and ask. `nik install` also removes unedited linked skills that `niksi-lock.json` no longer has, and names them in a `Removed` line: report it. A `Kept` line names a dropped skill that stays, such as a copy, with the paths: ask before you delete them.
 
 For a `copyPath` entry, `agents` and `links` are always empty, even when it is installed.
 

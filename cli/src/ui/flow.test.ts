@@ -422,3 +422,29 @@ describe("restoring a recorded skill", () => {
     expect(printed).toContain("nik add");
   });
 });
+
+test("restoreSkill replaces an edit only when the user agreed to lose it", async () => {
+  const root = join(tmp, "unasked-restore");
+  await mkdir(join(root, ".git"), { recursive: true });
+  await mkdir(join(root, "source"));
+  await writeFile(join(root, "source", "SKILL.md"), "demo\n");
+  process.chdir(root);
+  const entry: InstalledSkill = {
+    name: "demo",
+    source: "local:./source",
+    path: "",
+    integrity: integrityOf([{ path: "SKILL.md", content: Buffer.from("demo\n"), mode: "100644" }]),
+    track: "auto",
+    copy: true,
+    copyPath: "vendor",
+  };
+  await restoreSkill(entry, "project", []);
+  const installed = join(root, "vendor", "demo", "SKILL.md");
+  await writeFile(installed, "mine\n");
+
+  await expect(restoreSkill(entry, "project", [])).rejects.toThrow("so niksi kept it.");
+  expect(await readFile(installed, "utf8")).toBe("mine\n");
+
+  await restoreSkill(entry, "project", [], { discardEdits: true });
+  expect(await readFile(installed, "utf8")).toBe("demo\n");
+});

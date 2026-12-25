@@ -15,8 +15,8 @@ import { displayLabel } from "../core/source/revision.ts";
 import { resolveScope, scopeFlag, type ScopeOptions } from "../core/install/scope.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { intro, outro, noteInFrame } from "../ui/prompt.ts";
-import { logInfo } from "../ui/report.ts";
-import { emptyScopeMessage, friendlySource, reportModified } from "../ui/status.ts";
+import { logInfo, logWarn } from "../ui/report.ts";
+import { emptyScopeMessage, friendlySource } from "../ui/status.ts";
 import {
   bold,
   dim,
@@ -34,7 +34,8 @@ import { plural } from "../core/plural.ts";
 import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
-  description: "Show revisions, agents, missing installs, and modified files.",
+  description:
+    "Show revisions, agents, missing installs, and skills that differ from the lockfile.",
   examples: ["$ nik list", "$ nik list -g", "$ nik ls --json"],
 };
 
@@ -134,12 +135,15 @@ const reportMissing = (rows: ListRow[], scope: Scope): void => {
   );
 };
 
+const differ = (count: number): string =>
+  `${count === 1 ? "differs" : "differ"} from niksi-lock.json`;
+
+// The lockfile can be what changed, as after a pull, so this never says that the files did.
 const reportModifiedRows = (rows: ListRow[], scope: Scope): void => {
-  const modified = rows.filter((row) => row.modified);
-  if (modified.length === 0) return;
-  reportModified(
-    modified.map((row) => row.name),
-    safe`Run ${dim(`nik install${scopeFlag(scope)}`)} to restore them.`,
+  const names = rows.filter((row) => row.modified).map((row) => skillName(row.name));
+  if (names.length === 0) return;
+  logWarn(
+    safe`${plural(names.length, "skill")} ${differ(names.length)}: ${joinText(names)}\nRun ${dim(`nik install${scopeFlag(scope)}`)} to match the lockfile. It asks before it replaces your edits.`,
   );
 };
 
@@ -150,7 +154,7 @@ const summaryLine = (rows: ListRow[], scope: Scope): string => {
   const notes = [
     ...(missing > 0 ? [`${missing} missing`] : []),
     ...(disabled > 0 ? [`${disabled} disabled`] : []),
-    ...(modified > 0 ? [`${modified} modified`] : []),
+    ...(modified > 0 ? [`${modified} ${differ(modified)}`] : []),
   ];
   const verb = missing > 0 || disabled > 0 ? "recorded" : "installed";
   return notes.length > 0

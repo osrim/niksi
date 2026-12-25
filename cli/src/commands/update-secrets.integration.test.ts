@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   githubToken,
+  KEY_BODY,
   keyBlock,
   leaks,
   longJwt,
@@ -50,6 +51,8 @@ const bothSides = (
 
 const bearer = (label: string): string => ["tok", "_", noise(label, 24)].join("");
 const keyBody = (label: string): string => noise(label, 72);
+// Split after 3, 6, and 9 characters, two of its first three groups read as words.
+const wordyKeyBody = (label: string): string => KEY_BODY.slice(0, 9) + noise(label, 61);
 
 const KEY_ROWS = wrapped(noise("excluded key", 15 * 40), 40);
 const NEW_ROW = noise("excluded key, new row", 40);
@@ -63,6 +66,15 @@ const CASES: Case[] = [
     "a.yml": `Authorization: Bearer\n\n  ${secret}\n`,
   })),
   ...bothSides("key-wrapped-at-12", keyBody, (secret) => ({ key: keyBlock(wrapped(secret, 12)) })),
+  ...bothSides("key-in-words", wordyKeyBody, (secret) => ({
+    key: keyBlock([
+      secret.slice(0, 3),
+      `${secret.slice(3, 6)} ${secret.slice(6, 9)} ${secret.slice(9)}`,
+    ]),
+  })),
+  ...bothSides("url-long-scheme", bearer, (secret) => ({
+    "a.txt": `${"a".repeat(42)}://reader:${secret}@host.dev/db\n`,
+  })),
   ...bothSides("file-name", githubToken, (secret) => ({ [secret]: "x\n" })),
   ...bothSides("folder-name", githubToken, (secret) => ({ [`docs/${secret}/a.md`]: "x\n" })),
   ...bothSides("script-name", githubToken, (secret) => ({

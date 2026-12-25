@@ -1,13 +1,15 @@
 # Prints a report of nik update in at most `limit` bytes. Run it with LC_ALL=C, so length() counts
-# bytes. Outcomes and findings stay. The file list and the compare link of each skill stay while
-# there is room, then the advice below its findings, then its diff. Upstream text never matches the
-# lines below, because the report puts something in front of each of its lines.
+# bytes. Outcomes and findings come first, then the file list and the compare link of each skill,
+# then the advice below its findings, then its diff. Upstream text never matches the lines below,
+# because the report puts something in front of each of its lines.
 
 function start(kind, last) {
   block = ++blocks
   kinds[block] = kind
   closing = last
 }
+
+BEGIN { block = 0 }
 
 {
   # The empty line after a block belongs to it.
@@ -21,41 +23,62 @@ function start(kind, last) {
   lines[NR] = $0
   owner[NR] = block
   sizes[block] += length($0) + 1
-  total += length($0) + 1
   if ($0 == closing) closing = ""
   # The empty line after the advice ends the list of findings, so it stays.
   if (kinds[block] == "advice") block = 0
 }
 
-function keep(kind, note, i) {
+# Keeps the blocks of one kind that fit, in order. A kept diff gives back the room of its notice.
+function keep(kind, notice, i) {
   for (i = 1; i <= blocks; i++) {
-    if (kinds[i] != kind || sizes[i] - note > room) continue
-    kept[i] = 1
-    room -= sizes[i] - note
+    if (kinds[i] != kind) continue
+    if (sizes[i] - notice <= room) {
+      kept[i] = 1
+      room -= sizes[i] - notice
+    } else left_out[kind]++
   }
 }
 
 END {
-  note = "Diff left out: this page has no room for it.\n"
+  notice = "Diff left out: this page has no room for it.\n"
+  one_notice = " left out: this page has no room for them all.\n"
   end = " more lines do not fit on this page."
+  digits = 20
 
-  room = limit - total
-  for (i = 1; i <= blocks; i++) room += sizes[i] - (kinds[i] == "diff" ? length(note) + 1 : 0)
+  for (i = 1; i <= blocks; i++) if (kinds[i] == "diff") diffs++
+  each = length(notice) + 1
+  room = limit - sizes[0] - diffs * each
+
+  # Notices that would push out an outcome or a finding give way to one notice for all diffs.
+  if (room < 0) {
+    each = 0
+    room = limit - sizes[0] - length(one_notice) - digits
+  }
+  cut = room < 0
   keep("list", 0)
   keep("advice", 0)
-  keep("diff", length(note) + 1)
+  keep("diff", each)
 
-  # Without room for the outcomes and findings alone, the page ends early and says how much is left.
-  room = room < 0 ? limit - length(end) - 20 : limit
+  budget = limit
+  if (!each && left_out["diff"]) {
+    text = plural(left_out["diff"], "diff") one_notice
+    print text
+    budget -= length(text) + 1
+  }
+  if (cut) budget -= length(end) + digits
   for (n = 1; n <= NR; n++) {
     text = lines[n]
     if (owner[n] && !kept[owner[n]]) {
-      if (kinds[owner[n]] != "diff" || noted[owner[n]]++) continue
-      text = note
+      if (!each || kinds[owner[n]] != "diff" || noted[owner[n]]++) continue
+      text = notice
     }
-    room -= length(text) + 1
-    if (room >= 0) print text
-    else if (text != "") left++
+    budget -= length(text) + 1
+    if (budget >= 0) print text
+    else if (text != "") unread++
   }
-  if (left) print "\n" left end
+  if (unread) print "\n" unread end
+}
+
+function plural(count, word) {
+  return count " " word (count == 1 ? "" : "s")
 }

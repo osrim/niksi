@@ -3,11 +3,18 @@ import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Glob } from "bun";
 import { decodeText, MODE_FILE, readDirFiles, type SkillFile } from "../skill/files.ts";
-import { runScanners, type Finding, type Severity } from "./index.ts";
+import {
+  runScanners,
+  scanMatches,
+  type Finding,
+  type ScannedSkill,
+  type Severity,
+} from "./index.ts";
 import { RULES } from "./rule-list.ts";
 import { keywordMiss, PATTERN_RULES } from "./rules.ts";
 import type { Case, Expected } from "./test-fixture.ts";
 import { SYNTHETIC } from "./test-secrets.ts";
+import { growsFaster } from "../../test-timing.ts";
 
 const UNCLAIMED = "unclaimed";
 const RANK: Record<Severity | "none", number> = { none: 0, info: 1, warn: 2, critical: 3 };
@@ -23,11 +30,13 @@ const fixtures = await Promise.all(
     })),
 );
 
+const skillOf = (c: Case): ScannedSkill => ({
+  name: "fixture",
+  files: [{ path: c.path, content: Buffer.from(c.content), mode: c.mode ?? MODE_FILE }],
+});
+
 const scanCase = (rule: string, c: Case): Finding[] =>
-  runScanners({
-    name: "fixture",
-    files: [{ path: c.path, content: Buffer.from(c.content), mode: c.mode ?? MODE_FILE }],
-  }).filter((f) => rule === UNCLAIMED || f.rule === rule);
+  runScanners(skillOf(c)).filter((f) => rule === UNCLAIMED || f.rule === rule);
 
 const matches = (f: Finding, want: Expected, path: string): boolean =>
   f.severity === want.severity &&
@@ -91,6 +100,81 @@ test("every rule fixture fires and stays silent as stated", () => {
   console.table(rows);
   expect(failures).toEqual([]);
 });
+
+const REPEATED_SIZE = 60_000;
+
+// Shapes in which a repeated case does not match again.
+const MATCH_ONCE: Record<string, string[]> = {
+  // The rule judges the file, its frontmatter, or its manifest as a whole, or lists each URL once.
+  "in both shapes": [
+    "agent-config",
+    "allowed-tools",
+    "archive",
+    "archive-contents",
+    "binary",
+    "context-fork",
+    "disallowed-tools",
+    "executable",
+    "external-url",
+    "frontmatter",
+    "frontmatter-inventory",
+    "hooks",
+    "install-hook",
+    "invalid-encoding",
+    "misleading-extension",
+    "skill-config",
+    "skill-name",
+    "suppression-comment",
+    "symlink",
+    "unknown-field",
+    "user-invocable",
+  ],
+  // The match needs a line of its own.
+  "on one line": ["dependency-source", "whitespace-padding"],
+};
+
+// Latin-1 keeps every byte, so a binary case repeats too.
+const repeatedCases = fixtures
+  .filter(({ rule }) => rule !== UNCLAIMED)
+  .flatMap(({ rule, cases }) => {
+    const found = cases.find((c) => "fire" in c);
+    if (!found) return [];
+    const text = Buffer.from(found.content).toString("latin1");
+    const repeated = (unit: string) => (size: number) => ({
+      ...found,
+      content: Buffer.from(unit.repeat(Math.ceil(size / unit.length)), "latin1"),
+    });
+    return [
+      { rule, shape: "on one line", make: repeated(`${text.replaceAll("\n", " ")} `) },
+      { rule, shape: "on separate lines", make: repeated(`${text}\n`) },
+    ];
+  });
+
+const matchCount = (rule: string, c: Case): number =>
+  scanMatches(skillOf(c))
+    .filter((f) => f.rule === rule)
+    .reduce((count, f) => count + f.matches.length, 0);
+
+test("a repeated fire case matches again each time, except in the shapes listed", () => {
+  const once = repeatedCases
+    .filter(({ rule, make }) => matchCount(rule, make(8_000)) <= 2 * matchCount(rule, make(2_000)))
+    .map(({ rule, shape }) => `${rule} ${shape}`);
+  const listed = [
+    ...MATCH_ONCE["in both shapes"]!.flatMap((rule) => [
+      `${rule} on one line`,
+      `${rule} on separate lines`,
+    ]),
+    ...MATCH_ONCE["on one line"]!.map((rule) => `${rule} on one line`),
+  ];
+  expect(once.toSorted()).toEqual(listed.toSorted());
+});
+
+test.each(repeatedCases)(
+  "$rule: its first fire case repeated $shape scans in linear time",
+  ({ rule, make }) => {
+    expect(growsFaster((size) => scanCase(rule, make(size)), REPEATED_SIZE)).toBeUndefined();
+  },
+);
 
 test("no finding detail holds a synthetic secret", () => {
   const leaks = fixtures.flatMap(({ cases }) =>

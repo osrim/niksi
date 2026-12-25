@@ -376,7 +376,9 @@ describe("restoring a recorded skill", () => {
 
       const printed = reported(entry, error, "global");
       expect(printed).toContain(`${entry.name}: source no longer has ${entry.name}.`);
-      expect(printed).toContain(`Run nik remove ${entry.name} -g to remove it.`);
+      expect(printed).toContain(
+        `Run nik remove ${entry.name} -g to stop tracking it. Any installed files stay until you delete them.`,
+      );
       expect(await readdir(join(root, ".niksi", "skills")).catch(() => [])).not.toContain(
         entry.name,
       );

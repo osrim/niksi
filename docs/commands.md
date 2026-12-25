@@ -292,7 +292,7 @@ Without a lockfile, `install` names the lockfile path it looked for, prints `Not
 
 In project scope, `install` first checks every enabled entry against the policy in `niksi.json`. When an entry comes from a source that the policy doesn't allow, `install` names each such entry and its source, installs nothing, and exits `1`. See [Project configuration](configuration.md#project-configuration).
 
-For a local source, `install` reads the source directory even when the store holds the recorded content. If the source changed since `niksi-lock.json`, `install` skips the entry, names `nik update <skill>`, and exits `1`. If the source no longer has the skill, `install` skips the entry, names `nik remove <skill>`, and exits `1`.
+For a local source, `install` reads the source directory even when the store holds the recorded content. If the source changed since `niksi-lock.json`, `install` skips the entry, names `nik update <skill>`, and exits `1`. If the source no longer has the skill, `install` skips the entry, names `nik remove <skill>`, and exits `1`. `nik remove` stops tracking the skill, and [any installed files stay](#skills-with-no-other-source).
 
 `install` updates a skill you did not edit without asking, also when it goes back to an older revision. To undo `nik update`, run `git checkout niksi-lock.json` and then `nik install`.
 
@@ -429,9 +429,9 @@ To switch, remove the old one, then add the new one:
 - `update` never switches by itself. The same name doesn't prove that it is the same skill, so `nik add` reviews it like any new skill.
 - The `nik add` command keeps the scope, the agents, and the copy or path copy of the installed skill. For a pinned skill, it names the ref that `update` would move to.
 - When several skills in the source have the name, each one gets a `nik add` command. Run the one you want.
-- When a local source lost the skill, the installed files are the only copy, and `nik remove` [keeps them](#skills-with-no-other-source). To switch, they have to go first, so the command is `nik remove deploy -p --purge`, which asks before it deletes them.
+- When a local source lost the skill, the installed files can be the only copy, and `nik remove` [keeps them](#skills-with-no-other-source). `update` then says where the skill with the same name is, and prints no command to switch. To switch, stop tracking the skill, move or delete its files, and add the other one.
 - When no skill has the name, the message names `nik remove`. You can also keep the installed skill: its files stay as they are.
-- `update` prints no command to switch when it wouldn't work, for example because another skill needs the installed folder. It then says what `nik remove` does.
+- `update` also prints no command to switch when another skill needs the installed folder, because `nik remove` keeps that folder too.
 - For a Git source, `update` looks in the revision that `nik add` installs. For a local source, it looks in the directory that you passed to `nik add`.
 
 ### Cooldown

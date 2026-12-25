@@ -1,5 +1,5 @@
 import { readLock } from "../core/install/lockfile.ts";
-import { removeCommand, type GoneSkill } from "../core/gone.ts";
+import { KEEPS_FILES, removeCommand, type GoneSkill } from "../core/gone.ts";
 import { nikCommand } from "../core/shell-word.ts";
 import type { Scope } from "../core/paths.ts";
 import type { PolicyViolation } from "../core/policy.ts";
@@ -61,8 +61,9 @@ export const holderNames = (holders: Holder[], scope: Scope): SafeText =>
     ),
   );
 
-export const removeHint = (name: string, scope: Scope): SafeText =>
-  safe`Run ${dim(removeCommand(name, scope))} to remove it.`;
+// For a skill that its local source lost: the installed files can be the only copy.
+export const untrackHint = (name: string, scope: Scope): SafeText =>
+  safe`Run ${dim(removeCommand(name, scope))} ${KEEPS_FILES}`;
 
 export const reportModified = (names: string[], remedy: Printable): void => {
   logWarn(
@@ -108,14 +109,11 @@ export const goneReason = ({ path, namesakes }: GoneSkill): SafeText => {
 };
 
 const goneRemedy = ({ removal, remove, adds }: GoneSkill): SafeText[] => {
-  if (adds.length === 0) {
-    const effect = removal === "keep" ? "stop tracking it and keep the files" : "remove it";
-    return [safe`Run ${dim(remove)} to ${effect}.`];
-  }
-  const first = removal === "purge" ? "delete the installed copy" : "remove the old one";
+  if (removal === "keep") return [safe`Run ${dim(remove)} ${KEEPS_FILES}`];
+  if (adds.length === 0) return [safe`Run ${dim(remove)} to remove it.`];
   const next = adds.length === 1 ? "add the new one" : "add the one you want";
   return [
-    safe`To switch, ${first}, then ${next}:`,
+    safe`To switch, remove the old one, then ${next}:`,
     ...[remove, ...adds].map((command) => safe`  ${dim(command)}`),
   ];
 };

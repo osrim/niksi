@@ -151,7 +151,7 @@ export const RULES = {
     confidence: "high",
   },
   hooks: {
-    help: "declares hooks for the agent to run",
+    help: "has a hooks setting for the agent",
     hint: "Normal in a skill that formats your files. Check what each hook calls.",
     confidence: "high",
   },

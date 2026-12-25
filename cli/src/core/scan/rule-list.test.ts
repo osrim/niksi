@@ -76,7 +76,7 @@ const helpFor = (rule: Rule, path: string, text: string): string | undefined =>
 
 // Matches that are not what the name of the rule suggests. The text must hold for them too.
 test.each([
-  ["hooks", "SKILL.md", "---\nname: x\nhooks: {}\n---\n", "declares hooks for the agent to run"],
+  ["hooks", "SKILL.md", "---\nname: x\nhooks: {}\n---\n", "has a hooks setting for the agent"],
   ["install-hook", "package.json", "{", "runs a script on install, or cannot be checked"],
   [
     "reverse-shell",

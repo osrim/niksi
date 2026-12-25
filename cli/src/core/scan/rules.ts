@@ -850,16 +850,29 @@ const OTHER_DOWNLOADER: Downloader = {
 };
 
 // curl gives the first output option to the first URL, the second to the second, and so on.
-// `outputs` keeps that order: "file" for a named output, "remote" for the URL's own name.
+// `outputs` keeps that order: "file" for a named output, "remote" for the URL's own name, and
+// "stdout" for `-`.
 interface Saved {
   files: string[];
   urls: string[];
-  outputs: ("file" | "remote")[];
+  outputs: ("file" | "remote" | "stdout")[];
   remoteNameAll: boolean;
+  // A redirect such as `> file` takes the place of the pipe.
+  redirected: boolean;
 }
 
+const nothingSaved = (): Saved => ({
+  files: [],
+  urls: [],
+  outputs: [],
+  remoteNameAll: false,
+  redirected: false,
+});
+
+const STDOUT = new Set(["-", "/dev/stdout"]);
+
 const save = (saved: Saved, value: string | undefined): void => {
-  saved.outputs.push("file");
+  saved.outputs.push(STDOUT.has(value ?? "") ? "stdout" : "file");
   const path = value === undefined ? undefined : asPath(value);
   if (path) saved.files.push(path);
 };
@@ -901,6 +914,7 @@ const readShort = (
 };
 
 const readRedirect = (attached: string, next: string | undefined, saved: Saved): number => {
+  saved.redirected = true;
   const path = asPath(attached || next || "");
   if (path) saved.files.push(path);
   return attached ? 0 : 1;
@@ -920,18 +934,29 @@ const readWord = (
   return long ? readLong(tool, word, next, saved) : readShort(tool, word, next, saved);
 };
 
-const downloadTargets = (words: string[]): string[] => {
-  if (!isDownload(words)) return [];
+interface Download {
+  targets: string[];
+  // Whether the output of a transfer goes to the pipe.
+  pipes: boolean;
+}
+
+const readDownload = (words: string[]): Download => {
+  if (!isDownload(words)) return { targets: [], pipes: false };
   const tool = DOWNLOADER_OPTIONS[commandName(words[0]!)] ?? OTHER_DOWNLOADER;
-  const saved: Saved = { files: [], urls: [], outputs: [], remoteNameAll: false };
+  const saved = nothingSaved();
   for (let i = 1; i < words.length; i++) i += readWord(tool, words[i]!, words[i + 1], saved);
+  const { files, urls, outputs, redirected } = saved;
   // A URL past the last output option keeps the default. wget -O writes every URL to one file.
-  const byDefault = saved.remoteNameAll || (tool.savesByDefault && saved.outputs.length === 0);
-  const named = saved.urls.filter((_, i) => {
-    const output = saved.outputs[i];
-    return output === undefined ? byDefault : output === "remote";
-  });
-  return [...saved.files, ...named.flatMap((url) => asPath(url) ?? [])];
+  const byDefault = saved.remoteNameAll || (tool.savesByDefault && outputs.length === 0);
+  const outputOf = (i: number): Saved["outputs"][number] =>
+    outputs[tool.savesByDefault ? 0 : i] ?? (byDefault ? "remote" : "stdout");
+  const named = urls.filter((_, i) => outputOf(i) === "remote");
+  // A URL without a scheme is not told apart from another word, so no URL counts as one.
+  const transfers = Array.from({ length: Math.max(urls.length, 1) }, (_, i) => outputOf(i));
+  return {
+    targets: [...files, ...named.flatMap((url) => asPath(url) ?? [])],
+    pipes: !redirected && transfers.includes("stdout"),
+  };
 };
 
 const BARE_REDIRECT = /^\d*[<>]+$/u;
@@ -942,7 +967,7 @@ const PATHLIKE = /[./]/u;
 // like a path belong to the sentence.
 const teeTargets = (words: string[], prose: boolean): string[] => {
   if (words.some((word) => READS_FILE.test(word))) return [];
-  const saved: Saved = { files: [], urls: [], outputs: [], remoteNameAll: false };
+  const saved = nothingSaved();
   const operands: string[] = [];
   for (let i = 1; i < words.length; i++) {
     const word = words[i]!;
@@ -994,10 +1019,8 @@ const saves = (file: TextFile, statement: Statement): Step[] => {
   return statement.commands.flatMap((command) => {
     const words = commandWords(statement, command);
     if (isDownload(words)) {
-      const targets = downloadTargets(words);
-      // A URL without an output of its own goes to the pipe.
-      const urls = words.filter((word) => URL_WORD.test(word)).length;
-      download = targets.length < Math.max(urls, 1) ? command : undefined;
+      const { targets, pipes } = readDownload(words);
+      download = pipes ? command : undefined;
       return stepsOf(statement, command, targets);
     }
     if (!download || commandName(command.words[0] ?? "") !== "tee") return [];
@@ -1101,7 +1124,7 @@ const sentenceParts = (file: TextFile, statement: Statement): Statement[] => {
     if (fed && commandName(clause.words[0] ?? "") === "tee") return true;
     if (runSubstitution(statement, clause)) return true;
     const words = commandWords(statement, clause);
-    return downloadTargets(words).length > 0 || runTargets(words).length > 0;
+    return readDownload(words).targets.length > 0 || runTargets(words).length > 0;
   });
 };
 

@@ -479,6 +479,8 @@ const LEADS = new Set([...LOOPS, ..."{ ! if then elif else do time coproc".split
 const STARTS_REDIRECT = /^(?:\d*[<>]|&>)/u;
 // A key or an operator of another language, as in `{ git: 1 }` and `{ git = 1 }`.
 const KEY = /[,:]$/u;
+// Python joins names with these, as in `(git is None)`.
+const OPERATOR_WORDS = new Set("is in not and or for if else".split(" "));
 const COMPARES_OR_SETS = /^(?:=|[=!]==?|[-+*/%|&?]{1,2}=)$/u;
 const OPERATOR = new RegExp(`${COMPARES_OR_SETS.source}|^(?:[:,?]|=>)$`, "u");
 
@@ -633,10 +635,14 @@ interface Lead {
 const NO_LEAD: Lead = { length: 0, subshells: [], braced: false };
 
 // `(…)` and `{…}` also write a tuple or an object in other languages.
-const isCommandLike = (tokens: readonly Token[], { length, braced }: Lead): boolean => {
+const isCommandLike = (tokens: readonly Token[], { length, subshells, braced }: Lead): boolean => {
   const name = tokens[length]!;
   const next = tokens[length + 1];
   if (KEY.test(name.text) || (next && !next.quoted && OPERATOR.test(next.text))) return false;
+  if (next && isReserved(next, OPERATOR_WORDS)) {
+    const closes = subshells.at(-1)?.mate;
+    if (closes && tokens.some(({ bracket }) => bracket === closes)) return false;
+  }
   if (!braced) return true;
   return next?.text !== "}" && !tokens.some(({ text, quoted }) => !quoted && /^\}./u.test(text));
 };

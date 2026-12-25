@@ -21,6 +21,7 @@ const numberClauses = (
 ): { clauses: number[]; next: number } => {
   let next = clause;
   const clauses = words.map((word, i) => {
+    // Only a quote keeps a word such as "then" out of the sentence.
     const after = values?.get(i);
     const inSentence = after === undefined && SENTENCE_WORD.test(bare(word));
     if (inSentence || (after === undefined && OPENS_CLAUSE.test(word))) next++;
@@ -59,13 +60,13 @@ interface Commands {
   optionValues?: boolean;
 }
 
-// Each word that is the value of the flag before it, by index, with what follows the value in that
-// word, such as the `.` in `"x".`.
-type Values = ReadonlyMap<number, string>;
+// Each word that is the value of the flag before it, by index. A quoted one comes with what follows
+// the closing quote in its word, such as the `.` in `"x".`.
+type Values = ReadonlyMap<number, string | undefined>;
 
 // A quoted value runs to its closing quote. Without one, only its first word is the value.
 const valuesOf = (words: readonly string[]): Values => {
-  const values = new Map<number, string>();
+  const values = new Map<number, string | undefined>();
   const unclosed = new Set<string>();
   for (let i = 1; i < words.length; i++) {
     const word = words[i]!;
@@ -78,7 +79,7 @@ const valuesOf = (words: readonly string[]): Values => {
       if (end === words.length) unclosed.add(quote);
     }
     if (quote === undefined || unclosed.has(quote)) {
-      values.set(i, word);
+      values.set(i, undefined);
       continue;
     }
     for (; i < end; i++) values.set(i, "");

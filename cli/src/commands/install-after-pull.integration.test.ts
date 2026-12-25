@@ -3,10 +3,12 @@ import { existsSync } from "node:fs";
 import {
   chmod,
   cp,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
+  readlink,
   realpath,
   rm,
   symlink,
@@ -215,6 +217,72 @@ test("install keeps a dropped linked skill with edits and names it", async () =>
     expect(result.stdout).not.toContain("Removed");
   }
   expect(existsSync(join(root, ".claude", "skills", "bravo", "SKILL.md"))).toBe(true);
+});
+
+test("install keeps a dropped copy that was added into niksi's own folder", async () => {
+  const root = join(tmp, "copy in .niksi");
+  await mkdir(join(root, ".git"), { recursive: true });
+  const url = pathToFileURL(join(tmp, "source")).href;
+  await succeed(root, "add", url, "alpha", "-p", "--copy", "--path", ".niksi/skills", "-y");
+  await pull(root, "link", "none");
+
+  const result = await runCli(root, "install", "-y");
+
+  expect(result.exitCode).toBe(0);
+  expect(await bodies(root, "link")).toEqual(["alpha v1.1.0", "absent"]);
+  expect(result.stdout).toContain("Kept 1 copied skill that niksi-lock.json no longer has: alpha");
+});
+
+const USER_LINKS = {
+  "the canonical copy": "../../.niksi/skills/alpha",
+  "a folder with the same content": "../../mine/alpha",
+  nothing: "../../mine/gone",
+} as const;
+
+test.each(
+  (["link", "agent copy"] as const).flatMap((placement) =>
+    Object.entries(USER_LINKS)
+      .filter(([to]) => placement === "link" || to === "a folder with the same content")
+      .map(([to, target]) => [placement, to, target] as const),
+  ),
+)(
+  "an ordinary install leaves the user's link in the place of a %s to %s",
+  async (placement, to, target) => {
+    for (const version of ["v1", "v2"] as const) {
+      const root = await checkout(`user link ${placement} ${to} ${version}`, placement);
+      await cp(join(root, PLACEMENTS[placement].dir), join(root, "mine"), { recursive: true });
+      const path = join(root, ".claude", "skills", "alpha");
+      await rm(path, { recursive: true });
+      await symlink(target, path);
+      const { ino } = await lstat(path);
+      await pull(root, placement, version);
+
+      await runCli(root, "install");
+
+      expect((await lstat(path)).ino).toBe(ino);
+      expect(await readlink(path)).toBe(target);
+    }
+  },
+);
+
+test.each([
+  ["update", ["alpha", "-p", "-y"]],
+  ["add", ["alpha", "-p", "--agent", "claude", "-y"]],
+])("%s leaves the user's link in the place of a link", async (command, flags) => {
+  for (const [to, target] of Object.entries(USER_LINKS)) {
+    const root = await checkout(`user link ${command} ${to}`, "link");
+    await cp(join(root, ".niksi", "skills"), join(root, "mine"), { recursive: true });
+    const path = join(root, ".claude", "skills", "alpha");
+    await rm(path);
+    await symlink(target, path);
+    const { ino } = await lstat(path);
+
+    const source = command === "add" ? [pathToFileURL(join(tmp, "source")).href] : [];
+    const result = await runCli(root, command, ...source, ...flags);
+
+    expect((await lstat(path)).ino).toBe(ino);
+    expect(result.exitCode).toBe(to === "the canonical copy" ? 0 : 1);
+  }
 });
 
 test("install removes the last skill when a pull empties the lockfile", async () => {

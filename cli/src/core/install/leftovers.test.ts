@@ -166,6 +166,22 @@ test.each([
   },
 );
 
+test.each([
+  ["dropped, and the record says it is a copy", false, false],
+  ["disabled, and only the lockfile says it is a copy", true, true],
+])("removeLeftovers keeps a copy in the canonical directory: %s", async (_, disabled, asLink) => {
+  const lock = emptyLock();
+  const destination: Destination = { ...PATH_COPY, root: ".niksi/skills" } as Destination;
+  await apply(destination, "demo", lock);
+  if (asLink) await apply({ ...LINK, agents: [] });
+  if (disabled) lock.skills["demo"]!.disabled = true;
+
+  const kept = await found(disabled ? lock : emptyLock());
+
+  expect(await read(".niksi", "skills", "demo", "SKILL.md")).toBe("hello\n");
+  expect(kept).toEqual([["demo", "copied", [".niksi/skills/demo"]]]);
+});
+
 test("removeLeftovers names every copy when the last write covered fewer agents", async () => {
   await apply(COPIES);
   await apply({ ...COPIES, agents: ["claude"], managed: ["claude"] } as Destination);

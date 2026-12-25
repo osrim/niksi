@@ -162,6 +162,10 @@ not offered.
    know, or has an entry of the wrong shape, `adopt` prints one warning that
    names the file and the problem. It still reads the valid entries, and still
    offers every skill. The exit code doesn't change.
+   A skill that you installed with `npx skills add --rename` never matches,
+   because its `SKILL.md` holds the new name. `adopt` warns, records it as a
+   local source without upstream updates, and prints the `nik add` command that
+   installs it under its first name.
 
 A source from `SKILL.md` or from the `npx skills` lockfile can't ask you for
 anything: SSH fails instead of asking for a passphrase or for approval of an

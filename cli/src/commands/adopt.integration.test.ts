@@ -273,6 +273,39 @@ test("adopt matches skills whose npx skills folder is spelled unlike the name in
   for (const entry of Object.values(lock)) expect(entry).toMatchObject({ source: url, commit });
 });
 
+test("adopt says on stderr that a skill npx skills renamed gets no updates", async () => {
+  const dir = await project("npx-renamed");
+  await writeSkillMd(
+    join(dir, ".claude", "skills", "my-pdf"),
+    V1.replace("name: pdf", "name: my-pdf"),
+  );
+  await writeFile(
+    join(dir, "skills-lock.json"),
+    JSON.stringify({ skills: { "my-pdf": { ...npxEntry("0"), skillName: "pdf" } }, version: 2 }),
+  );
+  const adopted = await runCli(dir, "adopt", "--all", "-y");
+  expect(adopted.exitCode).toBe(0);
+  expect(adopted.stderr).toContain("my-pdf: npx skills renamed it from pdf");
+  expect(adopted.stderr).toContain(`\`nik add ${repoUrl} pdf -p\``);
+  expect((await readLockJson(dir))["my-pdf"]).toMatchObject({ source: "local:." });
+});
+
+test("adopt offers --source for a broken lockfile only while the run can be cancelled", async () => {
+  const dir = await npxProject("npx-advice", "{");
+  const asked = await runTerminal(
+    dir,
+    [{ on: "Adopt 1 skill?", send: "\u001b[B\r" }],
+    "adopt",
+    "pdf",
+  );
+  expect(asked.stdout).toContain("--source owner/repo");
+  expect(existsSync(join(dir, "niksi-lock.json"))).toBe(false);
+
+  const accepted = await runCli(dir, "adopt", "--all", "-y");
+  expect(accepted.stderr).toContain("gets no updates");
+  expect(accepted.stderr).not.toContain("--source");
+});
+
 test("adopt -g reads the npx skills lockfile under XDG_STATE_HOME", async () => {
   const state = join(tmp, "state");
   await writeSkillMd(join(tmp, ".claude", "skills", "pdf"), V1);

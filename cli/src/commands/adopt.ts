@@ -73,6 +73,8 @@ interface Resolved {
   integrity: string;
   matched: boolean;
   note: string;
+  // Set when the skill stays local because `npx skills` rewrote its name.
+  renamed?: { from: string; source: string };
 }
 
 const SOURCE_REMEDY = "Pass the source alone: owner/repo, a Git URL, or a local path.";
@@ -110,7 +112,11 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     return;
   }
 
-  const resolved = await resolveAll(selected, { scope, from, policy }, report);
+  const resolved = await resolveAll(
+    selected,
+    { scope, from, policy, yes: options.yes === true },
+    report,
+  );
   if (resolved.length === 0) {
     printRecap(report);
     return;
@@ -341,6 +347,7 @@ interface Resolving {
   scope: Scope;
   from: Source | undefined;
   policy: ProjectPolicy | undefined;
+  yes: boolean;
 }
 
 const resolveOne = async (
@@ -355,8 +362,29 @@ const resolveOne = async (
   const refused = sourceViolation(policy, source.id);
   if (refused !== undefined) throw new Error(String(safe`${refused}\n${POLICY_REMEDY}`));
   const match = await matchSkill(source, { name: skill.name, files: skill.files, ...hint });
-  if (!match) return asLocal(skill, scope, `no match in ${friendlySource(source.display)}`);
+  if (!match) {
+    const local = asLocal(skill, scope, `no match in ${friendlySource(source.display)}`);
+    return hint?.renamedFrom === undefined
+      ? local
+      : { ...local, renamed: { from: hint.renamedFrom, source: hint.source } };
+  }
   return asMatched(skill, source.forScope(scope), match, hint);
+};
+
+const NO_UPDATES = "A skill recorded without its source gets no updates.";
+
+const warnRenamed = (resolved: Resolved[], scope: Scope): void => {
+  for (const { skill, renamed } of resolved) {
+    if (!renamed) continue;
+    const add = nikCommand(
+      "add",
+      [renamed.source, renamed.from],
+      [scope === "global" ? "-g" : "-p"],
+    );
+    logWarn(
+      safe`${skillName(skill.name)}: npx skills renamed it from ${renamed.from}, so it does not match its source\n${NO_UPDATES} To get updates, install it under its first name: \`${add}\`.`,
+    );
+  }
 };
 
 const resolveAll = async (
@@ -364,12 +392,11 @@ const resolveAll = async (
   resolving: Resolving,
   report: RunReport,
 ): Promise<Resolved[]> => {
-  const { scope, from } = resolving;
+  const { scope, from, yes } = resolving;
   const { hints, problem }: SkillsLock = from ? { hints: new Map() } : await readSkillsLock(scope);
   if (problem !== undefined) {
-    logWarn(
-      safe`${problem}\nA skill recorded without its source gets no updates. To name the source, pass \`--source owner/repo\`.`,
-    );
+    const remedy = yes ? "" : " To name it, cancel and run again with `--source owner/repo`.";
+    logWarn(safe`${problem}\n${NO_UPDATES}${remedy}`);
   }
   const failed: Array<[string, unknown]> = [];
   const resolved = await withSpinner(
@@ -394,6 +421,7 @@ const resolveAll = async (
     logSkillError(name, error);
     report.skills.push({ kind: "failed", name, error: errorText(error) });
   }
+  warnRenamed(resolved, scope);
   return resolved;
 };
 

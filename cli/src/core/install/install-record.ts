@@ -140,6 +140,23 @@ export const endProofs = async (scope: Scope, name: string): Promise<void> => {
   }
 };
 
+// For files that stay when their entry goes. A record that this version can't see or read may still
+// hold their proof, and a later run that can would delete them, so this throws for one too.
+export const retireProofs = async (scope: Scope, name: string): Promise<void> => {
+  const path = recordPath(scope, name);
+  if (!(await isReachable(scope))) {
+    throw new Error(
+      `cannot delete ${tildify(path)}: a folder on the way is a symlink\nPut the real folder there, or delete the symlink. Then run the command again.`,
+    );
+  }
+  await endProofs(scope, name);
+  const stats = await statsOf(path);
+  if (stats === undefined || (stats.isFile() && parsed(await readFile(path, "utf8")))) return;
+  throw new Error(
+    `cannot delete ${tildify(path)}: this version of nik cannot read it\nDelete it yourself. Then run the command again.`,
+  );
+};
+
 export const forgetSkill = async (scope: Scope, name: string): Promise<void> => {
   if ((await recordOf(scope, name)) === undefined) return;
   await rm(recordPath(scope, name), { force: true }).catch(() => undefined);

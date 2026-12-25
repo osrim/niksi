@@ -20,6 +20,7 @@ import { integrityOf } from "../skill/integrity.ts";
 import {
   directoryState,
   endProofs,
+  retireProofs,
   forgetSkill,
   readRecord,
   recordOf,
@@ -206,6 +207,24 @@ test.skipIf(process.getuid?.() === 0).each([
 
   expect((ended as Error).message).toContain("installed/demo.json");
   expect(await stateOf(dir)).toBe("unchanged");
+});
+
+test("retireProofs deletes a record, and throws for one that it can't see or read", async () => {
+  const dir = join(root, ".claude", "skills", "demo");
+  await record([await write(dir)]);
+  await retireProofs("project", "demo");
+  await retireProofs("project", "demo");
+  expect(await names()).toEqual([]);
+
+  await plant("demo.json", JSON.stringify({ version: 2 }));
+  await expect(retireProofs("project", "demo")).rejects.toThrow("cannot read it");
+  await rm(join(folder, "demo.json"));
+
+  await record([await write(dir)]);
+  await rename(folder, `${folder}-real`);
+  await symlink(`${folder}-real`, folder);
+  await expect(retireProofs("project", "demo")).rejects.toThrow("is a symlink");
+  expect(existsSync(join(`${folder}-real`, "demo.json"))).toBe(true);
 });
 
 test("a scope neither reads, writes, nor forgets the record of the other scope", async () => {

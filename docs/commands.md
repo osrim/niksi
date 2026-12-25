@@ -156,8 +156,19 @@ not offered.
    writes it.
 3. The entry with the skill's name in the lockfile of `npx skills`:
    `skills-lock.json` at the project root in project scope, or
-   `~/.agents/.skill-lock.json` in global scope. Entries from a Git
-   repository count. Local and npm entries don't.
+   `~/.agents/.skill-lock.json` in global scope, or
+   `$XDG_STATE_HOME/skills/.skill-lock.json` when that variable is set. Entries
+   from a Git repository count. Local and npm entries don't. A name such as
+   `Base Skill` counts for the folder `base-skill`, where `npx skills` puts it.
+   When the file can't be read, isn't valid JSON, has a version `adopt` doesn't
+   know, or has an entry of the wrong shape, `adopt` prints one warning that
+   names the file and the problem. It still reads the valid entries, and still
+   offers every skill. The exit code doesn't change.
+   A skill that you installed with `npx skills add --rename` never matches,
+   because its `SKILL.md` holds the new name. `adopt` warns, records it as a
+   local source without upstream updates, and names its source and its first
+   name. It prints a `nik add` command only when that command installs the skill
+   with that name from the same path.
 
 A source from `SKILL.md` or from the `npx skills` lockfile can't ask you for
 anything: SSH fails instead of asking for a passphrase or for approval of an

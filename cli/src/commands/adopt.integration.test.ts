@@ -16,10 +16,13 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { $ } from "bun";
 import {
+  cli,
+  cliEnv,
   cliRunner,
   commitAll,
   initRepo,
   makeSkill,
+  tagHead,
   terminalRunner,
   type RunCli,
   type RunTerminal,
@@ -159,6 +162,297 @@ test("an npx skills copy and its symlink match the commit in skills-lock.json, t
   expect(updated.exitCode).toBe(0);
   expect((await readLockJson(dir))["pdf"]).toMatchObject({ commit: commits[1] });
   expect(await readFile(join(dir, ".agents", "skills", "pdf", "SKILL.md"), "utf8")).toBe(V2);
+});
+
+// Shape of the file that `npx skills` 1.12.2 writes. An empty computedHash is an unverified entry.
+const npxEntry = (computedHash: string): Record<string, unknown> => ({
+  commit: commits[0],
+  computedHash,
+  skillPath: "skills/pdf/SKILL.md",
+  source: repoUrl,
+  sourceType: "git",
+});
+
+const npxProject = async (name: string, lockfile: string | undefined): Promise<string> => {
+  const dir = await project(name);
+  await writeSkillMd(join(dir, ".claude", "skills", "pdf"), V1);
+  await makeSkill(join(dir, ".claude", "skills"), "notes");
+  if (lockfile !== undefined) await writeFile(join(dir, "skills-lock.json"), lockfile);
+  return dir;
+};
+
+test("adopt --all matches the skills in a version 2 skills-lock.json and warns about nothing", async () => {
+  const dir = await npxProject(
+    "npx-v2",
+    JSON.stringify({ skills: { pdf: npxEntry("") }, version: 2 }),
+  );
+  const adopted = await runCli(dir, "adopt", "--all", "-y");
+  expect(adopted.exitCode).toBe(0);
+  expect(adopted.stderr).not.toContain("skills-lock.json");
+  const lock = await readLockJson(dir);
+  expect(lock["pdf"]).toMatchObject({ source: repoUrl, commit: commits[0], track: "auto" });
+  expect(lock["notes"]).toMatchObject({ source: "local:." });
+});
+
+test("adopt warns once on stderr about a skills-lock.json it cannot use, and still adopts", async () => {
+  const cases: Array<[name: string, lockfile: string, problem: string, pdfSource: string]> = [
+    [
+      "version-4",
+      JSON.stringify({ skills: { pdf: npxEntry("0") }, version: 4 }),
+      "unsupported lockfile version 4",
+      "local:.",
+    ],
+    ["not-json", "<<<<<<< HEAD\n", "not valid JSON", "local:."],
+    [
+      "bad-entry",
+      JSON.stringify({ skills: { notes: { source: 7 }, pdf: npxEntry("0") }, version: 2 }),
+      "invalid entry for notes",
+      repoUrl,
+    ],
+  ];
+  for (const [name, lockfile, problem, pdfSource] of cases) {
+    const dir = await npxProject(`npx-${name}`, lockfile);
+    const adopted = await runCli(dir, "adopt", "--all", "-y");
+    expect(adopted.exitCode).toBe(0);
+    expect(adopted.stderr.split("skills-lock.json").length - 1).toBe(1);
+    expect(adopted.stderr).toContain(`skills-lock.json: ${problem}\n`);
+    expect(adopted.stdout).not.toContain(problem);
+    const lock = await readLockJson(dir);
+    expect(lock["pdf"]).toMatchObject({ source: pdfSource });
+    expect(lock["notes"]).toMatchObject({ source: "local:." });
+  }
+});
+
+test("adopt warns about a skills-lock.json it cannot open, and not about a missing one", async () => {
+  const unreadable = await npxProject("npx-unreadable", undefined);
+  await mkdir(join(unreadable, "skills-lock.json"));
+  const warned = await runCli(unreadable, "adopt", "--all", "-y");
+  expect(warned.exitCode).toBe(0);
+  expect(warned.stderr).toContain("skills-lock.json: cannot be read (EISDIR)\n");
+
+  const missing = await runCli(await npxProject("npx-none", undefined), "adopt", "--all", "-y");
+  expect(missing.exitCode).toBe(0);
+  expect(missing.stderr).not.toContain("skills-lock.json");
+});
+
+test("adopt -g warns about the global lockfile of npx skills by its own name", async () => {
+  const lockfile = join(tmp, ".agents", ".skill-lock.json");
+  const skill = join(tmp, ".claude", "skills", "global-notes");
+  await writeSkillMd(skill, V1.replaceAll("pdf", "global-notes"));
+  await mkdir(join(tmp, ".agents"), { recursive: true });
+  await writeFile(lockfile, JSON.stringify({ version: 9, skills: {} }));
+  try {
+    const adopted = await runCli(tmp, "adopt", "global-notes", "-g", "-y");
+    expect(adopted.exitCode).toBe(0);
+    expect(adopted.stderr).toContain("~/.agents/.skill-lock.json: unsupported lockfile version 9");
+  } finally {
+    await rm(lockfile);
+    await runCli(tmp, "remove", "global-notes", "-g", "-y");
+  }
+});
+
+test("adopt matches skills whose npx skills folder is spelled unlike the name in the lockfile", async () => {
+  const names = { "Base Skill": "base-skill", "Foo-Bar": "foo-bar", ["__proto__"]: "__proto__" };
+  const source = join(tmp, "npx-names-repo");
+  const url = `file://${source}`;
+  const dir = await project("npx-names");
+  const entries: string[] = [];
+  await mkdir(source);
+  await initRepo(source);
+  for (const [name, folder] of Object.entries(names)) {
+    const text = V1.replace("name: pdf", `name: ${name}`);
+    await writeSkillMd(join(source, "skills", folder), text);
+    await writeSkillMd(join(dir, ".claude", "skills", folder), text);
+    const entry = { ...npxEntry("0"), source: url, skillPath: `skills/${folder}/SKILL.md` };
+    entries.push(`${JSON.stringify(name)}:${JSON.stringify(entry)}`);
+  }
+  const commit = await commitAll(source, "skills");
+  await writeFile(join(dir, "skills-lock.json"), `{"skills":{${entries.join(",")}},"version":2}`);
+
+  const adopted = await runCli(dir, "adopt", "--all", "-y");
+  expect(adopted.exitCode).toBe(0);
+  const lock = await readLockJson(dir);
+  expect(Object.keys(lock).toSorted()).toEqual(["__proto__", "base-skill", "foo-bar"]);
+  for (const entry of Object.values(lock)) expect(entry).toMatchObject({ source: url, commit });
+});
+
+interface RenamedCase {
+  from: string;
+  dir: string;
+  alias: string;
+  ref?: string;
+}
+
+// Adopts skills that `npx skills` renamed, and returns what each warning advises.
+const adoptRenamed = async (
+  dir: string,
+  source: string,
+  cases: RenamedCase[],
+): Promise<Map<string, string>> => {
+  const skills: Record<string, unknown> = {};
+  for (const { from, dir: path, alias, ref } of cases) {
+    await writeSkillMd(
+      join(dir, ".claude", "skills", alias),
+      V1.replace("name: pdf", `name: ${alias}`),
+    );
+    skills[alias] = {
+      ...npxEntry("0"),
+      source,
+      skillName: from,
+      skillPath: join(path, "SKILL.md"),
+      ...(ref === undefined ? {} : { ref }),
+    };
+  }
+  await writeFile(join(dir, "skills-lock.json"), JSON.stringify({ skills, version: 2 }));
+  const adopted = await runCli(dir, "adopt", "--all", "-y");
+  expect(adopted.exitCode).toBe(0);
+  const advice = new Map<string, string>();
+  for (const { from, alias } of cases) {
+    const warning = adopted.stderr.split("\u25B2").find((text) => text.includes(` ${alias}: `));
+    expect(warning).toContain(`${alias}: npx skills renamed it from ${from}`);
+    expect(warning).toContain("gets no updates");
+    advice.set(alias, /To get updates, (?<advice>.*)\./u.exec(warning!)!.groups!["advice"]!);
+  }
+  return advice;
+};
+
+// Runs the command in some advice in a shell, as a person who pastes it does.
+const paste = async (
+  dir: string,
+  advice: string,
+): Promise<{ exitCode: number; stderr: string }> => {
+  const command = /`(?<command>nik add .*)`/u.exec(advice)!.groups!["command"]!;
+  const script = `nik() { sub=$1; shift; '${process.execPath}' '${cli}' "$sub" --agent claude -y "$@"; }\n${command}`;
+  const ran = await $`sh -c ${script}`.cwd(dir).env(cliEnv(tmp)).nothrow().quiet();
+  return { exitCode: ran.exitCode, stderr: ran.stderr.toString() };
+};
+
+const renamedRepo = async (name: string, skills: Array<[string, string]>): Promise<string> => {
+  const path = join(tmp, name);
+  await mkdir(path);
+  await initRepo(path);
+  for (const [skillDir, declared] of skills) {
+    await writeSkillMd(join(path, skillDir), V1.replace("name: pdf", `name: ${declared}`));
+  }
+  await commitAll(path, "skills");
+  return path;
+};
+
+test("the command printed for a renamed skill installs it from its source", async () => {
+  const path = await renamedRepo("renamed-repo", [
+    ["pdf", "pdf"],
+    ["tools/base skill", "Base Skill"],
+    ["Foo", "Foo-Bar"],
+    ["it's one", "Twin"],
+    ["other", "Twin"],
+    ["-lead", "lead"],
+  ]);
+  await tagHead(path, "v1.0.0");
+  const source = `file://${path}`;
+  const cases = [
+    { from: "pdf", dir: "pdf", alias: "my-pdf", ref: "v1.0.0", name: "pdf" },
+    { from: "Base Skill", dir: "tools/base skill", alias: "my-base", name: "base-skill" },
+    { from: "Foo-Bar", dir: "Foo", alias: "my-foo", name: "foo-bar" },
+    { from: "Twin", dir: "it's one", alias: "my-twin", name: "twin" },
+    { from: "lead", dir: "-lead", alias: "my-lead", name: "lead" },
+  ];
+  const dir = await project("renamed-commands");
+  const advice = await adoptRenamed(dir, source, cases);
+  for (const { alias, name, dir: skillPath, ref } of cases) {
+    expect(await paste(dir, advice.get(alias)!)).toMatchObject({ exitCode: 0 });
+    expect((await readLockJson(dir))[name]).toMatchObject({
+      source,
+      path: skillPath,
+      ...(ref === undefined ? { track: "auto" } : { track: "pin", pinnedAs: ref }),
+    });
+  }
+  const lock = await readLockJson(dir);
+  for (const { alias } of cases) expect(lock[alias]).toMatchObject({ source: "local:." });
+});
+
+test("adopt prints no command when the release that nik add picks holds another skill at the path", async () => {
+  const path = await renamedRepo("renamed-reused", [["skills/base", "File Tools"]]);
+  await tagHead(path, "v1.0.0");
+  await rename(join(path, "skills", "base"), join(path, "skills", "files"));
+  await writeSkillMd(join(path, "skills", "base"), V1.replace("name: pdf", "name: Base Skill"));
+  await commitAll(path, "reuse the path");
+  const dir = await project("renamed-reused-project");
+  const advice = await adoptRenamed(dir, `file://${path}`, [
+    { from: "Base Skill", dir: "skills/base", alias: "my-base" },
+  ]);
+  expect(advice.get("my-base")).toBe(`look for Base Skill in ${path}`);
+});
+
+test("adopt prints no command for a renamed skill that nik add does not offer", async () => {
+  const path = await renamedRepo("renamed-hidden", [
+    ["skills/pdf", "pdf"],
+    [".claude/skills/deep", "Deep"],
+  ]);
+  const dir = await project("renamed-hidden-project");
+  const advice = await adoptRenamed(dir, `file://${path}`, [
+    { from: "Deep", dir: ".claude/skills/deep", alias: "my-deep" },
+  ]);
+  expect(advice.get("my-deep")).toBe(`look for Deep in ${path}`);
+});
+
+test("adopt prints no command for a renamed skill whose first name is taken", async () => {
+  const path = await renamedRepo("renamed-taken", [["skills/base", "Base Skill"]]);
+  const dir = await project("renamed-taken-project");
+  const advice = await adoptRenamed(dir, `file://${path}`, [
+    { from: "Base Skill", dir: "skills/base", alias: "base-skill" },
+  ]);
+  expect(advice.get("base-skill")).toBe(`look for Base Skill in ${path}`);
+});
+
+test("adopt says on stderr that a skill npx skills renamed gets no updates", async () => {
+  const dir = await project("npx-renamed");
+  await writeSkillMd(
+    join(dir, ".claude", "skills", "my-pdf"),
+    V1.replace("name: pdf", "name: my-pdf"),
+  );
+  await writeFile(
+    join(dir, "skills-lock.json"),
+    JSON.stringify({ skills: { "my-pdf": { ...npxEntry("0"), skillName: "pdf" } }, version: 2 }),
+  );
+  const adopted = await runCli(dir, "adopt", "--all", "-y");
+  expect(adopted.exitCode).toBe(0);
+  expect(adopted.stderr).toContain("my-pdf: npx skills renamed it from pdf");
+  expect(adopted.stderr).toContain(`\`nik add ${repoUrl} skills/pdf -p\``);
+  expect((await readLockJson(dir))["my-pdf"]).toMatchObject({ source: "local:." });
+});
+
+test("adopt offers --source for a broken lockfile only while the run can be cancelled", async () => {
+  const dir = await npxProject("npx-advice", "{");
+  const asked = await runTerminal(
+    dir,
+    [{ on: "Adopt 1 skill?", send: "\u001b[B\r" }],
+    "adopt",
+    "pdf",
+  );
+  expect(asked.stdout).toContain("--source owner/repo");
+  expect(existsSync(join(dir, "niksi-lock.json"))).toBe(false);
+
+  const accepted = await runCli(dir, "adopt", "--all", "-y");
+  expect(accepted.stderr).toContain("gets no updates");
+  expect(accepted.stderr).not.toContain("--source");
+});
+
+test("adopt -g reads the npx skills lockfile under XDG_STATE_HOME", async () => {
+  const state = join(tmp, "state");
+  await writeSkillMd(join(tmp, ".claude", "skills", "pdf"), V1);
+  await mkdir(join(state, "skills"), { recursive: true });
+  await writeFile(
+    join(state, "skills", ".skill-lock.json"),
+    JSON.stringify({ skills: { pdf: { ...npxEntry("0"), sourceUrl: repoUrl } }, version: 3 }),
+  );
+  const listed = cliRunner(tmp, { XDG_STATE_HOME: state });
+  try {
+    const adopted = await listed(tmp, "adopt", "pdf", "-g", "-y");
+    expect(adopted.exitCode).toBe(0);
+    expect(adopted.stdout).toContain("from ~/state/skills/.skill-lock.json");
+  } finally {
+    await runCli(tmp, "remove", "pdf", "-g", "-y");
+  }
 });
 
 test("an adopted npx copy whose real directory is gone is missing, and install restores it", async () => {

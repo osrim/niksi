@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { z } from "zod";
-import { projectRoot, userHome, type Scope } from "../paths.ts";
+import { envPath, projectRoot, tildify, userHome, type Scope } from "../paths.ts";
 import type { SkillFile } from "../skill/files.ts";
 import { parseFrontmatter } from "../skill/frontmatter.ts";
 import { parseCoordinate } from "./coordinate.ts";
+import { npxFolder } from "./npx-folder.ts";
 
 // Where another installer says a skill came from. `match.ts` checks it against the content.
 export interface UpstreamHint {
@@ -12,6 +13,8 @@ export interface UpstreamHint {
   path?: string;
   pinned?: string;
   tree?: string;
+  // The name in the source, when the installer rewrote it on disk.
+  renamedFrom?: string;
   via: string;
 }
 
@@ -44,7 +47,7 @@ const optional = <K extends string>(
 ): Partial<Record<K, string>> =>
   (value === undefined ? {} : { [key]: value }) as Partial<Record<K, string>>;
 
-const readSkillMd = (files: SkillFile[]): Record<string, unknown> => {
+export const readSkillMd = (files: SkillFile[]): Record<string, unknown> => {
   const skill = files.find((file) => file.path === "SKILL.md");
   if (!skill) return {};
   try {
@@ -74,24 +77,32 @@ export const ghSkillHint = (files: SkillFile[]): UpstreamHint | undefined => {
   };
 };
 
-// `npx skills` writes version 1 in the project and version 3 in ~/.agents, which gh skill shares.
-const SkillsLockSchema = z.object({
-  version: z.literal([1, 3]),
-  skills: z.record(
-    z.string(),
-    z.object({
-      source: z.string(),
-      sourceType: z.string(),
-      sourceUrl: z.string().optional(),
-      skillPath: z.string().optional(),
-      ref: z.string().optional(),
-      pinnedRef: z.string().optional(),
-      skillFolderHash: z.string().optional(),
-    }),
-  ),
+// `npx skills` writes versions 1 and 2 in the project and version 3 in ~/.agents, which gh skill shares.
+const VersionSchema = z.object({
+  version: z.literal([1, 2, 3], {
+    error: (issue) =>
+      issue.input === undefined
+        ? "missing version"
+        : `unsupported lockfile version ${JSON.stringify(issue.input)}`,
+  }),
 });
 
-type SkillsLockEntry = z.infer<typeof SkillsLockSchema>["skills"][string];
+const SkillsSchema = z.object({
+  skills: z.record(z.string(), z.unknown(), { error: "skills must be an object" }),
+});
+
+const EntrySchema = z.object({
+  source: z.string(),
+  sourceType: z.string(),
+  sourceUrl: z.string().optional(),
+  skillPath: z.string().optional(),
+  skillName: z.string().optional(),
+  ref: z.string().optional(),
+  pinnedRef: z.string().optional(),
+  skillFolderHash: z.string().optional(),
+});
+
+type SkillsLockEntry = z.infer<typeof EntrySchema>;
 
 const GITHUB_SHORTHAND = /^[\w.-]+\/[\w.-]+$/u;
 
@@ -115,36 +126,87 @@ const entryHint = (entry: SkillsLockEntry, via: string): UpstreamHint | undefine
     ...optional("path", path),
     ...optional("pinned", entry.pinnedRef ?? entry.ref),
     ...optional("tree", entry.skillFolderHash),
+    ...optional("renamedFrom", entry.skillName),
     via,
   };
 };
 
-export const skillsLockHints = (raw: string, via: string): Map<string, UpstreamHint> => {
-  const hints = new Map<string, UpstreamHint>();
-  let parsed: z.ZodSafeParseResult<z.infer<typeof SkillsLockSchema>>;
+// `hints` is keyed by the names in the lockfile. `skillsLockHint` finds the one for a folder.
+export interface SkillsLock {
+  hints: Map<string, UpstreamHint>;
+  problem?: string;
+}
+
+const unusable = (via: string, problem: string): SkillsLock => ({
+  hints: new Map(),
+  problem: `${via}: ${problem}`,
+});
+
+export const parseSkillsLock = (raw: string, via: string): SkillsLock => {
+  let json: unknown;
   try {
-    parsed = SkillsLockSchema.safeParse(JSON.parse(raw));
+    json = JSON.parse(raw);
   } catch {
-    return hints;
+    return unusable(via, "not valid JSON");
   }
-  if (!parsed.success) return hints;
-  for (const [name, entry] of Object.entries(parsed.data.skills)) {
-    const hint = entryHint(entry, via);
+  if (typeof json !== "object" || json === null || Array.isArray(json)) {
+    return unusable(via, "not a JSON object");
+  }
+  const version = VersionSchema.safeParse(json);
+  if (!version.success) return unusable(via, version.error.issues[0]!.message);
+  const shape = SkillsSchema.safeParse(json);
+  if (!shape.success) return unusable(via, shape.error.issues[0]!.message);
+  const hints = new Map<string, UpstreamHint>();
+  const malformed: string[] = [];
+  // Zod drops a skill named `__proto__`, so the names come from the parsed JSON.
+  const { skills } = json as z.infer<typeof SkillsSchema>;
+  for (const [name, value] of Object.entries(skills)) {
+    const entry = EntrySchema.safeParse(value);
+    if (!entry.success) {
+      malformed.push(name);
+      continue;
+    }
+    const hint = entryHint(entry.data, via);
     if (hint) hints.set(name, hint);
   }
-  return hints;
+  if (malformed.length === 0) return { hints };
+  const entries = malformed.length === 1 ? "invalid entry" : "invalid entries";
+  return { hints, problem: `${via}: ${entries} for ${malformed.join(", ")}` };
+};
+
+// The lockfile holds the name that SKILL.md declares, and the folder a sanitized form of it. Two
+// names can share a folder: the declared name says which one was installed last.
+export const skillsLockHint = (
+  hints: Map<string, UpstreamHint>,
+  skill: { name: string; files: SkillFile[] },
+): UpstreamHint | undefined => {
+  const names = [...hints.keys()].filter((name) => npxFolder(name) === skill.name);
+  const declared = readSkillMd(skill.files)["name"];
+  const name =
+    names.find((candidate) => candidate === declared) ??
+    (hints.has(skill.name) || names.length !== 1 ? skill.name : names[0]!);
+  return hints.get(name);
+};
+
+const globalLockPath = (): string => {
+  const state = envPath("XDG_STATE_HOME", false);
+  return state === undefined
+    ? join(userHome(), ".agents", ".skill-lock.json")
+    : join(state, "skills", ".skill-lock.json");
 };
 
 export const skillsLockPath = (scope: Scope): string =>
-  scope === "project"
-    ? join(projectRoot(), "skills-lock.json")
-    : join(userHome(), ".agents", ".skill-lock.json");
+  scope === "project" ? join(projectRoot(), "skills-lock.json") : globalLockPath();
 
-export const readSkillsLockHints = async (scope: Scope): Promise<Map<string, UpstreamHint>> => {
+export const readSkillsLock = async (scope: Scope): Promise<SkillsLock> => {
   const file = skillsLockPath(scope);
-  const raw = await readFile(file, "utf8").catch(() => "");
-  return skillsLockHints(
-    raw,
-    scope === "project" ? "skills-lock.json" : "~/.agents/.skill-lock.json",
-  );
+  const via = scope === "project" ? "skills-lock.json" : tildify(file);
+  let raw: string;
+  try {
+    raw = await readFile(file, "utf8");
+  } catch (e) {
+    const { code } = e as NodeJS.ErrnoException;
+    return code === "ENOENT" ? { hints: new Map() } : unusable(via, `cannot be read (${code})`);
+  }
+  return parseSkillsLock(raw, via);
 };

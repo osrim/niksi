@@ -9,21 +9,26 @@ import {
   isBlob,
   isBranch,
   isTag,
-  lsTreeEntries,
   pathHistory,
-  prefetchBlobs,
-  readBlobs,
   subtreeOid,
-  type TreeEntry,
 } from "./git.ts";
 import { diffFiles, noDiff } from "./files-diff.ts";
-import { MODE_GITLINK, isSkillContent, type SkillFile } from "../skill/files.ts";
+import type { SkillFile } from "../skill/files.ts";
 import { discoverPaths, discoverSkills, type DiscoveredSkill } from "./discover.ts";
 import { repoName, type RefNamespace } from "./coordinate.ts";
 import { resolveRevision, resolveUpstream, type Revision } from "./revision.ts";
 import type { InstalledSkill } from "../install/destination.ts";
 import type { Scope } from "../paths.ts";
-import type { Anchored, Changes, PastContent, SkillContent, Upstream, Source } from "./index.ts";
+import { readSkills } from "./read-skills.ts";
+import type {
+  Anchored,
+  Changes,
+  PastContent,
+  SkillContent,
+  SkillRead,
+  Upstream,
+  Source,
+} from "./index.ts";
 
 // How many commits that changed a skill path `history` reads back from the newest.
 const HISTORY_LIMIT = 100;
@@ -48,14 +53,6 @@ const qualifiedRef = async (
   // findRef tries a branch first, so a tag keeps its prefix when a branch has its name.
   return (await isBranch(clone, name)) ? `refs/tags/${name}` : name;
 };
-
-const pathInSkill = (entry: TreeEntry, skill: string): string =>
-  entry.path.slice(skill ? skill.length + 1 : 0);
-
-const skillEntries = async (clone: string, commit: string, skill: string): Promise<TreeEntry[]> =>
-  (await lsTreeEntries(clone, commit, skill)).filter(
-    (entry) => entry.mode !== MODE_GITLINK && isSkillContent(pathInSkill(entry, skill)),
-  );
 
 const requireCommit = (rev: string | undefined): string => {
   if (!rev) throw new Error("git source: no commit to read");
@@ -154,31 +151,20 @@ export class GitSource implements Source {
     return { dir: segments.join("/") };
   }
 
-  async prefetch(contents: SkillContent[], onProgress?: FetchProgress): Promise<void> {
-    const clone = await this.clone();
-    const entries = await Promise.all(
-      contents.map(({ commit, path }) => skillEntries(clone, requireCommit(commit), path)),
-    );
-    await prefetchBlobs(
-      clone,
-      entries.flat().map((entry) => entry.oid),
-      onProgress,
-    );
+  async readSkills(contents: SkillContent[], onProgress?: FetchProgress): Promise<SkillRead[]> {
+    let clone: string;
+    try {
+      clone = await this.clone();
+    } catch (error) {
+      return contents.map(() => error as Error);
+    }
+    return readSkills(clone, contents, onProgress);
   }
 
   async fetchFiles(rev: string | undefined, path: string): Promise<SkillFile[]> {
-    const commit = requireCommit(rev);
-    const clone = await this.clone();
-    const files = await skillEntries(clone, commit, path);
-    const contents = await readBlobs(
-      clone,
-      files.map((entry) => entry.oid),
-    );
-    return files.map((entry, index) => ({
-      path: pathInSkill(entry, path),
-      content: contents[index]!,
-      mode: entry.mode,
-    }));
+    const [files] = await this.readSkills([{ commit: rev, path }]);
+    if (files instanceof Error) throw files;
+    return files!;
   }
 
   // A pinned revision has one content. A followed one also has the branch head and older content.
@@ -190,11 +176,11 @@ export class GitSource implements Source {
   }
 
   // Both sides are what niksi installs, so a file it leaves out never shows in the diff.
-  async changes(from: InstalledSkill, after: SkillFile[], _installed: string): Promise<Changes> {
+  async changes(before: SkillRead | undefined, after: SkillFile[]): Promise<Changes> {
+    if (before instanceof Error) return noDiff(before.message);
+    // A skill has at least one file, so none means that a rewritten upstream dropped the commit.
+    if (!before?.length) return noDiff("the recorded commit is missing upstream");
     try {
-      const before = await this.fetchFiles(commitOf(from), from.path);
-      // A skill has at least one file, so none means that a rewritten upstream dropped the commit.
-      if (before.length === 0) return noDiff("the recorded commit is missing upstream");
       return await diffFiles(before, after);
     } catch (error) {
       return noDiff((error as Error).message);

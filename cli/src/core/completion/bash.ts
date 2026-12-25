@@ -30,6 +30,11 @@ const valueArms = (command: CompletionCommand, agents: string[]): string[] =>
 const commandWords = (spec: CompletionSpec): string =>
   spec.commands.flatMap(offeredNames).join(" ");
 
+const firstArgument = (words: string): string[] => [
+  `      words="${words}"`,
+  `      for word in "\${COMP_WORDS[@]:at+1:COMP_CWORD-at-1}"; do [[ $word == -* ]] || words=""; done`,
+];
+
 const positionalLines = (command: CompletionCommand, spec: CompletionSpec): string[] => {
   switch (command.positional) {
     case "skills":
@@ -37,9 +42,9 @@ const positionalLines = (command: CompletionCommand, spec: CompletionSpec): stri
         `      [[ $cur == -* ]] || { _nik_skills ${command.name} "\${COMP_WORDS[@]:1:at-1}" "\${COMP_WORDS[@]:at+1:COMP_CWORD-at-1}"; return; }`,
       ];
     case "shells":
-      return [`      words="${SHELLS.join(" ")}"`];
+      return firstArgument(SHELLS.join(" "));
     case "commands":
-      return [`      words="${commandWords(spec)}"`];
+      return firstArgument(commandWords(spec));
     case "files":
       return [`      [[ $cur == -* ]] || { _nik_files -f; return; }`];
     case "none":
@@ -80,7 +85,7 @@ _nik_skills() {
 
 _nik() {
   local cur=\${COMP_WORDS[COMP_CWORD]} prev=\${COMP_WORDS[COMP_CWORD-1]}
-  local i at=0 command="" flags="" words=""
+  local i at=0 command="" flags="" words="" word
   # Bash breaks words at =, so --flag=value arrives as --flag, =, value.
   [[ $prev == = ]] && prev=\${COMP_WORDS[COMP_CWORD-2]}
   for ((i = 1; i < COMP_CWORD; i++)); do

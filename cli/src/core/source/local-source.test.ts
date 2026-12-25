@@ -81,7 +81,7 @@ const demo = {
 
 test("changes shows no diff when the installed content is missing", async () => {
   const changes = await new LocalSource(join(tmp, "repo")).changes(
-    demo,
+    undefined,
     [],
     join(tmp, "missing-store-entry"),
   );
@@ -103,7 +103,7 @@ const changesUnder = async (gitconfig: string): Promise<Changes> => {
   const source = new LocalSource(join(tmp, "repo"));
   try {
     process.env.GIT_CONFIG_GLOBAL = config;
-    return await source.changes(demo, await source.fetchFiles(undefined, demo.path), before);
+    return await source.changes(undefined, await source.fetchFiles(undefined, demo.path), before);
   } finally {
     restoreEnv();
   }

@@ -117,3 +117,9 @@ test.skipIf(!hasFish)(
     expect(await complete("nik help un")).toEqual(["uninstall"]);
   },
 );
+
+test.skipIf(!hasFish)("offers one argument to help and completion, which take one", async () => {
+  expect(await complete("nik help add un")).toEqual([]);
+  expect(await complete("nik completion bash z")).toEqual([]);
+  expect(await complete("nik help add --h")).toEqual(["--help"]);
+});

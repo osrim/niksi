@@ -16,6 +16,8 @@ import {
   type Upstream,
   type Source,
   type PastContent,
+  type SkillContent,
+  type SkillRead,
 } from "./index.ts";
 
 const NO_REVISION: Revision = { track: "auto" };
@@ -91,8 +93,12 @@ export class LocalSource implements Source {
     return Promise.resolve({ dir: segments.join("/") });
   }
 
-  prefetch(): Promise<void> {
-    return Promise.resolve();
+  async readSkills(contents: SkillContent[]): Promise<SkillRead[]> {
+    const read: SkillRead[] = [];
+    for (const { commit, path } of contents) {
+      read.push(await this.fetchFiles(commit, path).catch((error: Error) => error));
+    }
+    return read;
   }
 
   async fetchFiles(_rev: string | undefined, path: string): Promise<SkillFile[]> {
@@ -103,7 +109,11 @@ export class LocalSource implements Source {
     return Promise.resolve([{}]);
   }
 
-  async changes(_from: InstalledSkill, after: SkillFile[], installed: string): Promise<Changes> {
+  async changes(
+    _before: SkillRead | undefined,
+    after: SkillFile[],
+    installed: string,
+  ): Promise<Changes> {
     if (!existsSync(installed)) return noDiff("installed content is missing");
     return diffFiles(await readDirFiles(installed), after);
   }

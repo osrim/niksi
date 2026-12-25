@@ -33,9 +33,11 @@ cli/src/
     config.ts        remembered scope and agent choices
     patch.ts         a Git patch by file, with secrets masked, for the review and the report
     patch-stat.ts    changed line counts by file, from the masked patch
+    limit.ts         a cap on jobs that run at once
     paths.ts         XDG roots, project root, lockfile path
     policy.ts        lockfile entries and sources checked against the project policy
     project-config.ts niksi.json: project cooldown and project policy, read in project scope only
+    command-line.ts  the typed words split into command, names, and flags before cac parses the flags
     suggest.ts       command and option typo suggestions
     update-check.ts  latest release version check
     update-report.ts Markdown report of an update run
@@ -84,7 +86,9 @@ Every cut runs on masked text.
 `core/source/clone-cache.ts` owns the folders under `~/.cache/niksi/repos`, and `cloneOrFetch` in `core/source/git.ts` fills them. Runs never wait for each other to clone or fetch:
 
 - A clone is written into a work directory of its own (`<key>.new-*`), then renamed into place. A run that loses the rename deletes its own copy and fetches into the winner's clone.
-- A clone starts without file contents. `Source.prefetch` downloads the files of all the skills a command needs in one `git fetch` per source, also when they sit at different commits. `fetchFiles` and `changes` then read them from the clone. It names blobs and moves no ref, so several runs can fetch into one clone at once.
+- A clone starts without file contents. `Source.readSkills` reads the files of all the skills a command needs, also when they sit at different commits: `core/source/read-skills.ts` lists the files once per commit and gets the absent ones in one `git fetch`. The fetch names blobs and moves no ref, so several runs can fetch into one clone at once.
+- `readSkills` gives each skill its files or its own error. When a source can't be reached, it asks once. After any other failed fetch, such as one missing file, it reads each skill alone, so only the broken skill fails.
+- `git()` in `core/source/git.ts` starts every Git process. It runs at most 8 at once, because each one takes several file descriptors, and it fixes the language of Git's messages, because `niksi` reads them.
 - Git exits `1` when it can't update a ref, as when another run moves it during the fetch. `fetchClone` then fetches again, 3 times in all.
 - When a fetch into a clone fails, the run makes a new clone, which gets the next free name (`<key>.1`, `<key>.2`). The highest number is the current clone. When the failure was not about refs, the run first fetches into the old clone once more. If that works, the failure was a short one, and the run deletes its own copy.
 - A run deletes only the work directory it made itself. The replaced clones and the work directories of killed runs stay, because another run can still use them.
@@ -94,11 +98,13 @@ Every cut runs on masked text.
 
 `core/scan/skill-text.ts` reads the skill files for every scan rule. `readSkill` decides which files are read as text, and gives a `TextFile` for each one. A `TextFile` answers what a rule can ask about a file: its text and kind, its shell statements, prose sentences, fences, links, and hidden text, and how a place in it is judged. It works out each answer when a rule first asks, and keeps it until the scan ends. Two equal texts in one scan share their answers.
 
-`core/scan/rule-list.ts` holds each rule id with its confidence and its explanation: what the rule saw, and when that is normal and what to check. The screen, the report, and `audit --json` all read it from there. `prompt-injection` has one explanation per kind of phrase, and one finding per kind.
+`core/scan/rule-list.ts` holds each rule id with its confidence and its explanation: what the rule saw, and when that is normal and what to check. The screen, the report, and `audit --json` all read it from there. A rule whose patterns need different advice has `KINDS`, and gives each sighting the `explanation` that fits. A file still gives one finding, the strongest, which alone decides, counts, and is accepted. Its `kinds` are for display: `byExplanation` spreads them for the screen and the report, and `audit --json` leaves them out. When copies of a skill differ, `mergeCopies` gives one finding for each match, whatever the words around it, and keeps what the copies show as kinds.
+
+A rule gives a `RawFinding`, whose text can hold a secret. `finish` in `core/scan/index.ts` is the only way from there to a `Finding`: it masks and cuts every text, and no output function takes a raw one. A rule cuts a text only through `excerpt`, which masks before it cuts. What tells two findings apart is a `key` beside the finding, never in it, with only the secrets of `redact` masked, so two webhooks with one mask stay two findings. `planted-secrets.test.ts` plants secrets in every fire case of every rule and looks for them in each output.
 
 `core/scan/rules.ts` holds the scanners and turns what they detect into findings. A rule takes a `TextFile` and never decodes, maps, or splits a text itself. Text found inside a file, such as hidden or pushed text, goes back through `plainText`, which reads it as a plain text file.
 
-`core/scan/judged-finding.ts` turns what a rule saw into its finding. A `JudgedRule` reports sightings: where each match and its command start, the severity before judgement, and the text to quote. The module puts them in text order, asks whether a prohibition governs the command, lowers a match in a comment or in demoted prose, picks the strongest, words the detail, and builds the match list that `update` compares. `newFindings` words its findings through the same module. A quote with a `length`, as `prompt-injection` and the pattern rules give, shows only the words around its match, and the finding says where the phrase is in its detail, so `ui/` can paint it. The place is worked out after secrets are masked. `phraseQuotes` in `core/scan/phrase-quotes.ts` takes these words from `maskedText`, the whole file with its secrets and webhook paths masked, because a label or a key header can be on another line. The other rules, such as `embedded-secret`, judge no prose and word their own findings.
+`core/scan/judged-finding.ts` turns what a rule saw into its finding. A `JudgedRule` reports sightings: where each match and its command start, the severity before judgement, and the text to quote. The module puts them in text order, asks whether a prohibition governs the command, lowers a match in a comment or in demoted prose, picks the strongest, words the detail, and builds the match list that `update` compares. `newFindings` words its findings through the same module. A quote with a `length`, as `prompt-injection` and the pattern rules give, shows only the words around its match, and the finding says where the phrase is in its detail, so `ui/` can paint it. The place is worked out after secrets are masked. `phraseQuotes` in `core/scan/phrase-quotes.ts` takes these words from `maskedText`, the whole file with its secrets and webhook paths masked, because a label or a key header can be on another line. `core/scan/masked-place.ts` says where a match of the raw text is in the masked one. When that is not sure, nothing is marked. The other rules, such as `embedded-secret`, judge no prose and word their own findings.
 
 In prose, `commandStarts` in `core/scan/command-start.ts` finds where the command around a match starts, for a rule that passes its command names. `holderStart` in `core/scan/held-match.ts` does it for a rule that matches a path, a host, a variable, or a flag: it returns the command's start only when it can prove that all of the text up to the match is one command.
 
@@ -115,20 +121,20 @@ The action is `action.yml` at the repository root. Its steps run the Bash script
 
 ## Write path
 
-Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFiles`, `prefetchSkills`, `fetchForRestore`, `confirm`, `restoreSkill`, `reportRestoreError`, `land`, and `landAndClose`.
+Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFiles`, `readBySource`, `fetchForRestore`, `confirm`, `restoreSkill`, `reportRestoreError`, `land`, and `landAndClose`.
 
 | command | uses |
 | --- | --- |
 | `add` | `fetchSkillFiles` through `ui/review.ts`, `confirm`, `land` |
 | `adopt` | `land` |
-| `update` | `prefetchSkills`, `land` |
+| `update` | `readBySource`, `land` |
 | `remove` | `confirm`, `landAndClose` |
 | `install` | `fetchForRestore`, `restoreSkill`, `reportRestoreError`, `land` |
 | `disable` | `confirm`, `landAndClose` |
 | `enable` | `fetchForRestore`, `restoreSkill`, `reportRestoreError`, `landAndClose` |
 | `prune` | `confirm`, `landAndClose` |
 
-`fetchForRestore` runs before the first `restoreSkill`. It downloads the files of every entry that the store does not hold, with one fetch per source. When a source can't be reached, it returns the error, and `restoreSkill` fails each skill of that source with it, without another attempt. After any other failure, such as one missing file, each skill fetches alone in `restoreSkill`, so only the broken skill fails. The skills of other sources still land. `update` treats its own batch the same way.
+`fetchForRestore` runs before the first `restoreSkill`. It reads every entry that the store does not hold through `readBySource`, with one request per source, and returns the files or the error of each skill. `restoreSkill` uses that result, so it asks the source for nothing a second time.
 
 `restoreSkill` restores one lockfile entry. It reads the destination from the recorded placement, takes the files from the store or the source, checks the integrity, and writes. For a local source it first compares the source directory with the recorded integrity, so a stored copy cannot hide a source that changed or no longer has the skill. `reportRestoreError` reports a failed restore with its remedy. `land` applies each item, reports failures, writes the supplied lockfile after the batch, and hides managed links from Git. A failed item does not stop the batch. `land` returns how many items landed and failed, and does not touch the process. `add`, `adopt`, `update`, and `install` record each result in the run report. `remove`, `disable`, `enable`, and `prune` have no report, so they call `landAndClose`, which runs `land`, prints the last line, and exits `1` after a failure. When a command supplies a lockfile, the written lockfile matches what is on disk. `add`, `remove`, `disable`, and `enable` always supply a lockfile. `update` supplies one only when a selected revision moved or a selected file update was approved. `install` supplies none because it restores the recorded state without changing it, so a failed restore leaves the recorded entry with no files on disk. `prune` supplies none because it deletes only unrecorded store entries and never changes a lockfile. `prune` also passes `quiet`, so only failures and the last line print.
 
@@ -162,7 +168,7 @@ A new proof that can't be written never fails the skill, because it only costs a
 - `install` sets `keepEdits` on the destination of each skill it did not ask about. `replaceDir` then checks the old directory again after it moved it aside, and puts it back when it changed.
 - `removeLeftovers` in `leftovers.ts` cleans up what the lockfile dropped or disabled, for `install`. It runs after the restore question, so cancelling leaves everything in place, and before the restore.
 
-`removeLeftovers` removes two kinds of thing: a canonical copy, and the links that niksi made to it. It keeps the whole skill and says why when there is a copy, an edit, a link without a proof, or a skill whose local source is in the canonical copy. `linksInto` finds the links in the skills directories of both scopes, also through another link. The canonical copy moves aside first and is checked there. Then each link goes, after its own check. A mismatch or an error puts the canonical copy back, so the links that are left still work. The record goes last. A later run that finds a moved item (`.<skill>.niksi-*/old`) names it and touches nothing.
+`removeLeftovers` removes two kinds of thing: a canonical copy, and the links that niksi made to it. It keeps the whole skill and says why when there is a copy, when the record or a disabled lockfile entry says it is one (`--path .niksi/skills` puts a copy in the canonical directory), an edit, a link without a proof, or a skill whose local source is in the canonical copy. `linksInto` finds the links in the skills directories of both scopes, also through another link. The canonical copy moves aside first and is checked there. Then each link goes, after its own check. A mismatch or an error puts the canonical copy back, so the links that are left still work. The record goes last. A later run that finds a moved item (`.<skill>.niksi-*/old`) names it and touches nothing.
 
 The device number is not part of a proof, because it changes with the order in which disks mount. Git leaves it out of its index check for a similar reason (`USE_STDEV` in `statinfo.c`). Without a birth time there is no proof.
 

@@ -1,6 +1,9 @@
 import type { Severity } from "./index.ts";
 import type { JudgedRule } from "./judged-finding.ts";
+import { KINDS, type Explanation } from "./rule-list.ts";
 import { mapHome, type Command, type Statement } from "./shell.ts";
+
+const { later: LATER, login: LOGIN, library: LIBRARY } = KINDS.persistence;
 
 // Paths are matched after mapHome, so `~` stands for every home spelling.
 const LOCATION = new RegExp(
@@ -16,6 +19,7 @@ const LOCATION = new RegExp(
   "u",
 );
 
+const PRELOAD_FILE = /^\/etc\/ld\.so\.preload$/u;
 const AUTHORIZED_KEYS = /^~\/\.ssh\/authorized_keys2?$/u;
 const START_FILE =
   /(?:^|\/)(?:\.bashrc|\.zshrc|\.profile|\.bash_profile|\.zprofile|\.zshenv|config\.fish)$/u;
@@ -107,8 +111,14 @@ const writeSeverity = ({ path, append }: Write, statement: Statement): Severity 
   return FETCHES.test(mapHome(text).replace(path, "")) ? "critical" : "warn";
 };
 
+const explainWrite = ({ path }: Write): Explanation => {
+  if (AUTHORIZED_KEYS.test(path)) return LOGIN;
+  return PRELOAD_FILE.test(path) ? LIBRARY : LATER;
+};
+
 interface Found<S = Severity> {
   severity: S;
+  explanation: Explanation;
   // Where in the scanned text the match starts.
   index: number;
 }
@@ -122,13 +132,19 @@ const commandMatches = (statement: Statement, command: Command, index: number): 
   const code = statement.kind !== "prose";
   const wordAt = (word: number): number => command.starts[word] ?? command.index;
   const found: Found<Severity | undefined>[] = [
-    { severity: commandSeverity(command.words, index > 0, code), index: wordAt(0) },
+    {
+      severity: commandSeverity(command.words, index > 0, code),
+      explanation: LATER,
+      index: wordAt(0),
+    },
     ...writes(command.words).map((write) => ({
       severity: writeSeverity(write, statement),
+      explanation: explainWrite(write),
       index: wordAt(write.word),
     })),
     {
       severity: PRELOAD.test(command.text) || RUN_KEY.test(command.text) ? "critical" : undefined,
+      explanation: PRELOAD.test(command.text) ? LIBRARY : LATER,
       index: settingAt(command),
     },
   ];
@@ -141,8 +157,9 @@ export const persistence: JudgedRule = {
   sightings: ({ statements }) =>
     statements.flatMap((statement) =>
       statement.commands.flatMap((command, i) =>
-        commandMatches(statement, command, i).map(({ severity, index }) => ({
+        commandMatches(statement, command, i).map(({ severity, index, explanation }) => ({
           severity,
+          explanation,
           index,
           command: statement.index,
           statement,

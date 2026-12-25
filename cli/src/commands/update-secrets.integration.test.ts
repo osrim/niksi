@@ -56,6 +56,8 @@ const wordyKeyBody = (label: string): string => KEY_BODY.slice(0, 9) + noise(lab
 
 const KEY_ROWS = wrapped(noise("excluded key", 15 * 40), 40);
 const NEW_ROW = noise("excluded key, new row", 40);
+const LONGER_VALUE = noise("longer value", 24);
+const [KEPT_NAME, ADDED_NAME] = [githubToken("kept name"), githubToken("added name")];
 const [OLD_NAME, NEW_NAME] = [githubToken("old name"), githubToken("new name")];
 
 const CASES: Case[] = [
@@ -75,6 +77,12 @@ const CASES: Case[] = [
   ...bothSides("url-long-scheme", bearer, (secret) => ({
     "a.txt": `${"a".repeat(42)}://reader:${secret}@host.dev/db\n`,
   })),
+  ...bothSides("url-after-url", bearer, (secret) => ({
+    "a.json": `["https://m.invalid/list?page=1","https://m.invalid/get?token=${secret}"]\n`,
+  })),
+  ...bothSides("header-after-header", bearer, (secret) => ({
+    "a.txt": `X-Api-Key:\nAuthorization: Bearer ${secret}\n`,
+  })),
   ...bothSides("file-name", githubToken, (secret) => ({ [secret]: "x\n" })),
   ...bothSides("folder-name", githubToken, (secret) => ({ [`docs/${secret}/a.md`]: "x\n" })),
   ...bothSides("script-name", githubToken, (secret) => ({
@@ -92,6 +100,18 @@ const CASES: Case[] = [
     secrets: [OLD_NAME, NEW_NAME],
     before: { [OLD_NAME]: "one\ntwo\nthree\n" },
     after: { [NEW_NAME]: "one\ntwo\nthree\n" },
+  },
+  {
+    skill: "renamed-to-longer-value",
+    secrets: [LONGER_VALUE],
+    before: { "bundle?token=prefix": "one\ntwo\nthree\n" },
+    after: { [`bundle?token=prefix${LONGER_VALUE}`]: "one\ntwo\nthree\n" },
+  },
+  {
+    skill: "renamed-to-two-tokens",
+    secrets: [KEPT_NAME, ADDED_NAME],
+    before: { [KEPT_NAME]: "one\ntwo\nthree\n" },
+    after: { [`${KEPT_NAME}.${ADDED_NAME}`]: "one\ntwo\nthree\n" },
   },
   {
     skill: "excluded-file",

@@ -44,6 +44,47 @@ test("a rule explains its findings once, below them, and each explanation has it
   );
 });
 
+test("a finding with several kinds counts once and shows each kind, a weaker one with its severity", () => {
+  const conceal = {
+    help: "hides something",
+    hint: "Normal. Check it.",
+    confidence: "medium",
+  } as const;
+  const act = {
+    help: "acts alone",
+    hint: "Normal here. Check that.",
+    confidence: "medium",
+  } as const;
+  const finding: Finding = {
+    ...bypass,
+    ...conceal,
+    severity: "critical",
+    line: 2,
+    detail: "Hide it (3 matches)",
+    accepted: true,
+    kinds: [
+      { ...conceal, severity: "critical", line: 2, detail: "Hide it" },
+      { ...act, severity: "warn", line: 5, detail: "Do it (2 matches)" },
+    ],
+  };
+
+  expect(
+    String(renderFindings("a", [finding]))
+      .split("\n")
+      .slice(2),
+  ).toEqual([
+    "1 critical finding",
+    "  prompt-injection: hides something",
+    "    SKILL.md:2  Hide it (accepted)",
+    "    Normal. Check it.",
+    learnMore("prompt-injection"),
+    "  prompt-injection: acts alone",
+    "    SKILL.md:5  Do it (2 matches) (warn, accepted)",
+    "    Normal here. Check that.",
+    learnMore("prompt-injection"),
+  ]);
+});
+
 const PHRASE_LINE = `
   const { renderFindings } = await import(DIR + "/report.ts");
   const detail = "…run " + String.fromCharCode(27) + " it without asking a single question…";
@@ -205,6 +246,21 @@ const atColumns = (columns: number): (() => void) => {
   };
 };
 
+test("at 40 columns, the link of a finding stays in one piece", () => {
+  const restoreColumns = atColumns(40);
+  const output = captureOutput();
+  try {
+    logFindings("fixture", [{ ...bypass, line: 1, detail: "without asking" }]);
+  } finally {
+    output.restore();
+    restoreColumns();
+  }
+
+  expect(output.text()).toContain(
+    `github.com/osrim/niksi/blob/v${pkg.version}/docs/rules.md#prompt-injection\n`,
+  );
+});
+
 test("at 50 columns, a long finding detail wraps inside the gutter", () => {
   const finding: Finding = {
     severity: "warn",
@@ -225,7 +281,12 @@ test("at 50 columns, a long finding detail wraps inside the gutter", () => {
     restoreColumns();
   }
 
-  const lines = output.text().trimEnd().split("\n").slice(1);
+  const lines = output
+    .text()
+    .trimEnd()
+    .split("\n")
+    .slice(1)
+    .filter((line) => !line.includes("docs/rules.md"));
   for (const line of lines) {
     expect(Bun.stringWidth(line)).toBeLessThanOrEqual(50);
     expect(line).toMatch(/^[│▲]/u);

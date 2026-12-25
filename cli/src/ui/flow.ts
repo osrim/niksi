@@ -6,8 +6,8 @@ import {
   skillInPlace,
   type InstalledSkill,
 } from "../core/install/destination.ts";
-import { UnreachableError, type FetchProgress } from "../core/source/git.ts";
-import { sourceFor, type SkillContent, type Source } from "../core/source/index.ts";
+import type { FetchProgress } from "../core/source/git.ts";
+import { sourceFor, type SkillContent, type SkillRead, type Source } from "../core/source/index.ts";
 import type { ListedSkill, Listing } from "../core/source/listing.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import {
@@ -38,42 +38,30 @@ export const withFileCount =
   (done, total) =>
     show(safe`${message} (${done} of ${plural(total, "file")})`);
 
-export interface WantedFiles {
+export interface WantedSkill extends SkillContent {
   source: Source;
-  contents: SkillContent[];
 }
 
-// The error of each source that cannot be reached, by source id.
-export type Unreachable = ReadonlyMap<string, UnreachableError>;
-
-interface Prefetched {
-  fetched: number;
-  unreachable: Unreachable;
-}
-
-// One request per source. After any failure but an unreachable source, such as one missing file,
-// the read of each skill fetches that skill alone, so only the broken skill fails.
-export const prefetchSkills = async (
-  wanted: WantedFiles[],
+// The files of each skill, in the order asked, with one request per source.
+export const readBySource = async (
+  wanted: WantedSkill[],
   show: (message: Printable) => void,
-): Promise<Prefetched> => {
-  let fetched = 0;
-  const unreachable = new Map<string, UnreachableError>();
-  for (const skills of Map.groupBy(wanted, ({ source }) => source.id).values()) {
-    const { source } = skills[0]!;
-    const message = safe`Fetching ${plural(skills.length, "skill")} from ${source.display}`;
+): Promise<SkillRead[]> => {
+  const read = new Map<WantedSkill, SkillRead>();
+  for (const contents of Map.groupBy(wanted, ({ source }) => source.id).values()) {
+    const { source } = contents[0]!;
+    const count = new Set(contents.map(({ path }) => path)).size;
+    const message = safe`Fetching ${plural(count, "skill")} from ${source.display}`;
     show(message);
-    try {
-      await source.prefetch(
-        skills.flatMap(({ contents }) => contents),
-        withFileCount(message, show),
-      );
-      fetched += skills.length;
-    } catch (error) {
-      if (error instanceof UnreachableError) unreachable.set(source.id, error);
-    }
+    const files = await source.readSkills(contents, withFileCount(message, show));
+    for (const [index, content] of contents.entries()) read.set(content, files[index]!);
   }
-  return { fetched, unreachable };
+  return wanted.map((content) => read.get(content)!);
+};
+
+export const filesOf = (read: SkillRead): SkillFile[] => {
+  if (read instanceof Error) throw read;
+  return read;
 };
 
 export const fetchSkillFiles = (
@@ -84,15 +72,11 @@ export const fetchSkillFiles = (
   return withSpinner(
     message,
     async (show) => {
-      await source.prefetch(
+      const read = await source.readSkills(
         skills.map(({ path }) => ({ commit: rev.commit, path })),
         withFileCount(message, show),
       );
-      const fetched: SkillFiles[] = [];
-      for (const skill of skills) {
-        fetched.push({ skill, files: await source.fetchFiles(rev.commit, skill.path) });
-      }
-      return fetched;
+      return skills.map((skill, index) => ({ skill, files: filesOf(read[index]!) }));
     },
     (fetched) => safe`Fetched ${plural(fetched.length, "skill")} from ${source.display}`,
   );
@@ -143,43 +127,44 @@ const needsFetch = async (
   }
 };
 
-// Call it before `restoreSkill` runs for each entry, and pass it the result. One source then gives
-// one fetch, or one failed attempt.
+// Reads the entries that the store does not hold, by skill name. Pass each result to `restoreSkill`.
 export const fetchForRestore = async (
   entries: InstalledSkill[],
   scope: Scope,
   agents: AgentId[],
-): Promise<Unreachable> => {
+): Promise<ReadonlyMap<string, SkillRead>> => {
   const needed = await Promise.all(entries.map((entry) => needsFetch(entry, scope, agents)));
-  const wanted = entries
-    .filter((_, index) => needed[index])
-    .map(({ source, commit, path }) => ({
-      source: sourceFor(source),
-      contents: [{ commit, path }],
-    }));
+  const wanted = entries.filter((_, index) => needed[index]);
   if (wanted.length === 0) return new Map();
   const all = plural(wanted.length, "skill");
-  const { unreachable } = await withSpinner(
+  const read = await withSpinner(
     `Fetching ${all}`,
-    (show) => prefetchSkills(wanted, show),
-    ({ fetched }) => {
-      if (fetched === 0) return null;
-      return fetched === wanted.length ? `Fetched ${all}` : `Fetched ${fetched} of ${all}`;
+    (show) =>
+      readBySource(
+        wanted.map(({ source, commit, path }) => ({ source: sourceFor(source), commit, path })),
+        show,
+      ),
+    (results) => {
+      const fetched = results.filter((files) => !(files instanceof Error) && files.length > 0);
+      if (fetched.length === 0) return null;
+      return fetched.length === wanted.length
+        ? `Fetched ${all}`
+        : `Fetched ${fetched.length} of ${all}`;
     },
   );
-  return unreachable;
+  return new Map(wanted.map(({ name }, index) => [name, read[index]!]));
 };
 
 interface RestoreOptions {
   discardEdits?: boolean;
-  unreachable?: Unreachable;
+  fetched?: SkillRead | undefined;
 }
 
 export const restoreSkill = async (
   entry: InstalledSkill,
   scope: Scope,
   agents: AgentId[],
-  { discardEdits = false, unreachable }: RestoreOptions = {},
+  { discardEdits = false, fetched }: RestoreOptions = {},
 ): Promise<Applied> => {
   const destination = await installDestination(entry, scope, agents);
   const source = sourceFor(entry.source);
@@ -196,8 +181,8 @@ export const restoreSkill = async (
     revision: entry,
     integrity: entry.integrity,
     files: () => {
-      const error = unreachable?.get(source.id);
-      return error ? Promise.reject(error) : source.fetchFiles(entry.commit, entry.path);
+      if (fetched instanceof Error) return Promise.reject(fetched);
+      return fetched ? Promise.resolve(fetched) : source.fetchFiles(entry.commit, entry.path);
     },
   };
   return applySkill(plan, { ...destination, keepEdits: !discardEdits });

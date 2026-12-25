@@ -225,22 +225,18 @@ test("changes compares only the files of the skill, and names what it cannot com
   await $`git -C ${work} init -q -b main --template=`.quiet();
   const [commit, next] = [await write("one"), await write("two")];
   const source = new GitSource(work);
-  const installed = {
-    name: "demo",
-    source: work,
-    path: "demo",
-    integrity: "",
-    track: "auto",
-  } as const;
   const after = await source.fetchFiles(next, "demo");
 
-  const { patch, files } = await source.changes({ ...installed, commit }, after, "");
+  const { patch, files } = await source.changes(await source.fetchFiles(commit, "demo"), after);
   expect(files.map(({ path, notes }) => [path, notes])).toEqual([
     ["SKILL.md", []],
     ["gone.md", ["deleted"]],
   ]);
   expect(patch).not.toContain("config");
 
-  const missing = await source.changes({ ...installed, commit: "a".repeat(40) }, after, "");
+  const missing = await source.changes(await source.fetchFiles("a".repeat(40), "demo"), after);
   expect(missing.stat).toBe("(the recorded commit is missing upstream; showing no diff)");
+
+  const broken = await source.changes(new Error("cannot fetch blobs"), after);
+  expect(broken.stat).toBe("(cannot fetch blobs; showing no diff)");
 });

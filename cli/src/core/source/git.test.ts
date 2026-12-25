@@ -31,7 +31,6 @@ import {
   lsTreeEntries,
   pathHistory,
   resolveRef,
-  prefetchBlobs,
   readBlobs,
   sshAlternate,
   subtreeOid,
@@ -431,26 +430,26 @@ const missingFrom = async (clone: string, oids: string[]): Promise<string[]> => 
   return listed.out.split("\n").filter((line) => line.endsWith(" missing"));
 };
 
-test("prefetchBlobs downloads each absent blob once and counts up to their number", async () => {
+test("readBlobs downloads each absent blob once and counts up to their number", async () => {
   const { clone, oids } = await partialClone(5);
   expect(await missingFrom(clone, oids)).toHaveLength(5);
   const counts: [number, number][] = [];
 
-  await prefetchBlobs(clone, [...oids, ...oids], (done, total) => counts.push([done, total]));
+  await readBlobs(clone, [...oids, ...oids], (done, total) => counts.push([done, total]));
 
   expect(await missingFrom(clone, oids)).toEqual([]);
   expect(counts.at(-1)).toEqual([5, 5]);
   expect(counts.map(([done]) => done)).toEqual(counts.map(([done]) => done).toSorted());
 
   counts.length = 0;
-  await prefetchBlobs(clone, oids, (done, total) => counts.push([done, total]));
+  await readBlobs(clone, oids, (done, total) => counts.push([done, total]));
   expect(counts).toEqual([]);
 });
 
-test("prefetchBlobs names the reason of a failed fetch, without Git's progress", async () => {
+test("readBlobs names the reason of a failed fetch, without Git's progress", async () => {
   const { clone, oids } = await partialClone(2);
   await rename(remote, `${remote}-gone`);
-  await expect(prefetchBlobs(clone, oids, () => {})).rejects.toThrow(
+  await expect(readBlobs(clone, oids, () => {})).rejects.toThrow(
     /^cannot fetch blobs \(not a Git repository\)$/u,
   );
 });
@@ -458,7 +457,7 @@ test("prefetchBlobs names the reason of a failed fetch, without Git's progress",
 test("a source is unreachable when it is gone, not when it lacks one object", async () => {
   const { clone, oids } = await partialClone(1);
   const failure = (wanted: string[]): Promise<unknown> =>
-    prefetchBlobs(clone, wanted).catch((error: unknown) => error);
+    readBlobs(clone, wanted).catch((error: unknown) => error);
 
   expect(await failure(["1".repeat(40)])).not.toBeInstanceOf(UnreachableError);
   await rename(remote, `${remote}-gone`);
@@ -472,9 +471,9 @@ test("several fetches into one clone at once leave every blob readable", async (
   const overlapping = [0, 5, 10, 15, 20].map((start) => oids.slice(start, start + 20));
 
   await Promise.all([
-    ...overlapping.map((some) => prefetchBlobs(clone, some)),
+    ...overlapping.map((some) => readBlobs(clone, some)),
     cloneOrFetch(`file://${remote}`),
-    prefetchBlobs(clone, oids),
+    readBlobs(clone, oids),
   ]);
 
   expect(await missingFrom(clone, oids)).toEqual([]);
@@ -754,6 +753,9 @@ test("gitReason names auth and not-found failures and passes the rest through", 
     }),
   ).toBe(
     " (unable to access 'x': SSL certificate problem: unable to get local issuer certificate)",
+  );
+  expect(gitReason({ err: "error: unable to open loose object 1234: Permission denied\n" })).toBe(
+    " (unable to open loose object 1234: Permission denied)",
   );
   expect(gitReason({ err: "" })).toBe("");
 });

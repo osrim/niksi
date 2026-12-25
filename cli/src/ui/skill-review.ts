@@ -1,6 +1,6 @@
 import { extname } from "node:path";
 import type { Finding } from "../core/scan/index.ts";
-import { shownText, type FilePatch, type PatchLine } from "../core/patch.ts";
+import type { FilePatch, PatchLine } from "../core/patch.ts";
 import { plural } from "../core/plural.ts";
 import { ARCHIVE_EXTS } from "../core/scan/rules.ts";
 import { asText, parseFrontmatter } from "../core/skill/frontmatter.ts";
@@ -147,10 +147,10 @@ const isShort = (patch: FilePatch[]): boolean => {
   return count <= SHORT_LINES && length <= SHORT_LENGTH;
 };
 
-const renderLine = (line: PatchLine): SafeText => {
-  const row = safe`${line.sign} ${shownText(line, SHORT_LENGTH)}`.trimEnd();
-  if (line.sign === "\\") return dim(row);
-  return line.sign === "+" ? green(row) : red(row);
+const renderLine = ({ sign, text }: PatchLine): SafeText => {
+  const row = safe`${sign} ${text}`.trimEnd();
+  if (sign === "\\") return dim(row);
+  return sign === "+" ? green(row) : red(row);
 };
 
 const renderFilePatch = ({ path, notes, hunks }: FilePatch): SafeText[] => [
@@ -161,7 +161,7 @@ const renderFilePatch = ({ path, notes, hunks }: FilePatch): SafeText[] => [
 const renderEdits = ({ stat, patch }: SkillChange, howToRead: string): SafeText[] => {
   if (patch.length > 0 && isShort(patch)) return patch.flatMap(renderFilePatch);
   return [
-    ...(stat === "" ? [] : [colorStat(stat)]),
+    stat === "" ? dim("No file changes.") : colorStat(stat),
     ...(patch.length === 0 ? [] : [dim(`Too long to show here. ${howToRead}`)]),
   ];
 };

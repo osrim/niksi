@@ -32,6 +32,7 @@ cli/src/
     completion/      completion spec from the registered commands, bash, zsh, and fish scripts, skill names for the helper
     config.ts        remembered scope and agent choices
     patch.ts         a Git patch by file, with secrets masked, for the review and the report
+    patch-stat.ts    changed line counts by file, from the masked patch
     paths.ts         XDG roots, project root, lockfile path
     policy.ts        lockfile entries and sources checked against the project policy
     project-config.ts niksi.json: project cooldown and project policy, read in project scope only
@@ -40,7 +41,7 @@ cli/src/
     update-report.ts Markdown report of an update run
     usage.ts         usage error type and its remedy
     verdicts.ts      JSON entry of each verdict and the exit code of update --check
-    source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match, diffs of local files, compare links
+    source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match, diffs of two sets of files, compare links
     skill/           files, frontmatter, integrity, dependency mentions, Markdown map
     scan/            the skill file reader, scan rules, findings, and per-rule fixtures
     install/         scope, agents, store, target checks, links, path copies, replacement, destination, lockfile, install record, leftovers, unmanaged skills, adoption
@@ -66,6 +67,17 @@ cli/src/
 - `ui/refusal.ts` prints a `Refusal` and exits `1`.
 
 `core/skill/deps.ts` finds the mentions in skill files. It takes names, and paths where they are known, so `remove` and `disable` can use it without a listing.
+
+## Diff of an update
+
+`Source.changes` compares the files that `niksi` installed with the files it would install. A Git source reads both from the clone with `fetchFiles`, and a local source compares with the installed copy. Neither diffs the clone, so a file that `isSkillContent` leaves out never shows.
+
+- `diffFiles` in `core/source/files-diff.ts` writes both sets into a temporary bare repository and runs `git diff` there. `Changes.patch` is what Git printed, for the pager.
+- `readPatch` in `core/patch.ts` takes only the line numbers from that patch. It masks each whole file with `maskText` and picks the lines from the result, so a secret is never masked from a fragment. A line that it can't find in the files is masked.
+- `maskText` and `maskPath` in `core/scan/redact.ts` mask a file and a file name. `redact` masks a short text, such as a finding's detail. All three use the same patterns.
+- `statOf` in `core/patch-stat.ts` counts from the masked patch. Git's own `--stat` cuts long names, and so could cut a token to a part that no pattern matches.
+
+Every cut runs on masked text.
 
 ## Clone cache
 

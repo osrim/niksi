@@ -1,12 +1,10 @@
+import { MASK, maskPath, maskText } from "./scan/redact.ts";
 import type { SkillFile } from "./skill/files.ts";
-import { maskKeyBodies, redactLine } from "./scan/redact.ts";
 
 export interface PatchLine {
   // "\" is Git's note that a file ends without a newline.
   sign: "+" | "-" | " " | "\\";
   text: string;
-  // The line before it in the old file, in the new file, or in both.
-  previous: string[];
 }
 
 interface Hunk {
@@ -15,16 +13,21 @@ interface Hunk {
   lines: PatchLine[];
 }
 
+// The changes of one file, with the secrets in its names and lines masked.
 export interface FilePatch {
   path: string;
+  // The old name of a renamed or copied file.
+  from: string | undefined;
   // What changed besides lines, such as "new file" or "binary file".
   notes: string[];
   // Git's lines above the first hunk.
   header: string[];
   hunks: Hunk[];
+  // The size of a binary file before and after.
+  bytes: [number, number] | undefined;
 }
 
-const HUNK = /^(@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@)/u;
+const HUNK = /^(@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@)/u;
 
 const ESCAPED: Record<string, string> = {
   a: "\u0007",
@@ -38,15 +41,13 @@ const ESCAPED: Record<string, string> = {
 
 // Git quotes an odd name like a C string, with each byte past ASCII in octal.
 const unquote = (name: string): string =>
-  name.startsWith('"')
+  name.includes("\\")
     ? Buffer.from(
-        name
-          .slice(1, -1)
-          .replaceAll(/\\([0-7]{3}|.)/gu, (_, code: string) =>
-            code.length === 3
-              ? String.fromCharCode(Number.parseInt(code, 8))
-              : (ESCAPED[code] ?? code),
-          ),
+        name.replaceAll(/\\([0-7]{3}|.)/gu, (_, code: string) =>
+          code.length === 3
+            ? String.fromCharCode(Number.parseInt(code, 8))
+            : (ESCAPED[code] ?? code),
+        ),
         "latin1",
       ).toString("utf8")
     : name;
@@ -54,15 +55,42 @@ const unquote = (name: string): string =>
 const valueOf = (header: string[], key: string): string | undefined =>
   header.find((line) => line.startsWith(key))?.slice(key.length);
 
-const pathOf = (header: string[]): string => {
-  const renamed = valueOf(header, "rename to ") ?? valueOf(header, "copy to ");
-  if (renamed !== undefined) return unquote(renamed);
+interface Names {
+  before: string;
+  after: string;
+}
+
+const bare = (name: string): string => name.replace(/^"([\s\S]*)"$/u, "$1");
+
+// The names as Git wrote them, without the quotes around an odd one.
+const namesOf = (header: string[]): Names => {
+  const before = valueOf(header, "rename from ") ?? valueOf(header, "copy from ");
+  const after = valueOf(header, "rename to ") ?? valueOf(header, "copy to ");
+  if (before !== undefined && after !== undefined) {
+    return { before: bare(before), after: bare(after) };
+  }
   // Without a rename, both halves of `a/<path> b/<path>` have the same length.
   const pair = valueOf(header, "diff --git ") ?? "";
-  return unquote(pair.slice(0, (pair.length - 1) / 2)).slice(2);
+  const name = bare(pair.slice(0, (pair.length - 1) / 2)).slice("a/".length);
+  return { before: name, after: name };
 };
 
-const notesOf = (header: string[]): string[] => {
+const escaped = (name: string): string => JSON.stringify(name).slice(1, -1);
+
+// Git's lines with each name that holds a secret replaced by its masked form.
+const maskHeader = (header: string[], names: [written: string, masked: string][]): string[] => {
+  const secret = names.filter(([written, masked]) => unquote(written) !== masked);
+  return header.map((line) =>
+    secret.reduce(
+      (text, [written, masked]) => text.replaceAll(written, () => escaped(masked)),
+      line,
+    ),
+  );
+};
+
+const isBinary = (header: string[]): boolean => valueOf(header, "Binary files ") !== undefined;
+
+const notesOf = (header: string[], from: string): string[] => {
   const added = valueOf(header, "new file mode ");
   const mode = valueOf(header, "new mode ");
   const renamed = valueOf(header, "rename from ");
@@ -70,23 +98,23 @@ const notesOf = (header: string[]): string[] => {
   return [
     ...(added === undefined ? [] : [added === "120000" ? "new symlink" : "new file"]),
     ...(valueOf(header, "deleted file mode ") === undefined ? [] : ["deleted"]),
-    ...(renamed === undefined ? [] : [`renamed from ${unquote(renamed)}`]),
-    ...(copied === undefined ? [] : [`copied from ${unquote(copied)}`]),
+    ...(renamed === undefined ? [] : [`renamed from ${from}`]),
+    ...(copied === undefined ? [] : [`copied from ${from}`]),
     ...(mode === undefined ? [] : [mode === "100755" ? "now executable" : "no longer executable"]),
-    ...(valueOf(header, "Binary files ") === undefined ? [] : ["binary file"]),
+    ...(isBinary(header) ? ["binary file"] : []),
   ];
 };
 
 const patchLine = (line: string): PatchLine => {
   // With `diff.suppressBlankEmpty`, Git writes an empty unchanged line without its space.
   const sign = (line[0] ?? " ") as PatchLine["sign"];
-  return { sign, text: line.slice(1), previous: [] };
+  return { sign, text: line.slice(1) };
 };
 
 interface ReadHunk extends Hunk {
-  // The lines of the new file that the hunk covers.
-  start: number;
-  count: number;
+  // The first line of the hunk in each file.
+  before: number;
+  after: number;
 }
 
 type ReadFile = { header: string[]; hunks: ReadHunk[] };
@@ -106,11 +134,11 @@ const readFiles = (patch: string): ReadFile[] => {
       hunk.lines.push(read);
       continue;
     }
-    const [, range, before = "1", start, after = "1"] = HUNK.exec(line) ?? [];
+    const [, range, before, removed = "1", after, added = "1"] = HUNK.exec(line) ?? [];
     if (file && range !== undefined) {
-      old = Number(before);
-      current = Number(after);
-      file.hunks.push({ range, lines: [], start: Number(start), count: current });
+      old = Number(removed);
+      current = Number(added);
+      file.hunks.push({ range, lines: [], before: Number(before), after: Number(after) });
     } else if (line.startsWith("diff --git ")) {
       file = { header: [line], hunks: [] };
       files.push(file);
@@ -119,53 +147,63 @@ const readFiles = (patch: string): ReadFile[] => {
   return files;
 };
 
-// Every line of both files in order. The lines between hunks are the same in both, so they come
-// from the new file.
-const wholeFile = (hunks: ReadHunk[], text: string): PatchLine[] => {
-  const unchanged = text.split("\n").map((line): PatchLine => patchLine(` ${line}`));
-  const lines: PatchLine[] = [];
-  let next = 0;
-  for (const hunk of hunks) {
-    // The range of a hunk without new lines names the line before it.
-    const start = hunk.count === 0 ? hunk.start : hunk.start - 1;
-    for (; next < start && next < unchanged.length; next++) lines.push(unchanged[next]!);
-    for (const line of hunk.lines) lines.push(line);
-    next = start + hunk.count;
-  }
-  for (; next < unchanged.length; next++) lines.push(unchanged[next]!);
-  return lines;
+const linesOf = (file: SkillFile | undefined): string[] =>
+  file ? maskText(file.content.toString("utf8")).split("\n") : [];
+
+// An unchanged line can be a secret in one file only, such as when its label changed.
+const unchangedLine = (text: string, masked: string[]): string => {
+  const [first = text, second = first] = masked.filter((line) => line !== text);
+  return first === second ? first : MASK;
 };
 
-// Reads each side without the other side's lines, so the signs cannot split a secret.
-const readSides = (lines: PatchLine[]): void => {
-  for (const other of ["+", "-"]) {
-    const side = lines.filter(({ sign }) => sign !== other && sign !== "\\");
-    const masked = maskKeyBodies(side.map(({ text }) => text));
-    for (const [index, line] of side.entries()) {
-      line.text = masked[index]!;
-      line.previous.push(masked[index - 1] ?? "");
-    }
-  }
-};
-
-// A Git patch by file. `files` are the new files, which show whether a hunk lies inside a private
-// key that starts above it.
-export const readPatch = (patch: string, files: SkillFile[]): FilePatch[] => {
-  const contents = new Map(files.map((file) => [file.path, file.content]));
-  return readFiles(patch).map(({ header, hunks }) => {
-    const path = pathOf(header);
-    if (hunks.length > 0) {
-      readSides(wholeFile(hunks, contents.get(path)?.toString("utf8") ?? ""));
-    }
+// Git compares the files as they are, so a changed secret shows as a changed line. The text of each
+// line comes from the masked file, and a line that is not in it is masked.
+const maskHunk = (hunk: ReadHunk, before: string[], after: string[]): Hunk => {
+  let old = hunk.before - 1;
+  let current = hunk.after - 1;
+  const lines = hunk.lines.map(({ sign, text }): PatchLine => {
+    if (sign === "\\") return { sign, text };
+    if (sign === "-") return { sign, text: before[old++] ?? MASK };
+    if (sign === "+") return { sign, text: after[current++] ?? MASK };
     return {
-      path,
-      notes: notesOf(header),
-      header,
-      hunks: hunks.map(({ range, lines }) => ({ range, lines })),
+      sign,
+      text: unchangedLine(text, [before[old++] ?? MASK, after[current++] ?? MASK]),
     };
   });
+  return { range: hunk.range, lines };
 };
 
-// The text of a line without its secrets, cut to `max` characters.
-export const shownText = ({ text, previous }: PatchLine, max: number): string =>
-  previous.reduce((shown, before) => redactLine(shown, before, max), text);
+const maskFile = (
+  { header, hunks }: ReadFile,
+  before: Map<string, SkillFile>,
+  after: Map<string, SkillFile>,
+): FilePatch => {
+  const names = namesOf(header);
+  const [oldName, newName] = [unquote(names.before), unquote(names.after)];
+  const [oldFile, newFile] = [before.get(oldName), after.get(newName)];
+  const [oldLines, newLines] = hunks.length === 0 ? [[], []] : [linesOf(oldFile), linesOf(newFile)];
+  const from = maskPath(oldName);
+  const path = oldName === newName ? from : maskPath(newName);
+  return {
+    path,
+    from: oldName === newName ? undefined : from,
+    notes: notesOf(header, from),
+    header: maskHeader(header, [
+      [names.before, from],
+      [names.after, path],
+    ]),
+    hunks: hunks.map((hunk) => maskHunk(hunk, oldLines, newLines)),
+    bytes: isBinary(header)
+      ? [oldFile?.content.length ?? 0, newFile?.content.length ?? 0]
+      : undefined,
+  };
+};
+
+const byName = (files: SkillFile[]): Map<string, SkillFile> =>
+  new Map(files.map((file) => [file.path, file]));
+
+// A Git patch by file, with secrets masked. `before` and `after` hold the files it compares.
+export const readPatch = (patch: string, before: SkillFile[], after: SkillFile[]): FilePatch[] => {
+  const [old, current] = [byName(before), byName(after)];
+  return readFiles(patch).map((file) => maskFile(file, old, current));
+};

@@ -351,6 +351,7 @@ describe("reviewSkills", () => {
       const files = [{ path: "a.md", content: Buffer.from(""), mode: MODE_FILE }];
       const patch = readPatch(
         `diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -0,0 +1,11 @@\n${"+x\n".repeat(11)}`,
+        [],
         files,
       );
       try {

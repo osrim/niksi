@@ -1,10 +1,17 @@
 import { expect, test } from "bun:test";
 import { slowdown } from "../test-timing.ts";
-import { type FilePatch, readPatch, shownText } from "./patch.ts";
-import { GITHUB_TOKEN, KEY_BODY } from "./scan/test-secrets.ts";
+import { type FilePatch, readPatch } from "./patch.ts";
+import {
+  BEARER,
+  ends,
+  GITHUB_TOKEN,
+  githubToken,
+  KEY_BODY,
+  keyBlock,
+  leaks,
+} from "./scan/test-secrets.ts";
 import { MODE_EXEC, MODE_FILE, MODE_SYMLINK, type SkillFile } from "./skill/files.ts";
 import { diffFiles } from "./source/files-diff.ts";
-import { splitDiff } from "./source/git.ts";
 
 const file = (path: string, content: string | Buffer, mode = MODE_FILE): SkillFile => ({
   path,
@@ -13,10 +20,10 @@ const file = (path: string, content: string | Buffer, mode = MODE_FILE): SkillFi
 });
 
 const read = async (before: SkillFile[], after: SkillFile[]): Promise<FilePatch[]> =>
-  readPatch(splitDiff(await diffFiles(before, after)).patch, after);
+  (await diffFiles(before, after)).files;
 
 const shown = ({ hunks }: FilePatch): string[] =>
-  hunks.flatMap(({ lines }) => lines.map((line) => `${line.sign}${shownText(line, 500)}`));
+  hunks.flatMap(({ lines }) => lines.map(({ sign, text }) => sign + text));
 
 test("lines that look like Git's own lines stay lines of the file", async () => {
   const [first, second, ...rest] = await read(
@@ -69,44 +76,81 @@ test("the line that Git quotes after a range is left out", () => {
   const [change] = readPatch(
     `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -9 +9 @@ ${GITHUB_TOKEN}\n-a\n+b\n`,
     [],
+    [],
   );
   expect(change!.hunks[0]!.range).toBe("@@ -9 +9 @@");
 });
 
-const key = (body: string[]): string =>
-  [
-    ["-----BEGIN ", "RSA PRIVATE KEY-----"].join(""),
-    ...body,
-    ["-----END ", "RSA PRIVATE KEY-----"].join(""),
-    "",
-  ].join("\n");
-
-const expectNoKey = (lines: string[]): void => {
-  for (let i = 0; i + 6 <= KEY_BODY.length; i++) {
-    expect(lines.join("\n")).not.toContain(KEY_BODY.slice(i, i + 6));
-  }
-};
-
 test.each([
-  ["added", "", key([KEY_BODY, "c2hvcnQ="])],
-  ["removed", key([KEY_BODY, "c2hvcnQ="]), ""],
+  ["added", "", keyBlock([KEY_BODY, "c2hvcnQ="])],
+  ["removed", keyBlock([KEY_BODY, "c2hvcnQ="]), ""],
 ])("a private key that is %s is masked, whatever its sign", async (_, before, after) => {
   const [change] = await read([file("k", `a\n${before}`)], [file("k", `a\n${after}`)]);
 
   const lines = shown(change!);
   expect(lines.filter((line) => line.endsWith("********"))).toHaveLength(2);
-  expectNoKey(lines);
+  expect(leaks(KEY_BODY, lines.join("\n"))).toEqual([]);
   expect(lines.join("\n")).not.toContain("c2hvcnQ");
 });
 
 test("a key body stays masked when the diff shows neither its first nor its last line", async () => {
   const body = Array.from({ length: 21 }, (_, i) => `${KEY_BODY.slice(i)}${KEY_BODY.slice(0, i)}`);
   const edited = body.with(10, KEY_BODY.toLowerCase());
-  const [change] = await read([file("k", key(body))], [file("k", key(edited))]);
+  const [change] = await read([file("k", keyBlock(body))], [file("k", keyBlock(edited))]);
 
   const lines = shown(change!);
   expect(lines.join("\n")).not.toContain("PRIVATE KEY");
   expect(new Set(lines)).toEqual(new Set([" ********", "-********", "+********"]));
+});
+
+test("a changed secret shows as a changed line without its value", async () => {
+  const [before, after] = [githubToken("before"), githubToken("after")];
+  const [change] = await read([file("a", `k: ${before}\n`)], [file("a", `k: ${after}\n`)]);
+
+  expect(shown(change!)).toEqual([`-k: ${ends(before)}`, `+k: ${ends(after)}`]);
+});
+
+test.each([
+  ["lost", "Authorization: Bearer\n", "Name:\n"],
+  ["got", "Name:\n", "Authorization: Bearer\n"],
+])("an unchanged line that %s its label stays masked", async (_, before, after) => {
+  const [change] = await read(
+    [file("a", `${before}  ${BEARER}\n`)],
+    [file("a", `${after}  ${BEARER}\n`)],
+  );
+
+  expect(shown(change!).at(-1)).toBe("   ********");
+});
+
+test("a line that is not in the files is masked", () => {
+  const patch = `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n same\n-old\n+new\n`;
+  expect(shown(readPatch(patch, [], [])[0]!)).toEqual([" ********", "-********", "+********"]);
+});
+
+test("a secret in a file name is masked in the path, the notes, and Git's lines", async () => {
+  const [old, current] = [githubToken("old"), githubToken("current")];
+  const text = "1\n2\n3\n";
+  const patch = await read(
+    [file(`${old}.bin`, Buffer.from([0, 1])), file(`z/\t${old}`, text)],
+    [file(`${old}.bin`, Buffer.from([0, 2])), file(`z/\t${current}`, text)],
+  );
+
+  const all = JSON.stringify(patch);
+  expect([...leaks(old, all), ...leaks(current, all)]).toEqual([]);
+  expect(patch[0]).toEqual({
+    path: `${ends(old)}.bin`,
+    from: undefined,
+    notes: ["binary file"],
+    header: [
+      `diff --git a/${ends(old)}.bin b/${ends(old)}.bin`,
+      expect.stringMatching(/^index /u),
+      `Binary files a/${ends(old)}.bin and b/${ends(old)}.bin differ`,
+    ],
+    hunks: [],
+    bytes: [2, 2],
+  });
+  expect(patch[1]!.notes).toEqual([`renamed from z/\t${ends(old)}`]);
+  expect(patch[1]!.header).toContain(String.raw`rename to "z/\t${ends(current)}"`);
 });
 
 test("a secret under its label is masked when a line of the other side is between them", async () => {
@@ -120,7 +164,7 @@ test("a secret under its label is masked when a line of the other side is betwee
 });
 
 test("a patch without a diff has no files", () => {
-  expect(readPatch("", [])).toEqual([]);
+  expect(readPatch("", [], [])).toEqual([]);
 });
 
 const patchOf = (hunks: number): string =>
@@ -133,9 +177,9 @@ test("a large file with many hunks reads in linear time", () => {
   const [large, small] = [patchOf(20_000), patchOf(5000)];
   const [largeFile, smallFile] = [200_000, 50_000].map((n) => [file("x", "b\n".repeat(n))]);
   const { ratio, rounds } = slowdown(
-    () => readPatch(large, largeFile!),
+    () => readPatch(large, largeFile!, largeFile!),
     () => {
-      for (let i = 0; i < 4; i++) readPatch(small, smallFile!);
+      for (let i = 0; i < 4; i++) readPatch(small, smallFile!, smallFile!);
     },
   );
   expect(ratio, rounds).toBeLessThan(3);

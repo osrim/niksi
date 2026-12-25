@@ -1,16 +1,22 @@
-import { maskSecrets } from "./secret-patterns.ts";
+import { maskCredentials, maskKeyBlocks } from "./secret-patterns.ts";
 
-const MASK = "********";
+export const MASK = "********";
 
 const SECRET_QUERY_KEY = /^(.*token|.*key|.*secret|sig|signature|password|pass|auth)$/iu;
 
-export const redact = (detail: string): string =>
-  maskSecrets(detail, MASK)
-    .replace(/(\b[a-z][\w+.-]*:\/\/[^\s/?#@:]*:)[^\s/?#@]+@/giu, `$1${MASK}@`)
-    .replace(/([?&])([^\s=&#]+)=([^\s&#]+)/gu, (all, sep: string, key: string) =>
+// A scheme has a length limit, and a query key stops at "?", so a long run is read once.
+const URL_PASSWORD = /(\b[a-z][\w+.-]{0,40}:\/\/[^\s/?#@:]*:)[^\s/?#@]+@/giu;
+const QUERY_VALUE = /([?&])([^\s=&#?]+)=([^\s&#]+)/gu;
+
+const maskValues = (text: string): string =>
+  maskCredentials(text, MASK)
+    .replace(URL_PASSWORD, `$1${MASK}@`)
+    .replace(QUERY_VALUE, (all, sep: string, key: string) =>
       SECRET_QUERY_KEY.test(key) ? `${sep}${key}=${MASK}` : all,
     )
     .replace(/\bbot(\d+):[\w-]+/gu, `bot$1:${MASK}`);
+
+export const redact = (detail: string): string => maskValues(maskKeyBlocks(detail, MASK));
 
 // The window holds the longest token a rule masks, a 1019-character PyPI token, past the cut.
 const WINDOW_MARGIN = 1024;
@@ -89,46 +95,77 @@ export const excerpt = (text: string, max: number, matchAt = 0): string => {
   return `${lead}${shown.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`;
 };
 
-// One line of a file, cut to `max` characters after masking. `previous` is the line before it, which
-// can hold the label of a credential. A tab joins the two, since every label may end in one.
-export const redactLine = (line: string, previous: string, max: number): string => {
-  // Without its dashes, a key header does not mask a line that `maskKeyBodies` left as it is.
-  const label = previous.slice(-LABEL_LENGTH).replaceAll(/\s/gu, " ").replace(/-+$/u, "");
-  const window = line.slice(0, max + WINDOW_MARGIN);
-  const whole = window.length === line.length;
-  const joined = redactWindow(`${label}\t${window}`, whole);
-  const masked = joined.slice(joined.indexOf("\t") + 1);
-  if (whole && masked.length <= max) return masked;
-  return `${masked.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`;
-};
-
-const KEY_BEGIN = /-----BEGIN [ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----/u;
-const KEY_END = /-----END [ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----/u;
+const KEY_MARK = /-----(BEGIN|END) [ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----/gu;
 const KEY_RUN = /[A-Za-z0-9+/=]{16,}/gu;
-const LONE_KEY_RUN = /^[^\w+/=]*[\w+/=]+(?:\\[nr])*[^\w+/=]*$/u;
+const WORD = /^[^\p{L}\p{N}]*\p{L}?\p{Ll}{2,}[^\p{L}\p{N}]*$/u;
 
-// The last lines of a key body can be short: the rest of the data, then a checksum.
-const SHORT_KEY_LINES = 2;
-
-// A private key spans lines. Only runs that can be key data are masked, so a header without an end
-// cannot hide the prose after it.
-export const maskKeyBodies = (lines: string[]): string[] => {
-  const masked = [...lines];
-  let begin = -1;
-  for (const [index, line] of lines.entries()) {
-    if (begin !== -1) {
-      if (KEY_END.test(line)) {
-        for (let i = Math.max(begin + 1, index - SHORT_KEY_LINES); i < index; i++) {
-          if (LONE_KEY_RUN.test(masked[i]!)) masked[i] = MASK;
-        }
-        begin = -1;
-      } else masked[index] = line.replaceAll(KEY_RUN, MASK);
-    }
-    const header = KEY_BEGIN.exec(line);
-    if (header && !KEY_END.test(line.slice(header.index))) begin = index;
-  }
-  return masked;
+// Key data can be split at any width, and its parts almost never look like words.
+const isSentence = (line: string): boolean => {
+  const parts = line.match(/\S+/gu) ?? [];
+  return parts.length >= 3 && parts.filter((part) => WORD.test(part)).length > parts.length / 2;
 };
+
+// Up to its END line, a key hides every line but a sentence, so text cannot pass for a key.
+const maskKeyBody = (body: string): string =>
+  body
+    .split("\n")
+    .map((line) =>
+      isSentence(line) || !/[\w+/=]/u.test(line) ? line : line.replace(/\S(?:[\s\S]*\S)?/u, MASK),
+    )
+    .join("\n");
+
+// Without an END line, only long runs before the first sentence can be key data.
+const maskOpenKey = (body: string): string => {
+  const lines = body.split("\n");
+  const sentence = lines.findIndex(isSentence);
+  const end = sentence === -1 ? lines.length : sentence;
+  return lines
+    .map((line, index) => (index < end ? line.replaceAll(KEY_RUN, MASK) : line))
+    .join("\n");
+};
+
+const maskKeys = (text: string): string => {
+  const marks = [...text.matchAll(KEY_MARK)];
+  let shown = text.slice(0, marks[0]?.index);
+  for (const [index, mark] of marks.entries()) {
+    const next = marks[index + 1];
+    const body = text.slice(mark.index + mark[0].length, next?.index);
+    const mask = mark[1] === "END" ? String : next?.[1] === "END" ? maskKeyBody : maskOpenKey;
+    shown += mark[0] + mask(body);
+  }
+  return shown;
+};
+
+const GAP = /\s+/gu;
+
+// A whole file with its secrets masked. Findings read a secret and its label on one line, so this
+// does too, then puts the line breaks back: every line keeps its number.
+export const maskText = (text: string): string => {
+  const open = maskKeys(text);
+  const gaps = open.match(GAP) ?? [];
+  return maskValues(open.replaceAll(GAP, " "))
+    .split(" ")
+    .map((part, index) => part + (gaps[index] ?? ""))
+    .join("");
+};
+
+// A rule can need the token to end the text, so a name is also read without its extensions.
+const maskName = (name: string): string => {
+  const masked = redact(name);
+  const dot = masked.lastIndexOf(".");
+  return dot <= 0 ? masked : `${maskName(masked.slice(0, dot))}${masked.slice(dot)}`;
+};
+
+export const maskPath = (path: string): string => redact(path).split("/").map(maskName).join("/");
+
+// The place of a finding, as every output names it.
+export const shownPlace = ({
+  file,
+  line,
+}: {
+  file?: string | undefined;
+  line?: number | undefined;
+}): string => (file ? `${maskPath(file)}${line ? `:${line}` : ""}` : "");
 
 export const DETAIL_LENGTH = 160;
 

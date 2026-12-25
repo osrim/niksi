@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { readPatch } from "../core/patch.ts";
 import { runScanners } from "../core/scan/index.ts";
 import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
 import { GITHUB_TOKEN } from "../core/scan/test-secrets.ts";
 import { diffFiles } from "../core/source/files-diff.ts";
-import { splitDiff } from "../core/source/git.ts";
 import {
   renderFrontmatter as frontmatter,
   renderSkillChange,
@@ -143,8 +141,8 @@ const changed = (name: string, files: SkillFile[]): string =>
   );
 
 const edited = async (before: SkillFile[], after: SkillFile[]): Promise<string[]> => {
-  const { stat, patch } = splitDiff(await diffFiles(before, after));
-  const change = { range: RANGE, stat, patch: readPatch(patch, after) };
+  const { stat, files } = await diffFiles(before, after);
+  const change = { range: RANGE, stat, patch: files };
   return String(renderSkillChange("alpha", change, [], { howToRead: "Read it there." })).split(
     "\n",
   );
@@ -195,6 +193,13 @@ test("a change shows no control characters and no secret", async () => {
   const text = `\u001b[2J\r\u202e ${GITHUB_TOKEN}\n`;
   const lines = await edited([], [file("bad\u001b\nname.md", text)]);
   expect(lines.slice(1)).toEqual(["bad^[^Jname.md (new file)", "+ ^[[2J^M<U+202E> ghp_…4kVo"]);
+});
+
+test("a skill whose own files did not change says so", async () => {
+  expect(await edited([file("a.md")], [file("a.md")])).toEqual([
+    "alpha: v1.0.0 → v1.1.0, no findings",
+    "No file changes.",
+  ]);
 });
 
 test("a changed skill with no warn or critical finding shows its range, then its diff stat", () => {

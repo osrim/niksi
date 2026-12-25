@@ -1,10 +1,11 @@
 import { scopeFlag } from "./install/scope.ts";
-import { shownText, type FilePatch } from "./patch.ts";
+import type { FilePatch } from "./patch.ts";
 import { plural } from "./plural.ts";
 import { PROJECT_CONFIG_NAME } from "./project-config.ts";
 import { nikCommand } from "./shell-word.ts";
 import type { Blocked, Change, RunReport, SkillOutcome } from "./run-report.ts";
 import type { Finding, Severity } from "./scan/index.ts";
+import { redact, shownPlace } from "./scan/redact.ts";
 import { describeWaiting } from "./source/release-age.ts";
 import { shortId, type Labelled } from "./source/revision.ts";
 import type { UpdateVerdict } from "./source/upstream.ts";
@@ -34,8 +35,9 @@ const reveal = (text: string): string => text.replace(HIDDEN, escaped);
 const longestRun = (text: string): number =>
   Math.max(0, ...(text.match(/`+/gu) ?? []).map((run) => run.length));
 
+// Every name, tag, source, and error goes through here, so none of them shows a secret.
 const code = (text: string): string => {
-  const flat = reveal(text.replace(/\r?\n/gu, " ")).replaceAll("\t", escaped);
+  const flat = reveal(redact(text).replace(/\r?\n/gu, " ")).replaceAll("\t", escaped);
   const ticks = "`".repeat(longestRun(flat) + 1);
   const pad = flat.includes("`") || flat.startsWith(" ") || flat.endsWith(" ") ? " " : "";
   return `${ticks}${pad}${flat}${pad}${ticks}`;
@@ -53,8 +55,8 @@ const revision = (entry: Labelled): string => {
   return name ? `${code(name)} (${code(id)})` : code(id);
 };
 
-const location = ({ file, line }: Finding): string =>
-  file ? ` in ${code(line ? `${file}:${line}` : file)}` : "";
+const location = (finding: Finding): string =>
+  finding.file ? ` in ${code(shownPlace(finding))}` : "";
 
 const confidenceNote = ({ confidence }: Finding): string =>
   confidence === "low" ? " (low confidence)" : "";
@@ -87,34 +89,26 @@ const renderReviewed = (findings: Finding[], unchanged: number): string[] => [
 
 const DIFF_LIMIT = 5000;
 
-type Row = (max: number) => string;
-
-const cutTo = (text: string, max: number): string =>
-  text.length <= max ? text : `${text.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`;
-
-const patchRows = ({ header, hunks }: FilePatch): Row[] => [
-  ...header.map((line) => (max: number) => cutTo(reveal(line), max)),
-  ...hunks.flatMap(({ range, lines }) => [
-    () => range,
-    ...lines.map(
-      (line) => (max: number) => cutTo(reveal(`${line.sign}${shownText(line, max)}`), max),
-    ),
-  ]),
-];
+const patchRows = ({ header, hunks }: FilePatch): string[] =>
+  [
+    ...header,
+    ...hunks.flatMap(({ range, lines }) => [range, ...lines.map(({ sign, text }) => sign + text)]),
+  ].map(reveal);
 
 const cutNote = (left: number): string =>
   `The diff is cut at ${DIFF_LIMIT.toLocaleString("en-US")} characters. ${left === 0 ? "The last line shown is longer." : `${plural(left, "more line")} not shown.`}`;
 
-// The secrets of a line are masked before it is cut, so a cut never shows part of one.
+// The rows hold masked text, so a cut never shows part of a secret.
 const renderDiff = (patch: FilePatch[]): string[] => {
   const rows = patch.flatMap(patchRows);
   const shown: string[] = [];
   let room = DIFF_LIMIT;
   for (const row of rows) {
     if (room <= 0) break;
-    const text = row(room);
-    shown.push(text);
-    room -= text.length + 1;
+    shown.push(
+      row.length <= room ? row : `${row.slice(0, room).replace(/[\uD800-\uDBFF]$/u, "")}…`,
+    );
+    room -= row.length + 1;
   }
   const left = rows.length - shown.length;
   const cut = left > 0 || room < -1;
@@ -141,7 +135,7 @@ const renderChange = ({ name, change, findings, unchanged = 0 }: Reported): stri
         "",
         `${revision(change.from)} → ${revision(change.to)}`,
         "",
-        ...(change.stat === undefined
+        ...(!change.stat
           ? ["No file changes.", ""]
           : [
               ...fence(change.stat),

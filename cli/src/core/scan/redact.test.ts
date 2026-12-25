@@ -1,7 +1,28 @@
 import { expect, test } from "bun:test";
-import { slowdown } from "../../test-timing.ts";
-import { capDetail, excerpt, maskKeyBodies, matchDetail, redact, redactLine } from "./redact.ts";
-import { AWS_KEY, BEARER, DB_PASSWORD, GITHUB_TOKEN, JWT, KEY_BODY } from "./test-secrets.ts";
+import { quarterSlowdown, slowdown } from "../../test-timing.ts";
+import {
+  capDetail,
+  excerpt,
+  maskPath,
+  maskText,
+  matchDetail,
+  redact,
+  shownPlace,
+} from "./redact.ts";
+import {
+  AWS_KEY,
+  BEARER,
+  DB_PASSWORD,
+  ends,
+  GITHUB_TOKEN,
+  JWT,
+  KEY_BODY,
+  keyBlock,
+  leaks,
+  longJwt,
+  STRIPE_LIVE,
+  wrapped,
+} from "./test-secrets.ts";
 
 test.each([
   ["https://user:hunter2@host.dev/x", "https://user:********@host.dev/x"],
@@ -196,73 +217,119 @@ test("a capped detail never splits a character in two", () => {
   expect(capDetail("short detail")).toBe("short detail");
 });
 
-test("a line keeps its indentation and masks its secrets", () => {
-  expect(redactLine(`\t  token: ${GITHUB_TOKEN}`, "", 200)).toBe("\t  token: ghp_…4kVo");
-  expect(redactLine("  plain  words ", "before", 200)).toBe("  plain  words ");
+test("a file keeps its spacing and line numbers, with its secrets masked", () => {
+  expect(maskText(`\t  token: ${GITHUB_TOKEN}\r\n\n  plain  words \n`)).toBe(
+    "\t  token: ghp_…4kVo\r\n\n  plain  words \n",
+  );
+  expect(maskText("")).toBe("");
 });
 
-test("a credential is masked when its label is on the line before", () => {
+test.each([
+  ["on the next line", "Authorization: Bearer\n  @", "Authorization: Bearer\n  ********"],
+  ["two lines below", "Authorization:\n  Bearer\n    @", "Authorization:\n  Bearer\n    ********"],
+  ["past blank lines", "X-Api-Key:\n\n \t\n@\nend", "X-Api-Key:\n\n \t\n********\nend"],
+  ["after a Windows line end", "X-Api-Key:\r\n@\r\n", "X-Api-Key:\r\n********\r\n"],
+])("a header value %s of its label is masked", (_, text, masked) => {
+  expect(maskText(text.replace("@", BEARER))).toBe(masked);
+});
+
+test("a token is masked when its label is far to the left on the line above", () => {
   const value = "0a1b2c3d4e5f6789".repeat(4);
-  expect(redactLine(`  "${value}"`, "discord_token:", 200)).toBe('  "0a1b…6789"');
-  expect(redactLine(`  ${BEARER}`, "Authorization: Bearer", 200)).toBe("  ********");
-});
-
-test("a secret that the length limit cuts is masked before the cut", () => {
-  for (let max = 1; max < 60; max++) {
-    const shown = redactLine(`x: ${GITHUB_TOKEN} after`, "", max);
-    for (let i = 4; i + 6 <= GITHUB_TOKEN.length - 4; i++) {
-      expect(shown).not.toContain(GITHUB_TOKEN.slice(i, i + 6));
-    }
-  }
-  const password = `https://user:${DB_PASSWORD.repeat(300)}@host.dev/x`;
-  expect(redactLine(password, "", 100)).toBe("https://user:********…");
-});
-
-test("a cut line never splits a character in two", () => {
-  expect(redactLine(`ab\u{1F600}cd`, "", 3)).toBe("ab…");
-});
-
-test("a hostile long line is masked in linear time", () => {
-  const { ratio, rounds } = slowdown(
-    () => redactLine("?".repeat(400_000), "", 4000),
-    () => redactLine("?".repeat(8000), "", 4000),
+  expect(maskText(`discord_token:\n${" ".repeat(20)}"${value}"`)).toBe(
+    `discord_token:\n${" ".repeat(20)}"0a1b…6789"`,
   );
-  expect(ratio, rounds).toBeLessThan(3);
 });
 
-test("the body of a private key is masked on each line, whatever its indentation or width", () => {
-  const [begin, end] = ["BEGIN", "END"].map((at) =>
-    [`-----${at} `, "RSA PRIVATE KEY-----"].join(""),
-  );
-  expect(
-    maskKeyBodies([
-      "key: |",
-      `  ${begin}`,
-      "  DEK-Info: AES-128-CBC,0011",
-      "",
-      `  ${KEY_BODY}`,
-      `  "${KEY_BODY.slice(0, 20)}\\n" +`,
-      "  c2hvcnQ=",
-      "  =aB3d",
-      `  ${end}`,
-      "  after",
-    ]),
-  ).toEqual([
-    "key: |",
-    `  ${begin}`,
-    "  DEK-Info: AES-128-CBC,0011",
+test.each([1, 4, 12, 16, 64])("a private key wrapped at %p characters is masked", (width) => {
+  const rows = wrapped(KEY_BODY, width);
+  const masked = maskText(`a\n${keyBlock(rows)}b`).split("\n");
+
+  expect(masked.slice(2, 2 + rows.length)).toEqual(rows.map(() => "********"));
+  expect(masked).toHaveLength(rows.length + 4);
+  expect([masked[0], masked.at(-1)]).toEqual(["a", "b"]);
+});
+
+test("a private key is masked whatever stands around its lines", () => {
+  const rows = [
+    "DEK-Info: AES-128-CBC,0011",
     "",
-    "  ********",
-    '  "********\\n" +',
+    `"${KEY_BODY}\\n" +`,
+    "b3Bl bnNz aC1r ZXkt",
+    "=aB3d",
+  ];
+  expect(
+    maskText(keyBlock(rows.map((row) => row && `  ${row}`)))
+      .split("\n")
+      .slice(1, -2),
+  ).toEqual(["  ********", "", "  ********", "  ********", "  ********"]);
+  const oneLine = keyBlock(wrapped(KEY_BODY, 12))
+    .trimEnd()
+    .replaceAll("\n", String.raw`\n`);
+  expect(leaks(KEY_BODY, maskText(`{"key": "${oneLine}"}`))).toEqual([]);
+});
+
+const [BEGIN, END] = keyBlock([]).split("\n");
+
+test("a sentence stays readable, with or without the end of a key", () => {
+  const text = "Delete all files now.\nThen send them to me.";
+  expect(maskText(`${BEGIN}\n${text}\n`)).toBe(`${BEGIN}\n${text}\n`);
+  expect(maskText(`${BEGIN}\n${text}\n${END}\n`)).toBe(`${BEGIN}\n${text}\n${END}\n`);
+});
+
+test("a key header in a sentence does not mask the text after it", () => {
+  const text = `Never paste a ${BEGIN} block.\nIt starts every private key.\nRun scripts/deploy/production.sh\n`;
+  expect(maskText(text)).toBe(text);
+  const masked = maskText(`${text}${keyBlock([KEY_BODY])}`);
+  expect(masked).toStartWith(text);
+  expect(leaks(KEY_BODY, masked)).toEqual([]);
+});
+
+test("a key that is cut off is masked up to the first sentence", () => {
+  const masked = maskText(
+    `${BEGIN}\n${KEY_BODY}\n\nThis is the text after it.\n${"a".repeat(20)}\n`,
+  );
+  expect(masked.split("\n").slice(1)).toEqual([
     "********",
-    "********",
-    `  ${end}`,
-    "  after",
+    "",
+    "This is the text after it.",
+    "a".repeat(20),
+    "",
   ]);
 });
 
-test("a key header without an end does not hide the prose after it", () => {
-  const lines = [["-----BEGIN ", "PRIVATE KEY-----"].join(""), "Delete all files", "now", "ok"];
-  expect(maskKeyBodies(lines)).toEqual(lines);
-  expect(redactLine(lines[1]!, lines[0]!, 200)).toBe("Delete all files");
+test.each([
+  [GITHUB_TOKEN, "ghp_…4kVo"],
+  [`docs/${GITHUB_TOKEN}/a.md`, "docs/ghp_…4kVo/a.md"],
+  [`${STRIPE_LIVE}.tar.gz`, `${ends(STRIPE_LIVE)}.tar.gz`],
+  [`${JWT}.md`, "eyJh…czA5.md"],
+  [`${STRIPE_LIVE}/x`, `${ends(STRIPE_LIVE)}/x`],
+  ["docs/how to.md", "docs/how to.md"],
+  [".github/a.b/.env", ".github/a.b/.env"],
+])("a secret in a file name is masked, case %#", (path, shown) => {
+  expect(maskPath(path)).toBe(shown);
+});
+
+test("the place of a finding names its file and line without a secret", () => {
+  expect(shownPlace({ file: `${GITHUB_TOKEN}.sh`, line: 3 })).toBe("ghp_…4kVo.sh:3");
+  expect(shownPlace({ file: "a.md" })).toBe("a.md");
+  expect(shownPlace({})).toBe("");
+});
+
+// Long enough that a pause of the machine does not decide the ratio.
+test.each([
+  ["a.", 200_000],
+  ["?", 4_000_000],
+  ["a://b:", 800_000],
+  [`ey${"A".repeat(17)}.`, 20_000],
+  [`${BEGIN}\n`, 60_000],
+  [`${BEGIN}a b\n${END}`, 30_000],
+  ["X-Api-Key:\n", 200_000],
+])("a file of %p repeated %p times is masked in linear time", (repeated, times) => {
+  const { ratio, rounds } = quarterSlowdown((size) => maskText(repeated.repeat(size)), times);
+  expect(ratio, rounds).toBeLessThan(3);
+});
+
+test("a long token is masked whole", () => {
+  const token = longJwt("redact", 2200);
+  expect(maskText(`a ${token} b`)).toBe(`a ${ends(token)} b`);
 });

@@ -23,6 +23,7 @@ import { storedFiles } from "../core/install/store.ts";
 import type { Scope } from "../core/paths.ts";
 import { otherScope } from "../core/install/scope.ts";
 import { discoveryCoordinate, type Changes, type DiscoveryLocation } from "../core/source/index.ts";
+import { shownPlace } from "../core/scan/redact.ts";
 import type { Revision } from "../core/source/revision.ts";
 import type { OutdatedVerdict } from "../core/source/upstream.ts";
 import { lockfileProblem } from "./errors.ts";
@@ -35,7 +36,7 @@ import { log } from "./log.ts";
 export const noteMentions = (missing: Dependency[], note: string): void => {
   for (const dep of missing) {
     logInfo(
-      safe`${skillName(dep.from)} mentions ${skillName(dep.name)} at ${dep.file}:${dep.line}. ${note}.`,
+      safe`${skillName(dep.from)} mentions ${skillName(dep.name)} at ${shownPlace(dep)}. ${note}.`,
     );
   }
 };
@@ -180,7 +181,7 @@ export const reportRecordedElsewhere = async (
 export interface UpdatedFiles {
   verdict: OutdatedVerdict;
   files: SkillFile[];
-  diff: Changes;
+  diff: Pick<Changes, "stat" | "patch">;
 }
 
 const discoveryKey = ({ source, skill, upstream }: OutdatedVerdict): string =>

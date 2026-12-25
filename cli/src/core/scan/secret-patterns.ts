@@ -135,11 +135,13 @@ const AUTH_VALUE = new RegExp(String.raw`(\b${AUTH_HEADER_NAME}[ \t]*)(?!\$)[^\s
 
 const KEY_BLOCK = /(-----BEGIN [ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----)\s*[^-\s][^-]*/gu;
 
-export const maskSecrets = (detail: string, mask: string): string =>
+export const maskKeyBlocks = (text: string, mask: string): string =>
+  text.replace(KEY_BLOCK, `$1 ${mask}`);
+
+// Tokens and header values. None holds a space, so every space of the text stays.
+export const maskCredentials = (text: string, mask: string): string =>
   TOKEN_RULES.reduce(
     (masked, { pattern }) =>
       masked.replace(pattern, (all: string, found: string) => all.replace(found, maskToken(found))),
-    detail,
-  )
-    .replace(KEY_BLOCK, `$1 ${mask}`)
-    .replace(AUTH_VALUE, `$1${mask}`);
+    text,
+  ).replace(AUTH_VALUE, `$1${mask}`);

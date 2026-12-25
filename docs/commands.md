@@ -362,12 +362,12 @@ An upstream revision that changes a skill's files waits 3 days before `update` t
 
 The report has these sections. A section with no skills is left out.
 
-- **Updated**: each written skill with its old and new revision, the diff stat, its diff in a folded block, a compare link, its new warn and critical findings under `New critical:` and `New warn:`, its `info` findings, and the count of the others, as in `2 findings unchanged since install.` A moved revision shows `No file changes.` instead.
+- **Updated**: each written skill with its old and new revision, the diff stat, its diff in a folded block, a compare link, its new warn and critical findings under `New critical:` and `New warn:`, its `info` findings, and the count of the others, as in `2 findings unchanged since install.` A moved revision, or one that changed only files that `niksi` does not install, shows `No file changes.` instead.
 - **Needs a person**: each skill that critical findings blocked, or warn findings under `policy.denyWarn`, with the same detail and the `nik update` command to run in a terminal. Then each skill whose source the project policy doesn't allow, with its source.
 - **Not updated**: each other skill and its reason: declined at review, write not confirmed, update available but not selected, waiting for the cooldown with the upstream revision's age, write failed, pinned, pinned ref rewritten, no longer in the source, no upstream, or disabled.
 - **Up to date**: the names of the checked skills that had no update.
 
-The diff of each skill is cut at 5,000 characters, and a line under it says how many lines are left out. Secrets are masked in it as they are in findings. A skill from `github.com` or `gitlab.com` gets a link to that site's page that compares the two commits. Other hosts and local sources get no link.
+The diff of each skill is cut at 5,000 characters, and a line under it says how many lines are left out. It holds only the files that `niksi` installs, so a change in `node_modules` never shows. Secrets are masked in the whole report, also in file names. See [Masked secrets](security-scan.md#masked-secrets). A skill from `github.com` or `gitlab.com` gets a link to that site's page that compares the two commits. Other hosts and local sources get no link.
 
 When every section is empty, the report says `No skill changed.` The report puts upstream text, such as tags, file names, finding details, and diffs, in code spans and fences, so a skill can't add Markdown or HTML to the page.
 

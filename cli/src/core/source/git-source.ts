@@ -2,7 +2,6 @@ import {
   type CloneOptions,
   commitTime,
   defaultBranch,
-  diffSubtree,
   ensureClone,
   findRef,
   git,
@@ -12,9 +11,9 @@ import {
   lsTreeEntries,
   pathHistory,
   readBlobs,
-  splitDiff,
   subtreeOid,
 } from "./git.ts";
+import { diffFiles, noDiff } from "./files-diff.ts";
 import { MODE_GITLINK, isSkillContent, type SkillFile } from "../skill/files.ts";
 import { discoverSkills, type DiscoveredSkill } from "./discover.ts";
 import { repoName, type RefNamespace } from "./coordinate.ts";
@@ -167,9 +166,17 @@ export class GitSource implements Source {
     return pathHistory(await this.clone(), [commit, ...head], path, HISTORY_LIMIT);
   }
 
-  async changes(from: InstalledSkill, to: string | undefined, _before: string): Promise<Changes> {
-    const clone = await this.clone();
+  // Both sides are what niksi installs, so a file it leaves out never shows in the diff.
+  async changes(from: InstalledSkill, after: SkillFile[], _installed: string): Promise<Changes> {
     const commit = commitOf(from);
-    return splitDiff(await diffSubtree(clone, commit, requireCommit(to), from.path));
+    // A rewritten upstream can drop the commit, and then a listing of its files is empty.
+    if ((await subtreeOid(await this.clone(), commit, from.path)) === null) {
+      return noDiff("the recorded commit is missing upstream");
+    }
+    try {
+      return await diffFiles(await this.fetchFiles(commit, from.path), after);
+    } catch (error) {
+      return noDiff((error as Error).message);
+    }
   }
 }

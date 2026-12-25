@@ -20,8 +20,8 @@ import type { Finding } from "../core/scan/index.ts";
 import { readDirFiles } from "../core/skill/files.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
 import { IntegrityError } from "../core/install/store.ts";
-import { readPatch, type FilePatch } from "../core/patch.ts";
 import { compareLink } from "../core/source/compare-link.ts";
+import type { Changes } from "../core/source/index.ts";
 import { nikCommand } from "../core/shell-word.ts";
 import { minReleaseAge, unixNow, type Cooldown } from "../core/source/release-age.ts";
 import { policyViolations, type PolicyViolation } from "../core/policy.ts";
@@ -399,7 +399,7 @@ const destinationFor = async (
   return destination;
 };
 
-type ReadUpdate = UpdatedFiles & { patch: FilePatch[] };
+type ReadUpdate = UpdatedFiles & { diff: Changes };
 
 type UpdateAction =
   | { kind: "moved"; verdict: MovedVerdict }
@@ -414,13 +414,13 @@ type UpdateAction =
 const updateName = (item: UpdateAction): string =>
   item.kind === "moved" ? item.verdict.skill.name : item.updated.verdict.skill.name;
 
-const reportedChange = ({ verdict, diff, patch }: ReadUpdate, integrity: string): Change => {
+const reportedChange = ({ verdict, diff }: ReadUpdate, integrity: string): Change => {
   const { skill, upstream } = verdict;
   return {
     from: skill,
     to: { ...upstream, integrity },
     stat: diff.stat,
-    patch,
+    patch: diff.files,
     compare: compareLink(skill.source, skill.commit, upstream.commit),
   };
 };
@@ -506,15 +506,12 @@ type PendingUpdate = ReadUpdate & { installed: InstalledCopy };
 
 const readChange = async (verdict: OutdatedVerdict, scope: Scope): Promise<PendingUpdate> => {
   const { skill } = verdict;
-  const to = verdict.upstream.commit;
   const path = await installedPath(skill, scope);
-  const diff = await verdict.source.changes(skill, to, path);
-  const files = await verdict.source.fetchFiles(to, skill.path);
+  const files = await verdict.source.fetchFiles(verdict.upstream.commit, skill.path);
   return {
     verdict,
-    diff,
+    diff: await verdict.source.changes(skill, files, path),
     files,
-    patch: readPatch(diff.patch, files),
     installed: { entry: skill, files: await readDirFiles(path).catch(() => undefined) },
   };
 };
@@ -557,7 +554,7 @@ const previewAndReview = async (
       change: {
         range: changeLabel(updated.verdict),
         stat: updated.diff.stat,
-        patch: updated.patch,
+        patch: updated.diff.files,
       },
       updated,
       installed,

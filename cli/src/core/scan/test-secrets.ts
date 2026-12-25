@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // Synthetic secrets, assembled at runtime so the source holds no literal token for a push scanner.
 const join = (...parts: string[]): string => parts.join("");
 
@@ -33,3 +35,48 @@ export const SYNTHETIC = [
   DB_PASSWORD,
   BEARER,
 ];
+
+// Letters and digits that differ per label, so a test can tell which of its secrets leaked.
+export const noise = (label: string, length: number): string => {
+  let text = "";
+  for (let i = 0; text.length < length; i++) {
+    text += createHash("sha512")
+      .update(`${label} ${i}`)
+      .digest("base64")
+      .replaceAll(/[^A-Za-z0-9]/gu, "");
+  }
+  return text.slice(0, length);
+};
+
+export const githubToken = (label: string): string => join("ghp", "_", noise(label, 36));
+
+export const keyBlock = (rows: string[]): string =>
+  [
+    join("-----BEGIN ", "OPENSSH PRIVATE KEY-----"),
+    ...rows,
+    join("-----END ", "OPENSSH PRIVATE KEY-----"),
+    "",
+  ].join("\n");
+
+export const wrapped = (body: string, width: number): string[] =>
+  body.match(new RegExp(`.{1,${width}}`, "gu")) ?? [];
+
+const jwtPart = (value: object): string => Buffer.from(JSON.stringify(value)).toString("base64url");
+
+export const longJwt = (label: string, length: number): string =>
+  join(
+    jwtPart({ alg: "HS256", typ: "JWT" }),
+    ".",
+    jwtPart({ sub: noise(label, Math.ceil(length * 0.75)) }),
+    ".",
+    noise(`${label} signature`, 43),
+  );
+
+// How a masked token shows.
+export const ends = (token: string): string => `${token.slice(0, 4)}…${token.slice(-4)}`;
+
+// The parts of a secret that a text shows. A mask shows at most its first and last four characters.
+export const leaks = (secret: string, text: string): string[] =>
+  Array.from({ length: secret.length - 13 }, (_, i) => secret.slice(i + 4, i + 10)).filter((part) =>
+    text.includes(part),
+  );

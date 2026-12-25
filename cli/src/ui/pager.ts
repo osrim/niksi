@@ -25,7 +25,7 @@ export interface PagedSkill {
   name: string;
   files: SkillFile[];
   findings: Finding[];
-  diff?: Changes | undefined;
+  diff?: Pick<Changes, "stat" | "patch"> | undefined;
 }
 
 export type Highlight = (path: string, text: string) => string;

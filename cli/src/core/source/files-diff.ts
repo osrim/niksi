@@ -1,8 +1,12 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { statOf } from "../patch-stat.ts";
+import { readPatch } from "../patch.ts";
+import { redact } from "../scan/redact.ts";
 import type { SkillFile } from "../skill/files.ts";
-import { diffSubtree, diffText, git } from "./git.ts";
+import { firstReason, git, type GitResult } from "./git.ts";
+import type { Changes } from "./index.ts";
 
 const quoted = (path: string): string =>
   `"${path.replaceAll(/["\\]/gu, String.raw`\$&`).replaceAll("\n", String.raw`\n`)}"`;
@@ -16,18 +20,51 @@ const commit = (ref: string, files: SkillFile[]): Buffer[] => [
   ]),
 ];
 
-// Two sets of files compared as Git trees. `git diff --no-index` would name each file by its full
-// path on disk. `fast-import` applies no ignore rules, filters, or line-ending settings.
-export const diffFiles = async (before: SkillFile[], after: SkillFile[]): Promise<string> => {
+const DIFF = [
+  // Git quotes a name that is not plain ASCII, whatever the user's config says.
+  "-c",
+  "core.quotePath=true",
+  "diff",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-color",
+  // The prefixes override `diff.noprefix` and `diff.mnemonicPrefix`.
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
+  // Overrides a `diff.orderFile` setting, which stops the diff when its file is gone.
+  "-O/dev/null",
+  "refs/niksi/before",
+  "refs/niksi/after",
+];
+
+// `git diff --no-index` would name each file by its full path on disk. `fast-import` applies no
+// ignore rules, filters, or line-ending settings.
+const compare = async (before: SkillFile[], after: SkillFile[]): Promise<GitResult> => {
   const repo = await mkdtemp(join(tmpdir(), "niksi-diff-"));
+  const inRepo = (args: string[], input?: Buffer): Promise<GitResult> =>
+    git(args, repo, undefined, input);
   try {
     const created = await git(["init", "--quiet", "--bare", "--template=", repo]);
-    if (created.code !== 0) return diffText(created);
+    if (created.code !== 0) return created;
     const stream = Buffer.concat([...commit("before", before), ...commit("after", after)]);
-    const imported = await git(["fast-import", "--quiet"], repo, undefined, stream);
-    if (imported.code !== 0) return diffText(imported);
-    return await diffSubtree(repo, "refs/niksi/before", "refs/niksi/after", "");
+    const imported = await inRepo(["fast-import", "--quiet"], stream);
+    return imported.code === 0 ? await inRepo(DIFF) : imported;
   } finally {
     await rm(repo, { recursive: true, force: true });
   }
+};
+
+// A note in place of the diff that says why there is none.
+export const noDiff = (reason: string): Changes => ({
+  stat: `(${redact(reason)}; showing no diff)`,
+  patch: "",
+  files: [],
+});
+
+export const diffFiles = async (before: SkillFile[], after: SkillFile[]): Promise<Changes> => {
+  const { code, buf, err } = await compare(before, after);
+  if (code !== 0) return noDiff(`git diff failed: ${firstReason(err) || `exit code ${code}`}`);
+  const patch = buf.toString("utf8");
+  const files = readPatch(patch, before, after);
+  return { stat: statOf(files), patch, files };
 };

@@ -1,11 +1,18 @@
 import { expect, test } from "bun:test";
 import type { Change, RunReport, SkillOutcome } from "./run-report.ts";
-import { readPatch } from "./patch.ts";
 import type { Finding } from "./scan/index.ts";
-import { DB_PASSWORD, GITHUB_TOKEN, KEY_BODY } from "./scan/test-secrets.ts";
+import {
+  DB_PASSWORD,
+  GITHUB_TOKEN,
+  ends,
+  githubToken,
+  KEY_BODY,
+  keyBlock,
+  leaks,
+  longJwt,
+} from "./scan/test-secrets.ts";
 import { MODE_FILE, type SkillFile } from "./skill/files.ts";
 import { diffFiles } from "./source/files-diff.ts";
-import { splitDiff } from "./source/git.ts";
 import { sourceFor } from "./source/index.ts";
 import type { UpdateVerdict } from "./source/upstream.ts";
 import { recordVerdicts, renderUpdateReport } from "./update-report.ts";
@@ -184,11 +191,9 @@ const reportOf = async (
   after: SkillFile[],
   over: Partial<Change> = {},
 ): Promise<string> => {
-  const { stat, patch } = splitDiff(await diffFiles(before, after));
-  const change = { from: { commit: OLD }, to: { commit: NEW }, stat, ...over };
-  return renderUpdateReport(
-    empty({ skills: [updated("pdf", { ...change, patch: readPatch(patch, after) })] }),
-  );
+  const { stat, files } = await diffFiles(before, after);
+  const change = { from: { commit: OLD }, to: { commit: NEW }, stat, patch: files, ...over };
+  return renderUpdateReport(empty({ skills: [updated("pdf", change)] }));
 };
 
 // The rows inside the diff's fence. The fence ends at the first line that repeats its backticks.
@@ -274,23 +279,54 @@ test("control characters count as they show, so they cannot outgrow the limit", 
 
 test("no part of a secret passes, wherever the limit cuts the diff", async () => {
   const secrets = [GITHUB_TOKEN, DB_PASSWORD, KEY_BODY];
-  const key = ["BEGIN", "END"].map((at) => [`-----${at} `, "RSA PRIVATE KEY-----"].join(""));
-  const lines = [GITHUB_TOKEN, `https://u:${DB_PASSWORD}@h.dev/x`, key[0], KEY_BODY, key[1]];
-  const secretFile = file("a", `PADDING\n${lines.join("\n")}\n`);
-  const diffs = [await diffFiles([], [secretFile]), await diffFiles([secretFile], [])];
-  const pieces = secrets.flatMap((secret) =>
-    Array.from({ length: secret.length - 13 }, (_, i) => secret.slice(i + 4, i + 10)),
-  );
-  const leaks = diffs.flatMap((diff) =>
-    Array.from({ length: 500 }, (_, i) => {
-      const patch = readPatch(diff.replace("PADDING", "a".repeat(4450 + i)), []);
-      const change = { from: { commit: OLD }, to: { commit: NEW }, stat: "", patch };
-      const markdown = renderUpdateReport(empty({ skills: [updated("pdf", change)] }));
+  const text = `PADDING\n${GITHUB_TOKEN}\nhttps://u:${DB_PASSWORD}@h.dev/x\n${keyBlock([KEY_BODY])}`;
+  const leaked: string[] = [];
+  for (let padding = 4450; padding < 4950; padding += 25) {
+    const files = [file("a", text.replace("PADDING", "a".repeat(padding)))];
+    for (const markdown of [await reportOf([], files), await reportOf(files, [])]) {
       expect(markdown).toContain("a".repeat(4450));
-      return pieces.filter((piece) => markdown.includes(piece));
-    }).flat(),
+      leaked.push(...secrets.flatMap((secret) => leaks(secret, markdown)));
+    }
+  }
+  expect(leaked).toEqual([]);
+});
+
+test("a token longer than the room left shows only its ends", async () => {
+  const token = longJwt("report", 2200);
+  const files = [file("a", `${"x".repeat(4400)} ${token}\n`)];
+  for (const markdown of [await reportOf([], files), await reportOf(files, [])]) {
+    expect(leaks(token, markdown)).toEqual([]);
+    expect(markdown).toContain(` ${ends(token)}\n`);
+  }
+});
+
+test("a secret in a file name, a tag, an error, or a source is masked in every field", async () => {
+  const token = githubToken("report fields");
+  const markdown = await reportOf(
+    [file(`${token}.md`, "1\n2\n3\n"), file(token, "x\n")],
+    [file(`new-${token}.md`, "1\n2\n3\n")],
+    { to: { tag: token, commit: NEW } },
   );
-  expect(leaks).toEqual([]);
+  const others = renderUpdateReport(
+    empty({
+      skills: [
+        { kind: "failed", name: "a", error: `cannot write ${token}` },
+        policyBlocked("b", `https://git.dev/${token}`),
+        blocked("c", { from: { commit: OLD }, to: { commit: NEW }, stat: "" }, [
+          { ...criticalHook, file: `${token}.json` },
+        ]),
+      ],
+    }),
+  );
+
+  expect(leaks(token, markdown + others)).toEqual([]);
+  expect(markdown).toContain(`rename to new-${ends(token)}.md`);
+});
+
+test("a skill whose own files did not change says so", async () => {
+  expect(await reportOf([file("a.md", "a\n")], [file("a.md", "a\n")])).toEndWith(
+    "\n\nNo file changes.\n",
+  );
 });
 
 test("blocked skills ask for a person, and skipped skills give their reason", () => {

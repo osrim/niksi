@@ -4,10 +4,11 @@ import {
   installedSkills,
   occupiedLocationAgents,
   locationsOf,
-  onlyCopies,
   removeInstalledSkill,
 } from "../core/install/destination.ts";
+import { planRemoval, type Outcome } from "../core/install/removal-plan.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
+import type { Scope } from "../core/paths.ts";
 import { noteReferrers } from "../ui/deps.ts";
 import { confirm, landAndClose } from "../ui/flow.ts";
 import { countLine } from "../ui/recap.ts";
@@ -15,7 +16,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { selectRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { intro, outro, noteInFrame } from "../ui/prompt.ts";
-import { emptyScopeMessage, removeCommand, reportModified } from "../ui/status.ts";
+import { emptyScopeMessage, holderNames, removeCommand, reportModified } from "../ui/status.ts";
 import { joinText, safe, skillName } from "../ui/style.ts";
 
 export const help: CommandHelp = {
@@ -33,6 +34,14 @@ interface DisableOptions extends ScopeOptions {
   all?: boolean;
   yes?: boolean;
 }
+
+const refusal = (name: string, { neededBy }: Outcome, scope: Scope): string => {
+  const why =
+    neededBy.length === 0
+      ? "no other source, so disabling would delete the only copy."
+      : `${String(holderNames(neededBy, scope))} ${neededBy.length === 1 ? "needs" : "need"} files in it, so disabling would delete them.`;
+  return `${why}\nRun \`${removeCommand(name, scope)}\` to stop tracking it and keep the files, or keep it enabled.`;
+};
 
 export const run = async (args: string[], options: DisableOptions): Promise<void> => {
   const scope = resolveScope(options, noteInFrame) ?? "project";
@@ -58,10 +67,10 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
 
   const agents = new Set(names.flatMap((name) => occupiedLocationAgents(locations.get(name)!)));
   await refuseUnsafeSkillsDirs(scope, agents);
-  const selected = skills.filter((skill) => names.includes(skill.name));
-  const refused = await Promise.all(selected.map((skill) => onlyCopies(skill, scope)));
+  const removal = { skills: installedSkills(loaded.lock), scope, selected: names };
+  const shown = await planRemoval(removal);
   const edited = await editedSkills(
-    selected.filter((_, index) => refused[index]!.length === 0),
+    skills.filter(({ name }) => shown.get(name)?.kind === "delete"),
     scope,
   );
   if (edited.size > 0) {
@@ -79,17 +88,15 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
     return;
   }
 
+  const plan = await planRemoval(removal);
   await landAndClose({
     items: names,
     name: (name) => name,
     apply: async (name) => {
       const location = locations.get(name)!;
       const entry = loaded.lock.skills[name]!;
-      if ((await onlyCopies({ name, ...entry }, scope)).length > 0) {
-        throw new Error(
-          `no other source, so disabling would delete the only copy.\nRun \`${removeCommand(name, scope)}\` to stop tracking it and keep the files, or keep it enabled.`,
-        );
-      }
+      const outcome = plan.get(name)!;
+      if (outcome.kind !== "delete") throw new Error(refusal(name, outcome, scope));
       await removeInstalledSkill(name, scope, location);
       recordLinkAgents(entry, occupiedLocationAgents(location));
       entry.disabled = true;

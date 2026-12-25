@@ -138,15 +138,23 @@ Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFi
 
 `core/install/lockfile.ts` reads lockfile versions 1 and 2, each with its own entry rules, and always writes version 2.
 
-`core/install/destination.ts` gives commands the installed location, filesystem path, state, apply destination, and removal operation. Commands do not read `agents` or `copyPath` to decide placement. `onlyCopies` names the folders of a skill that nothing can restore: its local source is in one of them, or is gone. `remove` keeps those folders unless the user chose to delete them, and `disable` refuses the skill.
+`core/install/destination.ts` gives commands the installed location, filesystem path, state, apply destination, and removal operation. Commands do not read `agents` or `copyPath` to decide placement.
+
+`core/install/removal-plan.ts` decides for `remove` and `disable` what happens to each selected skill, for the whole run, before anything is deleted. `planRemoval` first surveys every skill of both lockfiles:
+
+- what deleting it takes away: its folders, and the links to them
+- what it needs while it stays: its folders, and the way to every file it links to, including each link on that way
+- what its local source needs, in the same sense
+
+A folder goes only when nothing that must survive is in it, is equal to it, or leads into it. What must survive: the files of each skill that stays, and the local source of every skill, because that source is the reason why a copy may go. A skill that is its own source is the simplest case of this rule. A folder that stays can hold back the next one, so the plan repeats until nothing changes, and the order of the names has no effect. A purge releases only the skills it names. Paths compare by device and inode number, so two spellings of one folder match on a disk that ignores case. A link up to a directory around the skill, such as the project, protects nothing else in it. `node_modules` and `.git` are not read. `remove` calls the plan again after the last answer, since an answer can make a skill stay.
 
 `adopt` does not use `applySkill`. `core/install/unmanaged.ts` finds skill directories in agent skills directories that the lockfile does not record. `core/source/provenance.ts` reads where `gh skill` and `npx skills` say a skill came from, and `core/source/match.ts` compares the files with the past contents of that source from `Source.history`. `adoptSkill` in `core/install/adopt.ts` records an agent copy entry for the directories on disk. It writes a file only to replace the `SKILL.md` of a `gh skill` copy.
 
-`core/install/install-record.ts` owns `installed/<skill>.json`, the record of what niksi last wrote in this checkout. `applySkill` and `adoptSkill` record a skill, and `removeInstalledSkill` forgets it, or `endProofs` when `remove` keeps the files, so every command that writes keeps the record true. Each skill has its own file, so parallel runs need no lock.
+`core/install/install-record.ts` owns `installed/<skill>.json`, the record of what niksi last wrote in this checkout. `applySkill` and `adoptSkill` record a skill, and `removeInstalledSkill` forgets it, or `retireProofs` when `remove` keeps the files, so every command that writes keeps the record true. Each skill has its own file, so parallel runs need no lock.
 
 The record holds one proof for each directory and link that niksi wrote: its real path, its inode number and birth time, and the integrity of a directory. `replaceDir` and `linkSkill` return the identity of what they made. A place keeps its proof until niksi writes it again. A link that already works is left as it is and gets no proof.
 
-A new proof that can't be written never fails the skill, because it only costs a question. An old proof that can't be deleted does: `endProofs` runs before the lockfile entry of an adopted skill, or of a skill that is its own source, and before `remove` drops the entry of a skill whose files it keeps. It throws when the record stays. Those files are the only copy.
+A new proof that can't be written never fails the skill, because it only costs a question. An old proof that can't be deleted does: `endProofs` runs before the lockfile entry of an adopted skill, or of a skill that is its own source, and throws when the record stays. `retireProofs` does the same before `remove` drops the entry of a skill whose files it keeps, and also throws for a record that a symlink hides or that it can't read, because a later run could. Those files are the only copy.
 
 `directoryState` answers whether niksi wrote exactly the directory at one path, and whether it is unchanged. `wroteLink` answers whether niksi made a link. Both look at what is on disk now, never at what the record says it is. They are the only answers that let niksi replace or remove something without a question:
 

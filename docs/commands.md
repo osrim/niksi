@@ -503,7 +503,7 @@ Without names or `--all`, it opens a picker. `--all` selects every installed ski
 When the files on disk are the only copy of a skill, `remove` deletes the lockfile entry and keeps the files, also with `--yes`. This covers:
 
 - a skill you wrote that [`nik adopt`](#adopt) recorded as its own source
-- a skill from a local directory that no longer has it
+- a skill from a local directory that no longer has it, or whose files there are links into the installed copy
 
 The result line says where the files are:
 
@@ -526,6 +526,16 @@ In a terminal without `--yes`, `remove` shows the folders and asks:
 `Cancel` ends the run and changes nothing. To delete the files without the question, pass `--purge` with `--yes`. `--purge` has no effect on a skill with another source, since `remove` deletes those files anyway.
 
 When you also selected skills with another source, `remove` asks about them in a second question. Each answer holds only for the skills that its question names.
+
+Skill folders can lie in each other, or link to each other. `remove` keeps the files of a selected skill when a skill that stays needs them, or when the local source of any skill in the lockfile lies in that folder. The skill leaves the lockfile, and the result line says who needs the files:
+
+```text
+zparent: no longer tracked, files kept in .claude/skills/zparent, because achild needs them
+```
+
+`remove` decides this for the whole run and for both scopes before it deletes anything, so the order of the names has no effect. `--purge` and the choice `Delete the files` cover only the skills they name. When they would take files that another skill needs, `remove` leaves the skill in the lockfile, says who needs the files, and exits `1`.
+
+When `remove` can't delete the [install record](configuration.md#install-record) of a skill whose files it keeps, it leaves the skill in the lockfile and exits `1`.
 
 Your agent still loads a skill whose files stay. A later `nik install` leaves the files alone, and `nik add` doesn't replace them.
 
@@ -662,8 +672,10 @@ nik disable [...skills|source] [-g|-p] [-a] [-y]
 - `disable` warns when you edited a selected skill, because it discards the edits. One confirmation covers the batch. `--yes` skips it.
 - `disable` notes before it confirms when an enabled skill in the same scope still mentions a selected skill, as `remove` does. A disabled skill that mentions it does not count, because it does not run either.
 - `disable` skips a [skill with no other source](#skills-with-no-other-source),
-  because it would delete the only copy. It exits `1` and names `nik remove`,
-  which stops tracking the skill and keeps the files.
+  because it would delete the only copy. It also skips a skill whose folder holds
+  files that another skill needs, or a local source, as `remove` keeps those. It
+  exits `1` and names `nik remove`, which stops tracking the skill and keeps the
+  files.
 - The disabled state is in `niksi-lock.json`. Commit it to share it. `install`, `update`, and `list` read it. `remove` deletes a disabled entry.
 - The last line counts the disabled skills as `remove` does, as in `Disabled 2 skills (project). Commit niksi-lock.json.`
 

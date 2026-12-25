@@ -7,6 +7,7 @@ import { PROJECT_CONFIG_NAME } from "../core/project-config.ts";
 import { LOCAL_PREFIX } from "../core/source/index.ts";
 import { describeAge, describeWaiting } from "../core/source/release-age.ts";
 import { displayLabel, shortId } from "../core/source/revision.ts";
+import type { Holder } from "../core/install/removal-plan.ts";
 import { otherScope, scopeFlag } from "../core/install/scope.ts";
 import {
   type GoneVerdict,
@@ -55,6 +56,15 @@ export const sourceGone = (path: string): string => `source no longer has ${path
 // Removal deletes files, so its command names the scope even where scopeFlag leaves it out.
 export const removeCommand = (name: string, scope: Scope): string =>
   nikCommand("remove", [name], [scope === "global" ? "-g" : "-p"]);
+
+export const holderNames = (holders: Holder[], scope: Scope): SafeText =>
+  joinText(
+    holders.map((holder) =>
+      holder.scope === scope
+        ? skillName(holder.name)
+        : safe`${skillName(holder.name)} (${holder.scope})`,
+    ),
+  );
 
 export const removeHint = (name: string, scope: Scope): SafeText =>
   safe`Run ${dim(removeCommand(name, scope))} to remove it.`;

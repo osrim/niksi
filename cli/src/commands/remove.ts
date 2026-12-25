@@ -5,12 +5,12 @@ import {
   occupiedLocationAgents,
   locationDisplayPath,
   locationsOf,
-  onlyCopies,
   removeInstalledSkill,
   type InstalledSkill,
 } from "../core/install/destination.ts";
-import { endProofs } from "../core/install/install-record.ts";
+import { retireProofs } from "../core/install/install-record.ts";
 import { displayPath } from "../core/install/link.ts";
+import { planRemoval, type Outcome } from "../core/install/removal-plan.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import type { Scope } from "../core/paths.ts";
 import { plural } from "../core/plural.ts";
@@ -21,8 +21,8 @@ import type { CommandHelp } from "../ui/help.ts";
 import { pickRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { askSelect, fail, intro, outro, noteInFrame, requireTTY } from "../ui/prompt.ts";
-import { logWarn } from "../ui/report.ts";
-import { emptyScopeMessage, reportModified } from "../ui/status.ts";
+import { logInfo, logWarn } from "../ui/report.ts";
+import { emptyScopeMessage, holderNames, removeCommand, reportModified } from "../ui/status.ts";
 import { joinText, safe, skillName, type SafeText } from "../ui/style.ts";
 
 export const help: CommandHelp = {
@@ -43,24 +43,14 @@ interface RemoveOptions extends ScopeOptions {
   purge?: boolean;
 }
 
-type OnlyCopies = Map<string, string[]>;
+type Outcomes = [name: string, outcome: Outcome][];
 
-const findOnlyCopies = async (skills: InstalledSkill[], scope: Scope): Promise<OnlyCopies> => {
-  const found: OnlyCopies = new Map();
-  for (const skill of skills) {
-    const folders = await onlyCopies(skill, scope);
-    if (folders.length > 0) found.set(skill.name, folders);
-  }
-  return found;
-};
-
-const warnOnlyCopies = (copies: OnlyCopies, purge: boolean): void => {
-  const names = [...copies.keys()];
-  const folders = [...copies.values()].flat().map(displayPath);
+const warnOnlyCopies = (copies: Outcomes, purge: boolean): void => {
+  const folders = copies.flatMap(([, outcome]) => outcome.folders).map(displayPath);
   const who =
-    names.length === 1
-      ? safe`${skillName(names[0]!)} has`
-      : safe`${plural(names.length, "skill")} have`;
+    copies.length === 1
+      ? safe`${skillName(copies[0]![0])} has`
+      : safe`${plural(copies.length, "skill")} have`;
   const what =
     folders.length === 1 ? "This folder is the only copy" : "These folders are the only copies";
   const last = purge ? safe`\n--purge deletes the files and cannot be undone.` : "";
@@ -70,18 +60,21 @@ const warnOnlyCopies = (copies: OnlyCopies, purge: boolean): void => {
 const removeQuestion = (names: string[], scope: Scope): SafeText =>
   safe`Remove ${joinText(names.map(skillName))} (${scope})?`;
 
-const askOnlyCopies = (copies: OnlyCopies, scope: Scope): Promise<"keep" | "delete" | "cancel"> => {
+const askOnlyCopies = (copies: Outcomes, scope: Scope): Promise<"keep" | "delete" | "cancel"> => {
   warnOnlyCopies(copies, false);
   requireTTY(
     "nik remove needs confirmation",
     "Pass -y to keep these files, or -y --purge to delete them.",
   );
   return askSelect({
-    message: removeQuestion([...copies.keys()], scope),
+    message: removeQuestion(
+      copies.map(([name]) => name),
+      scope,
+    ),
     options: [
       {
         value: "keep",
-        label: `Stop tracking ${copies.size === 1 ? "it" : "them"}, keep the files`,
+        label: `Stop tracking ${copies.length === 1 ? "it" : "them"}, keep the files`,
       },
       { value: "delete", label: "Delete the files" },
       { value: "cancel", label: "Cancel" },
@@ -90,56 +83,68 @@ const askOnlyCopies = (copies: OnlyCopies, scope: Scope): Promise<"keep" | "dele
   });
 };
 
-interface Plan {
-  items: string[];
-  // Skills that lose only their entry, with the folders that stay.
-  kept: OnlyCopies;
-  // Skills whose files may go even when nothing can restore them.
+const keptText = ({ folders, neededBy }: Outcome, scope: Scope): SafeText => {
+  const where = joinText(folders.map(displayPath));
+  return neededBy.length === 0
+    ? where
+    : safe`${where}, because ${holderNames(neededBy, scope)} ${neededBy.length === 1 ? "needs" : "need"} them`;
+};
+
+const refusal = (name: string, { folders, neededBy }: Outcome, scope: Scope): string => {
+  const holders = String(holderNames(neededBy, scope));
+  const needs = neededBy.length === 1 ? "needs" : "need";
+  return `not removed, because ${holders} ${needs} files in ${folders.map(displayPath).join(", ")}.\nRun \`${removeCommand(name, scope)}\` to stop tracking it and keep the files.`;
+};
+
+interface Decision {
+  selected: string[];
   purged: string[];
+  spared: string[];
 }
 
+// Asks once about the only copies, then once about the rest. Undefined when nothing may go.
 const decide = async (
   skills: InstalledSkill[],
   selection: string[],
   scope: Scope,
   { yes, purge = false }: RemoveOptions,
-): Promise<Plan> => {
-  const selected = skills.filter((skill) => selection.includes(skill.name));
-  const copies = await findOnlyCopies(selected, scope);
-  const sole = [...copies.keys()];
-  const plan: Plan = { items: [], kept: new Map(), purged: purge ? selection : [] };
-  const rest = purge ? selection : selection.filter((name) => !copies.has(name));
-  if (sole.length > 0 && purge) warnOnlyCopies(copies, true);
-  else if (sole.length > 0) {
-    if (!yes) {
-      await noteReferrers(
-        skills.filter((skill) => !rest.includes(skill.name)),
-        sole,
-      );
-    }
+): Promise<Decision | undefined> => {
+  const decision: Decision = { selected: [], purged: purge ? selection : [], spared: [] };
+  await noteReferrers(skills, selection);
+  const first = await planRemoval({ skills, scope, selected: selection, purged: decision.purged });
+  const copies = [...first].filter(([, { onlyCopy }]) => onlyCopy);
+  const sole = purge ? [] : copies.map(([name]) => name);
+  if (purge && copies.length > 0) warnOnlyCopies(copies, true);
+  if (sole.length > 0) {
     const answer = yes ? "keep" : await askOnlyCopies(copies, scope);
-    if (answer === "cancel") return plan;
-    if (answer === "keep") plan.kept = copies;
-    else plan.purged = sole;
-    plan.items = sole;
+    if (answer === "cancel") return undefined;
+    decision[answer === "keep" ? "spared" : "purged"] = sole;
+    decision.selected = sole;
   }
-  if (rest.length === 0) return plan;
+  const rest = selection.filter((name) => !sole.includes(name));
+  if (rest.length === 0) return decision;
 
+  const plan = await planRemoval({ skills, scope, ...decision, selected: selection });
   const edited = await editedSkills(
-    selected.filter((skill) => !copies.has(skill.name)),
+    skills.filter(({ name }) => rest.includes(name) && plan.get(name)!.kind === "delete"),
     scope,
   );
   if (edited.size > 0) {
     reportModified([...edited], "Removing discards those edits and cannot be undone.");
   }
-  const staying = skills.filter(({ name }) => purge || !plan.purged.includes(name));
-  await noteReferrers(staying, rest);
+  for (const name of yes ? [] : rest) {
+    const outcome = plan.get(name)!;
+    if (outcome.kind === "keep") {
+      logInfo(safe`${skillName(name)}: its files stay in ${keptText(outcome, scope)}`);
+    }
+  }
   const proceed = await confirm(removeQuestion(rest, scope), {
     yes,
     command: "remove",
     initialValue: false,
   });
-  return proceed ? { ...plan, items: selection } : plan;
+  if (proceed) return { ...decision, selected: selection };
+  return sole.length > 0 ? decision : undefined;
 };
 
 export const run = async (args: string[], options: RemoveOptions): Promise<void> => {
@@ -178,28 +183,26 @@ export const run = async (args: string[], options: RemoveOptions): Promise<void>
   }
   const agents = new Set(selection.flatMap((name) => occupiedLocationAgents(locations.get(name)!)));
   await refuseUnsafeSkillsDirs(scope, agents);
-  const plan = await decide(skills, selection, scope, options);
-  if (plan.items.length === 0) {
+  const decision = await decide(skills, selection, scope, options);
+  if (decision === undefined) {
     outro("Nothing removed.");
     return;
   }
 
+  // Only now is it known which skills stay, and so which folders must.
+  const plan = await planRemoval({ skills, scope, ...decision });
   await landAndClose({
-    items: plan.items,
+    items: decision.selected,
     name: (name) => name,
     apply: async (name) => {
       const location = locations.get(name)!;
       const entry = loaded.lock.skills[name]!;
-      // Looks again, because removing one skill can delete the source of the next.
-      const folders =
-        plan.kept.get(name) ??
-        (plan.purged.includes(name) ? [] : await onlyCopies({ name, ...entry }, scope));
-      if (folders.length > 0) {
-        await endProofs(scope, name);
+      const outcome = plan.get(name)!;
+      if (outcome.kind === "refuse") throw new Error(refusal(name, outcome, scope));
+      if (outcome.kind === "keep") {
+        await retireProofs(scope, name);
         delete loaded.lock.skills[name];
-        return {
-          success: safe`no longer tracked, files kept in ${joinText(folders.map(displayPath))}`,
-        };
+        return { success: safe`no longer tracked, files kept in ${keptText(outcome, scope)}` };
       }
       // A disabled skill no longer owns its old path, which may now hold someone else's files.
       const released = entry.disabled === true;
@@ -215,7 +218,7 @@ export const run = async (args: string[], options: RemoveOptions): Promise<void>
         verb: "Removed",
         scope,
         done: applied,
-        others: { failed, declined: selection.length - plan.items.length },
+        others: { failed, declined: selection.length - decision.selected.length },
       }),
   });
 };

@@ -502,21 +502,3 @@ test.skipIf(process.getuid?.() === 0)(
     expect(existsSync(join(project, NOTES, "SKILL.md"))).toBe(true);
   },
 );
-
-test("remove keeps a copy whose source the same run deleted", async () => {
-  const { project, source } = await setup("chained-source");
-  await makeSkill(join(source, "grilling"), "nested");
-  const flags = ["-p", "--copy", "--agent", "claude", "-y"];
-  expect((await runCli(project, "add", source, "grilling", ...flags)).exitCode).toBe(0);
-  const inner = join(project, ".claude", "skills", "grilling");
-  const nested = join(inner, "nested");
-  expect((await runCli(project, "add", nested, "nested", ...flags)).exitCode).toBe(0);
-
-  const removed = await runCli(project, "remove", "grilling", "nested", "-y");
-
-  expect(removed.exitCode).toBe(0);
-  expect(existsSync(inner)).toBe(false);
-  expect(existsSync(join(project, ".claude", "skills", "nested", "SKILL.md"))).toBe(true);
-  expect(removed.stdout).toContain("nested: no longer tracked, files kept in");
-  expect(await readLockJson(project)).toEqual({});
-});

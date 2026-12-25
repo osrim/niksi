@@ -18,7 +18,6 @@ import {
   lackingAgents,
   modifiedSkills,
   locationOf,
-  onlyCopies,
   removeInstalledSkill,
   shortfallOf,
   updateDestination,
@@ -383,36 +382,4 @@ test("holdsOwnSource is true only for a local entry whose source is one of its o
   expect(await holdsOwnSource(local(own), "global")).toBe(true);
   expect(await holdsOwnSource(local(join(tmp, "elsewhere", "own")), "global")).toBe(false);
   expect(await holdsOwnSource(entry("own", ["claude"]), "global")).toBe(false);
-});
-
-test("onlyCopies names the real folders that nothing can restore", async () => {
-  for (const agent of ["claude", "universal"] as const) {
-    await copySkill("sole", files, "global", agent, false);
-  }
-  const [claude, universal] = (["claude", "universal"] as const).map((agent) =>
-    skillPath("sole", "global", agent),
-  ) as [string, string];
-  const from = (dir: string): InstalledSkill => ({
-    ...entry("sole", ["claude", "universal"]),
-    source: "local:/",
-    path: dir.slice(1),
-  });
-  const elsewhere = join(tmp, "sole-elsewhere");
-  await mkdir(elsewhere);
-  const both = expect.arrayContaining([claude, universal]);
-
-  expect(await onlyCopies(from(claude), "global")).toEqual(both);
-  expect(await onlyCopies(from(join(claude, "scripts")), "global")).toEqual(both);
-  expect(await onlyCopies(from(elsewhere), "global")).toEqual(both);
-  expect(await onlyCopies({ ...from(claude), disabled: true }, "global")).toEqual([]);
-  expect(await onlyCopies(entry("sole", ["claude", "universal"]), "global")).toEqual([]);
-
-  await writeFile(join(elsewhere, "SKILL.md"), "hello\n");
-  expect(await onlyCopies(from(elsewhere), "global")).toEqual([]);
-
-  await rm(claude, { recursive: true });
-  await symlink(universal, claude);
-  expect(await onlyCopies(from(universal), "global")).toEqual([universal]);
-  await rm(universal, { recursive: true });
-  expect(await onlyCopies(from(universal), "global")).toEqual([]);
 });

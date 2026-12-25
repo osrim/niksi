@@ -72,7 +72,7 @@ In project scope, `.niksi/.gitignore` keeps the skill directories and the [insta
 - `niksi` does not trust the record. A directory or link counts as written by `niksi` only when its inode number and creation time match, so a record that came with a repository can't make `install` replace or delete anything. `niksi` ignores the record when `.niksi`, `.niksi/skills`, `.niksi/installed`, or the file itself is a symlink.
 - A copied checkout, a restored backup, and some network drives change those numbers. `install` then asks before it replaces files, as it does without a record.
 - `niksi` leaves a record file in a format it does not know, or from the other scope, as it is, and treats the skill as one without a record.
-- `nik adopt` first deletes the old record of the skill, because the files are now yours. When it can't, it records nothing and fails. `nik remove` does the same for a skill whose files it keeps, and leaves the lockfile entry when it can't.
+- `nik adopt` first deletes the old record of the skill, because the files are now yours. When it can't, it records nothing and fails. `nik remove` does the same for a skill whose files it keeps. When it can't, also because a symlink hides the record or this version can't read it, it leaves the lockfile entry and fails.
 - You can delete it. `install` then asks before it replaces files that differ from the lockfile, until it has restored each skill once.
 
 ## Path copies

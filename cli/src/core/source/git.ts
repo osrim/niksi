@@ -1,5 +1,5 @@
 import { rm } from "node:fs/promises";
-import { cacheSlot, createWorkDir, joinCache, placeClone } from "./clone-cache.ts";
+import { cacheSlot, createWorkDir, placeClone } from "./clone-cache.ts";
 
 interface GitResult {
   code: number;
@@ -186,7 +186,6 @@ const fetchClone = async (clone: string): Promise<boolean> => {
 
 export const cloneOrFetch = async (repo: string, options: CloneOptions = {}): Promise<string> => {
   const sshBatch = options.sshBatch === true;
-  await joinCache();
   const { current, next } = await cacheSlot(repo);
   if (current !== undefined) {
     if (sshBatch) batchClones.add(current);

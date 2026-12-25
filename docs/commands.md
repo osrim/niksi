@@ -596,7 +596,7 @@ nik audit [-g|-p] [--json] [--verbose]
 }
 ```
 
-`help` says what the rule saw. [rules.md](rules.md) has a section for each `rule` that says when a finding is normal and what to check. `file` and `line` are absent when a finding has no location. An accepted critical finding has `accepted: true`. Other findings have no `accepted` field. Under `policy.denyWarn`, each warn finding has `deniedBy: "policy.denyWarn"`, since the policy is what makes it fail the audit. Other findings have no `deniedBy` field. `confidence` is `high`, `medium`, or `low`. A `critical` match with `low` confidence has `severity` `warn`. Rule names and confidence are in [security-scan.md](security-scan.md#confidence).
+`help` says what the rule saw. When `prompt-injection` finds several kinds of phrase in a file, `help`, `line`, and `detail` are those of the strongest, and the number of matches in `detail` counts them all. [rules.md](rules.md) has a section for each `rule` that says when a finding is normal and what to check. `file` and `line` are absent when a finding has no location. An accepted critical finding has `accepted: true`. Other findings have no `accepted` field. Under `policy.denyWarn`, each warn finding has `deniedBy: "policy.denyWarn"`, since the policy is what makes it fail the audit. Other findings have no `deniedBy` field. `confidence` is `high`, `medium`, or `low`. A `critical` match with `low` confidence has `severity` `warn`. Rule names and confidence are in [security-scan.md](security-scan.md#confidence).
 
 ## `disable`
 

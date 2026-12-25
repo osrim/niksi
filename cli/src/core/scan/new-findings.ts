@@ -1,7 +1,7 @@
 import type { SkillFile } from "../skill/files.ts";
 import { scanMatches, finishDetail, type Finding, type Match, type ScannedSkill } from "./index.ts";
-import { describe } from "./judged-finding.ts";
-import { rank, strongest } from "./severity.ts";
+import { summarize } from "./judged-finding.ts";
+import { rank } from "./severity.ts";
 
 export interface ComparedScan {
   // Info findings and every new warn or critical match, one finding each.
@@ -67,14 +67,8 @@ const unchangedOf = (baseline: Baseline, found: Finding, stops: Match[]): Set<Ma
 const fromMatches = (found: Scanned, picked: Match[]): Finding => {
   const { matches, ...whole } = found;
   if (picked.length === matches.length) return whole;
-  const { line: _line, phrase: _phrase, ...rest } = whole;
-  const best = strongest(picked)!;
-  return finishDetail({
-    ...rest,
-    severity: best.severity,
-    ...(best.line === undefined ? {} : { line: best.line }),
-    ...describe(best, picked.length),
-  });
+  const { line: _line, phrase: _phrase, kinds: _kinds, ...rest } = whole;
+  return finishDetail({ ...rest, ...summarize(picked) });
 };
 
 const bySeverity = (a: Finding, b: Finding): number => rank(b.severity) - rank(a.severity);

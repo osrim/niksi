@@ -2,7 +2,7 @@ import type { SkillFile } from "../skill/files.ts";
 import { readArchives } from "./archive.ts";
 import { capDetail, redact, type Span } from "./redact.ts";
 import { defaultScanners, finding } from "./rules.ts";
-import type { Rule } from "./rule-list.ts";
+import type { Explanation, Rule } from "./rule-list.ts";
 import { gated, rank } from "./severity.ts";
 import { readSkill, type SkillText } from "./skill-text.ts";
 
@@ -36,6 +36,18 @@ export interface Match {
   run?: { line: number; quote: Quote };
   // The finding's own wording, for a rule that quotes nothing.
   detail?: string;
+  // When they differ from the rule's own.
+  explanation?: Explanation;
+  confidence?: Confidence;
+}
+
+// What one kind of match adds to a finding, for a reader only.
+export interface Kind extends Explanation {
+  severity: Severity;
+  confidence?: Confidence;
+  line?: number;
+  detail: string;
+  phrase?: Span;
 }
 
 export interface Finding {
@@ -49,6 +61,9 @@ export interface Finding {
   detail: string;
   // Where the matched phrase is in `detail`.
   phrase?: Span;
+  // Each kind of match, when the rule found several. The finding itself is their strongest, and it
+  // alone decides, counts, and is accepted.
+  kinds?: Kind[];
   accepted?: true;
   deniedBy?: "policy.denyWarn";
   // Every match of the rule in the file. Only `scanMatches` keeps it.
@@ -56,7 +71,10 @@ export interface Finding {
 }
 
 // What a rule reports for one file.
-export type Detected = Pick<Finding, "severity" | "line" | "detail" | "phrase" | "matches">;
+export type Detected = Pick<
+  Finding,
+  "severity" | "line" | "detail" | "phrase" | "kinds" | "matches"
+>;
 
 export interface ScannedSkill {
   name: string;
@@ -89,9 +107,15 @@ export const markDenyWarn = (findings: Finding[], denyWarn: boolean | undefined)
     deniedWarn(found, denyWarn) ? { ...found, deniedBy: "policy.denyWarn" } : found,
   );
 
-// Findings that share a rule and an explanation, in the order of their first one.
+// A finding as a reader sees it: once for each kind.
+const shownAs = (found: Finding): Finding[] => {
+  const { kinds, phrase: _phrase, line: _line, ...shared } = found;
+  return kinds?.map((kind) => Object.assign({}, shared, kind)) ?? [found];
+};
+
+// What to show of the findings, by rule and explanation, in the order of their first one.
 export const byExplanation = (findings: Finding[]): Finding[][] => [
-  ...Map.groupBy(findings, ({ rule, help }) => `${rule}\0${help}`).values(),
+  ...Map.groupBy(findings.flatMap(shownAs), ({ rule, help }) => `${rule}\0${help}`).values(),
 ];
 
 const scan = (skill: ScannedSkill): Finding[] => {
@@ -107,7 +131,10 @@ const scan = (skill: ScannedSkill): Finding[] => {
 
 // Masks and cuts the detail of a finding just made. When that changes the detail, the phrase is no
 // longer where it was, so it loses its mark.
-export const finishDetail = <T extends Finding>(found: T): T => {
+export const finishDetail = <T extends Pick<Finding, "detail" | "phrase" | "kinds">>(
+  found: T,
+): T => {
+  for (const kind of found.kinds ?? []) finishDetail(kind);
   const detail = capDetail(redact(found.detail));
   if (detail !== found.detail) delete found.phrase;
   found.detail = detail;

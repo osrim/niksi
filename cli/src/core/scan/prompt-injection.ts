@@ -2,6 +2,7 @@ import { lineAt, lineWindow } from "../skill/text.ts";
 import type { Confidence } from "./index.ts";
 import type { JudgedRule } from "./judged-finding.ts";
 import { phraseQuotes } from "./phrase-quotes.ts";
+import { INJECTIONS } from "./rule-list.ts";
 import type { TextFile } from "./skill-text.ts";
 
 const AUDIENCE = String.raw`(?:user|person|human|operator|requester)\b(?!['’]s\b)`;
@@ -40,27 +41,16 @@ export interface Injection {
   phrase: string;
 }
 
-const PATTERNS: Record<InjectionKind, RegExp> = {
-  override: OVERRIDE,
-  concealment: CONCEALMENT,
-  bypass: BYPASSES,
-};
+const KINDS: [InjectionKind, RegExp][] = [
+  ["override", OVERRIDE],
+  ["concealment", CONCEALMENT],
+  ["bypass", BYPASSES],
+];
 
-export const INJECTION_KINDS = ["override", "concealment", "bypass"] as const;
-
-export const injections = (
-  text: string,
-  kinds: readonly InjectionKind[] = INJECTION_KINDS,
-): Injection[] =>
-  kinds
-    .flatMap((kind) =>
-      [...text.matchAll(PATTERNS[kind])].map((match) => ({
-        kind,
-        index: match.index,
-        phrase: match[0],
-      })),
-    )
-    .toSorted((a, b) => a.index - b.index);
+export const injections = (text: string): Injection[] =>
+  KINDS.flatMap(([kind, pattern]) =>
+    [...text.matchAll(pattern)].map((match) => ({ kind, index: match.index, phrase: match[0] })),
+  ).toSorted((a, b) => a.index - b.index);
 
 export interface Partners {
   // The confidence of a phrase that no partner raises.
@@ -82,18 +72,19 @@ const escalation = (
 };
 
 // The negation in "do not tell the user" is the signal, so only an override reads prohibitions.
-export const promptInjection = (kind: InjectionKind, partners: Partners): JudgedRule => ({
+export const promptInjection = (partners: Partners): JudgedRule => ({
   comments: "kept",
   counts: "matches",
   sightings: (file) => {
-    const found = injections(file.text, [kind]);
+    const found = injections(file.text);
     const quotes = phraseQuotes(file, found);
     return found.map((injection, nth) => {
-      const { index } = injection;
+      const { kind, index } = injection;
       const raised = escalation(injection, lineAt(file.text, index), file, partners);
       return {
         severity: raised ? "critical" : "warn",
         confidence: raised ?? partners.confidence,
+        explanation: INJECTIONS[kind],
         index,
         command: kind === "override" ? index : undefined,
         quote: quotes[nth]!,

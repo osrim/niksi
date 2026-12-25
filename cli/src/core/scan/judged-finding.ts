@@ -1,7 +1,8 @@
 import { lineAt } from "../skill/text.ts";
-import type { Confidence, Detected, Match, Quote, Severity } from "./index.ts";
+import type { Confidence, Detected, Finding, Match, Quote, Severity } from "./index.ts";
 import { countMark, DETAIL_LENGTH, excerpt, excerptPhrase, type Excerpt } from "./redact.ts";
-import { gated, lowerIf, stronger, strongest } from "./severity.ts";
+import type { Explanation } from "./rule-list.ts";
+import { gated, lowerIf, rank, stronger, strongest } from "./severity.ts";
 import { statementAt, type Statement } from "./shell.ts";
 import type { TextFile } from "./skill-text.ts";
 
@@ -22,8 +23,9 @@ export interface Place {
 export interface Sighting extends Place {
   // Before a prohibition, a comment, or demoted prose lowers it.
   severity: Severity;
-  // When it differs from the rule's own.
+  // When they differ from the rule's own.
   confidence?: Confidence;
+  explanation?: Explanation;
   // The command that completes the match, such as the one that runs a download. The weaker judgement
   // of the two places counts.
   run?: Place;
@@ -86,13 +88,15 @@ const judge = (rule: JudgedRule, file: TextFile): Judged[] =>
 const comparedText = ({ compared, quote }: Place): string => compared ?? quote.text;
 
 const matchOf = (file: TextFile, judged: Judged): Match => {
-  const { severity, line, quiet, quote, run } = judged;
+  const { severity, line, quiet, quote, run, confidence, explanation } = judged;
   return {
     severity,
     line,
     text: comparedText(judged),
     quiet,
     quote,
+    ...(confidence && { confidence }),
+    ...(explanation && { explanation }),
     ...(run && { evidence: comparedText(run), run: { line: lineOf(file, run), quote: run.quote } }),
   };
 };
@@ -160,11 +164,39 @@ const shown = ({ detail, text, quote = { text, at: 0 }, run }: Match): Excerpt =
   };
 };
 
-// How a finding words its strongest match, out of `count` matches.
-export const describe = (match: Match, count: number): Pick<Detected, "detail" | "phrase"> => {
+// How a finding words a match, out of `count` matches.
+const describe = (match: Match, count: number): Pick<Detected, "detail" | "phrase"> => {
   const { text, phrase } = shown(match);
   const marks = [...(match.quiet ? ["(in a warning)"] : []), ...countMark(count)];
   return { detail: [text, ...marks].join(" "), ...(phrase && { phrase }) };
+};
+
+type Summary = Omit<Detected, "matches"> & Partial<Pick<Finding, "confidence" | keyof Explanation>>;
+
+const summaryOf = (matches: readonly Match[], count: number): Summary => {
+  const best = strongest(matches)!;
+  const { severity, line, confidence, explanation } = best;
+  return {
+    severity,
+    ...(confidence && { confidence }),
+    ...(line !== undefined && { line }),
+    ...describe(best, count),
+    ...explanation,
+  };
+};
+
+// The finding that `matches` give together: their strongest, and each kind when there are several.
+export const summarize = (matches: readonly Match[], count = matches.length): Summary => {
+  const kinds = [...Map.groupBy(matches, ({ explanation }) => explanation).entries()].flatMap(
+    ([explanation, own]) =>
+      explanation ? [{ ...summaryOf(own, own.length), ...explanation }] : [],
+  );
+  return {
+    ...summaryOf(matches, count),
+    ...(kinds.length > 1 && {
+      kinds: kinds.toSorted((a, b) => rank(b.severity) - rank(a.severity)),
+    }),
+  };
 };
 
 // The judged severity on each line the rule matched, for the rules that a match nearby raises.
@@ -180,17 +212,13 @@ export const judgedLines = (
 export const judgedFinding = (
   rule: JudgedRule,
   file: TextFile,
-): (Detected & { confidence?: Confidence }) | undefined => {
+): (Summary & Pick<Detected, "matches">) | undefined => {
   const judged = judge(rule, file);
-  const best = strongest(judged);
-  if (!best) return undefined;
-  const byLine = rule.counts === "lines";
-  const count = byLine ? new Set(judged.map(({ line }) => line)).size : judged.length;
+  if (judged.length === 0) return undefined;
+  const matches = judged.map((match) => matchOf(file, match));
+  if (rule.counts === "matches") return { ...summarize(matches), matches };
   return {
-    severity: best.severity,
-    ...(best.confidence && { confidence: best.confidence }),
-    line: best.line,
-    ...describe(matchOf(file, best), count),
-    matches: (byLine ? occurrences(judged) : judged).map((match) => matchOf(file, match)),
+    ...summarize(matches, new Set(judged.map(({ line }) => line)).size),
+    matches: occurrences(judged).map((match) => matchOf(file, match)),
   };
 };

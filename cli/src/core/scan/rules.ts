@@ -40,9 +40,9 @@ import {
   runsStdin,
   scriptOperand,
 } from "./interpreter.ts";
-import { INJECTION_KINDS, injections, promptInjection } from "./prompt-injection.ts";
+import { injections, promptInjection } from "./prompt-injection.ts";
 import { remoteInstructions } from "./remote-instructions.ts";
-import { INJECTIONS, RULES, type Rule } from "./rule-list.ts";
+import { RULES, type Rule } from "./rule-list.ts";
 import { reverseShell } from "./reverse-shell.ts";
 import { settingsLine } from "./settings-line.ts";
 import { silentExec } from "./silent-exec.ts";
@@ -1307,17 +1307,16 @@ const concealment = (signals: Finding[]): ((path: string) => Confidence | undefi
 // `signals` are the other text findings of the skill, including those inside hidden text.
 const promptInjectionText = (skill: Texts, signals: Finding[]): Finding[] => {
   const concealing = concealment(signals);
-  return INJECTION_KINDS.flatMap((kind) =>
-    textRule("prompt-injection", (file) => {
-      const partners = {
+  return textRule("prompt-injection", (file) =>
+    judgedFinding(
+      promptInjection({
         confidence: RULES["prompt-injection"].confidence,
         concealing: concealing(file.path),
         dangerNear: escalates(APPROVAL_BYPASS, file),
-      };
-      const found = judgedFinding(promptInjection(kind, partners), file);
-      return found && { ...found, ...INJECTIONS[kind] };
-    })(skill),
-  );
+      }),
+      file,
+    ),
+  )(skill);
 };
 
 const textFindings = (skill: Texts, hidden: Finding[]): Finding[] => {

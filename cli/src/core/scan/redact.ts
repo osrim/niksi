@@ -136,8 +136,9 @@ const tailOf = (after: string, room: number): string => {
 // where the phrase is in them. A text that still holds something to mask shows without a mark.
 export const excerptPhrase = (text: string, at: number, length: number): Excerpt => {
   const before = oneLine(text.slice(0, at).trimStart());
-  const phrase = oneLine(text.slice(at, at + length)).slice(0, DETAIL_LENGTH);
-  const after = oneLine(text.slice(at + length).trimEnd());
+  const whole = oneLine(text.slice(at, at + length));
+  const phrase = whole.slice(0, DETAIL_LENGTH).replace(/[\uD800-\uDBFF]$/u, "");
+  const after = whole.slice(phrase.length) + oneLine(text.slice(at + length).trimEnd());
   const max = Math.min(phrase.length + 2 * PHRASE_CONTEXT, DETAIL_LENGTH);
   const spare = Math.max(0, Math.floor((max - phrase.length) / 2));
   const flat = `${before}${phrase}${after}`;

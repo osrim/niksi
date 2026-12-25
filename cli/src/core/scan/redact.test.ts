@@ -559,3 +559,13 @@ test("a phrase is marked where it stands, not at an equal text before it", () =>
   const text = 'cp ".env.example" ".env"';
   expect(excerptPhrase(text, 19, 4)).toEqual({ text, phrase: { start: 19, end: 23 } });
 });
+
+test("a phrase that is cut says so, also at the end of a line, and never splits a character", () => {
+  const long = `keep ${"the log ".repeat(30)}from the user`;
+  const [text, marked] = shownPhrase(long, long);
+  expect(text).toBe(`${long.slice(0, 160)}…`);
+  expect(marked).toBe(long.slice(0, 160));
+
+  const emoji = `keep ${"a".repeat(154)}🙂 from the user`;
+  expect(shownPhrase(emoji, emoji)[0]).toBe(`keep ${"a".repeat(154)}…`);
+});

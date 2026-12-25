@@ -8,9 +8,10 @@ import { suggestCommands } from "./core/suggest.ts";
 import { startUpdateCheck } from "./core/update-check.ts";
 import type { ErrorContext } from "./ui/errors.ts";
 import { applyCommandHelp, applyRootHelp, type CommandHelp } from "./ui/help.ts";
-import { enforceColorPolicy, printError, safe } from "./ui/style.ts";
+import { enforceColorPolicy, printError, safe, waitForReaders } from "./ui/style.ts";
 import pkg from "../package.json" with { type: "json" };
 
+waitForReaders();
 enforceColorPolicy();
 
 const LOADERS = {

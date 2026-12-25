@@ -133,6 +133,19 @@ export const enforceColorPolicy = (): void => {
   }
 };
 
+interface PipeStream {
+  _handle?: { setBlocking?: (blocking: boolean) => void };
+}
+
+// `process.exit` drops what a pipe has not taken yet, so a slow reader would lose the end of a long
+// output. A terminal takes every write at once. `yargs` and `npm` block their pipes the same way.
+export const waitForReaders = (): void => {
+  for (const stream of [process.stdout, process.stderr]) {
+    // oxlint-disable-next-line no-underscore-dangle -- Node and Bun name the handle so.
+    if (!stream.isTTY) (stream as PipeStream)._handle?.setBlocking?.(true);
+  }
+};
+
 // For a message outside the frame.
 export const printError = (message: Printable): void => {
   console.error(render(message));

@@ -51,7 +51,17 @@ test("a bare name and a skills.sh page name the command to type", () => {
   expect(retyped(`${page}/tdd`, "--copy")).toEndWith("the skill:\n  nik add owner/repo <skill>");
 });
 
-test("a source that is a URL is never part of the command", () => {
+test("a missing ref of a GitHub address names owner/repo in the command", () => {
+  const error = new RetypeError("It has a skill called tdd:", {
+    repository: "https://github.com/o/r",
+    skills: ["tdd"],
+  });
+  expect(retypeMessage(error, ["add", "https://github.com/o/r@tdd", "-p"])).toBe(
+    "It has a skill called tdd:\n  nik add o/r tdd -p",
+  );
+});
+
+test("a source that is another URL is never part of the command", () => {
   const error = new RetypeError("It has a skill called tdd:", {
     repository: "https://example.com/o/r?token=FAKE",
     skills: ["tdd"],
@@ -73,7 +83,14 @@ const FORMS = [
   (name: string) => [`--skill=${name}`],
   (name: string) => ["-s", name],
 ];
-const SOURCES = ["o/r", "mattpocock/skills", "octo_corp/a.b-c"];
+// What the printed command says for each source.
+const SOURCES = [
+  ["o/r", "o/r"],
+  ["octo_corp/a.b-c", "octo_corp/a.b-c"],
+  ["https://github.com/mattpocock/skills", "mattpocock/skills"],
+  ["https://github.com/o/r.git", "o/r"],
+  ["https://github.com/o/a.b/", "o/a.b"],
+] as const;
 const NAMES = ["tdd", "001", "1e3", "true", "add", "codex", "My_Skill", "a.b", ".hidden"];
 const FLAGS = [[], [["-g"]], [["-p"], ["-y"]], [["--yes"]]];
 
@@ -86,11 +103,11 @@ interface Line {
 
 // Command lines of the printed shapes, each with what it asks for.
 const shapes = (): Line[] =>
-  SOURCES.flatMap((source) =>
+  SOURCES.flatMap(([typed, source]) =>
     [["*"], ...NAMES.flatMap((name) => [[name], [name, "pdf"]])].flatMap((names) =>
       FORMS.flatMap((form) =>
         FLAGS.flatMap((flags) =>
-          orders([[source], ...names.map(form), ...flags]).map((parts): Line => ({
+          orders([[typed], ...names.map(form), ...flags]).map((parts): Line => ({
             parts,
             source,
             names,
@@ -196,8 +213,33 @@ test("a line with anything else on it gets no command", () => {
 
 test("a source that is not owner/repo gets no command, and is not repeated", () => {
   for (const source of [
-    "https://github.com/o/r",
+    "http://github.com/o/r",
     "https://user:FAKE@github.com/o/r",
+    "https://FAKE@github.com/o/r",
+    "https://github.com:443/o/r",
+    "https://github.com/o/r?token=FAKE",
+    "https://github.com/o/r?",
+    "https://github.com/o/r#readme",
+    "https://github.com/o/r#",
+    "https://github.com/o/r//",
+    "https://github.com/o/r.git/",
+    "https://github.com//o/r",
+    "https://github.com/o",
+    "https://github.com/o/",
+    "https://github.com/o/..",
+    "https://github.com/o/r/tree/main",
+    "https://github.com/o/r@v1",
+    "https://github.com/o/r%20x",
+    "https://www.github.com/o/r",
+    "https://gist.github.com/o/r",
+    "https://github.com.evil.dev/o/r",
+    "https://github.com@evil.dev/o/r",
+    "https://github.dev/o/r",
+    "https://gitlab.com/o/r",
+    "github.com/o/r",
+    "git+https://github.com/o/r",
+    "ssh://git@github.com/o/r",
+    "https://github.com/o/r\nx",
     "https://git.example.com/o/r?token=FAKE",
     "ssh://git:FAKE@host:org/repo",
     "git@github.com:o/r",

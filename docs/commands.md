@@ -145,7 +145,7 @@ Skill pages and `npx skills` name a skill in forms that `add` does not take. `ad
 | `nik add tdd` | `nik add owner/repo tdd` | `1` |
 | `nik add https://skills.sh/owner/repo/tdd` | `nik add owner/repo tdd` | `1` |
 
-The line can also have `-g`, `-p`, `-y`, or `--yes`, which the printed command keeps. With anything else on the line, `add` prints only the form, `nik add owner/repo <skill>`, and what to use for `-a` and `-l` of `npx skills`. The messages never repeat a URL, which can hold a password or a token.
+`https://github.com/owner/repo` counts as `owner/repo`. The line can also have `-g`, `-p`, `-y`, or `--yes`, which the printed command keeps. With anything else on the line, `add` prints only the form, `nik add owner/repo <skill>`, and what to use for `-a` and `-l` of `npx skills`. The messages never repeat a URL, since it can hold a password or a token.
 
 `@` always names a tag, a branch, or a commit. When the source has neither that ref nor a skill with that name, `add` says only that the ref does not exist.
 

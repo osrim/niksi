@@ -445,6 +445,12 @@ test.each([
     exitCode: 2,
   },
   {
+    args: ["https://github.com/mattpocock/skills", "--skill", "tdd"],
+    stderr:
+      "nik has no `--skill`. Name the skill after the repository:\n  nik add mattpocock/skills tdd\n",
+    exitCode: 2,
+  },
+  {
     args: ["-y", "--skill=001", "o/r", "-s", "tdd", "-g"],
     stderr:
       "nik has no `--skill`. Name the skills after the repository:\n  nik add o/r 001 tdd -y -g\n",

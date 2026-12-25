@@ -1,6 +1,8 @@
 import type { RetypeError } from "../core/usage.ts";
 
 const REPOSITORY = /^\w[\w-]*\/(?!\.+$)[\w.-]+$/u;
+// The address that skill pages print. Any other URL can hold a secret or name another source.
+const GITHUB_ADDRESS = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+?)(?:\.git|(?<!\.git)\/)?$/u;
 const SKILL = /^(?!\.+$)[\w.][\w.-]*$/u;
 const KEPT_FLAGS = new Set(["-g", "-p", "-y", "--yes"]);
 
@@ -37,10 +39,12 @@ const readPlain = (words: readonly string[]): Typed | undefined => {
   return { source, skills, flags };
 };
 
-const commandFor = (repository: string, skills: string[], flags: string[]): string | undefined =>
-  REPOSITORY.test(repository) && skills.every((skill) => SKILL.test(skill))
+const commandFor = (source: string, skills: string[], flags: string[]): string | undefined => {
+  const repository = GITHUB_ADDRESS.exec(source)?.[1] ?? source;
+  return REPOSITORY.test(repository) && skills.every((skill) => SKILL.test(skill))
     ? ["\n  nik add", repository, ...skills, ...flags].join(" ")
     : undefined;
+};
 
 const formFor = (words: readonly string[]): string =>
   [

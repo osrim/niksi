@@ -297,6 +297,28 @@ describe("keys", () => {
     expect(await answer).toEqual(["tdd"]);
   });
 
+  test("a paste draws the picker once, however long it is", async () => {
+    let drawn = 0;
+    const counted = {
+      ...config,
+      get message() {
+        drawn++;
+        return config.message;
+      },
+    };
+    const answer = searchPicker(counted, { input, output });
+    drawn = 0;
+
+    await press(pasteOf("x".repeat(500)));
+    expect(drawn).toBe(1);
+
+    input.write("\u001B[200~abc");
+    output.emit("resize");
+    expect(drawn).toBe(2);
+    await press(CTRL_C);
+    expect(isCancel(await answer)).toBe(true);
+  });
+
   test("a paste that spells a key name only searches", async () => {
     const answer = open();
     expect(await press(pasteOf("escape"))).toContain("Search: escape▏");

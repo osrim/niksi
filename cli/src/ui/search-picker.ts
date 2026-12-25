@@ -353,6 +353,12 @@ class SearchPrompt<T extends string> extends Prompt<T[]> {
     return !this.pasting;
   }
 
+  // A paste changes nothing on the screen until it ends. After a resize there is no frame to keep.
+  keptFrame(): string | undefined {
+    const frame: string = this["_prevFrame"];
+    return this.pasting && this.state === "active" && frame !== "" ? frame : undefined;
+  }
+
   // Clack compares its last frame line by line, but a new width may have wrapped or cut those lines.
   forgetFrame(): void {
     const columns = Math.max(getColumns(this.output), 1);
@@ -381,16 +387,16 @@ export const searchPicker = async <T extends string>(
     options,
     isCurrentRowShown: () => isCurrentRowShown(config, selection, screen()),
   };
-  const prompt = new SearchPrompt<T>(
+  const prompt: SearchPrompt<T> = new SearchPrompt<T>(
     {
       ...streams,
       validate: (value) =>
         required && (value === undefined || value.length === 0)
           ? `Select at least one ${noun}. Space selects, Enter confirms.`
           : undefined,
-      render() {
+      render(): string {
         const view = { state: this.state, error: this.error, ...selection };
-        return renderSearchPicker(config, view, screen());
+        return prompt.keptFrame() ?? renderSearchPicker(config, view, screen());
       },
     },
     false,

@@ -17,7 +17,7 @@ Commands, flags, aliases, and exit codes are compatibility contracts. Paths, env
 | `completion <shell>` | | Print a shell completion script. |
 | `help [command]` | | Show help for `nik` or one command. |
 
-`nik --help` and `nik <command> --help` print usage. `nik help` and `nik help <command>` print the same text. `nik --version` prints the version, platform, and Bun version.
+`nik`, `nik --help`, and `nik help` print the same page: how to start, and the commands. `nik <command> --help` and `nik help <command>` print the usage, options, and examples of one command. In a terminal, help wraps to its width. Aliases are in the table above, and exit codes are in [Exit codes](#exit-codes). `nik --version` prints the version, platform, and Bun version.
 
 Flags mean the same before the command, after it, and after the skill names. A flag that takes no value never reads the next word as one, so `nik remove -g false` removes the global skill named `false`. `--json=true` and `--json=false` exit `2`: to leave a flag off, leave it out.
 

@@ -7,8 +7,8 @@ import { checkReleaseAgeArgs } from "./core/source/release-age.ts";
 import { suggestCommands } from "./core/suggest.ts";
 import { startUpdateCheck } from "./core/update-check.ts";
 import type { ErrorContext } from "./ui/errors.ts";
-import { applyCommandHelp, applyRootHelp, type CommandHelp } from "./ui/help.ts";
-import { enforceColorPolicy, printError, safe } from "./ui/style.ts";
+import { applyCommandHelp, helpWidth, homePage, type CommandHelp } from "./ui/help.ts";
+import { enforceColorPolicy, printError, render, safe } from "./ui/style.ts";
 import pkg from "../package.json" with { type: "json" };
 
 enforceColorPolicy();
@@ -35,9 +35,13 @@ const isCommandName = (name: string | undefined): name is CommandName =>
 
 let matchedHelp: CommandHelp | undefined;
 
-const showHelp = async (cli: CAC, command: Command | undefined): Promise<void> => {
-  if (isCommandName(command?.name)) matchedHelp = (await LOADERS[command.name]()).help;
-  (command ?? cli.globalCommand).outputHelp();
+const showHelp = async (command: Command | undefined): Promise<void> => {
+  if (!command) {
+    console.info(render(homePage(helpWidth())));
+    return;
+  }
+  if (isCommandName(command.name)) matchedHelp = (await LOADERS[command.name]()).help;
+  command.outputHelp();
 };
 
 const suggestionFor = (cli: CAC, typo: string, prefix: string): string => {
@@ -190,12 +194,11 @@ const buildCli = (): CAC => {
     .action(async (name: string | undefined) => {
       const command = cli.commands.find((entry) => name !== undefined && entry.isMatched(name));
       if (name !== undefined && !command) refuseUnknownCommand(cli, name, "nik help");
-      await showHelp(cli, command);
+      await showHelp(command);
     });
 
   cli.help((sections) => {
-    if (matchedHelp) applyCommandHelp(sections, matchedHelp);
-    else applyRootHelp(sections, cli.commands);
+    if (matchedHelp) applyCommandHelp(sections, matchedHelp, helpWidth());
   });
   cli.version(pkg.version);
   cli.showHelpOnExit = false;
@@ -245,7 +248,7 @@ try {
   }
 
   if (cli.options.help) {
-    await showHelp(cli, cli.matchedCommand);
+    await showHelp(cli.matchedCommand);
     if (!matchedHelp) await printNotice(notice);
     process.exit(0);
   }
@@ -253,7 +256,7 @@ try {
   if (!cli.matchedCommand) {
     if (typed === undefined) {
       cli.globalCommand.checkUnknownOptions();
-      cli.outputHelp();
+      await showHelp(undefined);
       await printNotice(notice);
       process.exit(0);
     }

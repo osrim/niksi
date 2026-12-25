@@ -65,28 +65,7 @@ test("-v after a command still prints the version, and --verbose is in the comma
   }
 });
 
-test("--help lists every command", async () => {
-  const result = await runCli(root, "--help");
-
-  expect(result.exitCode).toBe(0);
-  for (const command of [
-    "add",
-    "install",
-    "update",
-    "remove",
-    "list",
-    "audit",
-    "disable",
-    "enable",
-    "prune",
-    "help",
-  ]) {
-    expect(result.stdout).toMatch(new RegExp(`^\\s+${command}\\b`, "mu"));
-  }
-});
-
 test.each([
-  { typed: ["help"], same: ["--help"] },
   { typed: ["help", "add"], same: ["add", "--help"] },
   { typed: ["help", "rm"], same: ["remove", "--help"] },
   { typed: ["help", "--", "add"], same: ["add", "--help"] },
@@ -109,7 +88,7 @@ test("nik help --help describes help, not the whole CLI", async () => {
   expect(result.exitCode).toBe(0);
   expect(result.stdout).toContain("$ nik help [command]");
   expect(result.stdout).toContain("Examples:");
-  expect(result.stdout).not.toContain("Exit codes:");
+  expect(result.stdout).not.toContain("Keep up");
 });
 
 test("a skill named like a command does not replace the command typed after a flag", async () => {

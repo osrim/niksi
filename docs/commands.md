@@ -97,7 +97,7 @@ When a skill mentions a name that several skills in the source share, the depend
   do not count as other-scope dependencies, and exports with `--path` do not use
   other-scope dependencies.
 - `add` doesn't replace files that are not in `niksi-lock.json`: a skill directory you made, or a folder in `.niksi/skills` that [`remove`](#skills-with-no-other-source) or [`install`](#skills-your-team-removed) kept. It skips the skill, names the folder, adds the other skills, and exits `1`. For a folder in `.niksi/skills`, it prints the `mv` command that sets the folder aside. `add` still writes there when the folder already holds the same files, or when the [install record](configuration.md#install-record) shows that `niksi` wrote it and nobody changed it.
-- `add`, `update`, `install`, and `enable` don't write a version of a skill that would take files away from another skill, also with `--yes`. This happens when the other skill or its local source lies in the folder, or when it links to a file that the new version no longer has. The skill fails, its folder stays as it is, and the message names the other skill. The rest of the batch still runs, and the command exits `1`.
+- `add`, `update`, and `install` don't replace a folder in which [another skill](#a-skill-inside-another) lies, also with `--yes`. The skill fails, its folder stays as it is, and the message names the folder of the other skill. The rest of the batch still runs, and the command exits `1`.
 - `--copy` writes a real directory instead of a link. To switch a skill between link and copy, remove it and add it again.
 - In project scope, a local directory outside the project root, or a symlink to one, is recorded by a path that other machines cannot resolve. `add` warns and asks right after the scope, before it picks agents. `-y` answers yes. Use `--copy` to put the files in the project, or `-g` to install for this machine only.
 - `--path <directory>` writes each selected skill to `<directory>/<skill name>`. It requires `--copy` and selects project scope. It skips agent selection.
@@ -278,8 +278,8 @@ Removed 1 skill that niksi-lock.json no longer has: code-review
 
 - It is a copy: you added it with `--copy`, or you adopted it. `install` never deletes a copy. Delete the folder yourself if you don't need it.
 - You edited it, or it holds something `niksi` did not write, such as `node_modules`.
-- Something else still uses it: a link that `niksi` did not make, in a skills directory of the project or your home, or another skill that needs files in its folder. That skill can lie in the folder, link into it, or have its local source there. The folders in your agents' skills directories that are not in a lockfile count too.
-- It is the only copy: its local source is gone, or the files there are links into the installed copy.
+- Something else still uses it: a link that `niksi` did not make, in a skills directory of the project or your home, or another skill whose local source is in its folder.
+- It is the only copy: its local source is gone, has other content by now, or only links to the installed copy.
 - An interrupted run left its files in a hidden folder. Move them back or delete them.
 
 The note comes back with each `install` until the files are gone. It does not change the exit code. Without a lockfile, `install` removes nothing.
@@ -511,6 +511,7 @@ When the files on disk are the only copy of a skill, `remove` deletes the lockfi
 
 - a skill you wrote that [`nik adopt`](#adopt) recorded as its own source
 - a skill from a local directory that no longer has it, or whose files there are links into the installed copy
+- a skill you did not edit, from a local directory that has other content by now
 
 The result line says where the files are:
 
@@ -534,13 +535,19 @@ In a terminal without `--yes`, `remove` shows the folders and asks:
 
 When you also selected skills with another source, `remove` asks about them in a second question. Each answer holds only for the skills that its question names.
 
-Skill folders can lie in each other, or link to each other. `remove` keeps the files of a selected skill when a skill that stays needs them, or when the local source of any skill in the lockfile lies in that folder. A skill folder in your agents' skills directories that is not in a lockfile counts as one that stays. The skill leaves the lockfile, and the result line says who needs the files:
+### A skill inside another
+
+A skill folder can hold another skill that you put there, also in `node_modules` or `.git`. `remove` then keeps the files of the outer skill, stops tracking it, and names the folder:
 
 ```text
-zparent: no longer tracked, files kept in .claude/skills/zparent, because achild needs them
+zparent: no longer tracked, files kept in .claude/skills/zparent, because another skill lies in .claude/skills/zparent/achild
 ```
 
-`remove` decides this for the whole run and for both scopes before it deletes anything, so the order of the names has no effect. `--purge` and the choice `Delete the files` cover only the skills they name. When they would take files that another skill needs, `remove` leaves the skill in the lockfile, says who needs the files, and exits `1`.
+A nested skill that came with the outer one does not count, since its source still has it. When you select both skills, the inner one goes first, so the order of the names has no effect. `--purge` and the choice `Delete the files` cover only the skill they name. When another skill still lies in its folder, `remove` leaves the skill in the lockfile and exits `1`.
+
+A link from one skill to a file of another protects nothing. It can lead nowhere after the other skill is gone, but the source still has the file.
+
+### After it kept files
 
 When `remove` can't delete the [install record](configuration.md#install-record) of a skill whose files it keeps, it leaves the skill in the lockfile and exits `1`.
 
@@ -548,7 +555,7 @@ Your agent still loads a skill whose files stay. A later `nik install` leaves th
 
 ### Before it confirms
 
-`remove` warns when you edited a skill whose files it will delete, because removing it discards the edits. The warning prints with `--yes` too.
+`remove` warns when you edited a skill whose files it will delete, because removing it discards the edits. A file you added counts as an edit, and so does a `.git` or `node_modules` in the folder. The warning prints with `--yes` too. The question about an only copy says when you edited it.
 
 `remove` also notes when another installed skill in the same scope still mentions a selected skill. It prints one line per mentioned skill and names the skills that mention it:
 
@@ -679,10 +686,9 @@ nik disable [...skills|source] [-g|-p] [-a] [-y]
 - `disable` warns when you edited a selected skill, because it discards the edits. One confirmation covers the batch. `--yes` skips it.
 - `disable` notes before it confirms when an enabled skill in the same scope still mentions a selected skill, as `remove` does. A disabled skill that mentions it does not count, because it does not run either.
 - `disable` skips a [skill with no other source](#skills-with-no-other-source),
-  because it would delete the only copy. It also skips a skill whose folder holds
-  files that another skill needs, or a local source, as `remove` keeps those. It
-  exits `1` and names `nik remove`, which stops tracking the skill and keeps the
-  files.
+  because it would delete the only copy, and a skill with
+  [another skill inside](#a-skill-inside-another). It exits `1` and names
+  `nik remove`, which stops tracking the skill and keeps the files.
 - The disabled state is in `niksi-lock.json`. Commit it to share it. `install`, `update`, and `list` read it. `remove` deletes a disabled entry.
 - The last line counts the disabled skills as `remove` does, as in `Disabled 2 skills (project). Commit niksi-lock.json.`
 

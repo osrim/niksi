@@ -207,14 +207,16 @@ const localSkill = async (name: string, lock?: Lockfile): Promise<string> => {
   return dir;
 };
 
-test("removeLeftovers keeps a dropped skill whose local source is gone or leads into it", async () => {
+test("removeLeftovers keeps a dropped skill that its local source no longer has", async () => {
   await localSkill("plain");
   await rename(await localSkill("gone"), at("moved"));
+  await writeFile(join(await localSkill("changed"), "SKILL.md"), "newer\n");
   const linked = await localSkill("linked");
   await rm(join(linked, "SKILL.md"));
   await symlink(at(".niksi", "skills", "linked", "SKILL.md"), join(linked, "SKILL.md"));
 
   expect(await kinds()).toEqual([
+    ["changed", "only-copy"],
     ["gone", "only-copy"],
     ["linked", "only-copy"],
     ["plain", "removed"],
@@ -230,54 +232,6 @@ test("removeLeftovers keeps a disabled skill whose local source is gone", async 
   lock.skills["demo"]!.disabled = true;
 
   expect(await kinds(lock)).toEqual([["demo", "only-copy"]]);
-});
-
-test("removeLeftovers keeps what a skill that stays needs, in any order", async () => {
-  const lock = emptyLock();
-  await apply(LINK, "parent");
-  lock.skills["scripts"] = {
-    source: "https://github.com/acme/skills",
-    path: "scripts",
-    commit: "a".repeat(40),
-    branch: "main",
-    track: "auto",
-    integrity: integrityOf(FILES),
-    copy: true,
-    copyPath: ".niksi/skills/parent",
-  };
-  await apply(LINK, "linked-to");
-  await apply(LINK, "also-dropped");
-  const files = at(".claude", "skills", "reader");
-  await apply({ ...COPIES, agents: ["claude"] } as Destination, "reader", lock);
-  await symlink(at(".niksi", "skills", "linked-to", "SKILL.md"), join(files, "ref.md"));
-
-  expect(await found(lock)).toEqual([
-    ["also-dropped", "removed"],
-    ["linked-to", "needed", ["reader"]],
-    ["parent", "needed", ["scripts"]],
-  ]);
-  expect(await readFile(join(files, "ref.md"), "utf8")).toBe("hello\n");
-  expect(await read(".niksi", "skills", "parent", "scripts", "run.sh")).toBe("echo hi\n");
-});
-
-test("removeLeftovers keeps what an untracked skill folder of the user links to", async () => {
-  await apply(LINK);
-  await writeSkill(at(".claude", "skills", "mine"));
-  await symlink("../../../.niksi/skills/demo/SKILL.md", at(".claude", "skills", "mine", "ref.md"));
-
-  expect(await found()).toEqual([["demo", "needed", ["mine"]]]);
-  expect(await read(".claude", "skills", "mine", "ref.md")).toBe("hello\n");
-});
-
-test("a dropped skill stays when a dropped skill that stays links to it", async () => {
-  await apply(LINK, "first");
-  await apply(LINK, "second");
-  await symlink("../second/SKILL.md", at(".niksi", "skills", "first", "ref.md"));
-
-  expect(await found()).toEqual([
-    ["first", "edited", expect.any(Array)],
-    ["second", "needed", ["first"]],
-  ]);
 });
 
 test("removeLeftovers names the old link of a skill that became a path copy", async () => {
@@ -597,8 +551,7 @@ test.each(["project", "global"] as const)(
     await rm(loaded.file);
 
     expect(existsSync(at(".niksi", "skills", "demo", "scripts", "run.sh"))).toBe(true);
-    const inner = scope === "project" ? "inner" : "inner (global)";
-    expect(kept).toEqual([["demo", "needed", [inner]]]);
+    expect(kept).toEqual([["demo", "source", ["inner"]]]);
   },
 );
 

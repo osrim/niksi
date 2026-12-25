@@ -137,10 +137,15 @@ describe("skillRows", () => {
       { skill: skill({ name: "ask-matt", description: long }) },
       { skill: skill({ name: "pr", description: "One.\r\n\r\n  Two.\u2028Three.\n" }) },
     ];
-    expect(skillRows(rows, undefined).map(String)).toEqual([
-      `  ask-matt  ${long}`,
-      "  pr        One. Two. Three.",
-    ]);
+    const restore = setInteractive(false);
+    try {
+      expect(skillRows(rows).map(String)).toEqual([
+        `  ask-matt  ${long}`,
+        "  pr        One. Two. Three.",
+      ]);
+    } finally {
+      restore();
+    }
   });
 
   test("a terminal that does not report its size still gets the cut rows", () => {
@@ -159,6 +164,30 @@ describe("skillRows", () => {
     expect(String(row)).toBe(`  ${"a".repeat(60)}  Plan.`);
   });
 
+  test("a description takes the room that a long name leaves", () => {
+    const rows = [
+      { skill: skill({ name: "a".repeat(30), description: "Plan the work, then do it." }) },
+      { skill: skill({ name: "beta", description: "One. Twice. Three." }) },
+    ];
+    expect(skillRows(rows, 47).map(String)).toEqual([
+      `  ${"a".repeat(30)}  Plan the wor…`,
+      `  beta${" ".repeat(28)}One. Twice.…`,
+    ]);
+  });
+
+  test("a name that needs quotes or starts with a dash shows as the word to paste", () => {
+    const rows = [
+      { skill: skill({ name: "pdf", path: "one group/pdf", selector: "one group/pdf" }) },
+      { skill: skill({ name: "--all", path: "skills/--all" }) },
+      { skill: skill({ name: "$(id)" }) },
+    ];
+    expect(skillRows(rows, 80).map(String)).toEqual([
+      "  'one group/pdf'",
+      "  ./--all",
+      "  '$(id)'",
+    ]);
+  });
+
   test("a skill without a description is its name alone", () => {
     expect(skillRows([{ skill: skill() }]).map(String)).toEqual(["  tdd"]);
   });
@@ -174,7 +203,7 @@ describe("skillRows", () => {
         }),
       },
     ]);
-    expect(String(row)).toBe("  x/a^Ib  One. ^[[2JTwo.<U+202E>");
+    expect(String(row)).toBe("  'x/a^Ib'  One. ^[[2JTwo.<U+202E>");
   });
 });
 

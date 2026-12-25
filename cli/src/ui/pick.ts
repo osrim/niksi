@@ -48,6 +48,7 @@ import {
   type SafeText,
 } from "./style.ts";
 import { plural } from "../core/plural.ts";
+import { skillWord } from "../core/shell-word.ts";
 import { log } from "./log.ts";
 
 const COORDINATE_REMEDY = "Pass skill names, owner/repo/skill, or --all.";
@@ -103,23 +104,24 @@ export const skillOption = (row: PickerRow, isNameShared = false): Choice<string
 };
 
 const DESCRIPTION_WIDTH = 60;
-const MIN_DESCRIPTION_WIDTH = 20;
 
-// Each row starts with the selector, so the text works when pasted after the coordinate.
+// Each row starts with the word that selects its skill when pasted after the coordinate.
 // Without a width, the reader is a script or an agent, and gets the whole description.
 export const skillRows = (
   rows: PickerRow[],
   width = process.stdout.isTTY ? frameWidth() : undefined,
 ): SafeText[] => {
-  const options = rows.map((row) => skillOption(row));
-  const nameWidth = Math.max(...options.map(({ value }) => widthOf(value)));
+  const options = rows.map((row) => ({ ...skillOption(row), word: skillWord(row.skill.selector) }));
+  const nameWidth = Math.max(...options.map(({ word }) => widthOf(word)));
+  const room = width === undefined ? undefined : width - nameWidth - 4;
   const shown = (hint: Printable): Printable => {
-    if (width === undefined) return hint;
-    const room = Math.min(DESCRIPTION_WIDTH, width - nameWidth - 4);
-    return truncate(hint, Math.max(MIN_DESCRIPTION_WIDTH, room), { preferTruncationOnSpace: true });
+    if (room === undefined) return hint;
+    // With no room at all, the row wraps.
+    const columns = room > 0 ? Math.min(DESCRIPTION_WIDTH, room) : DESCRIPTION_WIDTH;
+    return truncate(hint, columns, { preferTruncationOnSpace: true });
   };
-  return options.map(({ value, hint = "" }) =>
-    safe`  ${pad(skillName(value), nameWidth)}  ${shown(hint)}`.trimEnd(),
+  return options.map(({ word, hint = "" }) =>
+    safe`  ${pad(skillName(word), nameWidth)}  ${shown(hint)}`.trimEnd(),
   );
 };
 

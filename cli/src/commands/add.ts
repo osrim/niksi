@@ -239,7 +239,8 @@ const listSkills = async (
   const opened = await openSource(source, parsed, scope);
   if (!opened) return;
   log.message(skillRows(opened.listing.offered.map((skill) => ({ skill }))));
-  outro(safe`Add skills with \`nik add ${shellWord(coordinate)} <skill>...\`.`);
+  const flag = options.global ? " -g" : options.project ? " -p" : "";
+  outro(safe`Add skills with \`nik add ${shellWord(coordinate)} <skill>...${flag}\`.`);
 };
 
 interface PlanInput {

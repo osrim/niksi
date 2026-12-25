@@ -42,7 +42,7 @@ test("each refusal says what to type instead, and escapes the text that comes fr
     ],
     [
       ["twin"],
-      "twin has more than one match. Pass a path:\n  plugins/a/skills/twin\n  plugins/t^Ix/skills/twin",
+      "twin has more than one match. Pass a path:\n  plugins/a/skills/twin\n  'plugins/t^Ix/skills/twin'",
     ],
     [
       ["skills/nope"],

@@ -14,7 +14,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { shellWord } from "../core/shell-word.ts";
 import {
+  cli,
+  cliEnv,
   cliRunner,
   commitAll,
   initRepo,
@@ -157,6 +160,70 @@ test.each([["--list"], ["-p"]])(
     ]);
   },
 );
+
+// Returns the source path of every skill that the command installed.
+const paste = async (project: string, command: string): Promise<string[]> => {
+  const words = [process.execPath, cli].map(shellWord).join(" ");
+  const child = Bun.spawn(["sh", "-c", command.replace(/^nik/u, words)], {
+    cwd: project,
+    env: cliEnv(join(tmp, "paste-home")),
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await child.exited;
+  const lock = await readFile(join(project, "niksi-lock.json"), "utf8").catch(() => "{}");
+  const skills: Record<string, { path: string }> = JSON.parse(lock).skills ?? {};
+  return Object.values(skills).map(({ path }) => path);
+};
+
+describe("what add --list prints works when pasted", () => {
+  test("each first column selects exactly its own skill", async () => {
+    const project = await freshProject("round-trip");
+    const paths = ["one group/pdf", "two/pdf", "--all", "docs", "it's"];
+    const source = join(tmp, "round-trip-kit");
+    for (const path of paths) {
+      await mkdir(join(source, path), { recursive: true });
+      await writeFile(join(source, path, "SKILL.md"), `---\ndescription: at ${path}\n---\n`);
+    }
+
+    const listed = await runCli(project, "add", source, "--list");
+
+    const rows = [...listed.stdout.matchAll(/^│ {4}(?<word>.+?) +at (?<path>.+)$/gmu)];
+    expect(rows.map((row) => row.groups!.path).toSorted()).toEqual(paths.toSorted());
+    for (const [index, { groups }] of rows.entries()) {
+      const added = await paste(
+        await freshProject(`round-trip-${index}`),
+        `nik add ${source} ${groups!.word} -p --copy --agent claude -y`,
+      );
+      // A lockfile path has no leading slash.
+      expect(added).toEqual([join(source, groups!.path!).slice(1)]);
+    }
+  });
+
+  test("so do the names in the errors of a wrong and a shared name", async () => {
+    const project = await freshProject("refused");
+    for (const path of ["one group/pdf", "two/pdf", "--all"]) {
+      await mkdir(join(project, "kit", path), { recursive: true });
+      await writeFile(join(project, "kit", path, "SKILL.md"), "---\ndescription: test\n---\n");
+    }
+    const run = cliRunner(join(tmp, "refused-home"));
+    const wrong = await run(project, "add", "./kit", "zzz", "-g", "--agent", "claude", "-y");
+    expect(wrong.stderr).toContain("Skills: ./--all, 'one group/pdf', two/pdf");
+    const shared = await run(project, "add", "./kit", "pdf", "-g", "--agent", "claude", "-y");
+    expect(shared.stderr).toContain("Pass a path:\n│    'one group/pdf'\n│    two/pdf");
+  });
+
+  test.each([["-p"], ["-g"]])("the last line keeps %s", async (scope) => {
+    const { stdout } = await runCli(
+      await freshProject(`hint${scope}`),
+      "add",
+      url,
+      "--list",
+      scope,
+    );
+    expect(stdout).toContain(`└  Add skills with \`nik add ${url} <skill>... ${scope}\`.\n`);
+  });
+});
 
 test("add --list never opens a login prompt of Git, and still asks a credential helper", async () => {
   const log = join(tmp, "asked.log");

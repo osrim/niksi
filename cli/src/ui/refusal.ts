@@ -5,9 +5,12 @@ import {
   type Refusal,
   type Selected,
 } from "../core/source/listing.ts";
+import { skillWord } from "../core/shell-word.ts";
 import { fail } from "./prompt.ts";
 import { friendlySource } from "./status.ts";
 import { joinText, safe, skillName, type SafeText } from "./style.ts";
+
+const shownWord = (selector: string): SafeText => skillName(skillWord(selector));
 
 const describeRefusal = (refusal: Refusal, source: string): SafeText => {
   switch (refusal.kind) {
@@ -17,7 +20,7 @@ const describeRefusal = (refusal: Refusal, source: string): SafeText => {
       return joinText(
         [
           `${refusal.names.join(", ")} has more than one match. Pass a path:`,
-          ...refusal.selectors.map((selector) => `  ${selector}`),
+          ...refusal.selectors.map((selector) => `  ${skillWord(selector)}`),
         ],
         "\n",
       );
@@ -25,8 +28,8 @@ const describeRefusal = (refusal: Refusal, source: string): SafeText => {
       const { typed, guesses, selectors } = refusal;
       const known =
         guesses.length > 0
-          ? safe`Did you mean ${joinText(guesses.map(skillName))}?`
-          : safe`Skills: ${joinText(selectors.map(skillName))}`;
+          ? safe`Did you mean ${joinText(guesses.map(shownWord))}?`
+          : safe`Skills: ${joinText(selectors.map(shownWord))}`;
       return safe`${friendlySource(source)} has no skill${typed.length === 1 ? "" : "s"} called ${typed.join(", ")}.\n${known}`;
     }
     case "same-name":

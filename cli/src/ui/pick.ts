@@ -19,6 +19,7 @@ import { scopeFlag } from "../core/install/scope.ts";
 import { parseSource, type Coordinate } from "../core/source/coordinate.ts";
 import {
   coordinateFor,
+  coversHome,
   LOCAL_PREFIX,
   sameSkill,
   sourceMatches,
@@ -26,7 +27,7 @@ import {
 } from "../core/source/index.ts";
 import { displayLabel } from "../core/source/revision.ts";
 import type { UpdatableVerdict } from "../core/source/upstream.ts";
-import { USAGE_ERROR } from "../core/usage.ts";
+import { USAGE_ERROR, usageError } from "../core/usage.ts";
 import { askMultiselect, fail, requireTTY, unwrap, withSpinner, type Choice } from "./prompt.ts";
 import { groupPicker, type PickerOption } from "./group-picker.ts";
 import { requireDistinct } from "./refusal.ts";
@@ -398,6 +399,11 @@ const parseSourceOrFail = (raw: string): Coordinate => {
 const selectArgument = (arg: string, lock: Lockfile): string[] => {
   if (!arg.includes("/")) return lock.skills[arg] === undefined ? [] : [arg];
   const coordinate = parseSourceOrFail(arg);
+  if (coversHome(coordinate, Object.values(lock.skills))) {
+    throw usageError(
+      `${arg} is not one source: it holds your whole home directory.\nCheck the command for an empty variable, or pass skill names.`,
+    );
+  }
   return Object.keys(lock.skills)
     .toSorted()
     .filter((name) => sourceMatches(lock.skills[name]!, coordinate));

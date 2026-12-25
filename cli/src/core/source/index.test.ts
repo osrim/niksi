@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   coordinateFor,
+  coversHome,
   discoveryCoordinate,
   insideProject,
   LOCAL_PREFIX,
@@ -21,7 +22,7 @@ import { captureEnv } from "../../test-env.ts";
 
 let tmp: string;
 let dir: string;
-const restoreEnv = captureEnv("NIKSI_HOME", "XDG_CACHE_HOME");
+const restoreEnv = captureEnv("HOME", "NIKSI_HOME", "XDG_CACHE_HOME");
 
 const installed = (
   name: string,
@@ -195,6 +196,35 @@ test("a local coordinate selects every recorded skill in its directory, whatever
     expect(sourceMatches(old, alpha)).toBe(false);
     expect(sourceMatches(anchored, parseCoordinate("./skills/alp"))).toBe(false);
     expect(sourceMatches({ source: "https://github.com/o/r", path: "" }, skills)).toBe(false);
+  });
+});
+
+const covers = (path: string, ...roots: string[]): boolean =>
+  coversHome(
+    parseCoordinate(path),
+    roots.map((root) => ({ source: `${LOCAL_PREFIX}/`, root: root.slice(1) })),
+  );
+
+test("a directory that holds the home directory is no source, unless a skill was recorded from it", async () => {
+  const home = join(tmp, "users", "me");
+  await mkdir(home, { recursive: true });
+  await symlink("/", join(tmp, "root-link"));
+  process.env.HOME = home;
+  for (const wide of ["/", "//", "/.", "/..", " / ", "~/", `${home}//`, `${home}/x/..`]) {
+    expect(covers(wide, join(home, "skills"))).toBe(true);
+  }
+  expect(covers(join(tmp, "users"))).toBe(true);
+  expect(covers(join(tmp, "root-link"))).toBe(true);
+  expect(covers("~/", home)).toBe(false);
+  expect(covers("/", "/")).toBe(true);
+  expect(covers("~/skills")).toBe(false);
+  expect(covers(join(tmp, "users", "other"))).toBe(false);
+  expect(covers("owner/repo")).toBe(false);
+
+  await inProject(() => {
+    process.env.HOME = join(dir, "home");
+    expect(covers("./")).toBe(false);
+    expect(covers("../")).toBe(true);
   });
 });
 

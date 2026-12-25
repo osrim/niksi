@@ -658,3 +658,44 @@ test("a source with skills of both kinds asks about the only copies and the rest
   expect(Object.keys(await readLockJson(project))).toEqual(["grilling"]);
   expect(linked(project, "grilling")).toBe(true);
 });
+
+test.each(["remove", "disable"])(
+  "%s refuses a directory that holds the home directory, and still takes ./",
+  async (command) => {
+    const project = join(tmp, `wide-${command}`, "project");
+    await mkdir(join(project, ".git"), { recursive: true });
+    await makeSkill(join(project, "lib"), "grilling");
+    await addLink(project, "./lib", "grilling");
+    const before = await readFile(join(project, "niksi-lock.json"), "utf8");
+
+    for (const wide of ["/", "//", "/.", "~/", `${tmp}/`, `${tmp}/..`]) {
+      const refused = await runCli(project, command, "grilling", wide, "-y");
+      expect(refused.exitCode).toBe(2);
+      expect(refused.stderr).toContain("empty variable");
+      expect(await readFile(join(project, "niksi-lock.json"), "utf8")).toBe(before);
+      expect(linked(project, "grilling")).toBe(true);
+    }
+    for (const nothing of ["", ".", "..", "~"]) {
+      expect((await runCli(project, command, nothing, "-y")).exitCode).toBe(1);
+      expect(linked(project, "grilling")).toBe(true);
+    }
+
+    expect((await runCli(project, command, "./", "-y")).exitCode).toBe(0);
+    expect(linked(project, "grilling")).toBe(false);
+  },
+);
+
+test("remove ~/ works when a skill was recorded from the home directory itself", async () => {
+  const home = join(tmp, "home-source");
+  const run = cliRunner(home);
+  const project = join(home, "project");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await makeSkill(join(home, "skills"), "grilling");
+  const added = await run(project, "add", "~/", "grilling", "-p", "--agent", "claude", "-y");
+  expect(added.exitCode).toBe(0);
+
+  expect((await run(project, "remove", "~/", "-y")).exitCode).toBe(0);
+
+  expect(await readLockJson(project)).toEqual({});
+  expect(existsSync(join(home, "skills", "grilling", "SKILL.md"))).toBe(true);
+});

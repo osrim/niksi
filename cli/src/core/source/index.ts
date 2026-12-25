@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { projectRoot, type Scope } from "../paths.ts";
+import { projectRoot, userHome, type Scope } from "../paths.ts";
 import type { DiscoveredSkill } from "./discover.ts";
 import type { SourceKind, Coordinate, RefNamespace } from "./coordinate.ts";
 import type { Revision } from "./revision.ts";
@@ -132,3 +132,20 @@ export const sourceMatches = (skill: Located, coordinate: Coordinate): boolean =
   coordinate.kind === "local"
     ? isLocal(skill) && within(coordinate.repo, localDir(skill))
     : skill.source === coordinate.repo;
+
+const sameDir = (a: string, b: string): boolean => realOrGiven(a) === realOrGiven(b);
+
+// Nobody means `/` as one source, and a home directory only when a skill was recorded from it. A
+// path to a source shrinks to one of them when a shell variable in it is empty.
+export const coversHome = (
+  { kind, repo }: Coordinate,
+  recorded: { source: string; root?: string | undefined }[],
+): boolean => {
+  if (kind !== "local" || !within(repo, userHome())) return false;
+  if (within(repo, "/")) return true;
+  const isRecorded = recorded.some(
+    ({ source, root = "" }) =>
+      source.startsWith(LOCAL_PREFIX) && sameDir(join(coordinateFor(source), root), repo),
+  );
+  return !isRecorded && (sameDir(repo, userHome()) || !insideProject(repo));
+};

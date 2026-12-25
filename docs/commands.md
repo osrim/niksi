@@ -482,6 +482,8 @@ Without names or `--all`, it opens a picker. `--all` selects every installed ski
 
 An argument that contains `/` names a source: `owner/repo`, a Git URL, or a local path. It selects every recorded skill from that source, disabled ones too, and the question names each one. A local path selects every recorded skill in that directory or below it. A source with a skill segment or `@ref` exits `2`.
 
+`remove`, `disable`, and `enable` refuse `/` with exit `2`, because `"$DIR/"` becomes `/` when the variable is empty. They also refuse your home directory, and a directory above it that is outside the current project, unless you added a skill from exactly that directory.
+
 An unknown name, or a source with no recorded skills, changes nothing and exits `1`. See [unknown names](#unknown-names).
 
 `remove` also deletes disabled entries. The picker labels them `[disabled]`. For a disabled entry, `remove` deletes only the lockfile entry and leaves its old location alone, since `disable` already deleted the links or copies.
@@ -643,7 +645,7 @@ nik disable [...skills|source] [-g|-p] [-a] [-y]
 
 `disable` deletes the links or copies of the selected skills, as `remove` does. It then sets `disabled: true` on each lockfile entry. The entry keeps its source, path, revision, integrity, and placement. `disable` also removes the patterns of a link from `.git/info/exclude`.
 
-- Positional arguments are skill names. An argument that contains `/` names a source: `owner/repo`, a Git URL, or a local path. It selects every recorded skill from that source. A local path selects every recorded skill in that directory or below it. A source with a skill segment or `@ref` exits `2`.
+- Positional arguments are skill names. An argument that contains `/` names a source: `owner/repo`, a Git URL, or a local path. It selects every recorded skill from that source. A local path selects every recorded skill in that directory or below it. A source with a skill segment or `@ref` exits `2`, and so does [a path that is too wide](#remove), such as `/`.
 - An unknown name, or a source with no recorded skills, changes nothing and exits `1`. See [unknown names](#unknown-names).
 - `--all` selects every enabled skill. Without names or `--all`, a picker opens. It groups skills by source. A group header selects the whole source.
 - A skill that is already disabled prints `name: already disabled`. `disable` drops it from the batch.

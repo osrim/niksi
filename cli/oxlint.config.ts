@@ -33,17 +33,24 @@ export default defineConfig({
   },
   overrides: [
     {
-      // The modules that write the frame, the pager session, which escapes for another reader, and
-      // the shared Markdown parser.
+      // The modules that write the frame, and the pager session, which escapes for another reader.
       files: [
         "src/ui/log.ts",
         "src/ui/prompt.ts",
         "src/ui/group-picker.ts",
         "src/ui/pager.ts",
-        "src/core/skill/markdown-parser.ts",
         "**/*.test.ts",
       ],
-      rules: { "eslint/no-restricted-imports": "off" },
+      rules: { "eslint/no-restricted-imports": ["error", { paths: [readsPartOfTheLinks] }] },
+    },
+    {
+      files: ["src/core/skill/markdown-parser.ts"],
+      rules: {
+        "eslint/no-restricted-imports": [
+          "error",
+          { paths: [printsRaw], patterns: [escapesByHand] },
+        ],
+      },
     },
   ],
 });

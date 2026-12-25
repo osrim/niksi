@@ -3,6 +3,7 @@ import { MODE_FILE, type SkillFile } from "../skill/files.ts";
 import type { Finding } from "./index.ts";
 import { newFindings } from "./new-findings.ts";
 import { AWS_KEY } from "./test-secrets.ts";
+import { linksToOneTarget } from "../skill/test-reference-links.ts";
 import { lineShapes, slowdown } from "../../test-timing.ts";
 
 const ENTRY = "---\nname: demo\ndescription: demo\n---\nbody\n";
@@ -322,4 +323,30 @@ test("a command inside shell syntax is one unchanged match in a skill whose file
     "critical persistence run.sh:2 crontab x.cron",
     "warn destructive run.sh:1 git reset --hard",
   ]);
+});
+
+const compareWith = (links: string) => () => {
+  const { findings, unchanged } = compare(
+    skill({ "guide.md": links }),
+    skill({ "guide.md": `${links}\n[acme.dev](https://evil.dev/new)\n` }),
+  );
+  expect(findings.filter(({ rule }) => rule === "link-mismatch")).toHaveLength(1);
+  expect(unchanged.map(({ rule }) => rule)).toEqual(["link-mismatch"]);
+};
+
+test("link-mismatch: many links to one long target compare in linear time", () => {
+  const { long, short } = linksToOneTarget(8_000);
+  const { ratio, rounds } = slowdown(compareWith(long), compareWith(short));
+  expect(ratio, rounds).toBeLessThan(3);
+});
+
+test("link-mismatch: a link with a new label or a new target is new", () => {
+  const before = skill({ "guide.md": "[a.com](https://b.com/x)\n" });
+  const after = skill({ "guide.md": "[c.com](https://b.com/x)\n\n[a.com](https://b.com/y)\n" });
+  const { findings, unchanged } = compare(before, after);
+  expect(shown(findings.filter(({ severity }) => severity === "warn"))).toEqual([
+    "warn link-mismatch guide.md:1 c.com → https://b.com/x",
+    "warn link-mismatch guide.md:3 a.com → https://b.com/y",
+  ]);
+  expect(unchanged).toEqual([]);
 });

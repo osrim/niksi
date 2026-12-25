@@ -1,9 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
-import { quarterSlowdown } from "../../test-timing.ts";
+import { quarterSlowdown, slowdown } from "../../test-timing.ts";
 import { MODE_FILE, MODE_SYMLINK, type SkillFile } from "../skill/files.ts";
 import * as files from "../skill/files.ts";
 import * as markdown from "../skill/markdown.ts";
 import * as prose from "./prose.ts";
+import { linksToOneTarget } from "../skill/test-reference-links.ts";
 import * as text from "../skill/text.ts";
 import type { Member } from "./archive.ts";
 import { runScanners } from "./index.ts";
@@ -114,6 +115,15 @@ test("many links that share one long target merge without a copy of it for each"
     const body = `${"[a.com][r]\n".repeat(times)}\n[r]: ${target}\n`;
     expect(readText("SKILL.md", `---\nname: x\n---\n${body}`).links).toHaveLength(times);
   }, 16_000);
+  expect(ratio, rounds).toBeLessThan(3);
+});
+
+const merge = (body: string) => () =>
+  expect(readText("SKILL.md", `---\nname: x\n---\n${body}`).links).toHaveLength(32_000);
+
+test("links of both readings merge without rereading the long target they share", () => {
+  const { long, short } = linksToOneTarget(32_000);
+  const { ratio, rounds } = slowdown(merge(long), merge(short));
   expect(ratio, rounds).toBeLessThan(3);
 });
 

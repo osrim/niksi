@@ -445,15 +445,15 @@ test.each([
     exitCode: 2,
   },
   {
-    args: ["o/r", "--skill=a", "-s", "b", "-a", "claude-code", "cursor", "-gy"],
+    args: ["-y", "--skill=001", "o/r", "-s", "tdd", "-g"],
     stderr:
-      "nik has no `--skill`. Name the skills after the repository:\n  nik add o/r a b -g -y --agent claude --agent cursor\n",
+      "nik has no `--skill`. Name the skills after the repository:\n  nik add o/r 001 tdd -y -g\n",
     exitCode: 2,
   },
   {
-    args: ["--skill", "skills/tdd", "o/r"],
+    args: ["o/r", "--skill", "tdd", "-a", "claude-code"],
     stderr:
-      "nik has no `--skill`. Name the skill after the repository:\n  nik add owner/repo <skill>\nRun `nik add owner/repo --list` to see the skill names.\n",
+      "nik has no `--skill`. Name the skill after the repository:\n  nik add owner/repo <skill>\nFor one agent, use --agent, such as --agent claude.\n",
     exitCode: 2,
   },
   {
@@ -480,73 +480,94 @@ test.each([
   expect(result).toEqual({ exitCode: typed.exitCode, stdout: "", stderr: typed.stderr });
 });
 
-test("add with a skill name after @ names the skill's command only when the source has that skill", async () => {
-  const fresh = await freshProject("ref-form");
-  const repo = join(tmp, "ref-form-source");
+// Git reads https://github.com/o/r from `repo` instead of the network.
+const githubAs = async (repo: string): Promise<RunCli> => {
+  const config = `${repo}-gitconfig`;
+  await writeFile(
+    config,
+    `[url "${pathToFileURL(repo).href}"]\n\tinsteadOf = https://github.com/o/r\n`,
+  );
+  return cliRunner(tmp, { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" });
+};
+
+const makeRepo = async (name: string, ...skills: string[]): Promise<string> => {
+  const repo = join(tmp, name);
   await mkdir(repo);
   await initRepo(repo);
-  await makeSkill(join(repo, "skills"), "tdd");
-  await makeSkill(join(repo, "skills"), "pdf");
+  for (const skill of skills) await makeSkill(join(repo, "skills"), skill);
   await commitAll(repo, "init");
-  const url = pathToFileURL(repo).href;
+  return repo;
+};
 
-  const skill = await runCli(fresh, "add", `${url}@tdd`, "pdf", "-p", "--agent", "claude", "-y");
+const commandIn = (stderr: string): string[] =>
+  / {2}nik (add .*)$/mu.exec(stderr)?.[1]?.split(" ") ?? [];
+
+test("add with a skill name after @ names the skill's command only when the source has that skill", async () => {
+  const repo = await makeRepo("ref-form-source", "tdd", "pdf");
+  const fresh = await freshProject("ref-form");
+  const nik = await githubAs(repo);
+
+  const skill = await nik(fresh, "add", "o/r@tdd", "-p", "-y");
   expect(skill.exitCode).toBe(1);
   expect(skill.stderr).toContain(
-    `${repo} has no tag, branch, or commit called tdd. It has a skill called tdd:`,
+    "o/r has no tag, branch, or commit called tdd. It has a skill called tdd:",
   );
-  expect(skill.stderr).toContain(`  nik add ${url} tdd pdf -p -y --agent claude\n`);
+  expect(commandIn(skill.stderr)).toEqual(["add", "o/r", "tdd", "-p", "-y"]);
   expect(skill.stdout).not.toContain("Fetch failed");
   expectFrameClosed(skill.stdout);
   expect(existsSync(join(fresh, "niksi-lock.json"))).toBe(false);
 
-  const printed = /nik (add file:.*)$/mu.exec(skill.stderr)![1]!.split(" ");
-  expect((await runCli(fresh, ...printed)).exitCode).toBe(0);
-  expect(existsSync(join(fresh, ".claude", "skills", "tdd"))).toBe(true);
+  expect((await nik(fresh, ...commandIn(skill.stderr))).exitCode).toBe(0);
+  const lock = JSON.parse(await readFile(join(fresh, "niksi-lock.json"), "utf8"));
+  expect(Object.keys(lock.skills)).toEqual(["tdd"]);
+  expect(lock.skills.tdd.pinnedAs).toBeUndefined();
 
-  const neither = await runCli(fresh, "add", `${url}@tddd`, "-p", "-y");
+  const neither = await nik(fresh, "add", "o/r@tddd", "-p", "-y");
   expect(neither.exitCode).toBe(1);
-  expect(neither.stderr).toContain(`${repo} has no tag, branch, or commit called tddd.\n`);
+  expect(neither.stderr).toContain("o/r has no tag, branch, or commit called tddd.\n");
   expect(neither.stderr).not.toContain("nik add");
   expect(neither.stderr).not.toContain("skill called");
+
+  const url = await nik(fresh, "add", `${pathToFileURL(repo).href}@tdd`, "-p", "-y");
+  expect(url.stderr).toContain("The source has no tag, branch, or commit called tdd.");
+  expect(url.stderr).toContain("  nik add owner/repo <skill>\n");
 });
 
-test.each([
-  {
-    typed: ["--skill", "tdd", "--agent", "opencode", "codex", "-py"],
-    skills: { tdd: { agents: ["universal", "opencode"] } },
-  },
-  { typed: ["--skill=001", "-py", "-a", "claude-code"], skills: { "001": { agents: ["claude"] } } },
-  {
-    typed: ["--skill", "tdd", "-py", "--copy", "--path=-custom"],
-    skills: { tdd: { copyPath: "-custom" } },
-  },
-])("the command that add prints for $typed installs what was asked", async (asked) => {
-  const fresh = await freshProject(`pasted-${asked.typed.join("-").replaceAll(/[^\w-]/gu, "_")}`);
-  for (const name of ["tdd", "codex", "001", "1"]) await makeSkill(join(fresh, "source"), name);
-
-  const { stderr } = await runCli(fresh, "add", "./source", ...asked.typed);
-  const line = /^ {2}nik (add .*)$/mu.exec(stderr)![1]!;
-  const pasted = await runCli(fresh, ...line.split(" "));
-
-  expect(pasted.exitCode).toBe(0);
-  const lock = JSON.parse(await readFile(join(fresh, "niksi-lock.json"), "utf8"));
-  expect(Object.keys(lock.skills)).toEqual(Object.keys(asked.skills));
-  expect(lock.skills).toMatchObject(asked.skills);
+test("the command that add prints for --skill installs what was asked", async () => {
+  const repo = await makeRepo("skill-form-source", "tdd", "codex", "001", "1");
+  const nik = await githubAs(repo);
+  for (const [typed, installed] of [
+    [["--skill=001", "o/r", "-p", "-y"], ["001"]],
+    [
+      ["o/r", "-s", "tdd", "--skill", "1", "-p", "--yes"],
+      ["1", "tdd"],
+    ],
+    [
+      ["o/r", "--skill", "*", "-p", "-y"],
+      ["001", "1", "codex", "tdd"],
+    ],
+  ] as const) {
+    const fresh = await freshProject(`skill-form-${installed.join("-")}`);
+    const { stderr } = await nik(fresh, "add", ...typed);
+    expect((await nik(fresh, ...commandIn(stderr))).exitCode).toBe(0);
+    const lock = JSON.parse(await readFile(join(fresh, "niksi-lock.json"), "utf8"));
+    expect(Object.keys(lock.skills).toSorted()).toEqual([...installed].toSorted());
+  }
 });
 
-test("add never repeats a secret from the URL of the source", async () => {
+test("add never repeats a secret from the address of the source", async () => {
   const fresh = await freshProject("secret-url");
-  for (const url of ["https://user:FAKE@github.com/o/r", "ssh://git:FAKE@github.com/o/r"]) {
-    for (const option of [
-      ["--skill", "tdd"],
-      ["-s", "tdd"],
-      ["--skill", "*"],
-    ]) {
-      const { exitCode, stdout, stderr } = await runCli(fresh, "add", url, ...option);
-      expect(exitCode).toBe(2);
+  for (const address of [
+    "https://user:FAKE@github.com/o/r",
+    "ssh://git:FAKE@host/org/repo",
+    "ssh://git:FAKE@host:org/repo",
+    "ssh://git:FA/FAKE@host:org/repo",
+    "user:FAKE@host/o/r",
+  ]) {
+    for (const option of [[], ["--skill", "tdd"], ["-s", "*"]]) {
+      const { exitCode, stdout, stderr } = await runCli(fresh, "add", address, ...option);
+      expect(exitCode).toBe(option.length === 0 ? 1 : 2);
       expect(stdout + stderr).not.toContain("FAKE");
-      expect(stderr).toMatch(/Remove the (?:credentials|password) from the URL\.\n/u);
     }
   }
 });

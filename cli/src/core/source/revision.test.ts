@@ -220,4 +220,12 @@ test("a ref that names nothing says what was looked for, and in which source", a
   const error = await resolveRevision(clone, "https://github.com/o/r", "tdd").catch((e) => e);
   expect(error).toBeInstanceOf(UnknownRefError);
   expect(error.message).toBe("o/r has no tag, branch, or commit called tdd.");
+  for (const repo of ["https://github.com/o/r?token=FAKE", "https://git.example.com/o/r"]) {
+    expect(new UnknownRefError(repo, "tdd").message).toBe(
+      "The source has no tag, branch, or commit called tdd.",
+    );
+  }
+  expect(new UnknownRefError("https://github.com/o/r", "https://u:FAKE@h/x").message).toBe(
+    "o/r has no tag, branch, or commit with that name.",
+  );
 });

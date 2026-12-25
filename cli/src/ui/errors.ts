@@ -2,11 +2,14 @@ import { LockfileError } from "../core/install/lockfile.ts";
 import { tildify } from "../core/paths.ts";
 import { nearest } from "../core/suggest.ts";
 import { RetypeError, USAGE_ERROR, type UsageError } from "../core/usage.ts";
-import { retypeMessage, skillOptionMessage, type TypedAdd } from "./add-hint.ts";
+import { retypeMessage, skillOptionMessage } from "./add-hint.ts";
 import { block, safe, type SafeText } from "./style.ts";
 
-export interface ErrorContext extends TypedAdd {
+export interface ErrorContext {
   command: string | undefined;
+  options: readonly { rawName: string }[];
+  // The words after `nik`, as typed.
+  words: readonly string[];
 }
 
 export interface ErrorReport {
@@ -43,7 +46,7 @@ const suggestOption = (message: string, options: ErrorContext["options"]): strin
 const cacMessage = (message: string, context: ErrorContext): string => {
   const { command, options } = context;
   const skillOption = /^Unknown option `(--skill|-s)`$/u.exec(message)?.[1];
-  if (command === "add" && skillOption) return skillOptionMessage(skillOption, context);
+  if (command === "add" && skillOption) return skillOptionMessage(skillOption, context.words);
   const guess = suggestOption(message, options);
   const hint = helpHint(command);
   return `${message}\n${guess ? `Did you mean \`${guess}\`? ${hint}` : hint}`;
@@ -59,7 +62,7 @@ export const describeError = (error: unknown, context: ErrorContext): ErrorRepor
     return { message: `${error.message}\n${remedy}`, exitCode: 2 };
   }
   if (error instanceof RetypeError) {
-    return { message: retypeMessage(error, context), exitCode: 1 };
+    return { message: retypeMessage(error, context.words), exitCode: 1 };
   }
   return { message: `Error: ${error.message}`, exitCode: 1 };
 };

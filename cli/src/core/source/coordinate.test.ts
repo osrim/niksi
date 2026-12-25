@@ -1,14 +1,7 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { USAGE_ERROR } from "../usage.ts";
-import {
-  CredentialsError,
-  friendlySource,
-  parseCoordinate,
-  parseSource,
-  repoName,
-  retypeFor,
-} from "./coordinate.ts";
+import { friendlySource, parseCoordinate, parseSource, repoName, retypeFor } from "./coordinate.ts";
 
 test("owner/repo shorthand expands to a GitHub URL", () => {
   expect(parseCoordinate("owner/repo")).toEqual({
@@ -426,8 +419,8 @@ test.each([
     "mattpocock/skills",
     [],
   ],
-])("retypeFor(%p) names the source and the skill to type", (raw, message, coordinate, names) => {
-  expect(retypeFor(raw)).toMatchObject({ message, retyped: { coordinate, names } });
+])("retypeFor(%p) names the source and the skill to type", (raw, message, repository, skills) => {
+  expect(retypeFor(raw)).toMatchObject({ message, retyped: { repository, skills } });
 });
 
 test("retypeFor leaves every other text to parseCoordinate", () => {
@@ -450,16 +443,34 @@ test("retypeFor leaves every other text to parseCoordinate", () => {
   }
 });
 
-test("a password in a source without a scheme or a host is refused without repeating it", () => {
+test("a secret in a source that does not parse is refused without repeating it", () => {
   for (const raw of [
     "user:FAKE@example.com/o/r",
     "user:FAKE@example.com/o/r@v1",
     "user:FAKE@",
     "https://user:FAKE@",
     "https://user:FAKE@@v1",
+    "ssh://git:FAKE@host:org/repo",
+    "ssh://git:FAKE@host/org/repo",
+    "ssh://git:FAKE@",
+    "ssh://git:FAKE@@v1",
+    "SSH://git:FAKE@host:org/repo",
+    "git+ssh://git:FAKE@host/o/r",
+    "ftp://user:FAKE@host/o/r",
   ]) {
-    expect(() => parseCoordinate(raw)).toThrow(CredentialsError);
-    expect(() => parseCoordinate(raw)).not.toThrow(/FAKE/u);
+    expect(() => parseCoordinate(raw)).toThrow(
+      /^Remove the (?:credentials|password) from the URL\.\n/u,
+    );
   }
+  for (const raw of [
+    "https://user:FA/KE@host/o/r",
+    "ssh://git:FA/KE@host:org/repo",
+    "ssh://git:FA/KE@",
+  ]) {
+    expect(() => parseCoordinate(raw)).toThrow(/^(?!.*KE)[Ii]nvalid (?:URL|coordinate)/su);
+  }
+  expect(() => parseCoordinate("ssh://git@host:org/repo")).toThrow("Invalid URL. Use owner/repo");
   expect(parseCoordinate("git@example.com:o/r@v1")).toMatchObject({ ref: "v1" });
+  expect(parseCoordinate("ssh://git@host:22/o/r@v1")).toMatchObject({ ref: "v1" });
+  expect(parseCoordinate("ssh://git@[::1]:22/o/r")).toMatchObject({ kind: "git" });
 });

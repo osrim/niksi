@@ -13,7 +13,7 @@ Unknown option `--chek`
 Did you mean `--check`? See `nik update --help`.
 ```
 
-When one command does what the user meant, the error ends with that command on a line of its own, indented by two spaces, with the names and flags of the run. Throw a `RetypeError` for it. The entry point adds the command, or the form of it when it can't tell what the words mean (`ui/add-hint.ts`):
+When a command line has one of the few shapes in `ui/add-hint.ts`, the error ends with the command to type, on a line of its own and indented by two spaces. Every other line gets the form `nik add owner/repo <skill>` instead. Throw a `RetypeError` for it:
 
 ```text
 tdd looks like a skill name. Name its repository too:

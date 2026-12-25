@@ -209,7 +209,6 @@ const errorContext = (cli: CAC | undefined): ErrorContext => {
     command: command?.name || undefined,
     options: [...(command?.options ?? []), ...(cli?.globalCommand.options ?? [])],
     words: process.argv.slice(2),
-    source: cli?.args[0],
   };
 };
 

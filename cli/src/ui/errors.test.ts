@@ -13,16 +13,11 @@ afterEach(restoreEnv);
 const cacError = (message: string): Error =>
   Object.assign(new Error(message), { name: "CACError" });
 
-const option = (rawName: string, name: string): ErrorContext["options"][number] => ({
-  rawName,
-  name,
-});
-
-const NOTHING_TYPED = { words: [], source: undefined };
+const NOTHING_TYPED = { words: [] };
 
 const UPDATE: ErrorContext = {
   command: "update",
-  options: [option("-g, --global", "global"), option("--check", "check"), option("--json", "json")],
+  options: [{ rawName: "-g, --global" }, { rawName: "--check" }, { rawName: "--json" }],
   ...NOTHING_TYPED,
 };
 

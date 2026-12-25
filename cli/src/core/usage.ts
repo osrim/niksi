@@ -12,12 +12,12 @@ export class UsageError extends Error {
 }
 
 interface Retyped {
-  coordinate: string;
-  names: string[];
+  repository: string;
+  skills: string[];
 }
 
 // A source written as another tool takes it. The message leads into the `nik add` command to type
-// instead, which the entry point prints with the other words of the run.
+// instead, which the entry point prints when it is sure of it.
 export class RetypeError extends Error {
   constructor(
     message: string,

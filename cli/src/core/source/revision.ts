@@ -9,7 +9,7 @@ import {
   listTags,
 } from "./git.ts";
 import { pickLatestTag } from "./semver.ts";
-import { friendlySource, repoName } from "./coordinate.ts";
+import { repoName } from "./coordinate.ts";
 
 export interface Revision {
   commit?: string;
@@ -87,7 +87,10 @@ export const resolveUpstream = async (
 
 export class UnknownRefError extends Error {
   constructor(repo: string, ref: string) {
-    super(`${friendlySource(repo)} has no tag, branch, or commit called ${ref}.`);
+    // A URL can hold a secret, so only the owner/repo form is repeated. No ref holds a colon.
+    const name = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)$/u.exec(repo)?.[1] ?? "The source";
+    const called = ref.includes(":") ? "with that name" : `called ${ref}`;
+    super(`${name} has no tag, branch, or commit ${called}.`);
   }
 }
 

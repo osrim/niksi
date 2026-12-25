@@ -18,7 +18,7 @@ import {
   UnknownRefError,
   type Labelled,
 } from "../core/source/revision.ts";
-import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
+import { checkScopeFlags, resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import {
   describeAge,
   minReleaseAge,
@@ -54,7 +54,7 @@ import { reviewNewSkills, type ReviewedSkill, type ReviewResult } from "../ui/re
 import { safe, tildify, type SafeText } from "../ui/style.ts";
 import { nikCommand, shellWord } from "../core/shell-word.ts";
 import {
-  checkAddFlags,
+  checkAgentFlag,
   chooseAgents,
   chooseScope,
   unaskedScope,
@@ -376,6 +376,16 @@ const parseCoordinateOrFail = (raw: string): Coordinate => {
   }
 };
 
+const checkAddFlags = (options: AddOptions): void => {
+  if (options.path !== undefined) {
+    if (!options.copy) throw usageError("Pass --copy with --path.");
+    if (options.global) throw usageError("Do not combine --path with --global.");
+    if (options.agent !== undefined) throw usageError("Do not combine --path with --agent.");
+  }
+  checkScopeFlags(options);
+  checkAgentFlag(options.agent);
+};
+
 const knownScope = (options: AddOptions): Promise<Scope | undefined> =>
   options.path === undefined ? unaskedScope(options) : Promise.resolve("project");
 
@@ -488,8 +498,8 @@ const retypeRef = async (
   const skill = await skillNamedAsRef(source, coordinate, scope).catch(() => undefined);
   if (skill === undefined) return undefined;
   return new RetypeError(`${message} It has a skill called ${skill.name}:`, {
-    coordinate: base.slice(0, -after.length),
-    names: [skill.selector],
+    repository: base.slice(0, -after.length),
+    skills: [skill.selector],
   });
 };
 

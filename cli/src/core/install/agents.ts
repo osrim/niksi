@@ -92,8 +92,6 @@ export const AGENT_IDS: AgentId[] = SKILLS_DIRS.map((dir) => dir.id);
 
 interface AgentDef {
   name: string;
-  // What `npx skills` calls it, when that is another name.
-  npxName?: string;
   display: string;
   reads: Record<Scope, AgentId[]>;
   detect: () => boolean;
@@ -107,7 +105,6 @@ const reads = (project: AgentId[], global: AgentId[] = project): Record<Scope, A
 export const AGENTS: AgentDef[] = [
   {
     name: "claude",
-    npxName: "claude-code",
     display: "Claude Code",
     reads: reads(["claude"]),
     detect: () => existsSync(claudeDir()) || inProject(".claude"),
@@ -129,14 +126,12 @@ export const AGENTS: AgentDef[] = [
   },
   {
     name: "gemini",
-    npxName: "gemini-cli",
     display: "Gemini CLI",
     reads: reads(["universal"]),
     detect: () => inUserHome(".gemini") || inProject(".gemini") || onPath("gemini"),
   },
   {
     name: "copilot",
-    npxName: "github-copilot",
     display: "GitHub Copilot",
     reads: reads(["universal", "claude"], ["universal"]),
     detect: () => inUserHome(".copilot") || onPath("copilot"),
@@ -209,7 +204,6 @@ export const AGENTS: AgentDef[] = [
   },
   {
     name: "kiro",
-    npxName: "kiro-cli",
     display: "Kiro",
     reads: reads(["kiro"]),
     detect: () => inUserHome(".kiro") || inProject(".kiro") || onPath("kiro"),
@@ -222,7 +216,6 @@ export const AGENTS: AgentDef[] = [
   },
   {
     name: "qwen",
-    npxName: "qwen-code",
     display: "Qwen Code",
     reads: reads(["qwen"]),
     detect: () => inUserHome(".qwen") || inProject(".qwen"),
@@ -358,13 +351,6 @@ const isAgentId = (token: string): token is AgentId => AGENT_IDS.includes(token 
 
 const agentByNameOnly = (token: string): AgentDef | undefined =>
   isAgentId(token) ? undefined : AGENTS.find((agent) => agent.name === token);
-
-// The agent to pass to --agent for a name that nik or `npx skills` uses.
-export const agentNamed = (typed: string): string | undefined => {
-  const token = typed.trim().toLowerCase();
-  if (isAgentId(token)) return token;
-  return AGENTS.find((agent) => agent.name === token || agent.npxName === token)?.name;
-};
 
 const agentFlagError = (problem: string): Error =>
   new Error(`${problem}\nIds: ${AGENT_IDS.join(", ")}\nAgents: ${AGENT_NAMES.join(", ")}`);

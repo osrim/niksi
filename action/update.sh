@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-report="$RUNNER_TEMP/niksi-update-report.md"
-body="$RUNNER_TEMP/niksi-pull-request.md"
-before="$RUNNER_TEMP/niksi-skills-before.json"
+# A job can run this step more than once, so each run reads only files that it wrote itself.
+work=$(mktemp -d "$RUNNER_TEMP/niksi-update.XXXXXX")
+report="$work/report.md"
+body="$work/pull-request.md"
+before="$work/skills-before.json"
 # GitHub drops a job summary over 1 MiB and refuses a pull request body over 65,536 characters.
 summary_limit=1000000
 body_limit=60000
@@ -65,7 +67,7 @@ push_branch() {
 # some of its copies, and earlier steps of the job other files. The paths are NUL-separated so that
 # any path survives. `nik list` adds what is on disk to each entry, so that part is not compared.
 updated_paths() {
-  nik list --project --json > "$RUNNER_TEMP/niksi-skills-after.json"
+  nik list --project --json > "$work/skills-after.json"
   jq -j --slurpfile before "$before" '
     def entry: del(.state, .modified, .agents, .links);
     ($before[0].skills | map({key: .name, value: entry}) | from_entries) as $recorded
@@ -77,14 +79,14 @@ updated_paths() {
           | if .copyPath == "." then "\($root)/\(.name)"
             elif .copyPath then "\($root)/\(.copyPath)/\(.name)"
             else .links[] end)) + "\u0000"
-      end' "$RUNNER_TEMP/niksi-skills-after.json"
+      end' "$work/skills-after.json"
 }
 
 stage_update() {
-  local updated=() path untracked="$RUNNER_TEMP/niksi-untracked-paths"
+  local updated=() path untracked="$work/untracked-paths"
   update_paths=()
-  updated_paths > "$RUNNER_TEMP/niksi-updated-paths"
-  while IFS= read -r -d '' path; do updated+=("$path"); done < "$RUNNER_TEMP/niksi-updated-paths"
+  updated_paths > "$work/updated-paths"
+  while IFS= read -r -d '' path; do updated+=("$path"); done < "$work/updated-paths"
   if [ "${#updated[@]}" -eq 0 ]; then return; fi
 
   # Ignored files stay out, as they did when the action staged the whole tree. A copy can hold
@@ -136,15 +138,16 @@ stop_without_pull_request() {
 }
 
 check_ref
-rm -f "$report" "$body"
 
 args=(update --project --yes --report "$report")
 if [ -n "${INPUT_SOURCE:-}" ]; then args+=(--source "$INPUT_SOURCE"); else args+=(--all); fi
-# A lockfile that nik can't read leaves the list empty, and nik update then reports the error.
-nik list --project --json > "$before" 2> /dev/null || true
+if [ "$INPUT_PULL_REQUEST" = true ] && ! nik list --project --json > "$before"; then
+  echo "::error::The action could not list the skills before the update, so it updated nothing."
+  exit 1
+fi
 status=0
 nik "${args[@]}" || status=$?
-if [ -f "$report" ]; then
+if [ -s "$report" ]; then
   fit_report "$summary_limit" "GitHub limits a job summary to 1 MiB, so this review is not complete. The \`report\` output of this step names the file with all of it." >> "$GITHUB_STEP_SUMMARY"
   echo "report=$report" >> "$GITHUB_OUTPUT"
 else

@@ -77,11 +77,10 @@ const runAction = async (
   script: string,
   cwd: string,
   inputs: Record<string, string> = {},
-  staleReport?: string,
+  runnerTemp?: string,
 ): Promise<ActionResult> => {
   const runner = join(tmp, `runner-${++runs}`);
   await mkdir(runner);
-  if (staleReport) await writeFile(join(runner, "niksi-update-report.md"), staleReport);
   const outputsPath = join(runner, "outputs");
   const summaryPath = join(runner, "summary");
   await writeFile(outputsPath, "");
@@ -92,7 +91,7 @@ const runAction = async (
     env: {
       ...cliEnv(tmp),
       PATH: `${bin}:${process.env.PATH}`,
-      RUNNER_TEMP: runner,
+      RUNNER_TEMP: runnerTemp ?? runner,
       GITHUB_OUTPUT: outputsPath,
       GITHUB_STEP_SUMMARY: summaryPath,
       GH_LOG: ghLog,
@@ -412,6 +411,9 @@ const fit = (report: string, limit: number): string => {
   return page.stdout.toString();
 };
 
+// Shell lines for a stub `nik`: set `report` to the path that update mode passes.
+const REPORT_ARG = 'while [ "$1" != --report ]; do shift; done\nreport="$2"';
+
 // Runs update mode with a `nik` that updates one skill and then writes `report` as its report.
 const runWithReport = async (name: string, report: string): Promise<ActionResult> => {
   const project = await gitProject(name, ["hello"]);
@@ -421,7 +423,7 @@ const runWithReport = async (name: string, report: string): Promise<ActionResult
   await mkdir(fake);
   await writeFile(
     join(fake, "nik"),
-    `#!/bin/sh\n"${join(bin, "nik")}" "$@" || exit\nif [ "$1" = update ]; then cp "${fixture}" "$RUNNER_TEMP/niksi-update-report.md"; fi\n`,
+    `#!/bin/sh\n"${join(bin, "nik")}" "$@" || exit\n[ "$1" = update ] || exit 0\n${REPORT_ARG}\ncp "${fixture}" "$report"\n`,
     { mode: 0o755 },
   );
   return runAction("update.sh", project.checkout, {
@@ -508,19 +510,18 @@ test("update mode writes a summary that GitHub accepts, with every outcome and f
   expect(await readFile(kept, "utf8")).toBe(report);
 });
 
-test("update mode ignores a report left by an earlier step", async () => {
+test("update mode ignores the report of an earlier run in the same job", async () => {
   const project = await gitProject("update-stale", ["hello"]);
+  const shared = await mkdtemp(join(tmp, "runner-shared-"));
+  const first = await runAction("update.sh", project.checkout, PR_RUN, shared);
+  expect(first.exitCode).toBe(0);
 
-  const result = await runAction(
-    "update.sh",
-    project.checkout,
-    { ...PR_RUN, INPUT_SOURCE: "missing-source" },
-    "stale report from an earlier run\n",
-  );
+  const missing = { ...PR_RUN, INPUT_SOURCE: "missing-source" };
+  const result = await runAction("update.sh", project.checkout, missing, shared);
 
   expect(result.exitCode).toBe(2);
-  expect(result.summary).not.toContain("stale report");
-  expect(result.outputs).not.toContain("report=");
+  expect(result.summary).toBe("");
+  expect(result.outputs).toBe("");
   expect(result.gh).toBe("");
 });
 
@@ -630,7 +631,7 @@ test.each([1, 3])(
     await mkdir(fake);
     await writeFile(
       join(fake, "nik"),
-      `#!/bin/sh\n"${join(bin, "nik")}" "$@"\n[ "$1" = update ] || exit\nrm "$RUNNER_TEMP/niksi-update-report.md"\nexit ${code}\n`,
+      `#!/bin/sh\n"${join(bin, "nik")}" "$@"\n[ "$1" = update ] || exit 0\n${REPORT_ARG}\nrm "$report"\nexit ${code}\n`,
       { mode: 0o755 },
     );
 
@@ -641,6 +642,7 @@ test.each([1, 3])(
     });
 
     expect(result.exitCode).toBe(code);
+    expect(result.stdout).toContain(`::error::nik update exited ${code}.`);
     expect(result.gh).toBe("");
     expect(await branches(project.remote)).toBe("main\n");
   },
@@ -651,11 +653,12 @@ const runWithReadOnly = async (
   { checkout }: GitProject,
   dir: string,
   inputs: Record<string, string> = PR_RUN,
+  runnerTemp?: string,
 ): Promise<ActionResult> => {
   const locked = join(checkout, dir);
   await mkdir(locked, { recursive: true });
   await chmod(locked, 0o555);
-  const result = await runAction("update.sh", checkout, inputs);
+  const result = await runAction("update.sh", checkout, inputs, runnerTemp);
   await chmod(locked, 0o755);
   return result;
 };
@@ -728,6 +731,48 @@ test("update mode passes without a lockfile and closes the open pull request", a
   expect(result.stdout).toContain("Nothing to update.");
   expect(result.gh).toContain("pr close 7 --delete-branch");
   expect(await branches(project.remote)).toBe("main\n");
+});
+
+test("update mode never reads files that an earlier run in the same job left read-only", async () => {
+  const empty = join(tmp, "update-leftover-empty");
+  await mkdir(empty);
+  await initRepo(empty);
+  const shared = await mkdtemp(join(tmp, "runner-shared-"));
+  const reportOnly = { ...PR_RUN, INPUT_PULL_REQUEST: "false" };
+  expect((await runAction("update.sh", empty, reportOnly, shared)).exitCode).toBe(0);
+  const project = await gitProject("update-leftover", ["hello"], COPY_TO_TWO);
+  await $`git -C ${project.checkout} push -q origin main:refs/heads/niksi-update`.quiet();
+  const tip = await $`git -C ${project.remote} rev-parse niksi-update`.text();
+  await release(project.source, "v1.1.0", "version two\n", "hello");
+  await $`sh -c ${'chmod -R a-w "$0"/*'} ${shared}`.quiet();
+
+  const run = { ...PR_RUN, ...OPEN_PR };
+  const result = await runWithReadOnly(project, ".agents/skills", run, shared);
+  await $`chmod -R u+w ${shared}`.quiet();
+
+  expect(result.exitCode).toBe(1);
+  expect(result.gh).not.toMatch(/pr (?:close|create|edit)/u);
+  expect(await $`git -C ${project.remote} rev-parse niksi-update`.text()).toBe(tip);
+});
+
+test("update mode stops before the update when it can't list the skills", async () => {
+  const project = await gitProject("update-no-list", ["hello"]);
+  await release(project.source, "v1.1.0", "version two\n", "hello");
+  const fake = join(tmp, "update-no-list-bin");
+  await mkdir(fake);
+  const stub = `#!/bin/sh\n[ "$1" != list ] || exit 4\nexec "${join(bin, "nik")}" "$@"\n`;
+  await writeFile(join(fake, "nik"), stub, { mode: 0o755 });
+
+  const result = await runAction("update.sh", project.checkout, {
+    ...PR_RUN,
+    ...OPEN_PR,
+    PATH: `${fake}:${bin}:${process.env.PATH}`,
+  });
+
+  expect(result.exitCode).toBe(1);
+  expect(result.stdout).toContain("::error::");
+  expect(result.gh).toBe("");
+  expect(await $`git -C ${project.checkout} status --porcelain`.text()).toBe("");
 });
 
 const SCAN_RUN = {

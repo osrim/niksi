@@ -217,6 +217,20 @@ test("install keeps a dropped linked skill with edits and names it", async () =>
   expect(existsSync(join(root, ".claude", "skills", "bravo", "SKILL.md"))).toBe(true);
 });
 
+test("install keeps a dropped copy that was added into niksi's own folder", async () => {
+  const root = join(tmp, "copy in .niksi");
+  await mkdir(join(root, ".git"), { recursive: true });
+  const url = pathToFileURL(join(tmp, "source")).href;
+  await succeed(root, "add", url, "alpha", "-p", "--copy", "--path", ".niksi/skills", "-y");
+  await pull(root, "link", "none");
+
+  const result = await runCli(root, "install", "-y");
+
+  expect(result.exitCode).toBe(0);
+  expect(await bodies(root, "link")).toEqual(["alpha v1.1.0", "absent"]);
+  expect(result.stdout).toContain("Kept 1 copied skill that niksi-lock.json no longer has: alpha");
+});
+
 test("install removes the last skill when a pull empties the lockfile", async () => {
   const root = await checkout("empties", "link", "without");
   await pull(root, "link", "none");

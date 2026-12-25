@@ -37,6 +37,18 @@ const readText = async (
   return text + decoder.decode();
 };
 
+// The clones that `ensureClone` opened in this run, and the failure of each one whose source can't be
+// reached any more. Every Git call goes through `git`, so nothing asks a lost source again.
+const openClones = new Set<string>();
+const lostClones = new Map<string, GitResult>();
+const ASKS_SOURCE = new Set(["fetch", "ls-remote"]);
+
+const commandOf = (args: string[]): string => {
+  let index = 0;
+  while (args[index] === "-c") index += 2;
+  return args[index] ?? "";
+};
+
 // Each process takes several file descriptors, and macOS allows a shell 256 by default.
 const oneOfFew = createLimit(8);
 
@@ -46,7 +58,23 @@ export const git = (
   env?: Record<string, string>,
   input?: string | Buffer,
   onErr?: (text: string) => void,
-): Promise<GitResult> => oneOfFew(() => runGit(args, cwd, env, input, onErr));
+): Promise<GitResult> =>
+  oneOfFew(async () => {
+    const lost = cwd === undefined ? undefined : lostClones.get(cwd);
+    if (lost && ASKS_SOURCE.has(commandOf(args))) return lost;
+    // Git also fetches on its own when it reads an object that the clone lacks.
+    const offline = lost ? { GIT_NO_LAZY_FETCH: "1" } : {};
+    const result = await runGit(args, cwd, { ...offline, ...env }, input, onErr);
+    if (
+      cwd !== undefined &&
+      openClones.has(cwd) &&
+      result.code !== 0 &&
+      isUnreachable(result.err)
+    ) {
+      lostClones.set(cwd, result);
+    }
+    return result;
+  });
 
 const runGit = async (
   args: string[],
@@ -62,17 +90,25 @@ const runGit = async (
   const child = Bun.spawn(full, {
     // Git must not wait for credentials in a non-interactive run. niksi reads Git's messages, so
     // they stay in English: `LC_ALL=C` also overrides `LANGUAGE`, and Git passes file names as bytes.
-    env: { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", ...batch, ...env },
+    env: {
+      ...process.env,
+      LC_ALL: "C",
+      GIT_TERMINAL_PROMPT: "0",
+      ...batch,
+      ...env,
+    },
     stdin: input === undefined ? "inherit" : new Blob([input]),
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [stdout, err, code] = await Promise.all([
+  const [stdout, messages, code] = await Promise.all([
     new Response(child.stdout).arrayBuffer(),
     readText(child.stderr, onErr),
     child.exited,
   ]);
   const buf = Buffer.from(stdout);
+  // Git ends each progress step with a carriage return, so an error can follow on the same line.
+  const err = messages.replace(/[^\r\n]*\r(?!\n)/gu, "");
   return { code, out: buf.toString("utf8").trim(), buf, err };
 };
 
@@ -158,12 +194,15 @@ export interface CloneOptions {
   sshBatch?: boolean;
 }
 
+// A failure stays for the run too, so a source that can't be reached is asked once.
 export const ensureClone = (repo: string, options: CloneOptions = {}): Promise<string> => {
   let clone = clones.get(repo);
   if (!clone) {
-    clone = cloneOrFetch(repo, options);
+    clone = cloneOrFetch(repo, options).then((path) => {
+      openClones.add(path);
+      return path;
+    });
     clones.set(repo, clone);
-    clone.catch(() => clones.delete(repo));
   }
   return clone;
 };
@@ -529,10 +568,8 @@ const fetchBlobs = async (
     onProgress && progressReader(oids.length, onProgress),
   );
   if (fetched.code === 0) return;
-  // Git ends each progress step with a carriage return, so an error can follow on the same line.
-  const err = fetched.err.replace(/[^\r\n]*\r(?!\n)/gu, "");
-  const message = `cannot fetch blobs${gitReason({ err })}`;
-  throw isUnreachable(err) ? new UnreachableError(message) : new Error(message);
+  const message = `cannot fetch blobs${gitReason(fetched)}`;
+  throw isUnreachable(fetched.err) ? new UnreachableError(message) : new Error(message);
 };
 
 // Fetches the blobs that the clone lacks in one request.

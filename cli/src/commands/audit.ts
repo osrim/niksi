@@ -35,7 +35,7 @@ import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
   description:
-    "Scan installed skills with the current rules. Exits 1 on warn findings and 3 on critical findings that the lockfile does not accept. When niksi.json sets policy.denyWarn, warn findings exit 3.",
+    "Scan installed skills with the current rules. Exits 1 on warn findings, or when none of the recorded skills is installed, and 3 on critical findings that the lockfile does not accept. When niksi.json sets policy.denyWarn, warn findings exit 3.",
   examples: ["$ nik audit", "$ nik audit -g", "$ nik audit --json"],
 };
 
@@ -56,7 +56,7 @@ interface Audit {
   scanned: Scanned[];
   missing: string[];
   disabled: string[];
-  failed: boolean;
+  failed: number;
 }
 
 const deniesWarn = (scanned: Scanned[]): boolean =>
@@ -89,7 +89,7 @@ const auditLock = async (
   scope: Scope,
   denyWarn: boolean | undefined,
 ): Promise<Audit> => {
-  const audit: Audit = { scanned: [], missing: [], disabled: [], failed: false };
+  const audit: Audit = { scanned: [], missing: [], disabled: [], failed: 0 };
   for (const skill of installedSkills(lock)) {
     if (skill.disabled) {
       audit.disabled.push(skill.name);
@@ -104,15 +104,19 @@ const auditLock = async (
       audit.scanned.push(scanSkill(skill, await Promise.all(paths.map(readDirFiles)), denyWarn));
     } catch (cause) {
       logSkillError(skill.name, cause);
-      audit.failed = true;
+      audit.failed += 1;
     }
   }
   return audit;
 };
 
-const setExitCode = ({ scanned, failed }: Audit, { warn, critical }: AuditGroups): void => {
+const setExitCode = (
+  { scanned, missing, failed }: Audit,
+  { warn, critical }: AuditGroups,
+): void => {
+  const nothingScanned = scanned.length === 0 && missing.length > 0;
   if (critical.length > 0 || deniesWarn(scanned)) process.exitCode = CRITICAL_EXIT;
-  else if (failed || warn.length > 0) process.exitCode = 1;
+  else if (failed > 0 || warn.length > 0 || nothingScanned) process.exitCode = 1;
 };
 
 export const run = async (options: AuditOptions): Promise<void> => {
@@ -135,7 +139,13 @@ export const run = async (options: AuditOptions): Promise<void> => {
   reportSkipped(audit, scope);
   reportRemedy(audit, groups, scope);
   setExitCode(audit, groups);
-  outro(auditLastLine(groups, scope));
+  outro(
+    auditLastLine(groups, scope, {
+      disabled: audit.disabled.length,
+      missing: audit.missing.length,
+      failed: audit.failed,
+    }),
+  );
 };
 
 const warnModified = ({ name, modified }: Scanned, scope: Scope): void => {

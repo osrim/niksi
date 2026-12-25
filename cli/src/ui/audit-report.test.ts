@@ -31,6 +31,11 @@ const link = finding("external-url", {
 
 const skill = (name: string, findings: Finding[] = []): AuditedSkill => ({ name, findings });
 
+const none = { disabled: 0, missing: 0, failed: 0 };
+
+const nothingScanned = (skipped: Partial<typeof none>): string =>
+  auditLastLine(groupAudited([]), "project", { ...none, ...skipped });
+
 const thirteen = (): AuditedSkill[] => [
   skill("alpha", [link]),
   skill("beta", [warn]),
@@ -48,7 +53,7 @@ const thirteen = (): AuditedSkill[] => [
 ];
 
 test("the last line of a 13-skill audit names the accepted skill, then warn, then critical", () => {
-  expect(auditLastLine(groupAudited(thirteen()), "project")).toBe(
+  expect(auditLastLine(groupAudited(thirteen()), "project", none)).toBe(
     "Scanned 13 skills (project). 1 accepted: theta. 4 with warn findings: beta, delta, eta, nu. 1 with critical findings: gamma.",
   );
 });
@@ -56,14 +61,38 @@ test("the last line of a 13-skill audit names the accepted skill, then warn, the
 test("a tab or newline in a skill name stays on the last line", () => {
   const groups = groupAudited([skill("a\tb\nc", [warn]), skill("d\ne", [accepted])]);
 
-  expect(auditLastLine(groups, "project")).toBe(
+  expect(auditLastLine(groups, "project", none)).toBe(
     "Scanned 2 skills (project). 1 accepted: d^Je. 1 with warn findings: a^Ib^Jc.",
   );
 });
 
 test("an audit with no flagged or accepted skill says so in its last line", () => {
-  expect(auditLastLine(groupAudited([skill("alpha"), skill("beta", [link])]), "global")).toBe(
+  expect(auditLastLine(groupAudited([skill("alpha"), skill("beta", [link])]), "global", none)).toBe(
     "Scanned 2 skills (global). No warn or critical findings.",
+  );
+});
+
+test("an audit that left skills out counts them in the last line, before the findings", () => {
+  const five = ["alpha", "beta", "delta", "epsilon", "eta"].map((name) => skill(name));
+
+  expect(auditLastLine(groupAudited(five), "project", { ...none, missing: 2 })).toBe(
+    "Scanned 5 of 7 skills (project). 2 missing. No warn or critical findings.",
+  );
+  expect(
+    auditLastLine(groupAudited([skill("beta", [warn])]), "project", {
+      disabled: 4,
+      missing: 1,
+      failed: 1,
+    }),
+  ).toBe("Scanned 1 of 3 skills (project). 1 missing. 1 failed. 1 with warn findings: beta.");
+});
+
+test("an audit that scanned nothing says why and reports no clean result", () => {
+  expect(nothingScanned({ missing: 3 })).toBe("Nothing scanned (project). 3 missing.");
+  expect(nothingScanned({ failed: 1 })).toBe("Nothing scanned (project). 1 failed.");
+  expect(nothingScanned({ disabled: 2 })).toBe("Nothing scanned (project). 2 disabled.");
+  expect(nothingScanned({ disabled: 2, missing: 3, failed: 1 })).toBe(
+    "Nothing scanned (project). 2 disabled. 3 missing. 1 failed.",
   );
 });
 

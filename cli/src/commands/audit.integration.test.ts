@@ -244,6 +244,67 @@ test("audit skips missing and disabled skills and names them", async () => {
   expect(result.stdout).toContain("1 skill with no warn or critical findings");
   expect(result.stdout).toContain("1 missing: beta");
   expect(result.stdout).toContain("1 disabled: gamma");
+  expect(lastLine(result.stdout)).toBe(
+    "Scanned 1 of 2 skills (project). 1 missing. No warn or critical findings.",
+  );
+});
+
+test("audit in a fresh clone exits 1, says that nothing was scanned, and passes after install", async () => {
+  const { project, source } = await setup("fresh-clone");
+  await makeSkill(source, "alpha");
+  await makeSkill(source, "beta");
+  await add(project, source, "alpha", "beta");
+  await rm(join(project, ".claude"), { recursive: true });
+  await rm(join(project, ".niksi"), { recursive: true });
+
+  const result = await runCli(project, "audit");
+  const json = await runCli(project, "audit", "--json");
+
+  expect(result.exitCode).toBe(1);
+  expect(result.stdout).toContain("2 missing: alpha, beta");
+  expect(lastLine(result.stdout)).toBe("Nothing scanned (project). 2 missing.");
+  expect(json.exitCode).toBe(1);
+  expect(JSON.parse(json.stdout)).toMatchObject({
+    skills: [],
+    missing: ["alpha", "beta"],
+    disabled: [],
+  });
+
+  expect((await runCli(project, "install", "-p", "-y")).exitCode).toBe(0);
+  const installed = await runCli(project, "audit");
+
+  expect(installed.exitCode).toBe(0);
+  expect(lastLine(installed.stdout)).toBe(
+    "Scanned 2 skills (project). No warn or critical findings.",
+  );
+});
+
+test("audit exits 1 when the only enabled skill is missing and another is disabled", async () => {
+  const { project, source } = await setup("missing-and-disabled");
+  await makeSkill(source, "alpha");
+  await makeSkill(source, "beta");
+  await add(project, source, "alpha", "beta");
+  expect((await runCli(project, "disable", "beta", "-y")).exitCode).toBe(0);
+  await rm(join(project, ".claude", "skills", "alpha"));
+  await rm(join(project, ".niksi", "skills", "alpha"), { recursive: true });
+
+  const result = await runCli(project, "audit");
+
+  expect(result.exitCode).toBe(1);
+  expect(lastLine(result.stdout)).toBe("Nothing scanned (project). 1 disabled. 1 missing.");
+});
+
+test("audit exits 0 when every skill is disabled, also with --json", async () => {
+  const { project, source } = await setup("all-disabled");
+  await makeSkill(source, "alpha");
+  await add(project, source, "alpha");
+  expect((await runCli(project, "disable", "alpha", "-y")).exitCode).toBe(0);
+
+  const result = await runCli(project, "audit");
+
+  expect(result.exitCode).toBe(0);
+  expect(lastLine(result.stdout)).toBe("Nothing scanned (project). 1 disabled.");
+  expect((await runCli(project, "audit", "--json")).exitCode).toBe(0);
 });
 
 test("audit exits 1 when a skill cannot be read and scans the rest", async () => {

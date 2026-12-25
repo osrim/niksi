@@ -7,6 +7,7 @@ Pick the section for what you want to do:
 | you want to | action mode | section |
 | --- | --- | --- |
 | Have your project's skills on disk in a job, and fail when the lockfile is stale. | `install` | [Restore skills in a job](#restore-skills-in-a-job) |
+| Check the installed skills with the current rules on every pull request. | `install` | [Audit skills in a pull request](#audit-skills-in-a-pull-request) |
 | Get a pull request when a skill from a Git source has an update. | `update` | [Get pull requests for skill updates](#get-pull-requests-for-skill-updates) |
 | Record the new integrity of skills that you keep in your own repository. | `update` | [Record edits to your own skills](#record-edits-to-your-own-skills) |
 | Scan the skills you publish, and show a badge in your README. | `scan` | [Scan a skill repository](#scan-a-skill-repository) |
@@ -60,6 +61,49 @@ The step fails in these cases:
 - A local source no longer has the skill. Run `nik remove <skill>` and commit the lockfile.
 - A skill comes from a source that the policy in `niksi.json` doesn't allow. The step restores nothing. Run `nik remove <skill>`, or allow the source in `niksi.json`. See [Project configuration](configuration.md#project-configuration).
 - `niksi.json` isn't valid. The step exits `2`.
+
+## Audit skills in a pull request
+
+To check a project's skills on every pull request, restore them, then run `nik audit`. Install mode puts `nik` on `PATH` for the later steps of the job.
+
+```yaml
+name: skill audit
+
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: osrim/niksi@v0.5.1
+        with:
+          mode: install
+          agent: claude
+      - run: nik audit --project
+```
+
+Keep the audit after the install. `nik audit` reads the files on disk, and a fresh checkout usually has none of them, so an audit that runs first scans nothing and exits `1`.
+
+The audit step ends with one of these codes:
+
+| code | meaning | what to do |
+| --- | --- | --- |
+| `0` | No finding needs attention, or no enabled skill is recorded. Info findings and [accepted critical findings](security-scan.md#accepted-findings) pass. | Nothing. |
+| `1` | A skill has a warn finding or can't be read, or nothing was scanned because the recorded skills are missing. | Read the finding in the job log and look up its rule in [rules.md](rules.md). If the last line says `Nothing scanned`, run the install first. |
+| `2` | Invalid usage, or `niksi.json` isn't valid. | Fix the command or the file that the message names. |
+| `3` | A critical finding that `niksi-lock.json` doesn't accept, or a warn finding when `niksi.json` sets `policy.denyWarn`. | Read the flagged file before you merge. |
+
+When some skills are missing and others were scanned, the findings decide the code, and the last line counts the missing ones.
+
+A warn finding fails this job on every run, because the lockfile records acceptance for critical findings only.
 
 ## Get pull requests for skill updates
 

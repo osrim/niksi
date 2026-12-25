@@ -17,6 +17,12 @@ export interface AuditGroups<T extends AuditedSkill = AuditedSkill> {
   critical: T[];
 }
 
+export interface SkippedCounts {
+  disabled: number;
+  missing: number;
+  failed: number;
+}
+
 const flags = ({ findings }: AuditedSkill, severity: "critical" | "warn"): boolean =>
   findings.some((finding) => finding.severity === severity && !finding.accepted);
 
@@ -51,15 +57,31 @@ export const cleanCountLine = ({ clean }: AuditGroups): string | undefined =>
     ? undefined
     : `${plural(clean.length, "skill")} with no warn or critical findings`;
 
-export const auditLastLine = (groups: AuditGroups, scope: Scope): string => {
-  const total = Object.values(groups).reduce((sum, skills) => sum + skills.length, 0);
+const counted = (count: number, label: string): string[] =>
+  count === 0 ? [] : [`${count} ${label}.`];
+
+export const auditLastLine = (
+  groups: AuditGroups,
+  scope: Scope,
+  { disabled, missing, failed }: SkippedCounts,
+): string => {
+  const scanned = Object.values(groups).reduce((sum, skills) => sum + skills.length, 0);
+  const unscanned = [...counted(missing, "missing"), ...counted(failed, "failed")];
+  if (scanned === 0) {
+    return [`Nothing scanned (${scope}).`, ...counted(disabled, "disabled"), ...unscanned].join(
+      " ",
+    );
+  }
+  const total = scanned + missing + failed;
+  const of = total === scanned ? "" : `${scanned} of `;
   const notes = [
     ...named("accepted", groups.accepted),
     ...named("with warn findings", groups.warn),
     ...named("with critical findings", groups.critical),
   ];
   return [
-    `Scanned ${plural(total, "skill")} (${scope}).`,
+    `Scanned ${of}${plural(total, "skill")} (${scope}).`,
+    ...unscanned,
     ...(notes.length === 0 ? ["No warn or critical findings."] : notes),
   ].join(" ");
 };

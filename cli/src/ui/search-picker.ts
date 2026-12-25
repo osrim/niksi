@@ -3,13 +3,20 @@ import type { Readable, Writable } from "node:stream";
 import { type CANCEL_SYMBOL, getColumns, getRows, Prompt, type State } from "@clack/core";
 import * as p from "@clack/prompts";
 import { plural } from "../core/plural.ts";
-import { GUIDE_WIDTH, hiddenLine, MIN_WINDOW, windowOf, type Screen } from "./group-picker.ts";
+import {
+  checkbox,
+  GUIDE_WIDTH,
+  hiddenLine,
+  MIN_WINDOW,
+  rowMarker,
+  windowOf,
+  type Screen,
+} from "./group-picker.ts";
 import { wrapInGutter } from "./log.ts";
 import {
   bold,
   cyan,
   dim,
-  green,
   holdsControl,
   joinText,
   orange,
@@ -49,7 +56,6 @@ export interface SearchView<T extends string = string> {
   value: T[];
 }
 
-const MARKER = p.unicodeOr("❯", ">");
 const CARET = p.unicodeOr("▏", "_");
 const SEARCH = "Search: ";
 const FULL_WIDTH_SPACE = "\u3000";
@@ -112,11 +118,10 @@ const renderRow = <T extends string>(
   view: SearchView<T>,
   { width, column }: { width: number; column: number },
 ): SafeText => {
-  const marker = value === view.focused ? cyan(MARKER) : pad("", widthOf(MARKER));
-  const box = view.value.includes(value)
-    ? green(p.S_CHECKBOX_SELECTED)
-    : dim(p.S_CHECKBOX_INACTIVE);
-  const head = safe`${marker} ${disabled ? pad("", widthOf(p.S_CHECKBOX_INACTIVE)) : box} `;
+  const box = disabled
+    ? pad("", widthOf(p.S_CHECKBOX_INACTIVE))
+    : checkbox(view.value.includes(value));
+  const head = safe`${rowMarker(value === view.focused)}${box} `;
   const name = disabled ? dim(label) : safe`${label}`;
   const row = hint === undefined ? name : safe`${pad(name, column)}  ${dim(hint)}`;
   return truncate(safe`${head}${row}`, width, { preferTruncationOnSpace: true });

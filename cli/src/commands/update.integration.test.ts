@@ -1193,13 +1193,13 @@ test("at 80x24, the picker shows three source groups with one-line rows and echo
     expect(line).toMatch(/^[│└]/u);
     expect(Bun.stringWidth(line)).toBeLessThanOrEqual(80);
   }
-  expect(picker.filter((line) => line.startsWith("│  ◻ "))).toEqual([
-    expect.stringMatching(/groups-source \(v1\.0\.0 → v1\.1\.0\)$/u),
+  expect(picker.filter((line) => /^│ {2}[❯ ] ◻ /u.test(line))).toEqual([
+    expect.stringMatching(/^│ {2}❯ ◻ .*groups-source \(v1\.0\.0 → v1\.1\.0\)$/u),
     expect.stringMatching(/groups-other \([0-9a-f]{8} → [0-9a-f]{8}\)$/u),
-    "│  ◻ local:.",
+    "│    ◻ local:.",
   ]);
   expect(picker).toContainEqual(
-    expect.stringMatching(/^│  │ ◻ alpha: 1 new commit, \d+ days old$/u),
+    expect.stringMatching(/^│ {4}│ ◻ alpha: 1 new commit, \d+ days old$/u),
   );
   expect(picker.join("\n")).not.toContain("→ )");
   expect(screen).toContain("│  0 of 9 selected");

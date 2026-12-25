@@ -53,7 +53,7 @@ The questions of `add` and `adopt` say what each option does:
 
 The write confirmation is a select with `Yes` (default), `No`, and `Read files…`. A reading option opens the pager and then asks the same question again, so reading adds no question. The hint of `Read files…` and `Read all files…` is `the scan only matches known patterns. Press q to return`, and the hint of `Read the changes…` is `press q to return`. The pager opens on the alternate screen, so after `q` the question sits under its findings and the paged text leaves nothing in the scrollback. A question with nothing to read stays a yes/no confirm. The session contents are in [security-scan.md](../security-scan.md#reading-files).
 
-In a picker, a letter never changes the selection, and the last line lists the keys that do. The searchable picker marks the current row with `❯` and a selected row with a filled box, so both read without color. A picker counts the rows it hides. When an empty answer has no meaning, Enter keeps the picker open and says what to do. The keys are in [commands.md](../commands.md#pickers).
+In a picker, a letter never changes the selection, and the last line lists the keys that do. Every picker marks the current row with `❯` (`>` without Unicode) and a selected row with a filled box, so both read without color. The marker has its own column, so rows do not shift when it moves. A picker counts the rows it hides. When an empty answer has no meaning, Enter keeps the picker open and says what to do. The keys are in [commands.md](../commands.md#pickers).
 
 Cancel exits `130` with `Cancelled.` Completed writes remain completed.
 

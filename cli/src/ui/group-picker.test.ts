@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { probe } from "../test-color.ts";
 import { renderPicker, type GroupPickerConfig } from "./group-picker.ts";
 
 const SCREEN = { columns: 80, rows: 24 };
@@ -16,10 +17,22 @@ const config = (groups: GroupPickerConfig["groups"]): GroupPickerConfig => ({
   echo: (picked, offered) => `${picked.length} of ${offered} selected`,
 });
 
-const frame = (picker: GroupPickerConfig, view: Partial<Parameters<typeof renderPicker>[1]> = {}) =>
+const frame = (
+  picker: GroupPickerConfig,
+  view: Partial<Parameters<typeof renderPicker>[1]> = {},
+  screen = SCREEN,
+) =>
   Bun.stripANSI(
-    renderPicker(picker, { state: "active", cursor: 0, value: [], error: "", ...view }, SCREEN),
+    renderPicker(picker, { state: "active", cursor: 0, value: [], error: "", ...view }, screen),
   ).split("\n");
+
+const twoGroups = config({
+  "acme/skills": [
+    { value: "alpha", label: "alpha" },
+    { value: "bravo", label: "bravo" },
+  ],
+  "other/repo": [{ value: "charlie", label: "charlie" }],
+});
 
 test("three source groups at 80x24 all show, and every line fits", () => {
   const lines = frame(
@@ -126,4 +139,61 @@ test("the picker escapes a raw string in each text it shows", () => {
       expect(text).not.toContain(code);
     }
   }
+});
+
+const rowsAt = (cursor: number) => frame(twoGroups, { cursor, value: ["bravo"] }).slice(2, 7);
+
+test("without color, a marker shows the current group line or skill row", () => {
+  expect(rowsAt(0)).toEqual([
+    "│  ❯ ◻ acme/skills",
+    "│    │ ◻ alpha",
+    "│    └ ◼ bravo",
+    "│    ◻ other/repo",
+    "│    └ ◻ charlie",
+  ]);
+  expect(rowsAt(2)).toEqual([
+    "│    ◻ acme/skills",
+    "│    │ ◻ alpha",
+    "│  ❯ └ ◼ bravo",
+    "│    ◻ other/repo",
+    "│    └ ◻ charlie",
+  ]);
+});
+
+test("a picker whose group lines are headings marks the current row in its indent", () => {
+  const rows = frame({ ...twoGroups, selectableGroups: false }, { cursor: 1 }).slice(2, 7);
+
+  expect(rows).toEqual([
+    "│  acme/skills",
+    "│  ❯ ◻ alpha",
+    "│    ◻ bravo",
+    "│  other/repo",
+    "│    ◻ charlie",
+  ]);
+});
+
+test.each([80, 50])("at %i columns, long rows keep the marker and fit", (columns) => {
+  const picker = config({
+    [`acme/${"deep/".repeat(20)}skills (v1.0.0 → v1.1.0)`]: skills("alpha", 30),
+  });
+
+  for (let cursor = 0; cursor <= 30; cursor++) {
+    const lines = frame(picker, { cursor }, { columns, rows: 24 });
+    expect(lines.filter((line) => line.includes("❯"))).toHaveLength(1);
+    expect(Math.max(...lines.map((line) => Bun.stringWidth(line)))).toBeLessThanOrEqual(columns);
+  }
+});
+
+test("a terminal without Unicode shows > as the marker", async () => {
+  const lines = await probe(
+    { TERM: "linux", NO_COLOR: "1" },
+    `const { renderPicker } = await import(DIR + "/group-picker.ts");
+    const groups = { "acme/skills": [{ value: "alpha", label: "alpha" }] };
+    const picker = { message: "Select", groups, noun: "skill", echo: () => "" };
+    const view = { state: "active", cursor: 1, value: [], error: "" };
+    console.log(renderPicker(picker, view, { columns: 80, rows: 24 }));`,
+  );
+
+  expect(lines[2]).toBe("|    [ ] acme/skills");
+  expect(lines[3]).toMatch(/^\| {2}> \S \[ \] alpha$/u);
 });

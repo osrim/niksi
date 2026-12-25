@@ -702,6 +702,8 @@ An unknown shell exits `2`.
 - Enter confirms. With nothing selected, `add`, `adopt`, and the agent prompt stay open and say what to do. The dependency prompt adds nothing.
 - Escape and Ctrl+C cancel the run with exit code `130`.
 
+`update`, `remove`, `disable`, and `enable` open a picker that groups skills by source. Every picker marks the current row with `❯`, or `>` in a terminal without Unicode.
+
 ## Flags
 
 | flag | commands | effect |

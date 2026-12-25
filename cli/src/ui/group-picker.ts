@@ -13,6 +13,7 @@ import {
   dim,
   green,
   orange,
+  pad,
   recolored,
   render,
   safe,
@@ -77,10 +78,13 @@ const flatten = ({ groups, heading = (group) => group }: Layout): Row[] => {
   return rows;
 };
 
-const checkbox = (selected: boolean, active: boolean): SafeText => {
-  if (selected) return green(p.S_CHECKBOX_SELECTED);
-  return active ? cyan(p.S_CHECKBOX_ACTIVE) : dim(p.S_CHECKBOX_INACTIVE);
-};
+const MARKER = p.unicodeOr("❯", ">");
+
+export const rowMarker = (active: boolean): SafeText =>
+  safe`${active ? cyan(MARKER) : pad("", widthOf(MARKER))} `;
+
+export const checkbox = (selected: boolean): SafeText =>
+  selected ? green(p.S_CHECKBOX_SELECTED) : dim(p.S_CHECKBOX_INACTIVE);
 
 interface RowContext {
   config: Layout;
@@ -97,11 +101,12 @@ const isSelected = (rows: Row[], row: Row, value: string[]): boolean => {
 const rowPrefix = (rows: Row[], index: number, { config, view }: RowContext): Printable => {
   const row = rows[index]!;
   const selectable = config.selectableGroups !== false;
-  const box = safe`${checkbox(isSelected(rows, row, view.value), index === view.cursor)} `;
-  if (row.group === true) return selectable ? box : "";
-  if (!selectable) return safe`  ${box}`;
+  const marker = rowMarker(index === view.cursor);
+  const box = safe`${checkbox(isSelected(rows, row, view.value))} `;
+  if (row.group === true) return selectable ? safe`${marker}${box}` : "";
+  if (!selectable) return safe`${marker}${box}`;
   const last = rows[index + 1]?.group !== row.group;
-  return safe`${dim(`${last ? p.S_BAR_END : p.S_BAR} `)}${box}`;
+  return safe`${marker}${dim(`${last ? p.S_BAR_END : p.S_BAR} `)}${box}`;
 };
 
 // A group line keeps both ends: the source's last directory and its revision range.

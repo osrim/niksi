@@ -277,6 +277,16 @@ test.each([
   },
 );
 
+test("add names a local directory in full, also when its name ends in .git", async () => {
+  const root = await project("dot-git");
+  await makeSkill(join(root, "tools.git"), "alpha");
+
+  const added = await runCli(root, "add", "./tools.git", "-p", "--agent", "claude", "--yes");
+
+  expect(added.exitCode).toBe(0);
+  expect(added.stdout).toContain(`${join(root, "tools.git")}: 1 skill`);
+});
+
 test("Ctrl+A in the add picker leaves out a skill installed from another source", async () => {
   const root = await project("search-held");
   await describedSkills(root, INTERVIEWS);

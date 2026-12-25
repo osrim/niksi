@@ -23,7 +23,7 @@ Flags mean the same before the command, after it, and after the skill names. A f
 
 Words after `--` are skill names, so a name that starts with a dash reads as a name, as in `nik update -p -- --sample`. A command that `nik` prints for you to paste puts such a name after `--`.
 
-A command checks its flags, `niksi-lock.json`, and `niksi.json` before it prints anything. A problem there prints one message on stderr, with what to do next, and nothing on stdout. An unknown option suggests the nearest option, as in ``Did you mean `--check`?``.
+A command checks its flags, `niksi-lock.json`, and `niksi.json` before it prints anything. A problem there prints one message on stderr, with what to do next, and nothing on stdout. An unknown option suggests the nearest option, as in ``Did you mean `--check`?``. When you give `add` a skill in the form of another tool, the message prints the `nik add` command to type instead (see [Commands copied from elsewhere](#commands-copied-from-elsewhere)).
 
 ## `add`
 
@@ -133,6 +133,33 @@ When a skill mentions a name that several skills in the source share, the depend
 - It never asks for a login, a passphrase, or a host key. For a private source, sign in to Git first, with an SSH key or a credential helper that answers without a question. Otherwise it exits `1`.
 - Like every command, it keeps a clone of the source in the [cache](configuration.md#paths), and in a terminal it can check for a [new version of `niksi`](configuration.md#update-notice).
 - It takes only `-g` and `-p`, and saves neither. Skill names, also in the coordinate, and every other flag of `add` with `--list` exit `2`.
+
+### Commands copied from elsewhere
+
+Skill pages and `npx skills` name a skill in forms that `add` does not take. `add` adds nothing then. For these lines it prints the command to type:
+
+| you type | `add` prints | exit |
+| --- | --- | --- |
+| `nik add owner/repo --skill tdd`, also `--skill=tdd`, `-s tdd`, or several of them | `nik add owner/repo tdd` | `2` |
+| `nik add owner/repo --skill '*'` | `nik add owner/repo --all` | `2` |
+| `nik add owner/repo@tdd`, when no tag, branch, or commit is called `tdd` and one skill is | `nik add owner/repo tdd` | `1` |
+| `nik add tdd` | `nik add owner/repo tdd` | `1` |
+| `nik add https://skills.sh/owner/repo/tdd` | `nik add owner/repo tdd` | `1` |
+
+`https://github.com/owner/repo` counts as `owner/repo`. The line can also have `-g`, `-p`, `-y`, or `--yes`, which the printed command keeps. With anything else on the line, `add` prints only the form, `nik add owner/repo <skill>`, and what to use for `-a` and `-l` of `npx skills`. The messages never repeat a URL, since it can hold a password or a token.
+
+`@` always names a tag, a branch, or a commit. When the source has neither that ref nor a skill with that name, `add` says only that the ref does not exist.
+
+### Repositories that Git cannot read
+
+When a server says that a repository does not exist, or asks for a login that Git does not have, the message is the same, because servers hide private repositories:
+
+```text
+mattpocock/skillz not found.
+Check the name. If it is private, sign in to Git first.
+```
+
+When Git cannot clone an `https://` source, `niksi` tries the SSH address of the same repository once. That attempt never asks for anything, and gives up on a host that does not answer within 10 seconds. A `ConnectTimeout` in your `GIT_SSH_COMMAND` wins over that limit. A source that you type as an SSH address has no limit from `niksi`.
 
 ### Tag or branch
 

@@ -15,6 +15,13 @@ Unknown option `--chek`
 Did you mean `--check`? See `nik update --help`.
 ```
 
+When a command line has one of the few shapes in `ui/add-hint.ts`, the error ends with the command to type, on a line of its own and indented by two spaces. Every other line gets the form `nik add owner/repo <skill>` instead. Throw a `RetypeError` for it:
+
+```text
+tdd looks like a skill name. Name its repository too:
+  nik add owner/repo tdd -p
+```
+
 The internal `__scan-source` command writes JSON counts to stdout and discovery warnings and findings to stderr. The GitHub Action puts stderr in the job log.
 
 ## Prompts

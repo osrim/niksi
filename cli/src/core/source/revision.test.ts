@@ -5,7 +5,13 @@ import { tmpdir } from "node:os";
 import { $ } from "bun";
 import { commitAll as commitAt, FIXTURE_COMMIT_TIME, initRepo, tagHead } from "../../test-cli.ts";
 import { ensureClone } from "./git.ts";
-import { displayLabel, resolveRevision, resolveUpstream, shortId } from "./revision.ts";
+import {
+  displayLabel,
+  resolveRevision,
+  resolveUpstream,
+  shortId,
+  UnknownRefError,
+} from "./revision.ts";
 
 const commit = "0123456789abcdef0123456789abcdef01234567";
 const integrity = "sha256-/ty6mHZUMhAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -207,4 +213,19 @@ test("pin to a full SHA-256 commit: no pinnedAs (nothing symbolic to drift)", as
     branch: "main",
     track: "pin",
   });
+});
+
+test("a ref that names nothing says what was looked for, and in which source", async () => {
+  const clone = await ensureClone(upstream);
+  const error = await resolveRevision(clone, "https://github.com/o/r", "tdd").catch((e) => e);
+  expect(error).toBeInstanceOf(UnknownRefError);
+  expect(error.message).toBe("o/r has no tag, branch, or commit called tdd.");
+  for (const repo of ["https://github.com/o/r?token=FAKE", "https://git.example.com/o/r"]) {
+    expect(new UnknownRefError(repo, "tdd").message).toBe(
+      "The source has no tag, branch, or commit called tdd.",
+    );
+  }
+  expect(new UnknownRefError("https://github.com/o/r", "https://u:FAKE@h/x").message).toBe(
+    "o/r has no tag, branch, or commit with that name.",
+  );
 });

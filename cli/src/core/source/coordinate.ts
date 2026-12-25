@@ -1,6 +1,6 @@
 import { isAbsolute, resolve as resolvePath } from "node:path";
 import { userHome } from "../paths.ts";
-import { usageError } from "../usage.ts";
+import { RetypeError, usageError } from "../usage.ts";
 
 export type SourceKind = "git" | "local";
 
@@ -37,6 +37,17 @@ export const repoName = (repo: string): string =>
     .split("/")
     .pop()!
     .replace(/\.git$/u, "");
+
+// A local folder can end in .git, and that is its name.
+const LOCAL_SOURCE = /^(?:local:|\/)/u;
+
+export const friendlySource = (source: string): string =>
+  LOCAL_SOURCE.test(source)
+    ? source
+    : source
+        .replace(/^(https?:\/\/|ssh:\/\/|git@|file:\/\/)/u, "")
+        .replace(/^github\.com[:/]/u, "")
+        .replace(/\.git$/u, "");
 
 const TREE_MARKERS = new Set(["tree", "blob", "blame", "raw", "src"]);
 const REF_MARKERS = new Set(["commit", "commits", "releases", "tags"]);
@@ -179,27 +190,36 @@ const parseWebUrl = (raw: string): WebUrl | null => {
 
 const CREDENTIALS_ERROR =
   "Remove the credentials from the URL.\nUse SSH or a git credential helper.";
-const AUTHORITY = /^https?:\/\/([^/?#\\]*)/iu;
+const PASSWORD_ERROR = "Remove the password from the URL.\nUse an SSH key.";
+// `user:password@host` without its `https://`.
+const PASSWORD_FIRST = /^[^/@:]+:[^/@]+@/u;
+const HTTP_USERINFO = /^https?:\/\/[^/?#\\]*@/iu;
+const SSH_PASSWORD = /^ssh:\/\/[^/?#\\@]*:[^/?#\\]*@/iu;
 
-// `https://user:pw@host@ref` is no URL, but splitting off the ref leaves one that holds the secret.
-const assertNoUserinfo = (raw: string): void => {
-  if (AUTHORITY.exec(raw)?.[1]?.includes("@")) throw new Error(CREDENTIALS_ERROR);
+// Reads the text, since splitting off a ref or a URL that does not parse can hide the secret.
+const assertNoSecret = (raw: string): void => {
+  if (PASSWORD_FIRST.test(raw) || HTTP_USERINFO.test(raw)) throw new Error(CREDENTIALS_ERROR);
+  if (SSH_PASSWORD.test(raw)) throw new Error(PASSWORD_ERROR);
 };
+
+const USE_INSTEAD = "Use owner/repo, a Git URL, or a local path.";
+
+// An address can hold a secret in a place that no rule knows, so an invalid one is not repeated.
+const quoted = (raw: string): string => (/:\/\/|:.*@/u.test(raw) ? "" : ` "${raw}"`);
 
 const assertSafeUrl = (raw: string): void => {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
-    assertNoUserinfo(raw);
+    if (raw.includes("://") && !isLocalPath(raw)) throw new Error(`Invalid URL. ${USE_INSTEAD}`);
     return;
   }
   if (url.protocol === "http:") {
     throw new Error(`Plain HTTP is not supported.\nUse https://${url.host}${url.pathname}.`);
   }
-  // Neither message repeats the URL: it holds the secret being rejected.
   if (url.protocol === "ssh:") {
-    if (url.password) throw new Error("Remove the password from the URL.\nUse an SSH key.");
+    if (url.password) throw new Error(PASSWORD_ERROR);
     return;
   }
   if (url.username || url.password) throw new Error(CREDENTIALS_ERROR);
@@ -220,10 +240,11 @@ export const parseCoordinate = (raw: string): Coordinate => {
   const input = raw.trim();
   if (!input) throw new Error("empty coordinate");
   if (input.includes("#")) throw usageError(HASH_REJECTED);
+  assertNoSecret(input);
 
   const { base, ref, scp } = splitRefPastAuthority(input);
-  if (ref === "") throw new Error(`invalid coordinate "${raw}": empty ref after @`);
-  if (!base) throw new Error(`invalid coordinate "${raw}": no repo`);
+  if (ref === "") throw new Error(`invalid coordinate${quoted(raw)}: empty ref after @`);
+  if (!base) throw new Error(`invalid coordinate${quoted(raw)}: no repo`);
   if (scp) return cloneUrl(base, ref);
   assertSafeUrl(input);
 
@@ -262,7 +283,27 @@ export const parseCoordinate = (raw: string): Coordinate => {
   if (/^(https?:\/\/|ssh:\/\/|file:\/\/)/u.test(base)) {
     return cloneUrl(base, ref);
   }
-  throw new Error(`Invalid coordinate "${raw}". Use owner/repo, a Git URL, or a local path.`);
+  throw new Error(`Invalid coordinate${quoted(raw)}. ${USE_INSTEAD}`);
+};
+
+const SKILLS_SH =
+  /^(?:https?:\/\/)?(?:www\.)?skills\.sh\/([\w-]+)\/([\w.-]+)(?:\/([\w.-]+))?\/?(?:\?.*)?$/u;
+
+// What to type for a source that people copy from elsewhere and that names no repository to fetch.
+export const retypeFor = (raw: string): RetypeError | undefined => {
+  const input = raw.trim();
+  if (/^\w[\w-]*$/u.test(input)) {
+    return new RetypeError(`${input} looks like a skill name. Name its repository too:`, {
+      repository: "owner/repo",
+      skills: [input],
+    });
+  }
+  const [, owner, repo, skill] = SKILLS_SH.exec(input) ?? [];
+  if (owner === undefined || repo === undefined) return undefined;
+  return new RetypeError(
+    `That is a skills.sh page. Name the repository${skill === undefined ? "" : " and the skill"}:`,
+    { repository: `${owner}/${repo}`, skills: skill === undefined ? [] : [skill] },
+  );
 };
 
 export const parseSource = (raw: string, remedy: string): Coordinate => {

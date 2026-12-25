@@ -16,7 +16,7 @@ import { isApproved, type LockEntry, type Lockfile } from "../core/install/lockf
 import { integrityOf } from "../core/skill/integrity.ts";
 import type { Scope } from "../core/paths.ts";
 import { scopeFlag } from "../core/install/scope.ts";
-import { parseSource, type Coordinate } from "../core/source/coordinate.ts";
+import { friendlySource, parseSource, type Coordinate } from "../core/source/coordinate.ts";
 import {
   coordinateFor,
   LOCAL_PREFIX,
@@ -33,7 +33,7 @@ import { askMultiselect, fail, isInteractive, requireTTY, unwrap, withSpinner } 
 import { groupPicker, type PickerOption } from "./group-picker.ts";
 import type { Choice } from "./search-picker.ts";
 import { requireDistinct } from "./refusal.ts";
-import { describeCandidate, friendlySource, groupLabel } from "./status.ts";
+import { describeCandidate, groupLabel } from "./status.ts";
 import {
   joinText,
   oneLine,

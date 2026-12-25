@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { LockfileError } from "../core/install/lockfile.ts";
 import { usageError } from "../core/usage.ts";
 import { captureEnv } from "../test-env.ts";
-import { describeError } from "./errors.ts";
+import { describeError, type ErrorContext } from "./errors.ts";
 
 const restoreEnv = captureEnv("HOME");
 beforeEach(() => {
@@ -13,7 +13,13 @@ afterEach(restoreEnv);
 const cacError = (message: string): Error =>
   Object.assign(new Error(message), { name: "CACError" });
 
-const UPDATE = { command: "update", options: ["--global", "--check", "--json"] };
+const NOTHING_TYPED = { words: [] };
+
+const UPDATE: ErrorContext = {
+  command: "update",
+  options: [{ rawName: "-g, --global" }, { rawName: "--check" }, { rawName: "--json" }],
+  ...NOTHING_TYPED,
+};
 
 test("a lockfile entry error shortens the path and names a remedy for the entry", () => {
   const error = new LockfileError(
@@ -50,13 +56,13 @@ test("a lockfile error about the whole file names a remedy for the file", () => 
 test("a usage error points at the help of the command that was run", () => {
   const error = usageError("Pass either -g or -p, not both.");
 
-  expect(describeError(error, { command: "list", options: [] })).toEqual({
+  expect(describeError(error, { command: "list", options: [], ...NOTHING_TYPED })).toEqual({
     message: "Pass either -g or -p, not both.\nSee `nik list --help`.",
     exitCode: 2,
   });
-  expect(describeError(error, { command: undefined, options: [] }).message).toEndWith(
-    "\nSee `nik --help`.",
-  );
+  expect(
+    describeError(error, { command: undefined, options: [], ...NOTHING_TYPED }).message,
+  ).toEndWith("\nSee `nik --help`.");
 });
 
 test("a usage error with its own remedy prints that remedy instead of the help", () => {
@@ -83,4 +89,11 @@ test("an unknown option suggests the nearest option of the command", () => {
 test("an unexpected error keeps its message and exits 1", () => {
   expect(describeError(new Error("boom"), UPDATE)).toEqual({ message: "Error: boom", exitCode: 1 });
   expect(describeError("boom", UPDATE)).toEqual({ message: "Error: boom", exitCode: 1 });
+});
+
+test("--skill of another command than add gets the usual message", () => {
+  const context = { ...UPDATE, words: ["update", "--skill", "tdd"] };
+  expect(describeError(cacError("Unknown option `--skill`"), context).message).toBe(
+    "Unknown option `--skill`\nSee `nik update --help`.",
+  );
 });

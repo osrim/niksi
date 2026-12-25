@@ -30,7 +30,6 @@ import {
   listTags,
   lsTreeEntries,
   pathHistory,
-  resolveRef,
   readBlobs,
   sshAlternate,
   subtreeOid,
@@ -518,8 +517,7 @@ test("refs resolve branches, lightweight tags, annotated tags, and commits", asy
   expect(await findRef(clone, "v1.0.0")).toBe(firstSha);
   expect(await findRef(clone, firstSha)).toBe(firstSha);
   expect(await findRef(clone, "missing")).toBeNull();
-  expect(await resolveRef(clone, "topic")).toBe(firstSha);
-  await expect(resolveRef(clone, "missing")).rejects.toThrow('ref "missing" not found upstream');
+  expect(await findRef(clone, "topic")).toBe(firstSha);
   expect(await isBranch(clone, "topic")).toBe(true);
   expect(await isBranch(clone, "preview")).toBe(false);
   expect(await listTags(clone)).toEqual([
@@ -734,11 +732,95 @@ test("a clone without sshBatch runs ssh as the user set it up", async () => {
     await ensureClone(`ssh://niksi-test.invalid${remote}`);
     const calls = await sshCalls(log);
     expect(calls.length).toBeGreaterThan(0);
-    for (const call of calls) expect(call).not.toContain("BatchMode");
+    for (const call of calls) {
+      expect(call).not.toContain("BatchMode");
+      expect(call).not.toContain("ConnectTimeout");
+    }
   } finally {
     restore();
   }
 }, 30_000);
+
+// The arguments of the ssh retry of an https address whose host does not exist.
+const retryOverSsh = async (options = ""): Promise<string> => {
+  const restore = captureEnv("GIT_SSH_COMMAND");
+  // Git asks a program that is not named ssh which options it takes, before it connects.
+  const ssh = join(tmp, "retry", "ssh");
+  const log = join(tmp, "retry.log");
+  await mkdir(join(tmp, "retry"));
+  await writeFile(ssh, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexit 255\n`);
+  await chmod(ssh, 0o755);
+  process.env.GIT_SSH_COMMAND = `${ssh}${options}`;
+  try {
+    await expect(cloneOrFetch("https://niksi-test.invalid/demo")).rejects.toThrow("host not found");
+    const calls = await sshCalls(log);
+    expect(calls).toHaveLength(1);
+    return calls[0]!;
+  } finally {
+    restore();
+  }
+};
+
+test("the automatic ssh retry gives up on a host that does not answer in 10 seconds", async () => {
+  const call = await retryOverSsh();
+  expect(call).toStartWith("-o BatchMode=yes -o ConnectTimeout=10 ");
+}, 30_000);
+
+test("the automatic ssh retry keeps the connection limit of the user's own ssh command", async () => {
+  const call = await retryOverSsh(" -o ConnectTimeout=60");
+  // ssh keeps the first value of an option.
+  expect(call).toStartWith("-o BatchMode=yes -o ConnectTimeout=60 -o ConnectTimeout=10 ");
+}, 30_000);
+
+test("an ssh source that the user typed has no connection limit of niksi's, also in batch mode", async () => {
+  const restore = captureEnv("GIT_SSH_COMMAND");
+  const { log, ssh } = await fakeSsh();
+  process.env.GIT_SSH_COMMAND = ssh;
+  try {
+    await ensureClone(`ssh://niksi-test.invalid${remote}`, { sshBatch: true });
+    const calls = await sshCalls(log);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) expect(call).not.toContain("ConnectTimeout");
+  } finally {
+    restore();
+  }
+}, 30_000);
+
+// Puts a git first in PATH that fails every clone with `err`, as a server that Git reaches does.
+const withRefusedClones = async (err: string, run: () => Promise<void>): Promise<void> => {
+  const restore = captureEnv("PATH");
+  const bin = join(tmp, "refusing-bin");
+  const message = join(tmp, "refusal");
+  await mkdir(bin);
+  await writeFile(message, err);
+  await writeFile(
+    join(bin, "git"),
+    `#!/bin/sh\n[ "$1" = clone ] && { cat '${message}' >&2; exit 128; }\nexec '${Bun.which("git")}' "$@"\n`,
+  );
+  await chmod(join(bin, "git"), 0o755);
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+  try {
+    await run();
+  } finally {
+    restore();
+  }
+};
+
+test("a repository that is missing or private asks to check the name first, and names no ssh key", async () => {
+  const signIn =
+    "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n";
+  await withRefusedClones(signIn, async () => {
+    await expect(cloneOrFetch("https://github.com/mattpocock/skillz")).rejects.toThrow(
+      /^mattpocock\/skillz not found\.\nCheck the name\. If it is private, sign in to Git first\.$/u,
+    );
+    await expect(cloneOrFetch("https://gitlab.com/group/sub/repo.git")).rejects.toThrow(
+      UnreachableError,
+    );
+    await expect(cloneOrFetch("https://gitlab.com/group/sub/repo.git")).rejects.toThrow(
+      /^gitlab\.com\/group\/sub\/repo not found\.\n/u,
+    );
+  });
+});
 
 test("a failure on both addresses reports the https attempt the user named", async () => {
   await expect(cloneOrFetch("https://niksi-test.invalid/demo")).rejects.toThrow(
@@ -746,11 +828,14 @@ test("a failure on both addresses reports the https attempt the user named", asy
   );
 }, 30_000);
 
+const NOT_FOUND =
+  " (repository not found)\nCheck the name. If it is private, sign in to Git first.";
+
 test("gitReason names auth and not-found failures and passes the rest through", () => {
   const remedy = "Private repos need an ssh key or a git credential helper that can read them.";
   expect(
     gitReason({
-      err: "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n",
+      err: "remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/o/r/'\n",
     }),
   ).toBe(` (authentication failed)\n${remedy}`);
   expect(
@@ -762,9 +847,7 @@ test("gitReason names auth and not-found failures and passes the rest through", 
     gitReason({
       err: "remote: Repository not found.\nfatal: repository 'https://github.com/o/r/' not found\n",
     }),
-  ).toBe(
-    " (repository not found)\nCheck the name. A private repo also reads as not found when git has no credentials for it.",
-  );
+  ).toBe(NOT_FOUND);
   expect(
     gitReason({
       err: "fatal: unable to access 'x': SSL certificate problem: unable to get local issuer certificate\n",
@@ -776,6 +859,14 @@ test("gitReason names auth and not-found failures and passes the rest through", 
     " (unable to open loose object 1234: Permission denied)",
   );
   expect(gitReason({ err: "" })).toBe("");
+});
+
+test("gitReason reads a request to sign in as a repository that is missing or private", () => {
+  expect(
+    gitReason({
+      err: "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n",
+    }),
+  ).toBe(NOT_FOUND);
 });
 
 const ADVISORY =
@@ -859,7 +950,7 @@ test("gitReason skips ssh's warnings and keeps the server's error before git's g
     gitReason({
       err: `Warning: Permanently added 'git.example.com' (ED25519) to the list of known hosts.\r\nERROR: Repository not found.\n${ADVISORY}`,
     }),
-  ).toBe(" (ERROR: Repository not found.)");
+  ).toBe(NOT_FOUND);
   expect(
     gitReason({
       err: `** WARNING: connection is not using a post-quantum key exchange algorithm.\n** This session may be vulnerable to "store now, decrypt later" attacks.\n** The server may need to be upgraded. See https://openssh.com/pq.html\nfatal: '/srv/gone' does not appear to be a git repository\n${ADVISORY}`,
@@ -883,15 +974,20 @@ const gitlabBanner = (message: string): string => {
   return `${blank}${ruler}${blank}remote: ${message}\n${blank}${ruler}${blank}${ADVISORY}`;
 };
 
-test("gitReason keeps the server's error inside a GitLab ssh banner", () => {
+test("gitReason gives GitHub's and GitLab's ssh not-found errors the not-found advice", () => {
+  expect(gitReason({ err: `ERROR: Repository not found.\n${ADVISORY}` })).toBe(NOT_FOUND);
   expect(
     gitReason({
       err: gitlabBanner(
         "ERROR: The project you were looking for could not be found or you don't have permission to view it.",
       ),
     }),
-  ).toBe(
-    " (remote: ERROR: The project you were looking for could not be found or you don't have permission to view it.)",
+  ).toBe(NOT_FOUND);
+});
+
+test("gitReason keeps the server's error inside a GitLab ssh banner", () => {
+  expect(gitReason({ err: gitlabBanner("ERROR: This deploy key has expired.") })).toBe(
+    " (remote: ERROR: This deploy key has expired.)",
   );
 });
 

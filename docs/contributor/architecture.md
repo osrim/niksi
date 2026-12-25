@@ -41,7 +41,7 @@ cli/src/
     suggest.ts       command and option typo suggestions
     update-check.ts  latest release version check
     update-report.ts Markdown report of an update run
-    usage.ts         usage error type and its remedy
+    usage.ts         usage error type and its remedy, and the error for a source to type another way
     verdicts.ts      JSON entry of each verdict and the exit code of update --check
     source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match, diffs of two sets of files, compare links
     skill/           files, frontmatter, integrity, dependency mentions, Markdown map

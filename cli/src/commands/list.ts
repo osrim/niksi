@@ -11,12 +11,13 @@ import {
   type Location,
 } from "../core/install/destination.ts";
 import type { Scope } from "../core/paths.ts";
+import { friendlySource } from "../core/source/coordinate.ts";
 import { displayLabel } from "../core/source/revision.ts";
 import { resolveScope, scopeFlag, type ScopeOptions } from "../core/install/scope.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { intro, outro, noteInFrame } from "../ui/prompt.ts";
 import { logInfo, logWarn } from "../ui/report.ts";
-import { emptyScopeMessage, friendlySource } from "../ui/status.ts";
+import { emptyScopeMessage } from "../ui/status.ts";
 import {
   bold,
   dim,

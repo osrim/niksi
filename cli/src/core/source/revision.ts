@@ -2,11 +2,11 @@ import { integrityHex } from "../skill/integrity.ts";
 import {
   commitTime,
   defaultBranch,
+  findRef,
   headCommit,
   isAncestor,
   isBranch,
   listTags,
-  resolveRef,
 } from "./git.ts";
 import { pickLatestTag } from "./semver.ts";
 import { repoName } from "./coordinate.ts";
@@ -85,13 +85,23 @@ export const resolveUpstream = async (
   return followsHead ? { commit: head } : tagged;
 };
 
+export class UnknownRefError extends Error {
+  constructor(repo: string, ref: string) {
+    // A URL can hold a secret, so only the owner/repo form is repeated. No ref holds a colon.
+    const name = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)$/u.exec(repo)?.[1] ?? "The source";
+    const called = ref.includes(":") ? "with that name" : `called ${ref}`;
+    super(`${name} has no tag, branch, or commit ${called}.`);
+  }
+}
+
 export const resolveRevision = async (
   clone: string,
   repo: string,
   userRef?: string,
 ): Promise<Revision> => {
   if (userRef) {
-    const commit = await resolveRef(clone, userRef);
+    const commit = await findRef(clone, userRef);
+    if (commit === null) throw new UnknownRefError(repo, userRef);
     const branchPin = await isBranch(clone, userRef);
     return {
       commit,

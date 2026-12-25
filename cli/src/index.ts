@@ -206,10 +206,10 @@ const buildCli = (): CAC => {
 
 const errorContext = (cli: CAC | undefined): ErrorContext => {
   const command = cli?.matchedCommand;
-  const options = [...(command?.options ?? []), ...(cli?.globalCommand.options ?? [])];
   return {
     command: command?.name || undefined,
-    options: options.flatMap((option) => option.rawName.match(/--[\w-]+/gu) ?? []),
+    options: [...(command?.options ?? []), ...(cli?.globalCommand.options ?? [])],
+    words: process.argv.slice(2),
   };
 };
 

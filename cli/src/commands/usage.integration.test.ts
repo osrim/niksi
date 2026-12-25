@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
-import { cliRunner, makeSkill, type RunCli } from "../test-cli.ts";
+import { pathToFileURL } from "node:url";
+import { cliRunner, commitAll, initRepo, makeSkill, type RunCli } from "../test-cli.ts";
 import { captureEnv } from "../test-env.ts";
 
 let tmp: string;
@@ -434,4 +435,145 @@ test("an unknown key in niksi.json points at the configuration docs", async () =
   expect(result.stderr).toContain("niksi.json: unknown key policy.source\n");
   expect(result.stderr).toContain("docs/configuration.md#project-configuration");
   expect(result.stderr).not.toContain("--help");
+});
+
+test.each([
+  {
+    args: ["mattpocock/skills", "--skill", "tdd"],
+    stderr:
+      "nik has no `--skill`. Name the skill after the repository:\n  nik add mattpocock/skills tdd\n",
+    exitCode: 2,
+  },
+  {
+    args: ["https://github.com/mattpocock/skills", "--skill", "tdd"],
+    stderr:
+      "nik has no `--skill`. Name the skill after the repository:\n  nik add mattpocock/skills tdd\n",
+    exitCode: 2,
+  },
+  {
+    args: ["-y", "--skill=001", "o/r", "-s", "tdd", "-g"],
+    stderr:
+      "nik has no `--skill`. Name the skills after the repository:\n  nik add o/r 001 tdd -y -g\n",
+    exitCode: 2,
+  },
+  {
+    args: ["o/r", "--skill", "tdd", "-a", "claude-code"],
+    stderr:
+      "nik has no `--skill`. Name the skill after the repository:\n  nik add owner/repo <skill>\nFor one agent, use --agent, such as --agent claude.\n",
+    exitCode: 2,
+  },
+  {
+    args: ["o/r", "--skill", "*", "-g"],
+    stderr: "nik has no `--skill`. Use `--all` for every skill:\n  nik add o/r --all -g\n",
+    exitCode: 2,
+  },
+  {
+    args: ["tdd"],
+    stderr: "tdd looks like a skill name. Name its repository too:\n  nik add owner/repo tdd\n",
+    exitCode: 1,
+  },
+  {
+    args: ["https://skills.sh/mattpocock/skills/tdd", "-g"],
+    stderr:
+      "That is a skills.sh page. Name the repository and the skill:\n  nik add mattpocock/skills tdd -g\n",
+    exitCode: 1,
+  },
+])("add $args names the command to type, before it opens the frame", async (typed) => {
+  const fresh = await freshProject("other-form");
+
+  const result = await runCli(fresh, "add", ...typed.args);
+
+  expect(result).toEqual({ exitCode: typed.exitCode, stdout: "", stderr: typed.stderr });
+});
+
+// Git reads https://github.com/o/r from `repo` instead of the network.
+const githubAs = async (repo: string): Promise<RunCli> => {
+  const config = `${repo}-gitconfig`;
+  await writeFile(
+    config,
+    `[url "${pathToFileURL(repo).href}"]\n\tinsteadOf = https://github.com/o/r\n`,
+  );
+  return cliRunner(tmp, { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" });
+};
+
+const makeRepo = async (name: string, ...skills: string[]): Promise<string> => {
+  const repo = join(tmp, name);
+  await mkdir(repo);
+  await initRepo(repo);
+  for (const skill of skills) await makeSkill(join(repo, "skills"), skill);
+  await commitAll(repo, "init");
+  return repo;
+};
+
+const commandIn = (stderr: string): string[] =>
+  / {2}nik (add .*)$/mu.exec(stderr)?.[1]?.split(" ") ?? [];
+
+test("add with a skill name after @ names the skill's command only when the source has that skill", async () => {
+  const repo = await makeRepo("ref-form-source", "tdd", "pdf");
+  const fresh = await freshProject("ref-form");
+  const nik = await githubAs(repo);
+
+  const skill = await nik(fresh, "add", "o/r@tdd", "-p", "-y");
+  expect(skill.exitCode).toBe(1);
+  expect(skill.stderr).toContain(
+    "o/r has no tag, branch, or commit called tdd. It has a skill called tdd:",
+  );
+  expect(commandIn(skill.stderr)).toEqual(["add", "o/r", "tdd", "-p", "-y"]);
+  expect(skill.stdout).not.toContain("Fetch failed");
+  expectFrameClosed(skill.stdout);
+  expect(existsSync(join(fresh, "niksi-lock.json"))).toBe(false);
+
+  expect((await nik(fresh, ...commandIn(skill.stderr))).exitCode).toBe(0);
+  const lock = JSON.parse(await readFile(join(fresh, "niksi-lock.json"), "utf8"));
+  expect(Object.keys(lock.skills)).toEqual(["tdd"]);
+  expect(lock.skills.tdd.pinnedAs).toBeUndefined();
+
+  const neither = await nik(fresh, "add", "o/r@tddd", "-p", "-y");
+  expect(neither.exitCode).toBe(1);
+  expect(neither.stderr).toContain("o/r has no tag, branch, or commit called tddd.\n");
+  expect(neither.stderr).not.toContain("nik add");
+  expect(neither.stderr).not.toContain("skill called");
+
+  const url = await nik(fresh, "add", `${pathToFileURL(repo).href}@tdd`, "-p", "-y");
+  expect(url.stderr).toContain("The source has no tag, branch, or commit called tdd.");
+  expect(url.stderr).toContain("  nik add owner/repo <skill>\n");
+});
+
+test("the command that add prints for --skill installs what was asked", async () => {
+  const repo = await makeRepo("skill-form-source", "tdd", "codex", "001", "1");
+  const nik = await githubAs(repo);
+  for (const [typed, installed] of [
+    [["--skill=001", "o/r", "-p", "-y"], ["001"]],
+    [
+      ["o/r", "-s", "tdd", "--skill", "1", "-p", "--yes"],
+      ["1", "tdd"],
+    ],
+    [
+      ["o/r", "--skill", "*", "-p", "-y"],
+      ["001", "1", "codex", "tdd"],
+    ],
+  ] as const) {
+    const fresh = await freshProject(`skill-form-${installed.join("-")}`);
+    const { stderr } = await nik(fresh, "add", ...typed);
+    expect((await nik(fresh, ...commandIn(stderr))).exitCode).toBe(0);
+    const lock = JSON.parse(await readFile(join(fresh, "niksi-lock.json"), "utf8"));
+    expect(Object.keys(lock.skills).toSorted()).toEqual([...installed].toSorted());
+  }
+});
+
+test("add never repeats a secret from the address of the source", async () => {
+  const fresh = await freshProject("secret-url");
+  for (const address of [
+    "https://user:FAKE@github.com/o/r",
+    "ssh://git:FAKE@host/org/repo",
+    "ssh://git:FAKE@host:org/repo",
+    "ssh://git:FA/FAKE@host:org/repo",
+    "user:FAKE@host/o/r",
+  ]) {
+    for (const option of [[], ["--skill", "tdd"], ["-s", "*"]]) {
+      const { exitCode, stdout, stderr } = await runCli(fresh, "add", address, ...option);
+      expect(exitCode).toBe(option.length === 0 ? 1 : 2);
+      expect(stdout + stderr).not.toContain("FAKE");
+    }
+  }
 });

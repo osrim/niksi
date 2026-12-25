@@ -189,6 +189,8 @@ Ask through `askConfirm`, `askSelect`, and `askMultiselect` in `ui/prompt.ts`. `
 
 Print inside the frame through `log` in `ui/log.ts`, never `p.log` directly. In a terminal, it wraps each line inside the `│` gutter and indents continuation lines by two spaces. Spinners from `ui/prompt.ts` wrap their final line the same way. The closing line from `outro` wraps too, with its continuation lines indented under its text and no `│`, since the frame has ended. Piped output keeps whole lines, so a log reader can still match them.
 
+Help prints outside the frame and wraps at spaces to the terminal width. A long option text continues under its own column. When that column is narrower than 24 characters, every text of the table goes on the line below its label. A wrapped example ends its line with `\`, so it pastes as one command. The page of `nik` is written by hand in `ui/help.ts` and fits 80 by 24. A new command goes on it, or in the list of omissions in `help.integration.test.ts`.
+
 ## Tables and spinners
 
 Tables have no borders. Group rows by source and indent skill rows by two spaces. Measure rendered width with `Bun.stringWidth`.

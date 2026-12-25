@@ -60,6 +60,7 @@ export const cliRunner =
 interface SpawnOptions {
   cwd: string;
   env: Record<string, string | undefined>;
+  columns?: number;
 }
 
 interface TerminalResult {
@@ -69,7 +70,7 @@ interface TerminalResult {
 
 export const spawnTerminal = async (
   argv: string[],
-  options: SpawnOptions,
+  { columns = 80, ...options }: SpawnOptions,
   onOutput?: (output: string, terminal: Bun.Terminal) => void,
 ): Promise<TerminalResult> => {
   const decoder = new TextDecoder();
@@ -77,6 +78,7 @@ export const spawnTerminal = async (
   const child = Bun.spawn(argv, {
     ...options,
     terminal: {
+      cols: columns,
       data(terminal, data) {
         output += decoder.decode(data, { stream: true });
         onOutput?.(output, terminal);
@@ -90,13 +92,13 @@ export const spawnTerminal = async (
 
 // A terminal merges stdout and stderr, so the result carries both in stdout.
 export const terminalRunner =
-  (home: string, env: Record<string, string | undefined> = {}): RunTerminal =>
+  (home: string, env: Record<string, string | undefined> = {}, columns = 80): RunTerminal =>
   async (cwd, answers, ...args) => {
     let next = 0;
     let searchFrom = 0;
     const { exitCode, output } = await spawnTerminal(
       [process.execPath, cli, ...args],
-      { cwd, env: { ...cliEnv(home), ...env } },
+      { cwd, env: { ...cliEnv(home), ...env }, columns },
       (sofar, terminal) => {
         const answer = answers[next];
         if (!answer) return;

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { applyCommandHelp, applyRootHelp, type HelpSection } from "./help.ts";
+import { applyCommandHelp, homePage, wrapHelp, type HelpSection } from "./help.ts";
 
 const commandSections = (): HelpSection[] => [
   { body: "nik/0.2.0" },
@@ -11,20 +11,28 @@ const titles = (sections: HelpSection[]): (string | undefined)[] => sections.map
 
 test("description lands between usage and options", () => {
   const sections = commandSections();
-  applyCommandHelp(sections, {
-    description: "Fetch a repo's skills.",
-    examples: ["$ nik add x/y"],
-  });
+  applyCommandHelp(
+    sections,
+    {
+      description: "Fetch a repo's skills.",
+      examples: ["$ nik add x/y"],
+    },
+    undefined,
+  );
   expect(titles(sections)).toEqual([undefined, "Usage", "Description", "Options", "Examples"]);
 });
 
 test("coordinate lands between description and options", () => {
   const sections = commandSections();
-  applyCommandHelp(sections, {
-    description: "Fetch a repo's skills.",
-    coordinate: "owner/repo[/path/to/skill][@ref]",
-    examples: ["$ nik add x/y"],
-  });
+  applyCommandHelp(
+    sections,
+    {
+      description: "Fetch a repo's skills.",
+      coordinate: "owner/repo[/path/to/skill][@ref]",
+      examples: ["$ nik add x/y"],
+    },
+    undefined,
+  );
   expect(titles(sections)).toEqual([
     undefined,
     "Usage",
@@ -37,36 +45,62 @@ test("coordinate lands between description and options", () => {
 
 test("bodies are indented two spaces, like cac's own", () => {
   const sections = commandSections();
-  applyCommandHelp(sections, {
-    description: "Short.",
-    coordinate: "owner/repo",
-    examples: ["$ nik add x/y", "$ nik add x/y --copy"],
-  });
+  applyCommandHelp(
+    sections,
+    {
+      description: "Short.",
+      coordinate: "owner/repo",
+      examples: ["$ nik add x/y", "$ nik add x/y --copy"],
+    },
+    undefined,
+  );
   expect(sections[2]!.body).toBe("  Short.");
   expect(sections[3]!.body).toBe("  owner/repo");
   expect(sections[5]!.body).toBe("  $ nik add x/y\n  $ nik add x/y --copy");
 });
 
-test("root help closes with aliases and exit codes", () => {
-  const sections: HelpSection[] = [{ body: "nik/0.2.0" }, { title: "Commands", body: "  add" }];
-  applyRootHelp(sections, [
-    { name: "add", aliasNames: [] },
-    { name: "install", aliasNames: ["i"] },
-    { name: "update", aliasNames: ["up"] },
+const OPTIONS = [
+  "  -y, --yes     Skip ordinary confirmations ",
+  "  --agent <id>  Agents to install to: universal, claude, opencode",
+].join("\n");
+
+test("a long option text wraps under its own column", () => {
+  expect(wrapHelp(OPTIONS, 48).split("\n")).toEqual([
+    "  -y, --yes     Skip ordinary confirmations",
+    "  --agent <id>  Agents to install to: universal,",
+    "                claude, opencode",
   ]);
-  expect(titles(sections)).toEqual([undefined, "Commands", "Aliases", "Exit codes"]);
-  expect(sections[2]!.body).toBe("  i   install\n  up  update");
-  expect(sections[3]!.body).toContain(
-    "  1    error, warn findings in audit, or updates found by update --check",
-  );
-  expect(sections[3]!.body).toContain(
-    "  3    critical findings need review or found by audit, or niksi.json blocks a source",
-  );
-  expect(sections[3]!.body).toContain("  130  cancelled");
 });
 
-test("a surface with no aliases gets no aliases section", () => {
-  const sections: HelpSection[] = [{ body: "nik/0.2.0" }];
-  applyRootHelp(sections, [{ name: "add", aliasNames: [] }]);
-  expect(titles(sections)).toEqual([undefined, "Exit codes"]);
+test("in a narrow terminal, every text of the table goes below its label", () => {
+  expect(wrapHelp(OPTIONS, 36).split("\n")).toEqual([
+    "  -y, --yes",
+    "    Skip ordinary confirmations",
+    "  --agent <id>",
+    "    Agents to install to: universal,",
+    "    claude, opencode",
+  ]);
+});
+
+test("without a terminal width, lines stay whole", () => {
+  expect(wrapHelp(OPTIONS, undefined).split("\n")).toEqual([
+    "  -y, --yes     Skip ordinary confirmations",
+    "  --agent <id>  Agents to install to: universal, claude, opencode",
+  ]);
+});
+
+test("a wrapped example stays one command when it is pasted", () => {
+  const sections = commandSections();
+  applyCommandHelp(
+    sections,
+    { description: "Short.", examples: ["$ nik update --all -y --min-release-age 7"] },
+    40,
+  );
+  expect(sections.at(-1)!.body).toBe("  $ nik update --all -y \\\n    --min-release-age 7");
+});
+
+test("a narrow home page keeps every command and its text", () => {
+  const page = String(homePage(40));
+  expect(page).toContain("  nik add owner/repo\n    Pick skills from a repository\n");
+  expect(page).toEndWith("github.com/osrim/niksi\n  Docs");
 });

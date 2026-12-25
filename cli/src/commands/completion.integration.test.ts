@@ -54,6 +54,7 @@ test("the bash script completes real commands and skill names from the lockfile"
   expect(await complete("disable", "")).toEqual(["grilling", "tdd"]);
   expect(await complete("rm", "-g", "")).toEqual(["codebase-design"]);
   expect(await complete("add", "x", "--verb")).toEqual(["--verbose"]);
+  expect(await complete("add", "x", "--li")).toEqual(["--list"]);
   expect(await complete("adopt", "--verb")).toEqual(["--verbose"]);
   expect(await complete("audit", "--verb")).toEqual(["--verbose"]);
   expect(await complete("up", "--verb")).toEqual(["--verbose"]);

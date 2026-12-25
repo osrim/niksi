@@ -1,0 +1,260 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  cliRunner,
+  commitAll,
+  initRepo,
+  makeSkill,
+  tagHead,
+  terminalRunner,
+  type RunCli,
+  type RunTerminal,
+} from "../test-cli.ts";
+
+const LONG = "Ask which skill or flow fits your situation. A router over every skill here.";
+
+let tmp: string;
+let url: string;
+let runCli: RunCli;
+let runTerminal: RunTerminal;
+
+const describeSkill = async (root: string, name: string, description: string): Promise<void> => {
+  await mkdir(join(root, name), { recursive: true });
+  await writeFile(
+    join(root, name, "SKILL.md"),
+    `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n# ${name}\n`,
+  );
+};
+
+beforeAll(async () => {
+  tmp = await realpath(await mkdtemp(join(tmpdir(), "niksi-add-list-test-")));
+  runCli = cliRunner(tmp);
+  runTerminal = terminalRunner(tmp);
+  const repo = join(tmp, "origin");
+  url = pathToFileURL(repo).href;
+  await makeSkill(join(repo, "skills"), "early");
+  await initRepo(repo);
+  await commitAll(repo, "one");
+  await tagHead(repo, "v1.0.0");
+  await describeSkill(join(repo, "skills"), "ask", LONG);
+  await describeSkill(join(repo, "skills"), "code-review", "Review the changes.");
+  await commitAll(repo, "two");
+  await tagHead(repo, "v2.0.0");
+});
+
+afterAll(async () => {
+  await rm(tmp, { recursive: true, force: true });
+});
+
+const freshProject = async (name: string): Promise<string> => {
+  const dir = join(tmp, name);
+  await mkdir(join(dir, ".git"), { recursive: true });
+  return dir;
+};
+
+// Every file below the project and the saved choices, so a run that wrote anything shows.
+const written = async (project: string): Promise<string[]> => [
+  ...(await readdir(project, { recursive: true })),
+  ...(existsSync(join(tmp, "niksi-home", "config.json")) ? ["config.json"] : []),
+];
+
+test("add --list prints every skill with its description, writes nothing, and exits 0", async () => {
+  const project = await freshProject("piped");
+
+  const { exitCode, stdout, stderr } = await runCli(project, "add", url, "--list");
+
+  expect(exitCode).toBe(0);
+  expect(stderr).toBe("");
+  expect(stdout).toContain(" @ v2.0.0: 3 skills\n");
+  expect(stdout).toContain(
+    [
+      "│    ask          Ask which skill or flow fits your situation. A router over…",
+      "│    code-review  Review the changes.",
+      "│    early        test",
+      "",
+    ].join("\n"),
+  );
+  expect(stdout).not.toContain("Using project scope");
+  expect(stdout).not.toContain("Linking to");
+  expect(await written(project)).toEqual([".git"]);
+});
+
+test("add --list asks nothing in a terminal", async () => {
+  const project = await freshProject("terminal");
+
+  const { exitCode, stdout } = await runTerminal(project, [], "add", url, "--list");
+
+  expect(exitCode).toBe(0);
+  expect(stdout).toContain("code-review  Review the changes.");
+  expect(stdout).not.toContain("Add where?");
+  expect(await written(project)).toEqual([".git"]);
+});
+
+test("add --list runs ssh in batch mode, so ssh fails instead of asking for a passphrase", async () => {
+  const log = join(tmp, "ssh-args.log");
+  const fakeSsh = join(tmp, "fake-ssh");
+  await writeFile(fakeSsh, `#!/bin/sh\necho "$@" >> ${log}\nexit 255\n`);
+  await chmod(fakeSsh, 0o755);
+  const run = cliRunner(join(tmp, "ssh-home"), { GIT_SSH_COMMAND: `${fakeSsh} -o BatchMode=no` });
+
+  const result = await run(await freshProject("ssh"), "add", "git@example.invalid:o/r", "--list");
+
+  expect(result.exitCode).toBe(1);
+  const calls = (await readFile(log, "utf8")).split("\n").filter(Boolean);
+  expect(calls.length).toBeGreaterThan(0);
+  // ssh keeps the first value of an option, so the user's BatchMode=no doesn't apply.
+  for (const call of calls) expect(call).toStartWith("-o BatchMode=yes -o BatchMode=no ");
+});
+
+describe("add --list reads", () => {
+  test("a pinned ref", async () => {
+    const { exitCode, stdout } = await runCli(
+      await freshProject("ref"),
+      "add",
+      `${url}@v1.0.0`,
+      "--list",
+    );
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain(" @ v1.0.0: 1 skill\n");
+    expect(stdout).toContain("early  test");
+    expect(stdout).not.toContain("code-review");
+  });
+
+  test("a local directory outside the project, without the question that add asks", async () => {
+    const project = await freshProject("local");
+
+    const result = await runCli(project, "add", join(tmp, "origin"), "--list");
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("code-review  Review the changes.");
+    expect(await written(project)).toEqual([".git"]);
+  });
+
+  test("a skill that shares its name by the path that selects it", async () => {
+    const project = await freshProject("shared");
+    const source = join(project, "kit");
+    await makeSkill(join(source, "a"), "pdf");
+    await makeSkill(join(source, "b"), "pdf");
+
+    const { stdout } = await runCli(project, "add", "./kit", "--list");
+
+    expect(stdout).toContain("│    a/pdf  test\n│    b/pdf  test\n");
+  });
+});
+
+test.each([["-g"], ["-p"]])("add --list %s does not save the scope", async (flag) => {
+  const project = await freshProject(`scope${flag}`);
+
+  const result = await runCli(project, "add", url, "--list", flag);
+
+  expect(result.exitCode).toBe(0);
+  expect(await written(project)).toEqual([".git"]);
+});
+
+test.each([
+  { args: ["code-review"], message: "Do not combine --list with skill names." },
+  { args: ["--", "code-review"], message: "Do not combine --list with skill names." },
+  { args: ["--all"], message: "Do not combine --list with --all." },
+  { args: ["-y"], message: "Do not combine --list with --yes." },
+  {
+    args: ["--dangerous-skip-critical-approval"],
+    message: "Do not combine --list with --dangerous-skip-critical-approval.",
+  },
+  { args: ["--verbose"], message: "Do not combine --list with --verbose." },
+  { args: ["--agent", "claude"], message: "Do not combine --list with --agent." },
+  { args: ["--copy"], message: "Do not combine --list with --copy." },
+  { args: ["--path", "out"], message: "Do not combine --list with --path." },
+  { args: ["--min-release-age", "0"], message: "Do not combine --list with --min-release-age." },
+  { args: ["-g", "-p"], message: "Pass either -g or -p, not both." },
+])("add --list with $args exits 2 before it fetches", async ({ args, message }) => {
+  const project = await freshProject("conflicts");
+
+  const result = await runCli(project, "add", "file:///no/such/repository", "--list", ...args);
+
+  expect(result.exitCode).toBe(2);
+  expect(result.stderr).toBe(`${message}\nSee \`nik add --help\`.\n`);
+  expect(result.stdout).toBe("");
+  expect(await written(project)).toEqual([".git"]);
+});
+
+test("add --list refuses a skill named in the coordinate", async () => {
+  const result = await runCli(await freshProject("named"), "add", "acme/kit/pdf", "--list");
+
+  expect(result.exitCode).toBe(2);
+  expect(result.stderr).toContain("Do not combine --list with skill names.");
+});
+
+const guarded = async (name: string): Promise<string> => {
+  const project = await freshProject(name);
+  await writeFile(join(project, "niksi.json"), '{"policy":{"sources":{"github":["osrim"]}}}\n');
+  return project;
+};
+
+describe("policy.sources in niksi.json", () => {
+  test("stops add --list before it fetches, also when global scope is the saved choice", async () => {
+    const project = await guarded("policy");
+    const home = join(tmp, "policy-home");
+    await mkdir(join(home, "niksi-home"), { recursive: true });
+    await writeFile(join(home, "niksi-home", "config.json"), '{"scope":"global"}\n');
+
+    const result = await cliRunner(home)(project, "add", url, "--list");
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain(`source ${url} is not allowed by policy.sources in niksi.json`);
+    expect(result.stdout).not.toContain("code-review");
+    expect(existsSync(join(home, ".cache", "niksi", "repos"))).toBe(false);
+  });
+
+  test("does not reach add --list -g", async () => {
+    const result = await runCli(await guarded("policy-global"), "add", url, "--list", "-g");
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("code-review");
+  });
+});
+
+test("add without a terminal prints the skills on stdout before the error that asks for one", async () => {
+  const home = join(tmp, "pick-home");
+  const project = await freshProject("pick");
+
+  const result = await cliRunner(home)(project, "add", url, "-p", "--agent", "claude");
+
+  expect(result.exitCode).toBe(2);
+  expect(result.stdout).toContain(
+    "│    ask          Ask which skill or flow fits your situation. A router over…\n│    code-review  Review the changes.\n",
+  );
+  expect(result.stderr).toContain(
+    "nik add needs to know which skills, and there is no terminal to ask.\n│  Pass skill names, owner/repo/skill, or --all.",
+  );
+  expect(existsSync(join(project, "niksi-lock.json"))).toBe(false);
+});
+
+test("add without a terminal says which skills are installed already", async () => {
+  const home = join(tmp, "held-home");
+  const project = await freshProject("held");
+  const run = cliRunner(home);
+  const added = await run(project, "add", url, "early", "-p", "--agent", "claude", "-y");
+  expect(added.exitCode).toBe(0);
+  const lock = await readFile(join(project, "niksi-lock.json"), "utf8");
+
+  const result = await run(project, "add", url, "-p", "--agent", "claude");
+
+  expect(result.exitCode).toBe(2);
+  expect(result.stdout).toContain("│    early        installed • test\n");
+  expect(await readFile(join(project, "niksi-lock.json"), "utf8")).toBe(lock);
+});

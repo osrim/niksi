@@ -212,6 +212,8 @@ describe("a hostile source", () => {
       [NAME, "-y", APPROVE],
       ["--all", "-y", "--copy", "--path", `out-${HOSTILE}`, APPROVE],
       ["no-such-skill"],
+      ["--list"],
+      ["-p"],
     ].entries()) {
       expectSafe(await runCli(await project(`add-${index}`), "add", url, ...args));
       expectSafe(await runColor(await project(`add-color-${index}`), "add", url, ...args));

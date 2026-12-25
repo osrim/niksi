@@ -132,7 +132,7 @@ Local sources are always allowed. A `github` entry matches only a plain reposito
 
 When the source of an enabled skill isn't allowed, `nik install` names each such skill, installs nothing, and exits `1`. `nik enable` checks the skills you select the same way, enables nothing, and exits `1`. `install` doesn't check disabled skills, since it doesn't restore them.
 
-`nik add` checks the source before it fetches anything. When the source isn't allowed, it adds nothing and exits `1`. `nik update` leaves out each skill whose source isn't allowed, updates the others, and exits `3`. Its report lists the skill under **Needs a person**. See [commands.md](commands.md#update).
+`nik add` checks the source before it fetches anything, also with `--list`. When the source isn't allowed, it adds nothing and exits `1`. `nik update` leaves out each skill whose source isn't allowed, updates the others, and exits `3`. Its report lists the skill under **Needs a person**. See [commands.md](commands.md#update).
 
 A `niksi.json` that isn't a JSON object, has a value of the wrong type, or has a key that this table doesn't list stops the command with exit `2`. The error names the file and the key:
 

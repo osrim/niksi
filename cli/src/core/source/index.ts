@@ -78,8 +78,10 @@ export const sourceFor = (id: string, base?: string, clone?: CloneOptions): Sour
   return new GitSource(id, clone);
 };
 
-export const sourceForCoordinate = (coordinate: Coordinate): Source =>
-  coordinate.kind === "local" ? new LocalSource(coordinate.repo) : new GitSource(coordinate.repo);
+export const sourceForCoordinate = (coordinate: Coordinate, clone?: CloneOptions): Source =>
+  coordinate.kind === "local"
+    ? new LocalSource(coordinate.repo)
+    : new GitSource(coordinate.repo, clone);
 
 const realOrGiven = (path: string): string => {
   try {

@@ -29,14 +29,24 @@ import { displayLabel } from "../core/source/revision.ts";
 import type { UpdatableVerdict } from "../core/source/upstream.ts";
 import { USAGE_ERROR } from "../core/usage.ts";
 import { withFileCount } from "./flow.ts";
-import { askMultiselect, fail, requireTTY, unwrap, withSpinner } from "./prompt.ts";
+import { askMultiselect, fail, isInteractive, requireTTY, unwrap, withSpinner } from "./prompt.ts";
 import { groupPicker, type PickerOption } from "./group-picker.ts";
 import type { Choice } from "./search-picker.ts";
 import { requireDistinct } from "./refusal.ts";
 import { describeCandidate, friendlySource, groupLabel } from "./status.ts";
-import { joinText, oneLine, safe, skillName, softOrange, type SafeText } from "./style.ts";
+import {
+  joinText,
+  oneLine,
+  pad,
+  safe,
+  skillName,
+  softOrange,
+  truncate,
+  widthOf,
+  type SafeText,
+} from "./style.ts";
 import { plural } from "../core/plural.ts";
-import { log } from "./log.ts";
+import { frameWidth, log } from "./log.ts";
 
 const COORDINATE_REMEDY = "Pass skill names, owner/repo/skill, or --all.";
 const SELECTION_REMEDY = "Pass skill names or --all.";
@@ -90,7 +100,22 @@ export const skillOption = (row: PickerRow, isNameShared = false): Choice<string
   };
 };
 
+const DESCRIPTION_WIDTH = 60;
+const MIN_DESCRIPTION_WIDTH = 20;
+
+// Each row starts with the selector, so the text works when pasted after the coordinate.
+export const skillRows = (rows: PickerRow[], width = frameWidth()): SafeText[] => {
+  const options = rows.map(skillOption);
+  const nameWidth = Math.max(...options.map(({ value }) => widthOf(value)));
+  const room = width === undefined ? DESCRIPTION_WIDTH : width - nameWidth - 4;
+  const column = Math.max(MIN_DESCRIPTION_WIDTH, Math.min(DESCRIPTION_WIDTH, room));
+  return options.map(({ value, hint = "" }) =>
+    safe`  ${pad(skillName(value), nameWidth)}  ${truncate(hint, column, { preferTruncationOnSpace: true })}`.trimEnd(),
+  );
+};
+
 const pickFrom = async (source: string, offered: PickerRow[]): Promise<ListedSkill[]> => {
+  if (!isInteractive()) log.message(skillRows(offered));
   requireTTY("nik add needs to know which skills", COORDINATE_REMEDY);
   const shared = sharedNames(offered.map((row) => row.skill));
   const picked = new Set(

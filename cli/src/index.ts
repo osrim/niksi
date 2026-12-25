@@ -72,6 +72,7 @@ const buildCli = (): CAC => {
     .option("-g, --global", "Use global scope")
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all skills")
+    .option("--list", "Only list the skills in the source. Never ask, install, or record")
     .option("-y, --yes", "Skip ordinary confirmations")
     .option("--dangerous-skip-critical-approval", "Skip approval for critical findings. Dangerous.")
     .option("--verbose", "List every file and every info finding of each skill")

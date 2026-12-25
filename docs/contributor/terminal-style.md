@@ -24,7 +24,7 @@ Every prompt has a flag replacement, and the replacements do not overlap:
 - `--purge` deletes the only copy of a skill in `remove`. `--yes` alone keeps it.
 - `--dangerous-skip-critical-approval` skips critical approval for the current invocation. It keeps findings visible and does not accept warn findings or confirm a write. Under `denyWarn`, it skips the approval of warn findings too, since they gate as critical.
 - In `add`, `adopt`, and `update`, a critical finding needs a terminal unless `--dangerous-skip-critical-approval` is provided. Without either, the skill is skipped with exit `3`. Under `denyWarn`, a warn finding gets the same critical question and the same exit.
-- An ordinary prompt with no terminal and no replacement flag exits `2` with a message that names the flag, except in `install`. When the run already blocked a skill, it exits `3` instead.
+- An ordinary prompt with no terminal and no replacement flag exits `2` with a message that names the flag, except in `install`. When the run already blocked a skill, it exits `3` instead. `add` first prints the skills it offers on stdout, in the rows of `add --list`, so the reader can choose.
 
 Without a terminal, `install` keeps edited skills and installs the other entries, because restoring silently would destroy edits. A skill that nobody edited needs no question, so `install` updates it, or removes a linked one, with and without a terminal.
 

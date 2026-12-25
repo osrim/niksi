@@ -10,8 +10,9 @@ import { GitSource } from "../core/source/git-source.ts";
 import type { Source } from "../core/source/index.ts";
 import type { ListedSkill, Listing } from "../core/source/listing.ts";
 import { LocalSource } from "../core/source/local-source.ts";
-import { groupOptionsBySource, pickSkillsToAdd, skillOption } from "./pick.ts";
+import { groupOptionsBySource, pickSkillsToAdd, skillOption, skillRows } from "./pick.ts";
 import * as picker from "./search-picker.ts";
+import { widthOf } from "./style.ts";
 import { listingWith } from "../test-cli.ts";
 import { captureEnv } from "../test-env.ts";
 import { captureOutput, setInteractive } from "../test-output.ts";
@@ -110,6 +111,48 @@ describe("skillOption", () => {
     expect(String(skillOption({ skill: skill({ name: "t\tdd" }), held: true }).label)).toStartWith(
       "t^Idd",
     );
+  });
+});
+
+describe("skillRows", () => {
+  const matt = [
+    ["ask-matt", "Ask which skill or flow fits your situation. A router over the skills here."],
+    ["chief-of-staff", "Pursue a long-running goal in a single session by co-ordinating agents."],
+    ["claude-handoff", "Hand the current conversation off to a fresh background agent."],
+    ["code-review", "Review the changes since a fixed point (commit, branch, tag, or base)."],
+  ].map(([name = "", description = ""]) => ({ skill: skill({ name, description }) }));
+
+  test("names line up, and a long description is cut", () => {
+    expect(skillRows(matt, undefined).map(String)).toEqual([
+      "  ask-matt        Ask which skill or flow fits your situation. A router over…",
+      "  chief-of-staff  Pursue a long-running goal in a single session by co-ordina…",
+      "  claude-handoff  Hand the current conversation off to a fresh background age…",
+      "  code-review     Review the changes since a fixed point (commit, branch, tag…",
+    ]);
+  });
+
+  test("a row fits a narrow terminal, and a name is never cut", () => {
+    for (const row of skillRows(matt, 50)) expect(widthOf(row)).toBeLessThanOrEqual(50);
+    const [row] = skillRows([{ skill: skill({ name: "a".repeat(60), description: "Plan." }) }], 40);
+    expect(String(row)).toBe(`  ${"a".repeat(60)}  Plan.`);
+  });
+
+  test("a skill without a description is its name alone", () => {
+    expect(skillRows([{ skill: skill() }]).map(String)).toEqual(["  tdd"]);
+  });
+
+  test("text from the source stays on one row, with its control characters escaped", () => {
+    const [row] = skillRows([
+      {
+        skill: skill({
+          name: "a\tb",
+          path: "x/a\tb",
+          selector: "x/a\tb",
+          description: "One.\n\u001B[2JTwo.\u202E",
+        }),
+      },
+    ]);
+    expect(String(row)).toBe("  x/a^Ib  One. ^[[2JTwo.<U+202E>");
   });
 });
 

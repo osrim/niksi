@@ -189,12 +189,15 @@ Frontmatter starts with a `---` line at the top of the file, after an optional b
 | --- | --- |
 | `hooks` | `critical` |
 | `allowed-tools` with unrestricted `Bash` | `critical` |
-| Any other `allowed-tools` entry, and every `disallowed-tools` entry | `warn` |
+| `Read`, `Grep`, and `Glob` in `allowed-tools`, in one finding that names each | `warn` |
+| Any other `allowed-tools` entry, and every `disallowed-tools` entry, one finding each | `warn` |
 | `context: fork` | `warn` |
 | `user-invocable: false` without `disable-model-invocation: true` | `warn` |
 | Invalid YAML | `critical` |
 | Declared string `name` that agents will reject, when `niksi` can derive an install name from it | `info` |
 | Fields that configure the agent, and unknown fields | `info` |
+
+`Read`, `Grep`, and `Glob` only read files, but they can read files outside your project, so they still warn. A tool that can write, run commands, or use the network keeps its own finding, and so does an entry with a limit, such as `Read(~/.ssh/**)`. `update` compares each tool on its own, so a tool that a release adds shows alone.
 
 ### Load-time execution
 

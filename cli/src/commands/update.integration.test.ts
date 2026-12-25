@@ -921,6 +921,48 @@ test("update keeps an accepted rule when only the revision moved, and while its 
   expect(second?.review).toEqual(accepted);
 });
 
+test("update keeps approved tools approved, and shows only the tool that a release adds", async () => {
+  const project = join(tmp, "granted-project");
+  const repo = join(tmp, "granted-source");
+  const writeGrants = async (tools: string, body: string): Promise<void> => {
+    await makeSkill(repo, "reader");
+    await writeFile(
+      join(repo, "reader", "SKILL.md"),
+      `---\nname: reader\ndescription: test\nallowed-tools: ${tools}\n---\n${body}\n`,
+    );
+  };
+  await mkdir(join(project, ".git"), { recursive: true });
+  await writeGrants("Bash, Read, Grep", "one");
+  await initRepo(repo);
+  await commitAll(repo, "version one");
+  const added = await runCli(
+    project,
+    "add",
+    pathToFileURL(repo).href,
+    "--all",
+    ...LINK,
+    "--yes",
+    "--dangerous-skip-critical-approval",
+  );
+  expect(added.exitCode).toBe(0);
+  const reviewed = async () => (await readSkills(join(project, "niksi-lock.json"))).reader?.review;
+  expect(await reviewed()).toEqual({ acceptedRules: ["allowed-tools"] });
+
+  await writeGrants("Bash, Read, Grep", "two");
+  await commitAll(repo, "same tools");
+  const same = await runCli(project, "update", "--all", "--yes");
+  expect(same.exitCode).toBe(0);
+  expect(same.stdout).toContain("no new findings, 2 findings unchanged since");
+  expect(await reviewed()).toEqual({ acceptedRules: ["allowed-tools"] });
+
+  await writeGrants("Bash, Read, Grep, Glob", "three");
+  await commitAll(repo, "one more tool");
+  const more = await runCli(project, "update", "--all", "--yes");
+  expect(more.exitCode).toBe(0);
+  expect(more.stdout).toContain("reader: 1 warn finding, allowed-tools");
+  expect(await reviewed()).toEqual({ acceptedRules: ["allowed-tools"] });
+});
+
 const DAY = 86_400;
 
 const setupCooldown = async (name: string, skills: string[]): Promise<UpdateFixture> => {

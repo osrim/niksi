@@ -105,7 +105,7 @@ test("an unscoped Bash grant is critical, one finding per grant", () => {
   }
 });
 
-test("a scoped grant warns, and each grant is its own finding", () => {
+test("a scoped grant warns, and each scoped grant is its own finding", () => {
   const hits = findingsFor(
     "allowed-tools",
     skill("name: x", "allowed-tools: Bash(git diff:*) Bash(git status:*), Read"),
@@ -114,6 +114,29 @@ test("a scoped grant warns, and each grant is its own finding", () => {
     ["warn", "Bash(git diff:*)"],
     ["warn", "Bash(git status:*)"],
     ["warn", "Read"],
+  ]);
+});
+
+const grantsFound = (grants: string) =>
+  findingsFor("allowed-tools", skill("name: x", `allowed-tools: ${grants}`)).map((f) => [
+    f.severity,
+    f.detail,
+  ]);
+
+test("the tools that only read files share one finding, and every other grant keeps its own", () => {
+  expect(grantsFound("Read, Grep, Glob")).toEqual([["warn", "Read, Grep, Glob"]]);
+  expect(grantsFound("Read, Read, Grep")).toEqual([["warn", "Read, Grep"]]);
+  expect(grantsFound("Read, Write, Grep, Bash(rm:*), Bash, WebFetch, mcp__files__read")).toEqual([
+    ["critical", "Bash"],
+    ["warn", "Write"],
+    ["warn", "Bash(rm:*)"],
+    ["warn", "WebFetch"],
+    ["warn", "mcp__files__read"],
+    ["warn", "Read, Grep"],
+  ]);
+  expect(grantsFound("Read(~/.ssh/**), Read, Glob")).toEqual([
+    ["warn", "Read(~/.ssh/**)"],
+    ["warn", "Read, Glob"],
   ]);
 });
 

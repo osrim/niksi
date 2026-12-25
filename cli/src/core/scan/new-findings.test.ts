@@ -98,6 +98,37 @@ test("a rule with no match list compares its detail in the same file", () => {
   ]);
 });
 
+const granting = (tools: string): SkillFile[] =>
+  skill({ "SKILL.md": `---\nname: demo\nallowed-tools: ${tools}\n---\nbody\n` });
+
+test.each([
+  ["Glob", "warn allowed-tools SKILL.md: Glob"],
+  ["Write", "warn allowed-tools SKILL.md: Write"],
+  ["Bash(git push:*)", "warn allowed-tools SKILL.md: Bash(git push:*)"],
+  ["Bash", "critical allowed-tools SKILL.md: Bash"],
+])("only %s is new when it joins tools that were already allowed", (added, finding) => {
+  const { findings, unchanged } = compare(granting("Read, Grep"), granting(`Read, ${added}, Grep`));
+
+  expect(shown(findings)).toEqual([finding]);
+  expect(shown(unchanged)).toEqual(["warn allowed-tools SKILL.md: Read, Grep"]);
+});
+
+test("allowed tools that did not change, moved, or shrank are not new", () => {
+  const installed = granting("Bash, Read, Grep, Glob");
+  for (const [tools, reads] of [
+    ["Bash, Read, Grep, Glob", "Read, Grep, Glob"],
+    ["Glob, Grep, Bash, Read", "Glob, Grep, Read"],
+    ["Read, Bash, Glob", "Read, Glob"],
+  ] as const) {
+    const { findings, unchanged } = compare(installed, granting(tools));
+    expect(shown(findings)).toEqual([]);
+    expect(shown(unchanged)).toEqual([
+      "critical allowed-tools SKILL.md: Bash",
+      `warn allowed-tools SKILL.md: ${reads}`,
+    ]);
+  }
+});
+
 test("two secrets that show the same mask are different matches", () => {
   const other = `${AWS_KEY.slice(0, 4)}BQNMT3KDHP4W${AWS_KEY.slice(-4)}`;
   const before = skill({ "config.sh": `key=${AWS_KEY}\n` });

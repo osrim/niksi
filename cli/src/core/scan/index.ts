@@ -36,6 +36,8 @@ export interface Match {
   run?: { line: number; quote: Quote };
   // The finding's own wording, for a rule that quotes nothing.
   detail?: string;
+  // The finding shows the text of each such match, not the first one and a count.
+  listed?: true;
 }
 
 export interface Finding {

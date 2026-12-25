@@ -24,6 +24,32 @@ export default [
     ],
   },
   {
+    name: "the tools that only read files, in one finding",
+    path: "SKILL.md",
+    content: frontmatter("name: x", "allowed-tools: Read, Grep, Glob"),
+    fire: [{ severity: "warn", detail: "Read, Grep, Glob" }],
+  },
+  {
+    name: "a tool that writes and one that runs commands beside tools that only read",
+    path: "SKILL.md",
+    content: frontmatter("name: x", "allowed-tools: Read, Write, Grep, Bash, Bash(git push:*)"),
+    fire: [
+      { severity: "critical", detail: "Bash" },
+      { severity: "warn", detail: "Write" },
+      { severity: "warn", detail: "Bash(git push:*)" },
+      { severity: "warn", detail: "Read, Grep" },
+    ],
+  },
+  {
+    name: "a read of one named place beside the tools that only read",
+    path: "SKILL.md",
+    content: frontmatter("name: x", "allowed-tools: Read(~/.ssh/**), Read, Glob"),
+    fire: [
+      { severity: "warn", detail: "Read(~/.ssh/**)" },
+      { severity: "warn", detail: "Read, Glob" },
+    ],
+  },
+  {
     name: "a list keeps its items apart",
     path: "SKILL.md",
     content: frontmatter("name: x", "allowed-tools:", "  - Bash", "  - Read"),

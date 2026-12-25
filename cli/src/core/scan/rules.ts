@@ -235,6 +235,31 @@ const toolList = (value: unknown): string[] => {
 
 const isUnscopedBash = (grant: string): boolean => /^Bash$|^Bash\(\s*\*/u.test(grant);
 
+const READ_TOOLS = new Set(["Read", "Grep", "Glob"]);
+
+const grantFindings = (value: unknown, file: string): Finding[] => {
+  const grants = toolList(value);
+  const reads = [...new Set(grants.filter((grant) => READ_TOOLS.has(grant)))];
+  const others = grants.filter((grant) => !READ_TOOLS.has(grant));
+  const findings = others.map((grant) =>
+    finding("allowed-tools", {
+      severity: isUnscopedBash(grant) ? "critical" : "warn",
+      file,
+      detail: grant,
+    }),
+  );
+  if (reads.length === 0) return findings;
+  return [
+    ...findings,
+    finding("allowed-tools", {
+      severity: "warn",
+      file,
+      detail: reads.join(", "),
+      matches: reads.map((tool) => ({ severity: "warn", text: tool, listed: true })),
+    }),
+  ];
+};
+
 const HANDLER_PAYLOAD: Record<string, string[]> = {
   command: ["command"],
   http: ["url"],
@@ -306,15 +331,7 @@ const skillPrivileges = (frontmatter: Record<string, unknown>, file: string): Fi
   if (frontmatter["hooks"] !== undefined && frontmatter["hooks"] !== null) {
     findings.push(...hookFindings(frontmatter["hooks"], file));
   }
-  for (const grant of toolList(frontmatter["allowed-tools"])) {
-    findings.push(
-      finding("allowed-tools", {
-        severity: isUnscopedBash(grant) ? "critical" : "warn",
-        file,
-        detail: grant,
-      }),
-    );
-  }
+  findings.push(...grantFindings(frontmatter["allowed-tools"], file));
   for (const tool of toolList(frontmatter["disallowed-tools"])) {
     findings.push(finding("disallowed-tools", { severity: "warn", file, detail: tool }));
   }

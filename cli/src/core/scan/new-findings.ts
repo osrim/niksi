@@ -73,7 +73,9 @@ const fromMatches = (found: Scanned, picked: Match[]): Finding => {
     ...rest,
     severity: best.severity,
     ...(best.line === undefined ? {} : { line: best.line }),
-    ...describe(best, picked.length),
+    ...(picked.every(({ listed }) => listed)
+      ? { detail: picked.map(({ text }) => text).join(", ") }
+      : describe(best, picked.length)),
   });
 };
 

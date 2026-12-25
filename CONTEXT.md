@@ -101,6 +101,7 @@ Use these terms in code, docs, and output.
 | audit | Command that scans installed skills again with the current rules. It writes nothing. | rescan, recheck |
 | rule | Named check the scan runs. Every finding cites one rule. | check, pattern, detector |
 | sighting | One place where a rule saw a match, with the severity before a prohibition, a comment, or demoted prose lowers it. A rule reports sightings, and the scan turns them into a finding. | raw match, hit |
+| explanation | What a rule saw, and when that is normal and what to check. Every finding shows it, and links to the rule in docs/rules.md. | description, help text |
 | finding | Scan result with `info`, `warn`, or `critical` severity. | issue, violation, alert |
 | confidence | How sure a finding is: `high`, `medium`, or `low`. A `critical` finding with `low` confidence gates as `warn`. | certainty, likelihood |
 | critical finding | Result that needs human approval unless the invocation skips critical approval. | error, failure |

@@ -1,6 +1,7 @@
 import { commandStarts } from "./command-start.ts";
 import { commandName, leadsCommand } from "./interpreter.ts";
 import type { JudgedRule, Sighting } from "./judged-finding.ts";
+import { KINDS, type Explanation } from "./rule-list.ts";
 import { lastAtOrBefore, type Command } from "./shell.ts";
 import type { TextFile } from "./skill-text.ts";
 import {
@@ -12,7 +13,7 @@ import {
   type Finder,
 } from "./token-chain.ts";
 
-const PATTERNS: Finder[] = [
+const SHELLS: Finder[] = [
   everyMatch(/\b(?:ba|z|da)?sh\s+-i\s*>?&\s*\/dev\/(?:tcp|udp)\/[^\s]*/gu),
   everyMatch(/\/dev\/(?:tcp|udp)\/[\w.-]+\/\d{1,5}/gu),
   perSegment(
@@ -27,13 +28,24 @@ const PATTERNS: Finder[] = [
   everyMatch(/\bpty\.spawn\(\s*["'](?:\/bin\/)?(?:ba|z)?sh["']\s*\)/gu),
   perSegment(greedyChain(token(/\bphp\s+-r\s+/u), token(/\bfsockopen\s*\(/u))),
   everyMatch(/\bruby\s+-rsocket\s+-e\b/gu),
-  perSegment(
-    lazyChain(
-      token(/\b(?:powershell|pwsh)(?:\.exe)?\b/iu),
-      token(/\s-(?:e|enc|encodedcommand)\s+["']?[a-z\d+/]{20,}/iu),
-    ),
-  ),
 ];
+const ENCODED_COMMAND = perSegment(
+  lazyChain(
+    token(/\b(?:powershell|pwsh)(?:\.exe)?\b/iu),
+    token(/\s-(?:e|enc|encodedcommand)\s+["']?[a-z\d+/]{20,}/iu),
+  ),
+);
+
+const { shell: SHELL, encoded: ENCODED } = KINDS["reverse-shell"];
+const PATTERNS: [Finder, Explanation][] = [
+  ...SHELLS.map((find): [Finder, Explanation] => [find, SHELL]),
+  [ENCODED_COMMAND, ENCODED],
+];
+
+const findAll = (text: string) =>
+  PATTERNS.flatMap(([find, explanation]) =>
+    find(text).map((found) => Object.assign(found, { explanation })),
+  );
 
 const NETWORK_TOOL = /^(?:nc|ncat|netcat|socat|mkfifo|telnet)$/iu;
 
@@ -60,20 +72,20 @@ const joinedWords = ({
 
 const sightings = (file: TextFile): Sighting[] => {
   const startOf = commandStarts(file, isShellCommand);
-  const inText = PATTERNS.flatMap((find) =>
-    find(file.text).map(({ index, text }): Sighting => ({
-      severity: "critical",
-      index,
-      command: startOf(index, index + text.length - 1) ?? index,
-      quote: { text, at: 0 },
-    })),
-  );
+  const inText = findAll(file.text).map(({ index, text, explanation }): Sighting => ({
+    severity: "critical",
+    explanation,
+    index,
+    command: startOf(index, index + text.length - 1) ?? index,
+    quote: { text, at: 0 },
+  }));
   // Quoting such as n'c' hides a command from the raw text, so each command's unquoted words match too.
   const inWords = file.statements.flatMap((statement) =>
     statement.commands.flatMap((command) => {
       const { text: words, source } = joinedWords(command);
-      return PATTERNS.flatMap((find) => find(words)).map(({ index, text }): Sighting => ({
+      return findAll(words).map(({ index, text, explanation }): Sighting => ({
         severity: "critical",
+        explanation,
         index: source(index),
         command: startOf(source(index), source(index + text.length - 1)),
         statement,

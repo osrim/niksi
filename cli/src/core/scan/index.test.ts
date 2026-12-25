@@ -186,6 +186,7 @@ const found = (severity: Finding["severity"], rule: Finding["rule"]): Finding =>
   confidence: "high",
   rule,
   help: "help",
+  hint: "hint",
   detail: "detail",
 });
 

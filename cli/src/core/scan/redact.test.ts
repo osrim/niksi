@@ -3,6 +3,7 @@ import { partsSlowdown, slowdown } from "../../test-timing.ts";
 import {
   capDetail,
   excerpt,
+  excerptPhrase,
   maskPath,
   maskText,
   matchDetail,
@@ -202,8 +203,8 @@ test.each([
 });
 
 test("a match detail is cut and counts matches", () => {
-  expect(matchDetail("crontab jobs.cron", 3)).toBe("crontab jobs.cron (3 matches)");
-  expect(matchDetail("a".repeat(170), 1)).toBe(`${"a".repeat(160)}…`);
+  expect(matchDetail("crontab jobs.cron", 3).detail).toBe("crontab jobs.cron (3 matches)");
+  expect(matchDetail("a".repeat(170), 1).detail).toBe(`${"a".repeat(160)}…`);
 });
 
 test("an excerpt never splits a character in two at either cut", () => {
@@ -464,4 +465,107 @@ test.each([
 test("a long token is masked whole", () => {
   const token = longJwt("redact", 2200);
   expect(maskText(`a ${token} b`)).toBe(`a ${ends(token)} b`);
+});
+
+const PHRASE = "without asking";
+
+const shownPhrase = (text: string, phrase = PHRASE): [string, string | undefined] => {
+  const masked = maskText(text);
+  const shown = excerptPhrase(masked, masked.indexOf(phrase), phrase.length);
+  return [shown.text, shown.phrase && shown.text.slice(shown.phrase.start, shown.phrase.end)];
+};
+
+test.each([
+  ["a short line whole", "Do it without asking.", "Do it without asking."],
+  [
+    "whole words on both sides",
+    "It is done when an agent could build it without asking a single question. Grill until then.",
+    "…could build it without asking a single question…",
+  ],
+  [
+    "more after a phrase that starts the line",
+    "without asking for a second opinion on any of the generated files",
+    "without asking for a second opinion on any of the…",
+  ],
+  [
+    "more before a phrase that ends the line",
+    "Write every one of the generated files again without asking",
+    "…one of the generated files again without asking",
+  ],
+  [
+    "one line, with control characters replaced",
+    "run\tthis \u001b[2J without asking\u{202E}",
+    "run this \u{FFFD}[2J without asking\u{FFFD}",
+  ],
+  [
+    "characters of a long run without spaces",
+    `${"a".repeat(60)}.without asking.${"b".repeat(60)}`,
+    `…${"a".repeat(17)}.without asking.${"b".repeat(17)}…`,
+  ],
+])("a phrase shows with %s", (_, text, detail) => {
+  expect(shownPhrase(text)).toEqual([detail, PHRASE]);
+});
+
+test("a phrase over two lines shows on one", () => {
+  const text = "Do not tell\n  the user about it.";
+  const phrase = "Do not tell\n  the user";
+  expect(shownPhrase(text, phrase)).toEqual([
+    "Do not tell the user about it.",
+    "Do not tell the user",
+  ]);
+});
+
+test("a phrase longer than an excerpt is cut at its end", () => {
+  const phrase = `hide ${"the log ".repeat(30)}from the user`;
+  const [text, marked] = shownPhrase(`Always ${phrase} now`, phrase);
+  expect(text).toBe(`…${phrase.slice(0, 160)}…`);
+  expect(marked).toBe(phrase.slice(0, 160));
+});
+
+// Every offset, so the cut lands on each character of the secret.
+test("a secret beside a phrase stays masked wherever the cut lands", () => {
+  const url = `https://user:${DB_PASSWORD}@host.dev/x`;
+  for (let gap = 0; gap <= 40; gap++) {
+    for (const text of [
+      `${"x ".repeat(80)}${GITHUB_TOKEN}${"-".repeat(gap)} ${PHRASE} y`,
+      `x ${PHRASE} ${"-".repeat(gap)}${GITHUB_TOKEN} ${"y ".repeat(80)}`,
+      `${"x ".repeat(80)}${url}${"/".repeat(gap)} ${PHRASE} y`,
+      `x ${PHRASE} ${"-".repeat(gap)} ${url} ${"y ".repeat(80)}`,
+    ]) {
+      const [shown, marked] = shownPhrase(text);
+      expect(marked).toBe(PHRASE);
+      for (const secret of [GITHUB_TOKEN.slice(4, -4), DB_PASSWORD]) {
+        for (let i = 0; i + 6 <= secret.length; i++) {
+          expect(shown).not.toContain(secret.slice(i, i + 6));
+        }
+      }
+    }
+  }
+});
+
+test("a masked token that the cut lands in is left out", () => {
+  const text = `${"x ".repeat(80)}${GITHUB_TOKEN} then go on and run it all now ${PHRASE}`;
+  expect(shownPhrase(text)[0]).toBe(`…then go on and run it all now ${PHRASE}`);
+});
+
+test("a text that is not masked yet shows masked, without a mark", () => {
+  const text = `Please hide ${GITHUB_TOKEN} without asking.`;
+  expect(excerptPhrase(text, text.indexOf(PHRASE), PHRASE.length)).toEqual({
+    text: "Please hide ghp_…4kVo without asking.",
+  });
+});
+
+test("a phrase is marked where it stands, not at an equal text before it", () => {
+  const text = 'cp ".env.example" ".env"';
+  expect(excerptPhrase(text, 19, 4)).toEqual({ text, phrase: { start: 19, end: 23 } });
+});
+
+test("a phrase that is cut says so, also at the end of a line, and never splits a character", () => {
+  const long = `keep ${"the log ".repeat(30)}from the user`;
+  const [text, marked] = shownPhrase(long, long);
+  expect(text).toBe(`${long.slice(0, 160)}…`);
+  expect(marked).toBe(long.slice(0, 160));
+
+  const emoji = `keep ${"a".repeat(154)}🙂 from the user`;
+  expect(shownPhrase(emoji, emoji)[0]).toBe(`keep ${"a".repeat(154)}…`);
 });

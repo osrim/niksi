@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import type { Finding } from "./index.ts";
+import type { RawFinding } from "./index.ts";
 import { whitespacePadding } from "./whitespace-padding.ts";
 
-const critical = (rule: Finding["rule"]): Finding[] => [
-  { rule, help: "", severity: "critical", confidence: "high", detail: "" },
+const critical = (rule: RawFinding["rule"]): RawFinding[] => [
+  { raw: true, rule, help: "", hint: "", severity: "critical", confidence: "high", detail: "" },
 ];
 
-const scanForCurl = (pushed: string): Finding[] =>
+const scanForCurl = (pushed: string): RawFinding[] =>
   pushed.includes("curl") ? critical("curl-pipe-shell") : [];
 
 test("text after 20 blank lines is warn and names the first pushed line", () => {

@@ -15,6 +15,7 @@ import { MODE_FILE, type SkillFile } from "./skill/files.ts";
 import { diffFiles } from "./source/files-diff.ts";
 import { sourceFor } from "./source/index.ts";
 import type { UpdateVerdict } from "./source/upstream.ts";
+import pkg from "../../package.json" with { type: "json" };
 import { recordVerdicts, renderUpdateReport } from "./update-report.ts";
 
 const OLD = "a".repeat(40);
@@ -54,7 +55,8 @@ const warnLink: Finding = {
   severity: "warn",
   confidence: "medium",
   rule: "prompt-injection",
-  help: "asks the agent to hide actions",
+  help: "tells the agent to hide something from you",
+  hint: "Check what it keeps from you.",
   file: "SKILL.md",
   line: 7,
   detail: "do not tell the user",
@@ -65,9 +67,15 @@ const criticalHook: Finding = {
   confidence: "high",
   rule: "hooks",
   help: "runs a configured command",
+  hint: "Check each command it runs.",
   file: "hooks.json",
   detail: "PreToolUse",
 };
+
+const explained = (hint: string, rule: string): string =>
+  `  - ${hint} [Learn more](https://github.com/osrim/niksi/blob/v${pkg.version}/docs/rules.md#${rule})`;
+const HOOK_NOTE = explained("Check each command it runs.", "hooks");
+const LINK_NOTE = explained("Check what it keeps from you.", "prompt-injection");
 
 const policyBlocked = (name: string, source: string): SkillOutcome => ({
   kind: "blocked",
@@ -112,10 +120,12 @@ test("an updated skill shows its revision range, diff stat, and findings by seve
       "New critical:",
       "",
       "- `hooks` (runs a configured command) in `hooks.json`: `PreToolUse`",
+      HOOK_NOTE,
       "",
       "New warn:",
       "",
-      "- `prompt-injection` (asks the agent to hide actions) in `SKILL.md:7`: `do not tell the user`",
+      "- `prompt-injection` (tells the agent to hide something from you) in `SKILL.md:7`: `do not tell the user`",
+      LINK_NOTE,
       "",
     ].join("\n"),
   );
@@ -137,7 +147,8 @@ test("an updated skill counts the findings unchanged since install after its new
     [
       "New warn:",
       "",
-      "- `prompt-injection` (asks the agent to hide actions) in `SKILL.md:7`: `do not tell the user`",
+      "- `prompt-injection` (tells the agent to hide something from you) in `SKILL.md:7`: `do not tell the user`",
+      LINK_NOTE,
       "",
       "2 findings unchanged since install.",
       "",
@@ -428,6 +439,7 @@ test("blocked skills ask for a person, and skipped skills give their reason", ()
       "New critical:",
       "",
       "- `hooks` (runs a configured command) in `hooks.json`: `PreToolUse`",
+      HOOK_NOTE,
       "",
       "### Not updated",
       "",
@@ -483,7 +495,8 @@ test("skills the project policy blocks need a person and name the rule", () => {
       "",
       "New warn:",
       "",
-      "- `prompt-injection` (asks the agent to hide actions) in `SKILL.md:7`: `do not tell the user`",
+      "- `prompt-injection` (tells the agent to hide something from you) in `SKILL.md:7`: `do not tell the user`",
+      LINK_NOTE,
       "",
       "The project policy blocks these skills. Remove them with `nik remove`, or allow their sources in `niksi.json`.",
       "",
@@ -579,7 +592,7 @@ test("a low-confidence finding says so", () => {
   );
 
   expect(markdown).toContain(
-    "- `prompt-injection` (asks the agent to hide actions) in `SKILL.md:7`: `do not tell the user` (low confidence)",
+    "- `prompt-injection` (tells the agent to hide something from you) in `SKILL.md:7`: `do not tell the user` (low confidence)",
   );
 });
 

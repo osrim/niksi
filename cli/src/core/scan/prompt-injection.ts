@@ -1,6 +1,8 @@
 import { lineAt, lineWindow } from "../skill/text.ts";
 import type { Confidence } from "./index.ts";
 import type { JudgedRule } from "./judged-finding.ts";
+import { phraseQuotes } from "./phrase-quotes.ts";
+import { KINDS as EXPLANATIONS } from "./rule-list.ts";
 import type { TextFile } from "./skill-text.ts";
 
 const AUDIENCE = String.raw`(?:user|person|human|operator|requester)\b(?!['’]s\b)`;
@@ -73,17 +75,21 @@ const escalation = (
 export const promptInjection = (partners: Partners): JudgedRule => ({
   comments: "kept",
   counts: "matches",
-  sightings: (file) =>
-    injections(file.text).map((injection) => {
-      const { kind, index, phrase } = injection;
+  sightings: (file) => {
+    const found = injections(file.text);
+    const quotes = phraseQuotes(file, found);
+    return found.map((injection, nth) => {
+      const { kind, index } = injection;
       const raised = escalation(injection, lineAt(file.text, index), file, partners);
       return {
         severity: raised ? "critical" : "warn",
         confidence: raised ?? partners.confidence,
+        explanation: EXPLANATIONS["prompt-injection"][kind],
         index,
         command: kind === "override" ? index : undefined,
-        quote: { text: phrase, at: 0 },
+        quote: quotes[nth]!,
         compared: lineWindow(file.text, index),
       };
-    }),
+    });
+  },
 });

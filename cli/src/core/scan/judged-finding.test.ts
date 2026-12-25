@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { quarterSlowdown } from "../../test-timing.ts";
 import { MODE_FILE } from "../skill/files.ts";
 import { runScanners, type Finding } from "./index.ts";
-import type { Rule } from "./rules.ts";
+import type { Rule } from "./rule-list.ts";
 import { GITHUB_TOKEN } from "./test-secrets.ts";
 
 const scan = (rule: Rule, path: string, text: string): Finding | undefined =>
@@ -13,6 +13,10 @@ const scan = (rule: Rule, path: string, text: string): Finding | undefined =>
 
 const inScript = (rule: Rule, text: string) => scan(rule, "run.sh", text);
 const inMarkdown = (rule: Rule, text: string) => scan(rule, "notes.md", text);
+
+// What the rule matched, without the words that a phrase shows around it.
+const matched = (found: Finding | undefined): string | undefined =>
+  found?.phrase ? found.detail.slice(found.phrase.start, found.phrase.end) : found?.detail;
 
 const WARNED = /\(in a warning\)$/u;
 
@@ -299,8 +303,8 @@ const SYNTAX: [string, (command: string) => string][] = [
 test.each(COMMANDS)("%s: reads `%s` inside shell syntax like the bare command", (rule, command) => {
   const bare = inScript(rule, command)!;
   for (const [name, wrap] of SYNTAX) {
-    const { severity: found, detail } = inScript(rule, wrap(command)) ?? {};
-    expect([name, found, detail]).toEqual([name, bare.severity, bare.detail]);
+    const found = inScript(rule, wrap(command));
+    expect([name, found?.severity, matched(found)]).toEqual([name, bare.severity, matched(bare)]);
   }
 });
 

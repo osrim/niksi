@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import pkg from "../../package.json" with { type: "json" };
 import type { Finding } from "../core/scan/index.ts";
 import { MODE_FILE, MODE_SYMLINK, type SkillFile } from "../core/skill/files.ts";
 import { probe } from "../test-color.ts";
@@ -32,11 +33,15 @@ describe("numberLines", () => {
   });
 });
 
+const learnMore = (rule: string): string =>
+  `    Learn more: github.com/osrim/niksi/blob/v${pkg.version}/docs/rules.md#${rule}`;
+
 const finding = (fields: Partial<Finding>): Finding => ({
   severity: "warn",
   confidence: "high",
   rule: "executable",
   help: "a file is executable",
+  hint: "Check who made it.",
   detail: "mode 755",
   ...fields,
 });
@@ -80,10 +85,14 @@ describe("renderSession", () => {
         "1 critical finding",
         "  curl-pipe-shell: pipes a download into a shell",
         "    scripts/setup.sh:1  curl x | sh",
+        "    Check who made it.",
+        learnMore("curl-pipe-shell"),
         "",
         "1 warn finding",
         "  executable: a file is executable",
         "    scripts/setup.sh:1  mode 755",
+        "    Check who made it.",
+        learnMore("executable"),
         "",
         "SKILL.md (2 B)",
       ].join("\n"),

@@ -372,7 +372,8 @@ const warnFinding: Finding = {
   severity: "warn",
   confidence: "medium",
   rule: "prompt-injection",
-  help: "asks the agent to hide actions",
+  help: "tells the agent to hide something from you",
+  hint: "Normal for details that are only noise. Check what it keeps from you.",
   file: "SKILL.md",
   line: 7,
   detail: "do not tell the user",
@@ -432,6 +433,7 @@ const runWithReport = async (name: string, report: string): Promise<ActionResult
 const count = (text: string, part: string | RegExp): number => text.split(part).length - 1;
 
 const DIFF = /^<summary>Read the changes<\/summary>$/mu;
+const ADVICE = /^ {2}- Normal for details .+ \[Learn more\]\(https:.+\)$/mu;
 const LEFT_OUT = "Diff left out: this page has no room for it.";
 const RUN_URL = "https://github.com/owner/repo/actions/runs/1";
 
@@ -450,6 +452,7 @@ test("a page with little room leaves diffs out and says so under each skill", as
   const page = fit(report, 60_000);
 
   expectOutcomes(page, 13);
+  expect(count(page, ADVICE)).toBe(14);
   expect(count(page, DIFF)).toBeGreaterThan(5);
   expect(count(page, DIFF) + count(page, LEFT_OUT)).toBe(14);
 });
@@ -460,7 +463,8 @@ test("notices for left out diffs never push out an outcome or a finding", async 
   const outcomes = report
     .replaceAll(/^<details>\n[^]*?^<\/details>\n\n/gmu, "")
     .replaceAll(/^```text\n[^]*?^```\n\n/gmu, "")
-    .replaceAll(/^\[Compare on .*\n\n/gmu, "");
+    .replaceAll(/^\[Compare on .*\n\n/gmu, "")
+    .replaceAll(/^ {2}- Normal .*\n/gmu, "");
   const least = Buffer.byteLength(outcomes) + 100;
   const notices = (skills + 1) * (LEFT_OUT.length + 2);
 
@@ -496,6 +500,9 @@ test("update mode writes a summary that GitHub accepts, with every outcome and f
   expect(count(summary, DIFF) + count(summary, LEFT_OUT)).toBe(221);
   expect(Buffer.byteLength(body)).toBeLessThan(BODY_LIMIT);
   expectOutcomes(body, 220);
+  // The advice gives way to outcomes, and the empty line that ends the list of findings stays.
+  expect(count(body, ADVICE)).toBeLessThan(221);
+  expect(body).not.toMatch(/^ *- `prompt-injection`.*\n[^\n -]/mu);
   expect(body).toContain(RUN_URL);
   const kept = /report=(.+)/u.exec(outputs)![1]!;
   expect(await readFile(kept, "utf8")).toBe(report);

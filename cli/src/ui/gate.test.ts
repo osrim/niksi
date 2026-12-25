@@ -13,6 +13,7 @@ const finding = (severity: Finding["severity"], rule: Finding["rule"]): Finding 
   confidence: "high",
   rule,
   help: `${rule} help`,
+  hint: `${rule} hint`,
   detail: `${rule} fired`,
 });
 

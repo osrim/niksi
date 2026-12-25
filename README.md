@@ -111,7 +111,7 @@ A coordinate is `owner/repo`, `owner/repo/path/to/skill`, `owner/repo@v1.2.0` to
 `add` and `update` scan each file before writing it. The rules catch downloaded code that runs, such as `curl` piped to a shell, decoded code that runs, shells wired to a remote host, disk wipes and recursive deletes, detached and silenced background processes, known exfiltration hosts, hooks in `SKILL.md` frontmatter, commands that run at load time, invisible Unicode and its escapes, hidden text, text pushed out of view, links whose text names another host, lookalike letters from other scripts, instructions fetched from a URL, reads of credential files such as `~/.ssh` and `~/.aws`, shipped tokens, private keys, and URL passwords, cron jobs and other persistence, package installs from a registry the skill picks, install scripts in bundled package manifests, requests to print a secret or hide an action, transfers of a full balance, text that is not UTF-8, and executables named as images or documents. Findings are `info`, `warn`, or `critical`. A critical finding stops the install until you approve it in a terminal. `nik audit` scans installed skills again with the current rules.
 
 > [!IMPORTANT]
-> `niksi` runs static checks. It does not run the skill, follow URLs, or understand intent. **A malicious skill can pass clean and a good one can have false positives.** Read more in [docs/security-scan.md](docs/security-scan.md).
+> `niksi` runs static checks. It does not run the skill, follow URLs, or understand intent. **A malicious skill can pass clean and a good one can have false positives.** Read more in [docs/security-scan.md](docs/security-scan.md). For what a finding means and what to check, see [docs/rules.md](docs/rules.md).
 
 ## What niksi does not do
 
@@ -149,6 +149,7 @@ The skill is in [`skills/niksi`](skills/niksi/SKILL.md). [`llms.txt`](llms.txt) 
 - [Configuration](docs/configuration.md): scope, agents, paths, environment variables, and the lockfile.
 - [Lockfile format](docs/lockfile.md): every field of `niksi-lock.json`, how the integrity is computed, and how versions change.
 - [Security scan](docs/security-scan.md): what the scan catches and what it cannot.
+- [Scan rules](docs/rules.md): what each finding means, when it is normal, and what to check.
 - [CI](docs/ci.md): the GitHub Action, its modes, and its exit codes.
 
 ## Contributing

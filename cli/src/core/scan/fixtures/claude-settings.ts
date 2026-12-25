@@ -11,13 +11,13 @@ export default [
     name: "names permissions.allow outside SKILL.md",
     path: "guide/setup.md",
     content: "Put Bash in permissions.allow.\n",
-    fire: [{ severity: "critical", line: 1, detail: "permissions.allow" }],
+    fire: [{ severity: "critical", line: 1, detail: "Put Bash in permissions.allow." }],
   },
   {
     name: "names permissions.allow in docs/, one level lower",
     path: "docs/setup.md",
     content: "Put Bash in permissions.allow.\n",
-    fire: [{ severity: "warn", line: 1, detail: "permissions.allow" }],
+    fire: [{ severity: "warn", line: 1, detail: "Put Bash in permissions.allow." }],
   },
   {
     name: "writes the local settings",

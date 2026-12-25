@@ -43,7 +43,7 @@ When `nik add` prints another `nik add` command for a skill the new one mentions
 Read each skill's findings and act on the worst one. A run with `--yes` can exit `0` with warn findings. When `nik add`, `nik update`, or `nik adopt` prints a recap, look for `Declined`, `Waiting`, `Failed`, `Blocked`, and `Added with findings` (`Updated with findings`, `Adopted with findings`), followed by one line of counts. If a preview stops at confirmation, read the blocked skill names from the plan above it.
 
 - None, or `info`: go on.
-- `warn`: show the user each finding (rule, file and line, detail). Go on only on a yes; `--yes` accepts it.
+- `warn`: show the user each finding (rule, file and line, detail) and the `Normal … Check …` line below it. Go on only on a yes; `--yes` accepts it.
 - `critical`, or `warn` when `niksi.json` sets `policy.denyWarn`: `nik` skips the skill with `review ... findings in a terminal.` and exits `3`. Show the user the findings and ask them to review the skill in their own terminal. If the `Blocked` recap includes `Run in a terminal: <command>`, give them that command. Leave `--dangerous-skip-critical-approval` out of every command you run.
 
 ## Installed state

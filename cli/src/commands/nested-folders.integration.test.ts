@@ -280,6 +280,53 @@ test("install and remove keep what an untracked skill folder links to", async ()
   }
 });
 
+const REWRITES = {
+  update: ["update", "zparent", "-y"],
+  add: ["add", "SOURCE", ...COPY],
+  "install -y": ["install", "-y"],
+};
+
+test.each(Object.entries(REWRITES))(
+  "%s writes no version that drops the files of another skill",
+  async (name, args) => {
+    const makes = { source: sourceInside, copy: (at: string) => copyInside(at, ...COPY) };
+    for (const [what, make] of Object.entries(makes)) {
+      const project = await make(`rewrite-${name.replace(" ", "")}-${what}`);
+      const source = join(project, "..", "source", "zparent");
+      if (name !== "install -y") await makeSkill(join(source, ".."), "zparent", "next version\n");
+      const child = await text(join(project, PARENT, "achild"));
+      const parent = await text(join(project, PARENT));
+
+      const result = await runCli(project, ...args.map((arg) => (arg === "SOURCE" ? source : arg)));
+
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(
+        `zparent: not written, because achild needs files in ${PARENT} that would be lost.`,
+      );
+      expect(await text(join(project, PARENT, "achild"))).toBe(child);
+      expect(await text(join(project, PARENT))).toBe(parent);
+    }
+  },
+);
+
+test("update writes a version that still has the file another skill links to, and no other", async () => {
+  const { project, source } = await setup("linked-update");
+  await writeFile(join(source, "zparent", "extra.md"), MINE);
+  await succeed(project, "add", source, "zparent", ...LINK);
+  const mine = join(project, ".claude", "skills", "my-notes");
+  await makeSkill(join(project, ".claude", "skills"), "my-notes");
+  const installed = join(project, ".niksi", "skills", "zparent");
+  await symlink(join(installed, "extra.md"), join(mine, "ref.md"));
+  await makeSkill(source, "zparent", "second version\n");
+
+  await succeed(project, "update", "zparent", "-y");
+  expect(await text(installed)).toEndWith("second version\n");
+
+  await rm(join(source, "zparent", "extra.md"));
+  expect((await runCli(project, "update", "zparent", "-y")).exitCode).toBe(1);
+  expect(await readFile(join(mine, "ref.md"), "utf8")).toBe(MINE);
+});
+
 test("update keeps the .git and node_modules of a skill that is its own source", async () => {
   const { project } = await setup("own-checkout");
   const notes = join(project, ".claude", "skills", "my-notes");

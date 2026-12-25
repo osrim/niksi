@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { lstat, rm } from "node:fs/promises";
 import { AGENT_IDS, type AgentId } from "./agents.ts";
 import type { SkillFile } from "../skill/files.ts";
-import { holdsOwnSource, targetPaths } from "./destination.ts";
+import { nikCommand } from "../shell-word.ts";
+import { holdsOwnSource, installedSkills, targetPaths } from "./destination.ts";
 import {
   directoryState,
   endProofs,
@@ -11,7 +12,7 @@ import {
   wroteLink,
   type WrittenPlace,
 } from "./install-record.ts";
-import { placementOf, type LockEntry, type Lockfile, type Review } from "./lockfile.ts";
+import { placementOf, readLock, type LockEntry, type Lockfile, type Review } from "./lockfile.ts";
 import {
   refuseUnmanaged,
   refusePresent,
@@ -31,6 +32,7 @@ import type { Scope } from "../paths.ts";
 import { revisionLabel, type Revision } from "../source/revision.ts";
 import { readDirFiles } from "../skill/files.ts";
 import { holdsOnly, integrityOf, integrityOfDir } from "../skill/integrity.ts";
+import { losersOf } from "./removal-plan.ts";
 import type { PreviousCheck, Written } from "./replace.ts";
 import { present, unmanagedError } from "./target.ts";
 import { materialize, storeEntryPath, type Materialized } from "./store.ts";
@@ -234,6 +236,29 @@ const holdsMore = async (path: string, integrity: string): Promise<boolean> =>
 const isRealDirectory = async (path: string): Promise<boolean> =>
   (await lstat(path).catch(() => undefined))?.isDirectory() === true;
 
+// The folders of skills can lie in each other, and a new version replaces a whole folder.
+const refuseLoss = async (
+  name: string,
+  files: SkillFile[],
+  integrity: string,
+  destination: Destination,
+): Promise<void> => {
+  const { scope } = destination;
+  for (const folder of await targetPaths(name, destination)) {
+    if (!(await isRealDirectory(folder)) || (await integrityOfDir(folder)) === integrity) continue;
+    const skills = installedSkills(destination.lock ?? (await readLock(scope)));
+    const losers = await losersOf({ skills, scope, name, folder, next: files });
+    if (losers.length === 0) continue;
+    const who = losers.map((loser) =>
+      loser.scope === scope ? loser.name : `${loser.name} (${loser.scope})`,
+    );
+    const command = nikCommand("remove", [name], [scope === "global" ? "-g" : "-p"]);
+    throw new Error(
+      `not written, because ${who.join(", ")} ${who.length === 1 ? "needs" : "need"} files in ${displayPath(folder)} that would be lost.\nRun \`${command}\` to stop tracking it and keep the files.`,
+    );
+  }
+};
+
 const place = async (
   name: string,
   files: SkillFile[],
@@ -335,6 +360,7 @@ export const applySkill = async (plan: ApplyPlan, destination: Destination): Pro
   if (destination.kind === "link" && !destination.managed) {
     await refuseUntrackedCanonical(plan.name, destination.scope, integrity);
   }
+  await refuseLoss(plan.name, files, integrity, destination);
   const previous = destination.lock?.skills[plan.name];
   const entry = entryOf(plan, integrity);
 

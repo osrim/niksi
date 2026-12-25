@@ -1,7 +1,8 @@
 import { lstat, readdir, readlink, stat } from "node:fs/promises";
 import { basename, dirname, join, parse, relative, resolve, sep } from "node:path";
 import type { Scope } from "../paths.ts";
-import { isSkillContent } from "../skill/files.ts";
+import { isSkillContent, readDirFiles, type SkillFile } from "../skill/files.ts";
+import { holdsOnly, integrityOf } from "../skill/integrity.ts";
 import {
   installedSkills,
   localSourcePath,
@@ -12,7 +13,7 @@ import { SKILLS_DIRS, skillsDir } from "./agents.ts";
 import { linkedAgents, skillPath } from "./link.ts";
 import { emptyLock, placementOf, readLock } from "./lockfile.ts";
 import { otherScope } from "./scope.ts";
-import { realpathOrNearest } from "./target.ts";
+import { realpathOrNearest, relativeInside } from "./target.ts";
 
 export interface Holder {
   name: string;
@@ -34,9 +35,12 @@ export interface Outcome {
 type Lineage = string[];
 
 interface Need {
+  path: string;
   lineage: Lineage;
   // Whether everything below the path is needed too.
   whole: boolean;
+  // Whether it is the folder of a skill, or of its source.
+  isSkill: boolean;
 }
 
 interface Surveyed {
@@ -97,8 +101,10 @@ const trailOf = async (path: string): Promise<{ links: string[]; end: string } |
 };
 
 const point = async (path: string): Promise<Need> => ({
+  path,
   lineage: await lineageOf(path),
   whole: false,
+  isSkill: false,
 });
 
 // What the skill at `root` reads: the way to it, and the way to every file it links to, also in a
@@ -106,18 +112,20 @@ const point = async (path: string): Promise<Need> => ({
 const needsOf = async (root: string, ofSkills: ReadonlySet<string>): Promise<Need[]> => {
   const start = await trailOf(root);
   if (start === undefined) return [];
-  const needs = await Promise.all([...start.links, start.end].map(point));
+  const needs = await Promise.all(start.links.map(point));
+  needs.push({ ...(await point(start.end)), isSkill: true });
   const above = await lineageOf(start.end);
   const seen = new Set<string>();
   const follow = async (link: string): Promise<void> => {
     const trail = await trailOf(link);
     if (trail === undefined) return;
     needs.push(...(await Promise.all(trail.links.map(point))));
-    const lineage = await lineageOf(trail.end);
+    const end = await point(trail.end);
+    const { lineage } = end;
     const isDirectory = (await lstat(trail.end)).isDirectory();
     // A link up to a directory around the skill, such as the project, names no other skill.
     const isAround = above.includes(lineage[0]!);
-    needs.push({ lineage, whole: isDirectory && !isAround });
+    needs.push({ ...end, whole: isDirectory && !isAround });
     if (isDirectory && !isAround && !ofSkills.has(lineage[0]!)) await walk(trail.end);
   };
   const walk = async (dir: string): Promise<void> => {
@@ -235,6 +243,20 @@ const isOnlyCopy = async ({ skill, folders, doomed, source }: Surveyed): Promise
   return !(await hasSkillFile(path)) || source.some((need) => takes(doomed, need));
 };
 
+// Every skill of both lockfiles.
+const subjectsOf = async (
+  skills: InstalledSkill[],
+  scope: Scope,
+  placesOf?: ReadonlyMap<string, string[]>,
+): Promise<Subject[]> => {
+  const other = otherScope(scope);
+  const others = installedSkills(await readLock(other).catch(emptyLock));
+  return [
+    ...skills.map((skill) => ({ skill, scope, places: placesOf?.get(skill.name) })),
+    ...others.map((skill) => ({ skill, scope: other })),
+  ];
+};
+
 interface Removal {
   // Every skill of the scope's lockfile.
   skills: InstalledSkill[];
@@ -259,12 +281,7 @@ export const planRemoval = async ({
   spared = [],
   placesOf,
 }: Removal): Promise<Map<string, Outcome>> => {
-  const other = otherScope(scope);
-  const others = installedSkills(await readLock(other).catch(emptyLock));
-  const surveyed = await surveyAll([
-    ...skills.map((skill) => ({ skill, scope, places: placesOf?.get(skill.name) })),
-    ...others.map((skill) => ({ skill, scope: other })),
-  ]);
+  const surveyed = await surveyAll(await subjectsOf(skills, scope, placesOf));
   const plan = new Map<string, Outcome>();
   const isSelected = ({ holder, tracked }: Surveyed): boolean =>
     tracked && holder.scope === scope && selected.includes(holder.name);
@@ -307,4 +324,54 @@ export const planRemoval = async ({
       plan.set(name, { ...plan.get(name)!, kind, neededBy });
     }
   }
+};
+
+const isDropped = async (need: Need, folder: string, next: SkillFile[]): Promise<boolean> => {
+  const inside = relativeInside(await located(need.path), await realpathOrNearest(folder));
+  if (inside === undefined || inside === ".") return false;
+  const kept = new Set(next.map(({ path }) => path));
+  if (!(await lstat(need.path)).isDirectory()) return !kept.has(inside);
+  const prefix = `${inside}/`;
+  if (!need.isSkill) {
+    return (await readDirFiles(need.path)).some(({ path }) => !kept.has(prefix + path));
+  }
+  const files = next
+    .filter(({ path }) => path.startsWith(prefix))
+    .map(({ path, content, mode }) => ({ path: path.slice(prefix.length), content, mode }));
+  return !(await holdsOnly(need.path, integrityOf(files)));
+};
+
+interface Replacement {
+  // Every skill of the scope's lockfile.
+  skills: InstalledSkill[];
+  scope: Scope;
+  name: string;
+  folder: string;
+  next: SkillFile[];
+}
+
+// The other skills that lose a file when `next` replaces what is in the folder of a skill. A file
+// that a skill only links to may change, as it does with each update, but it must not go.
+export const losersOf = async ({
+  skills,
+  scope,
+  name,
+  folder,
+  next,
+}: Replacement): Promise<Holder[]> => {
+  const paths = new Set(next.map(({ path }) => path));
+  const present = await readDirFiles(folder);
+  const isPlain = present.every(({ path }) => paths.has(path) && !path.endsWith("/SKILL.md"));
+  if (isPlain) return [];
+  const losers: Holder[] = [];
+  for (const { holder, tracked, files, source } of await surveyAll(
+    await subjectsOf(skills, scope),
+  )) {
+    if (tracked && holder.name === name && holder.scope === scope) continue;
+    const lost = await Promise.all(
+      [...files, ...source].map((need) => isDropped(need, folder, next)),
+    );
+    if (lost.includes(true)) losers.push(holder);
+  }
+  return losers;
 };

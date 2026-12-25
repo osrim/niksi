@@ -1,14 +1,13 @@
 import { loadLock, recordLinkAgents, splitDisabled } from "../core/install/lockfile.ts";
-import { nikCommand } from "../core/shell-word.ts";
 import {
   editedSkills,
-  holdsOwnSource,
   installedSkills,
   occupiedLocationAgents,
   locationsOf,
+  onlyCopies,
   removeInstalledSkill,
 } from "../core/install/destination.ts";
-import { resolveScope, scopeFlag, type ScopeOptions } from "../core/install/scope.ts";
+import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { noteReferrers } from "../ui/deps.ts";
 import { confirm, landAndClose } from "../ui/flow.ts";
 import { countLine } from "../ui/recap.ts";
@@ -16,7 +15,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { selectRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { intro, outro, noteInFrame } from "../ui/prompt.ts";
-import { emptyScopeMessage, reportModified } from "../ui/status.ts";
+import { emptyScopeMessage, removeCommand, reportModified } from "../ui/status.ts";
 import { joinText, safe, skillName } from "../ui/style.ts";
 
 export const help: CommandHelp = {
@@ -59,8 +58,10 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
 
   const agents = new Set(names.flatMap((name) => occupiedLocationAgents(locations.get(name)!)));
   await refuseUnsafeSkillsDirs(scope, agents);
+  const selected = skills.filter((skill) => names.includes(skill.name));
+  const refused = await Promise.all(selected.map((skill) => onlyCopies(skill, scope)));
   const edited = await editedSkills(
-    skills.filter((skill) => names.includes(skill.name)),
+    selected.filter((_, index) => refused[index]!.length === 0),
     scope,
   );
   if (edited.size > 0) {
@@ -84,9 +85,9 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
     apply: async (name) => {
       const location = locations.get(name)!;
       const entry = loaded.lock.skills[name]!;
-      if (await holdsOwnSource({ name, ...entry }, scope)) {
+      if ((await onlyCopies({ name, ...entry }, scope)).length > 0) {
         throw new Error(
-          `its files are its own source, so disabling would delete them.\nRun \`${nikCommand("remove", [name], [scopeFlag(scope).trim()])}\` to delete it, or keep it enabled.`,
+          `no other source, so disabling would delete the only copy.\nRun \`${removeCommand(name, scope)}\` to stop tracking it and keep the files, or keep it enabled.`,
         );
       }
       await removeInstalledSkill(name, scope, location);

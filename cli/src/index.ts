@@ -119,6 +119,7 @@ const buildCli = (): CAC => {
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all installed skills")
     .option("-y, --yes", "Confirm removal")
+    .option("--purge", "Also delete the files of a skill that has no other source")
     .action(async (skills, options) =>
       (await LOADERS.remove()).run(operands(skills, options), options),
     );

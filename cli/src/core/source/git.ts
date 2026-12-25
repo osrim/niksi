@@ -118,11 +118,21 @@ export const firstReason = (err: string): string => {
   return paragraph?.trim().split("\n").join(" ") ?? all.find((line) => line.trim())?.trim() ?? "";
 };
 
+const REPO_NOT_FOUND = /repository .* not found/u;
+
+// The whole source is out of reach, so another request to it in this run would fail too.
+export class UnreachableError extends Error {}
+
+const isUnreachable = (err: string): boolean =>
+  AUTH_FAILURE.test(err) ||
+  REPO_NOT_FOUND.test(err) ||
+  KNOWN_FAILURES.some(([pattern]) => pattern.test(firstReason(err)));
+
 export const gitReason = (result: Pick<GitResult, "err">): string => {
   const reason = firstReason(result.err);
   if (!reason) return "";
   if (AUTH_FAILURE.test(result.err)) return ` (authentication failed)\n${AUTH_REMEDY}`;
-  if (/repository .* not found/u.test(result.err)) {
+  if (REPO_NOT_FOUND.test(result.err)) {
     return ` (repository not found)\n${NOT_FOUND_REMEDY}`;
   }
   const known = KNOWN_FAILURES.find(([pattern]) => pattern.test(reason));
@@ -211,7 +221,7 @@ export const cloneOrFetch = async (repo: string, options: CloneOptions = {}): Pr
   const work = await createWorkDir(repo);
   try {
     const cloned = await cloneTo(repo, work, sshBatch);
-    if (cloned.code !== 0) throw new Error(`cannot reach ${repo}${gitReason(cloned)}`);
+    if (cloned.code !== 0) throw new UnreachableError(`cannot reach ${repo}${gitReason(cloned)}`);
     // The network can fail for a moment, which leaves the cached clone as good as it was.
     if (current !== undefined && fetched !== REFS_REFUSED && (await fetchClone(current)) === 0) {
       return current;
@@ -497,7 +507,8 @@ const fetchBlobs = async (
   if (fetched.code === 0) return;
   // Git ends each progress step with a carriage return, so an error can follow on the same line.
   const err = fetched.err.replace(/[^\r\n]*\r(?!\n)/gu, "");
-  throw new Error(`cannot fetch blobs${gitReason({ err })}`);
+  const message = `cannot fetch blobs${gitReason({ err })}`;
+  throw isUnreachable(err) ? new UnreachableError(message) : new Error(message);
 };
 
 // Fetches the blobs that the clone lacks in one request, so later reads need no network.

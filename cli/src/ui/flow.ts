@@ -6,7 +6,7 @@ import {
   skillInPlace,
   type InstalledSkill,
 } from "../core/install/destination.ts";
-import type { FetchProgress } from "../core/source/git.ts";
+import { UnreachableError, type FetchProgress } from "../core/source/git.ts";
 import { sourceFor, type SkillContent, type Source } from "../core/source/index.ts";
 import type { ListedSkill, Listing } from "../core/source/listing.ts";
 import type { SkillFile } from "../core/skill/files.ts";
@@ -43,13 +43,22 @@ export interface WantedFiles {
   contents: SkillContent[];
 }
 
-// One request per source. Returns how many skills it fetched. A source that fails is left to the
-// read of each skill, which fetches that skill alone and reports its own error.
+// The error of each source that cannot be reached, by source id.
+export type Unreachable = ReadonlyMap<string, UnreachableError>;
+
+interface Prefetched {
+  fetched: number;
+  unreachable: Unreachable;
+}
+
+// One request per source. After any failure but an unreachable source, such as one missing file,
+// the read of each skill fetches that skill alone, so only the broken skill fails.
 export const prefetchSkills = async (
   wanted: WantedFiles[],
   show: (message: Printable) => void,
-): Promise<number> => {
+): Promise<Prefetched> => {
   let fetched = 0;
+  const unreachable = new Map<string, UnreachableError>();
   for (const skills of Map.groupBy(wanted, ({ source }) => source.id).values()) {
     const { source } = skills[0]!;
     const message = safe`Fetching ${plural(skills.length, "skill")} from ${source.display}`;
@@ -60,9 +69,11 @@ export const prefetchSkills = async (
         withFileCount(message, show),
       );
       fetched += skills.length;
-    } catch {}
+    } catch (error) {
+      if (error instanceof UnreachableError) unreachable.set(source.id, error);
+    }
   }
-  return fetched;
+  return { fetched, unreachable };
 };
 
 export const fetchSkillFiles = (
@@ -132,12 +143,13 @@ const needsFetch = async (
   }
 };
 
-// Call it before `restoreSkill` runs for each entry, so one source gives one fetch.
+// Call it before `restoreSkill` runs for each entry, and pass it the result. One source then gives
+// one fetch, or one failed attempt.
 export const fetchForRestore = async (
   entries: InstalledSkill[],
   scope: Scope,
   agents: AgentId[],
-): Promise<void> => {
+): Promise<Unreachable> => {
   const needed = await Promise.all(entries.map((entry) => needsFetch(entry, scope, agents)));
   const wanted = entries
     .filter((_, index) => needed[index])
@@ -145,23 +157,29 @@ export const fetchForRestore = async (
       source: sourceFor(source),
       contents: [{ commit, path }],
     }));
-  if (wanted.length === 0) return;
+  if (wanted.length === 0) return new Map();
   const all = plural(wanted.length, "skill");
-  await withSpinner(
+  const { unreachable } = await withSpinner(
     `Fetching ${all}`,
     (show) => prefetchSkills(wanted, show),
-    (fetched) => {
+    ({ fetched }) => {
       if (fetched === 0) return null;
       return fetched === wanted.length ? `Fetched ${all}` : `Fetched ${fetched} of ${all}`;
     },
   );
+  return unreachable;
 };
+
+interface RestoreOptions {
+  discardEdits?: boolean;
+  unreachable?: Unreachable;
+}
 
 export const restoreSkill = async (
   entry: InstalledSkill,
   scope: Scope,
   agents: AgentId[],
-  { discardEdits = false } = {},
+  { discardEdits = false, unreachable }: RestoreOptions = {},
 ): Promise<Applied> => {
   const destination = await installDestination(entry, scope, agents);
   const source = sourceFor(entry.source);
@@ -177,7 +195,10 @@ export const restoreSkill = async (
     root: entry.root,
     revision: entry,
     integrity: entry.integrity,
-    files: () => source.fetchFiles(entry.commit, entry.path),
+    files: () => {
+      const error = unreachable?.get(source.id);
+      return error ? Promise.reject(error) : source.fetchFiles(entry.commit, entry.path);
+    },
   };
   return applySkill(plan, { ...destination, keepEdits: !discardEdits });
 };

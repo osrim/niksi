@@ -35,6 +35,7 @@ import {
   readBlobs,
   sshAlternate,
   subtreeOid,
+  UnreachableError,
 } from "./git.ts";
 import { captureEnv } from "../../test-env.ts";
 
@@ -452,6 +453,18 @@ test("prefetchBlobs names the reason of a failed fetch, without Git's progress",
   await expect(prefetchBlobs(clone, oids, () => {})).rejects.toThrow(
     /^cannot fetch blobs \(not a Git repository\)$/u,
   );
+});
+
+test("a source is unreachable when it is gone, not when it lacks one object", async () => {
+  const { clone, oids } = await partialClone(1);
+  const failure = (wanted: string[]): Promise<unknown> =>
+    prefetchBlobs(clone, wanted).catch((error: unknown) => error);
+
+  expect(await failure(["1".repeat(40)])).not.toBeInstanceOf(UnreachableError);
+  await rename(remote, `${remote}-gone`);
+  expect(await failure(oids)).toBeInstanceOf(UnreachableError);
+  const never = await ensureClone(`file://${remote}-never`).catch((error: unknown) => error);
+  expect(never).toBeInstanceOf(UnreachableError);
 });
 
 test("several fetches into one clone at once leave every blob readable", async () => {

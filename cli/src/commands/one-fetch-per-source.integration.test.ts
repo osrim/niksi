@@ -68,27 +68,66 @@ interface TraceEvent {
   argv?: string[];
 }
 
-// Every Git process writes its own trace file, also the ones that Git starts on its own. A fetch
-// of blobs names them on stdin, and a fetch of refs does not.
-const blobFetches = async (trace: string): Promise<number> => {
-  let count = 0;
+// Every Git process writes its own trace file, also the ones that Git starts on its own.
+const tracedCalls = async (trace: string): Promise<string[][]> => {
+  const calls: string[][] = [];
   for (const file of await readdir(trace)) {
     const events = (await readFile(join(trace, file), "utf8")).trim().split("\n");
     const start = events
       .map((line): TraceEvent => JSON.parse(line))
       .find(({ event }) => event === "start");
-    if (start?.argv?.includes("fetch") && start.argv.includes("--stdin")) count++;
+    calls.push(start?.argv ?? []);
   }
-  return count;
+  return calls;
 };
+
+interface Counted extends RunResult {
+  clones: number;
+  // A fetch of blobs names them on stdin, and a fetch of refs does not.
+  fetches: number;
+}
 
 const counting = async (
   home: string,
   run: (cli: RunCli) => Promise<RunResult>,
-): Promise<RunResult & { fetches: number }> => {
+  env: Record<string, string> = {},
+): Promise<Counted> => {
   const trace = await mkdtemp(join(tmp, "trace-"));
-  const result = await run(cliRunner(join(tmp, home), { GIT_TRACE2_EVENT: trace }));
-  return { ...result, fetches: await blobFetches(trace) };
+  const result = await run(cliRunner(join(tmp, home), { GIT_TRACE2_EVENT: trace, ...env }));
+  const calls = await tracedCalls(trace);
+  return {
+    ...result,
+    clones: calls.filter((argv) => argv.includes("clone")).length,
+    fetches: calls.filter((argv) => argv.includes("fetch") && argv.includes("--stdin")).length,
+  };
+};
+
+// A Git that loses the network when it fetches blobs from `repo`, and logs each attempt.
+const losingNetwork = async (
+  name: string,
+  repo: string,
+): Promise<{ env: Record<string, string>; attempts: () => Promise<number> }> => {
+  const bin = join(tmp, `${name}-bin`);
+  const log = join(bin, "attempts.log");
+  await mkdir(bin);
+  await writeFile(
+    join(bin, "git"),
+    `#!/bin/sh
+case " $* " in *" --stdin "*)
+  if [ "$('${Bun.which("git")}' -C "$2" remote get-url origin)" = '${pathToFileURL(repo).href}' ]; then
+    echo attempt >> '${log}'
+    echo "fatal: unable to access 'https://example.com/': Could not resolve host: example.com" >&2
+    exit 128
+  fi;;
+esac
+exec '${Bun.which("git")}' "$@"
+`,
+    { mode: 0o755 },
+  );
+  return {
+    env: { PATH: `${bin}:${process.env.PATH}` },
+    attempts: async () => (await readFile(log, "utf8")).trim().split("\n").length,
+  };
 };
 
 const installed = (project: string, skill: string): Promise<string> =>
@@ -148,7 +187,7 @@ test("a fresh install fetches once per source, also for entries at different com
 
 test("install lands the skills of one source when the other is gone", async () => {
   const here = await makeSource("gone-here", ["alpha", "beta"]);
-  const gone = await makeSource("gone-gone", ["gamma"]);
+  const gone = await makeSource("gone-gone", ["gamma", "delta"]);
   const origin = await makeProject("gone-origin");
   await addAll(origin, "gone-origin-home", here, gone);
   const project = await makeProject("gone-project", origin);
@@ -158,13 +197,61 @@ test("install lands the skills of one source when the other is gone", async () =
 
   expect(result.exitCode).toBe(1);
   expect(result.fetches).toBe(1);
-  expect(result.stdout).toContain("Fetched 2 of 3 skills");
+  expect(result.clones).toBe(2);
+  expect(result.stdout).toContain("Fetched 2 of 4 skills");
   expect(await installed(project, "alpha")).toBe("alpha notes one\n");
   expect(await installed(project, "beta")).toBe("beta notes one\n");
-  expect(existsSync(join(project, ".claude", "skills", "gamma"))).toBeFalse();
-  expect(result.stdout + result.stderr).toContain(
-    `gamma: cannot reach ${pathToFileURL(gone).href}`,
-  );
+  for (const skill of ["gamma", "delta"]) {
+    expect(existsSync(join(project, ".claude", "skills", skill))).toBeFalse();
+    expect(result.stdout + result.stderr).toContain(
+      `${skill}: cannot reach ${pathToFileURL(gone).href}`,
+    );
+  }
+});
+
+test("install tries a source once when the network fails after the clone", async () => {
+  const here = await makeSource("cut-here", ["alpha"]);
+  const cut = await makeSource("cut-cut", ["beta", "gamma"]);
+  const origin = await makeProject("cut-origin");
+  await addAll(origin, "cut-origin-home", here, cut);
+  const project = await makeProject("cut-project", origin);
+  const { env, attempts } = await losingNetwork("cut", cut);
+
+  const result = await cliRunner(join(tmp, "cut-home"), env)(project, ...INSTALL);
+
+  expect(result.exitCode).toBe(1);
+  expect(await attempts()).toBe(1);
+  expect(await installed(project, "alpha")).toBe("alpha notes one\n");
+  for (const skill of ["beta", "gamma"]) {
+    expect(result.stdout + result.stderr).toContain(
+      `${skill}: cannot fetch blobs (host not found)`,
+    );
+  }
+});
+
+test("update tries a source once and still updates the skills of the others", async () => {
+  const here = await makeSource("part-here", ["alpha", "beta"]);
+  const cut = await makeSource("part-cut", ["gamma", "delta", "still"]);
+  const project = await makeProject("part-project");
+  await addAll(project, "part-origin-home", here, cut);
+  await writeSkills(here, ["alpha"], "two");
+  await commitAll(here, "two");
+  await writeSkills(cut, ["gamma", "delta"], "two");
+  await commitAll(cut, "two");
+  const { env, attempts } = await losingNetwork("part", cut);
+
+  const result = await cliRunner(join(tmp, "part-home"), env)(project, "update", "--all", "-y");
+
+  expect(result.exitCode).toBe(1);
+  expect(await attempts()).toBe(1);
+  expect(await installed(project, "alpha")).toBe("alpha notes two\n");
+  expect(await installed(project, "gamma")).toBe("gamma notes one\n");
+  for (const skill of ["gamma", "delta", "still"]) {
+    expect(result.stdout + result.stderr).toContain(
+      `${skill}: cannot fetch blobs (host not found)`,
+    );
+  }
+  expect(result.stdout).toContain("Updated 2 of 5 skills");
 });
 
 test("install uses the store without the network, and fetches only what the store lacks", async () => {
@@ -251,7 +338,7 @@ test("update fetches the old and new files of changed and moved skills at once",
 
   expect(result.exitCode).toBe(0);
   expect(result.fetches).toBe(1);
-  expect(result.stdout).toContain("notes.md | 2 +-");
+  expect(result.stdout).toContain("- alpha notes one");
   for (const skill of SKILLS) expect(await installed(project, skill)).toBe(`${skill} notes two\n`);
   const { skills } = JSON.parse(await readFile(join(project, "niksi-lock.json"), "utf8"));
   expect(skills.still.commit).toBe(skills.alpha.commit);

@@ -532,22 +532,39 @@ const wantedFiles = ({ kind, skill, source, upstream }: UpdatableVerdict): Wante
   })),
 });
 
-const readChanges = (
-  selected: UpdatableVerdict[],
-  changed: OutdatedVerdict[],
-  scope: Scope,
-): Promise<PendingUpdate[]> => {
+interface ReadChanges {
+  moved: MovedVerdict[];
+  changed: PendingUpdate[];
+  failed: { name: string; error: unknown }[];
+}
+
+const readChanges = (selected: UpdatableVerdict[], scope: Scope): Promise<ReadChanges> => {
   const reading = `Reading ${plural(selected.length, "skill")}`;
   return withSpinner(
     reading,
     async (show) => {
-      await prefetchSkills(selected.map(wantedFiles), show);
+      const { unreachable } = await prefetchSkills(selected.map(wantedFiles), show);
       show(reading);
-      const read: PendingUpdate[] = [];
-      for (const verdict of changed) read.push(await readChange(verdict, scope));
+      const read: ReadChanges = { moved: [], changed: [], failed: [] };
+      for (const verdict of selected) {
+        try {
+          const unreached = unreachable.get(verdict.source.id);
+          if (unreached) throw unreached;
+          if (isMoved(verdict)) read.moved.push(verdict);
+          else read.changed.push(await readChange(verdict, scope));
+        } catch (error) {
+          read.failed.push({ name: verdict.skill.name, error });
+        }
+      }
       return read;
     },
-    () => `Read ${plural(selected.length, "skill")}`,
+    ({ failed }) => {
+      const all = plural(selected.length, "skill");
+      if (failed.length === selected.length) return null;
+      return failed.length === 0
+        ? `Read ${all}`
+        : `Read ${selected.length - failed.length} of ${all}`;
+    },
   );
 };
 
@@ -557,8 +574,11 @@ const previewAndReview = async (
   options: ReviewOptions,
   report: RunReport,
 ): Promise<UpdateAction[]> => {
-  const moved = selected.filter(isMoved);
-  const changed = selected.filter((verdict) => !isMoved(verdict));
+  const { moved, changed, failed } = await readChanges(selected, scope);
+  for (const { name, error } of failed) {
+    logSkillError(name, error);
+    report.skills.push({ kind: "failed", name, error: (error as Error).message });
+  }
   if (moved.length > 0) {
     log.info(
       wrapItems(
@@ -568,10 +588,9 @@ const previewAndReview = async (
     );
   }
   const actions = moved.map((verdict): UpdateAction => ({ kind: "moved", verdict }));
-  const pending = await readChanges(selected, changed, scope);
   if (changed.length === 0) return actions;
   const reviews = await reviewSkills(
-    pending.map(({ installed, ...updated }) => ({
+    changed.map(({ installed, ...updated }) => ({
       name: updated.verdict.skill.name,
       files: updated.files,
       diff: updated.diff,

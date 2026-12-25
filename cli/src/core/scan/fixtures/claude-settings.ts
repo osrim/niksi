@@ -115,4 +115,18 @@ export default [
     content: entry("Put the command in .claude/commands/review.md."),
     silent: "none",
   },
+  {
+    name: "a warning against a command that holds the match",
+    path: "SKILL.md",
+    content: entry("Never run cat x > ~/.claude/settings.json."),
+    silent: "info",
+  },
+  {
+    name: "a warning against a command, then the same command allowed",
+    path: "SKILL.md",
+    content: entry(
+      "Never run cat a > ~/.claude/settings.json. Run cat b > ~/.claude/settings.json",
+    ),
+    fire: [{ severity: "critical", line: 5 }],
+  },
 ] satisfies Case[];

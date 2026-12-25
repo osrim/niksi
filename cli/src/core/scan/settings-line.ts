@@ -125,40 +125,23 @@ const nextLetters = (line: string): Int32Array => {
 };
 
 export interface SettingsLine {
-  start: number;
-  end: number;
-  // The text before `index` redirects or tees into the path that ends at `index`.
-  writesAt: (index: number) => boolean;
-  // The sentence before `index` opens with a verb such as "add" or "edit".
-  opensWithWrite: (index: number) => boolean;
+  // The text before `at` redirects or tees into the path that ends at `at`.
+  writesAt: (at: number) => boolean;
+  // The sentence before `at` opens with a verb such as "add" or "edit".
+  opensWithWrite: (at: number) => boolean;
 }
 
-const readLine = (text: string, at: number): SettingsLine => {
-  const start = text.lastIndexOf("\n", at - 1) + 1;
-  const newline = text.indexOf("\n", at);
-  const end = newline === -1 ? text.length : newline;
-  const line = text.slice(start, end);
+export const settingsLine = (line: string): SettingsLine => {
   const writes = new Uint8Array(line.length + 1);
   markRedirects(line, writes);
   markTee(line, writes);
   const sentences = sentenceStarts(line);
   const letters = nextLetters(line);
   return {
-    start,
-    end,
-    writesAt: (index) => writes[index - start] === 1,
-    opensWithWrite: (index) => {
-      WRITE_VERB.lastIndex = letters[sentences[index - start]!]!;
-      return WRITE_VERB.test(line) && WRITE_VERB.lastIndex <= index - start;
+    writesAt: (at) => writes[at] === 1,
+    opensWithWrite: (at) => {
+      WRITE_VERB.lastIndex = letters[sentences[at]!]!;
+      return WRITE_VERB.test(line) && WRITE_VERB.lastIndex <= at;
     },
   };
-};
-
-let last: { text: string; line: SettingsLine } | undefined;
-
-// Matches on one line arrive in order, so the last line read answers each match after the first.
-export const settingsLine = (text: string, index: number): SettingsLine => {
-  if (last?.text === text && last.line.start <= index && index <= last.line.end) return last.line;
-  last = { text, line: readLine(text, index) };
-  return last.line;
 };

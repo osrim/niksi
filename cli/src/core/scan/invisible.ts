@@ -1,3 +1,4 @@
+import { lineAt } from "../skill/text.ts";
 import { combine, type Located } from "./combine.ts";
 import type { Detected, Match, Severity } from "./index.ts";
 import { rank } from "./severity.ts";
@@ -133,23 +134,10 @@ export const invisibleHits = (text: string): InvisibleHit[] => [
   ...charHits(text),
 ];
 
-const withLines = (text: string, hits: InvisibleHit[]): Hit[] => {
-  let line = 1;
-  let at = 0;
-  return hits
+const withLines = (text: string, hits: InvisibleHit[]): Hit[] =>
+  hits
     .toSorted((a, b) => a.index - b.index)
-    .map((hit) => {
-      for (
-        let i = text.indexOf("\n", at);
-        i !== -1 && i < hit.index;
-        i = text.indexOf("\n", i + 1)
-      ) {
-        line++;
-        at = i + 1;
-      }
-      return Object.assign(hit, { line });
-    });
-};
+    .map((hit) => Object.assign(hit, { line: lineAt(text, hit.index) }));
 
 const escalate = (hits: Hit[], injections: Located[]): Hit[] => {
   const counted = hits.filter((hit) => hit.severity !== "info").reduce((n, h) => n + h.count, 0);

@@ -1,8 +1,19 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm, writeFile, mkdir } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { configPath, parseConfig, readConfig, remember } from "./config.ts";
+import { claimAddHint, configPath, parseConfig, readConfig, remember } from "./config.ts";
 
 let tmp: string;
 const previousHome = process.env.NIKSI_HOME;
@@ -68,4 +79,54 @@ test("a corrupt file does not stop a command", async () => {
 test("agent ids are normalised the way the flag is", async () => {
   await writeConfig('{"agents":["Claude","claude","opencode"]}');
   expect(await readConfig()).toEqual({ agents: ["claude", "opencode"] });
+});
+
+test("the add hint is claimed once, and a later choice keeps the note", async () => {
+  expect(await claimAddHint()).toBe(true);
+  expect(await claimAddHint()).toBe(false);
+  await remember({ scope: "global" });
+  expect(await claimAddHint()).toBe(false);
+  expect(await readConfig()).toEqual({ scope: "global", addHintShown: true });
+});
+
+test("claiming the add hint keeps every other key of the file", async () => {
+  await writeConfig('{"scope":"global","agents":["future-agent"],"fromNewerNiksi":[1]}');
+  expect(await claimAddHint()).toBe(true);
+  expect(JSON.parse(await readFile(configPath(), "utf8"))).toEqual({
+    scope: "global",
+    agents: ["future-agent"],
+    fromNewerNiksi: [1],
+    addHintShown: true,
+  });
+});
+
+test.each(["{ truncated", "", "null", "[1, 2]"])(
+  "a config file that holds %p is left as it is, without the hint",
+  async (text) => {
+    await writeConfig(text);
+    expect(await claimAddHint()).toBe(false);
+    expect(await readFile(configPath(), "utf8")).toBe(text);
+  },
+);
+
+test("a config directory that cannot be written claims nothing", async () => {
+  const home = join(tmp, "niksi-home");
+  await mkdir(home, { recursive: true });
+  await chmod(home, 0o555);
+  try {
+    expect(await claimAddHint()).toBe(false);
+  } finally {
+    await chmod(home, 0o755);
+  }
+});
+
+test("a linked config file stays a link", async () => {
+  const target = join(tmp, "dotfiles.json");
+  await writeFile(target, "{}");
+  await mkdir(join(tmp, "niksi-home"), { recursive: true });
+  await symlink(target, configPath());
+  expect(await claimAddHint()).toBe(true);
+  expect((await lstat(configPath())).isSymbolicLink()).toBe(true);
+  expect(await readlink(configPath())).toBe(target);
+  expect(JSON.parse(await readFile(target, "utf8"))).toEqual({ addHintShown: true });
 });

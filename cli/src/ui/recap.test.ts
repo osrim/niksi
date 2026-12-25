@@ -514,3 +514,13 @@ test("a run with leftovers and no skill to install still names them", () => {
 
   expect(output.text()).toMatch(/Removed 1 skill[^]*Nothing to install\./u);
 });
+
+test("a hint prints between the added skills and the last line", () => {
+  printRecap(report([landed("alpha")]), "Try it: type /alpha in Claude Code.");
+  const text = lines().filter((line) => /[a-z]/u.test(line));
+  expect(text).toEqual([
+    "◆  Added @ v1.3.2: alpha",
+    "●  Try it: type /alpha in Claude Code.",
+    "└  Added 1 skill (project). Commit niksi-lock.json.",
+  ]);
+});

@@ -41,6 +41,7 @@ import {
 } from "../core/source/coordinate.ts";
 import { RetypeError, usageError, USAGE_ERROR } from "../core/usage.ts";
 import { readOtherScopeLock } from "../ui/deps.ts";
+import { firstAddHint } from "../ui/first-add.ts";
 import { confirm, land } from "../ui/flow.ts";
 import { confirmWrite, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
@@ -209,7 +210,9 @@ export const run = async (
     context,
     loaded,
   );
-  printRecap(addReport(scope, [...outcomes, ...stopped], lockfileChanged));
+  const landed = outcomes.filter(({ kind }) => kind === "landed").map(({ name }) => name);
+  const hint = await firstAddHint(landed, { scope, agents, agentFlag: options.agent });
+  printRecap(addReport(scope, [...outcomes, ...stopped], lockfileChanged), hint);
 };
 
 const LIST_CONFLICTS = [

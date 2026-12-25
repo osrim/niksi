@@ -4,6 +4,7 @@ import { chmod, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  agentToTry,
   ancestorSkillsDirs,
   defaultAgents,
   detectAgents,
@@ -376,4 +377,42 @@ test("a relative $CODEX_HOME falls back to ~/.codex", async () => {
   } finally {
     probe.mockRestore();
   }
+});
+
+test("the agent to try is one the skill was installed for", async () => {
+  await project("try-detected");
+  await homeDir(".cursor");
+  await homeDir(".codex");
+  expect(agentToTry(["universal"], "project")).toEqual({ display: "Codex", sigil: "$" });
+  expect(agentToTry(["claude"], "project")).toEqual({ display: "Cursor", sigil: "/" });
+  await homeDir(".claude");
+  expect(agentToTry(["claude", "universal"], "project")).toEqual({
+    display: "Claude Code",
+    sigil: "/",
+  });
+});
+
+test("the agent named by --agent wins over a detected one", async () => {
+  await project("try-named");
+  await homeDir(".codex");
+  expect(agentToTry(["universal"], "global", "cursor")).toEqual({ display: "Cursor", sigil: "/" });
+  expect(agentToTry(["universal"], "global", "gemini")).toEqual({ display: "Gemini CLI" });
+  expect(agentToTry(["universal"], "global", "gemini,codex")).toEqual({
+    display: "Codex",
+    sigil: "$",
+  });
+});
+
+test("without a detected reader, the directory's own agent is the one to try", async () => {
+  await project("try-undetected");
+  expect(agentToTry(["claude"], "project")).toEqual({ display: "Claude Code", sigil: "/" });
+  expect(agentToTry(["opencode"], "project")).toEqual({ display: "OpenCode" });
+  expect(agentToTry(["universal"], "project")).toEqual({ display: "your agent" });
+});
+
+test("no agent to try when nothing was installed for one, or it reads nothing in the scope", async () => {
+  await project("try-none");
+  await homeDir(".codex");
+  expect(agentToTry([], "project")).toBeUndefined();
+  expect(agentToTry(["universal"], "global", "kilo")).toBeUndefined();
 });

@@ -263,7 +263,7 @@ const endRun = (report: RunReport, line: Printable): void => {
   outro(line);
 };
 
-export const printRecap = (report: RunReport): void => {
+export const printRecap = (report: RunReport, hint?: Printable): void => {
   for (const kind of LEFT_OUT) {
     const { title, log: write } = HEADINGS[kind];
     printGroup(title, inGroup(report, kind), write);
@@ -276,6 +276,7 @@ export const printRecap = (report: RunReport): void => {
   if (report.fold === "counts") printCounts(report);
   else printLanded(report);
   printLeftovers(report.leftovers ?? []);
+  if (hint !== undefined) log.info(hint);
   endRun(report, lastLine(report));
 };
 

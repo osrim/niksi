@@ -39,7 +39,7 @@ cli/src/
     update-report.ts Markdown report of an update run
     usage.ts         usage error type and its remedy
     verdicts.ts      JSON entry of each verdict and the exit code of update --check
-    source/          coordinates, Git and local sources, discovery, listings, revisions, upstream, release age, provenance hints, content match
+    source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match
     skill/           files, frontmatter, integrity, dependency mentions, Markdown map
     scan/            the skill file reader, scan rules, findings, and per-rule fixtures
     install/         scope, agents, store, target checks, links, path copies, replacement, destination, lockfile, unmanaged skills, adoption
@@ -65,6 +65,16 @@ cli/src/
 - `ui/refusal.ts` prints a `Refusal` and exits `1`.
 
 `core/skill/deps.ts` finds the mentions in skill files. It takes names, and paths where they are known, so `remove` and `disable` can use it without a listing.
+
+## Clone cache
+
+`core/source/clone-cache.ts` owns the folders under `~/.cache/niksi/repos`, and `cloneOrFetch` in `core/source/git.ts` fills them. Runs never wait for each other to clone or fetch:
+
+- A clone is written into a work directory of its own (`<key>.new-*`), then renamed into place. A run that loses the rename deletes its own copy and fetches into the winner's clone.
+- Git exits `1` when it can't update a ref, as when another run moves it during the fetch. `fetchClone` then fetches again, 3 times in all.
+- When a fetch into a clone fails, the run makes a new clone, which gets the next free name (`<key>.1`, `<key>.2`). The highest number is the current clone. When the failure was not about refs, the run first fetches into the old clone once more. If that works, the failure was a short one, and the run deletes its own copy.
+- A run deletes only the work directory it made itself. The replaced clones and the work directories of killed runs stay, because another run can still use them.
+- On a case-insensitive disk, branches that differ only in case share one ref file. When both move, Git refuses the fetch, and the source gets another clone.
 
 ## Scan
 

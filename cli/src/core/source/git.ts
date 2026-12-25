@@ -1,8 +1,5 @@
-import { createHash } from "node:crypto";
-import { mkdir, rm, rename } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { cacheDir } from "../paths.ts";
+import { rm } from "node:fs/promises";
+import { cacheSlot, createWorkDir, placeClone } from "./clone-cache.ts";
 
 interface GitResult {
   code: number;
@@ -160,18 +157,18 @@ const cloneTo = async (repo: string, dest: string, sshBatch: boolean): Promise<G
   return sshAttempt.code === 0 ? sshAttempt : httpsAttempt;
 };
 
-// A readable name can stand for two sources, as `acme_tools_skills` does for `acme/tools-skills`
-// and `acme-tools/skills`. The second source would then fetch from the first one's remote.
-const cloneDir = (repo: string): string =>
-  join(cacheDir(), "repos", createHash("sha256").update(repo).digest("hex"));
+// Git exits 1 when a ref moved or was locked while it fetched, as another run's fetch does, and 128
+// when it cannot read the remote or the clone.
+const REFS_REFUSED = 1;
+const FETCH_ATTEMPTS = 3;
 
-export const cloneOrFetch = async (repo: string, options: CloneOptions = {}): Promise<string> => {
-  const dir = cloneDir(repo);
-  const sshBatch = options.sshBatch === true;
-  if (sshBatch) batchClones.add(dir);
-  if (existsSync(dir)) {
-    const fetched = await git(
+const fetchClone = async (clone: string): Promise<number> => {
+  let code = REFS_REFUSED;
+  for (let attempt = 0; attempt < FETCH_ATTEMPTS && code === REFS_REFUSED; attempt++) {
+    ({ code } = await git(
       [
+        // Without it, a damaged clone makes Git fetch into a repository in a parent directory.
+        "--git-dir=.git",
         "-c",
         "remote.origin.followRemoteHEAD=always",
         "fetch",
@@ -181,27 +178,38 @@ export const cloneOrFetch = async (repo: string, options: CloneOptions = {}): Pr
         "--force",
         "origin",
       ],
-      dir,
-    );
-    if (fetched.code === 0) return dir;
-    const fresh = `${dir}.new`;
-    await rm(fresh, { recursive: true, force: true });
-    const cloned = await cloneTo(repo, fresh, sshBatch);
-    if (cloned.code !== 0) {
-      await rm(fresh, { recursive: true, force: true });
-      throw new Error(`cannot reach ${repo}${gitReason(cloned)}`);
+      clone,
+    ));
+  }
+  return code;
+};
+
+export const cloneOrFetch = async (repo: string, options: CloneOptions = {}): Promise<string> => {
+  const sshBatch = options.sshBatch === true;
+  const { current, next } = await cacheSlot(repo);
+  let fetched: number | undefined;
+  if (current !== undefined) {
+    if (sshBatch) batchClones.add(current);
+    fetched = await fetchClone(current);
+    if (fetched === 0) return current;
+  }
+  const work = await createWorkDir(repo);
+  try {
+    const cloned = await cloneTo(repo, work, sshBatch);
+    if (cloned.code !== 0) throw new Error(`cannot reach ${repo}${gitReason(cloned)}`);
+    // The network can fail for a moment, which leaves the cached clone as good as it was.
+    if (current !== undefined && fetched !== REFS_REFUSED && (await fetchClone(current)) === 0) {
+      return current;
     }
-    await rm(dir, { recursive: true, force: true });
-    await rename(fresh, dir);
-    return dir;
+    if (await placeClone(work, next)) {
+      if (sshBatch) batchClones.add(next);
+      return next;
+    }
+  } finally {
+    await rm(work, { recursive: true, force: true });
   }
-  await mkdir(dirname(dir), { recursive: true });
-  const cloned = await cloneTo(repo, dir, sshBatch);
-  if (cloned.code !== 0) {
-    await rm(dir, { recursive: true, force: true });
-    throw new Error(`cannot reach ${repo}${gitReason(cloned)}`);
-  }
-  return dir;
+  // The other run's clone can predate this run, so fetch into it.
+  return cloneOrFetch(repo, options);
 };
 
 export const headCommit = async (clone: string, branch: string): Promise<string> => {

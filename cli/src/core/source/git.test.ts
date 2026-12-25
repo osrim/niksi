@@ -13,7 +13,8 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { cacheSlot } from "./clone-cache.ts";
 import { MODE_EXEC, MODE_FILE, MODE_SYMLINK } from "../skill/files.ts";
 import {
   cloneOrFetch,
@@ -47,6 +48,7 @@ const restoreEnv = captureEnv(
   "GIT_CONFIG_GLOBAL",
   "GIT_CONFIG_COUNT",
   "GIT_CONFIG_NOSYSTEM",
+  "GIT_SSH_COMMAND",
 );
 
 const commit = async (message: string): Promise<string> => {
@@ -110,6 +112,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  delete process.env.GIT_SSH_COMMAND;
   await rm(tmp, { recursive: true, force: true });
 }, 30_000);
 
@@ -142,26 +145,183 @@ test("cloneOrFetch brings later changes into the cached clone", async () => {
   expect(await headCommit(clone, "main")).toBe(secondSha);
 });
 
-test("a failed fetch replaces the cached clone from the source repository", async () => {
-  const clone = await cloneOrFetch(remote);
-  await git(["remote", "set-url", "origin", join(tmp, "missing.git")], clone);
+const pointAtMissingRemote = (clone: string): Promise<unknown> =>
+  git(["remote", "set-url", "origin", join(tmp, "missing.git")], clone);
 
-  expect(await cloneOrFetch(remote)).toBe(clone);
+test("parallel runs on an empty cache share one clone", async () => {
+  const clones = await Promise.all(Array.from({ length: 4 }, () => cloneOrFetch(remote)));
+
+  expect(new Set(clones).size).toBe(1);
+  expect(await headCommit(clones[0]!, "main")).toBe(firstSha);
+  expect(await readdir(dirname(clones[0]!))).toEqual([basename(clones[0]!)]);
+});
+
+test("parallel runs all fetch into the cached clone after upstream moved", async () => {
+  const branches = Array.from({ length: 40 }, (_, index) => `side-${index}`);
+  for (const name of branches) await $`git -C ${remote} branch ${name} main`.quiet();
+  const clone = await cloneOrFetch(remote);
+  const secondSha = await addSecondCommit();
+  for (const name of branches) await $`git -C ${remote} branch -f ${name} main`.quiet();
+
+  const clones = await Promise.all(Array.from({ length: 4 }, () => cloneOrFetch(remote)));
+
+  expect(clones).toEqual([clone, clone, clone, clone]);
+  expect(await headCommit(clone, "side-39")).toBe(secondSha);
+});
+
+test("a clone that cannot fetch is replaced and stays readable for the runs that use it", async () => {
+  const clone = await cloneOrFetch(remote);
+  await pointAtMissingRemote(clone);
+
+  const replacements = await Promise.all(Array.from({ length: 3 }, () => cloneOrFetch(remote)));
+
+  const replacement = replacements[0]!;
+  expect(replacement).not.toBe(clone);
+  expect(replacements).toEqual([replacement, replacement, replacement]);
+  expect((await git(["remote", "get-url", "origin"], replacement)).out).toBe(remote);
   expect(await headCommit(clone, "main")).toBe(firstSha);
-  expect((await git(["remote", "get-url", "origin"], clone)).out).toBe(remote);
+  expect(await cloneOrFetch(remote)).toBe(replacement);
 });
 
 test("a failed replacement preserves the last cached clone and permits a retry", async () => {
   const clone = await cloneOrFetch(remote);
-  await git(["remote", "set-url", "origin", join(tmp, "missing.git")], clone);
+  await pointAtMissingRemote(clone);
   const unavailable = `${remote}.unavailable`;
   await rename(remote, unavailable);
 
   await expect(cloneOrFetch(remote)).rejects.toThrow(`cannot reach ${remote}`);
   expect(await headCommit(clone, "main")).toBe(firstSha);
+  expect(await readdir(dirname(clone))).toEqual([basename(clone)]);
 
   await rename(unavailable, remote);
-  expect(await cloneOrFetch(remote)).toBe(clone);
+  expect(await headCommit(await cloneOrFetch(remote), "main")).toBe(firstSha);
+});
+
+test("a half-written clone is never read, even inside another repository", async () => {
+  const clone = await cloneOrFetch(remote);
+  await rm(join(clone, ".git", "HEAD"));
+  await $`git init -q ${process.env.XDG_CACHE_HOME!}`.quiet();
+  await $`git -C ${process.env.XDG_CACHE_HOME!} remote add origin ${remote}`.quiet();
+
+  const replacement = await cloneOrFetch(remote);
+
+  expect(replacement).not.toBe(clone);
+  expect(await headCommit(replacement, "main")).toBe(firstSha);
+});
+
+// Another nik run: it opens the source, says so, and reads the clone when told to go on.
+const otherRun = (repo: string, env: Record<string, string> = {}) => {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `const { cloneOrFetch, headCommit } = await import(${JSON.stringify(join(import.meta.dir, "git.ts"))});
+      const clone = await cloneOrFetch(${JSON.stringify(repo)});
+      console.log("opened");
+      for await (const _ of console) break;
+      console.log(await headCommit(clone, "main"));
+      process.exit(0);`,
+    ],
+    { env: { ...process.env, ...env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" },
+  );
+  const output = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
+  return {
+    child,
+    line: async (): Promise<string | undefined> => (await output.read()).value?.trim(),
+    goOn: (): void => {
+      child.stdin.write("\n");
+      child.stdin.flush();
+    },
+  };
+};
+
+test("a clone that another run still reads survives its replacement", async () => {
+  const reader = otherRun(remote);
+  try {
+    expect(await reader.line()).toBe("opened");
+    const { current } = await cacheSlot(remote);
+    await pointAtMissingRemote(current!);
+
+    expect(await cloneOrFetch(remote)).not.toBe(current!);
+
+    reader.goOn();
+    expect(await reader.line()).toBe(firstSha);
+  } finally {
+    reader.child.kill();
+  }
+});
+
+// Stands in for ssh: runs `before`, then the remote command on this machine.
+const sshStub = async (name: string, before: string): Promise<string> => {
+  const path = join(tmp, "bin", name);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `#!/bin/sh\n${before}\nfor last; do :; done\nexec sh -c "$last"\n`);
+  await chmod(path, 0o755);
+  return path;
+};
+
+const sshUrl = (): string => `ssh://niksi-test.invalid${remote}`;
+
+test("a clone that another run is still writing survives a second run", async () => {
+  const started = join(tmp, "started");
+  const released = join(tmp, "released");
+  const slow = await sshStub(
+    "slow-ssh",
+    `touch '${started}'\nwhile [ ! -f '${released}' ]; do sleep 0.05; done`,
+  );
+  const writer = otherRun(sshUrl(), { GIT_SSH_COMMAND: slow });
+  try {
+    while (!(await Bun.file(started).exists())) await Bun.sleep(20);
+
+    process.env.GIT_SSH_COMMAND = await sshStub("ssh", "");
+    const clone = await cloneOrFetch(sshUrl());
+    expect(await readdir(dirname(clone))).toHaveLength(2);
+
+    await writeFile(released, "");
+    expect(await writer.line()).toBe("opened");
+    writer.goOn();
+    expect(await writer.line()).toBe(firstSha);
+    expect(await readdir(dirname(clone))).toEqual([basename(clone)]);
+  } finally {
+    await writeFile(released, "");
+    writer.child.kill();
+  }
+});
+
+test("a short network failure does not replace the cached clone", async () => {
+  const offline = join(tmp, "offline");
+  process.env.GIT_SSH_COMMAND = await sshStub(
+    "ssh",
+    `if [ -f '${offline}' ]; then rm '${offline}'; exit 255; fi`,
+  );
+  const clone = await cloneOrFetch(sshUrl());
+  const secondSha = await addSecondCommit();
+  await writeFile(offline, "");
+
+  expect(await cloneOrFetch(sshUrl())).toBe(clone);
+
+  expect(await Bun.file(offline).exists()).toBe(false);
+  expect(await headCommit(clone, "main")).toBe(secondSha);
+  expect(await readdir(dirname(clone))).toEqual([basename(clone)]);
+});
+
+test("a clone whose refs stay locked is replaced without another fetch", async () => {
+  const { log, ssh } = await fakeSsh();
+  process.env.GIT_SSH_COMMAND = ssh;
+  const clone = await cloneOrFetch(sshUrl());
+  const lock = join(clone, ".git", "refs", "remotes", "origin", "main.lock");
+  await mkdir(dirname(lock), { recursive: true });
+  await writeFile(lock, "");
+  const secondSha = await addSecondCommit();
+  await rm(log);
+
+  const replacement = await cloneOrFetch(sshUrl());
+
+  expect(replacement).not.toBe(clone);
+  expect(await headCommit(replacement, "main")).toBe(secondSha);
+  // 3 refused fetches and the new clone.
+  expect(await sshCalls(log)).toHaveLength(4);
+  expect(await Bun.file(lock).exists()).toBe(true);
 });
 
 const lookalikeSources = async (): Promise<{
@@ -486,13 +646,7 @@ test("an unreachable https clone falls back to the ssh address", async () => {
 // An ssh that records its arguments, then runs the remote command on this machine.
 const fakeSsh = async (): Promise<{ log: string; ssh: string }> => {
   const log = join(tmp, "ssh.log");
-  const ssh = join(tmp, "bin", "ssh");
-  await mkdir(join(tmp, "bin"));
-  await writeFile(
-    ssh,
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nfor last; do :; done\nexec sh -c "$last"\n`,
-  );
-  await chmod(ssh, 0o755);
+  const ssh = await sshStub("ssh", `printf '%s\\n' "$*" >> '${log}'`);
   await $`git -C ${remote} config uploadpack.allowFilter true`.quiet();
   return { log, ssh };
 };

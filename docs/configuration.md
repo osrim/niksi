@@ -138,13 +138,16 @@ A `niksi.json` that isn't a JSON object, has a value of the wrong type, or has a
 | global lockfile | `~/.config/niksi/niksi-lock.json` | `XDG_CONFIG_HOME` |
 | store | `~/.local/share/niksi/store` | `XDG_DATA_HOME` |
 | config | `~/.config/niksi/config.json` | `XDG_CONFIG_HOME` |
+| clone cache | `~/.cache/niksi/repos` | `XDG_CACHE_HOME` |
 | update-check cache | `~/.cache/niksi/last-update-check` | `XDG_CACHE_HOME` |
 
-`NIKSI_HOME` replaces the data and config roots at once. `NIKSI_HOME=/tmp/x` puts the global skills, the global lockfile, the store, and the config under `/tmp/x`. It does not move the cache.
+`NIKSI_HOME` replaces the data and config roots at once. `NIKSI_HOME=/tmp/x` puts the global skills, the global lockfile, the store, and the config under `/tmp/x`. It does not move the caches.
 
 Path variables take absolute paths, and `~` is not expanded. A relative `HOME`, `NIKSI_HOME`, or `CLAUDE_HOME` stops the command with an error. A relative XDG variable counts as unset, so its default applies, as the [XDG Base Directory specification](https://specifications.freedesktop.org/basedir-spec/latest/) requires. `niksi` treats a relative `CODEX_HOME` the same way and uses `~/.codex`.
 
 The store is a download cache. A lockfile entry installs without the network when the store holds its content, and installed skills do not depend on it. `nik prune` deletes unrecorded store entries. It keeps every entry that the global lockfile or the current project's lockfile records. See [commands.md](commands.md#prune).
+
+The clone cache holds a Git clone of each source, so a later run downloads only what changed. You can run `nik` in several worktrees at once: the runs share the cache. `niksi` never cleans it up: a stopped run can leave a folder behind, and so can a clone that was replaced. To free the space, delete `~/.cache/niksi/repos` when no `nik` runs. The next run clones each source again.
 
 ## Lockfile
 

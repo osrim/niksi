@@ -101,6 +101,35 @@ test("a fresh checkout installs every entry with --agent claude --yes", async ()
   expect(again.stdout).not.toMatch(/(local|remote): /u);
 });
 
+test("add and install in several worktrees at once share an empty cache", async () => {
+  const repo = join(tmp, "parallel-source");
+  await makeSkill(repo, "remote");
+  await initRepo(repo);
+  await commitAll(repo, "first");
+  const url = pathToFileURL(repo).href;
+  const origin = await project("parallel-origin");
+  await addLink(origin, url, "remote");
+  const run = cliRunner(join(tmp, "parallel-home"));
+  const adds = await Promise.all(["add-1", "add-2", "add-3"].map((name) => project(name)));
+  const installs = await Promise.all(
+    ["install-1", "install-2", "install-3"].map(async (name) => {
+      const root = await project(name);
+      await cp(join(origin, "niksi-lock.json"), join(root, "niksi-lock.json"));
+      return root;
+    }),
+  );
+
+  const results = await Promise.all([
+    ...adds.map((root) => run(root, "add", url, "remote", "-p", "--agent", "claude", "-y")),
+    ...installs.map((root) => run(root, "install")),
+  ]);
+
+  expect(results.map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0, 0]);
+  for (const root of [...adds, ...installs]) {
+    expect(existsSync(join(root, ".claude", "skills", "remote", "SKILL.md"))).toBe(true);
+  }
+});
+
 test.each([
   ["changed", false],
   ["changed", true],

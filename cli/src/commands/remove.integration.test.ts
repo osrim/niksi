@@ -292,6 +292,20 @@ test("remove --purge deletes the files of a skill that is its own source, after 
   expect(await readLockJson(project)).toEqual({});
 });
 
+test.each([
+  { typed: ["remove", "--purge", "my-notes", "-y"] },
+  { typed: ["uninstall", "--purge", "my-notes", "-y"] },
+  { typed: ["uninstall", "my-notes", "-y", "--purge"] },
+])("$typed deletes the files, wherever --purge stands", async ({ typed }) => {
+  const { project } = await ownSource(typed.join(""));
+
+  const removed = await runCli(project, ...typed);
+
+  expect(removed.exitCode).toBe(0);
+  expect(existsSync(join(project, NOTES))).toBe(false);
+  expect(await readLockJson(project)).toEqual({});
+});
+
 test("remove without -y or a terminal names both ways to go on and changes nothing", async () => {
   const { project } = await ownSource("own-no-terminal");
 

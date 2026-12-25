@@ -4,7 +4,14 @@ import { appendFile, mkdir, mkdtemp, readFile, realpath, rename, rm } from "node
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { $ } from "bun";
-import { cliRunner, makeSkill, type RunCli, type RunResult } from "../test-cli.ts";
+import {
+  cliRunner,
+  commitAll,
+  initRepo,
+  makeSkill,
+  type RunCli,
+  type RunResult,
+} from "../test-cli.ts";
 import { captureEnv } from "../test-env.ts";
 
 let tmp: string;
@@ -167,4 +174,30 @@ test("install takes over an identical folder for an entry that comes back, and k
   expect(edited.exitCode).toBe(1);
   expect(edited.stdout).toContain("Kept your edits (1)");
   expect(await readSkill(folderOf(project))).toEndWith(MINE);
+});
+
+test("each skill of one Git batch is judged on its own", async () => {
+  const project = join(tmp, "batch-project");
+  const repo = join(tmp, "batch-repo");
+  const skills = join(project, ".niksi", "skills");
+  await mkdir(join(project, ".git"), { recursive: true });
+  for (const name of ["different", "fresh", "identical", "proven"]) {
+    await makeSkill(join(repo, "skills"), name);
+  }
+  await initRepo(repo);
+  await commitAll(repo, "one");
+  expect((await add(project, `file://${repo}`, "proven")).exitCode).toBe(0);
+  await dropEntry(project);
+  await makeSkill(join(repo, "skills"), "proven", "next version\n");
+  await commitAll(repo, "two");
+  await makeSkill(skills, "different", MINE);
+  await makeSkill(skills, "identical");
+
+  const added = await add(project, `file://${repo}`, "--all");
+
+  expect(added.exitCode).toBe(1);
+  expect(await recordedNames(project)).toEqual(["fresh", "identical", "proven"]);
+  expect(await readSkill(join(skills, "different"))).toEndWith(MINE);
+  expect(await readSkill(join(skills, "proven"))).toEndWith("next version\n");
+  expect(added.stderr).toContain(join(".niksi", "skills", "different.old"));
 });

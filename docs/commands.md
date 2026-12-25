@@ -693,7 +693,8 @@ An unknown shell exits `2`.
 └
 ```
 
-- Typing filters by name. When no name matches, it filters by the whole description, including the part the row cuts off.
+- Typing filters by name. When no name matches, it filters by the rest of the row, including the part the row cuts off: the path and the description of a skill, or in `adopt` the agents that have it.
+- Skills that share a name show their paths. When the current row cuts a path short, the whole path shows under it.
 - Space selects the current row. Ctrl+A selects every row that matches the filter, and clears them when all of them are selected.
 - A selection stays when you change the filter. The count includes selected rows that the filter hides.
 - Enter confirms. With nothing selected, `add`, `adopt`, and the agent prompt stay open and say what to do. The dependency prompt adds nothing.

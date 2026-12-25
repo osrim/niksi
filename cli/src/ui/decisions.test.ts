@@ -153,14 +153,14 @@ describe("reviewDecisions", () => {
 
     const picked = await reviewDecisions("Install").pickDependencies([
       { selector: "helper", label: "helper", hint: "helps" },
-      { selector: "b/twin", label: "twin  b/twin", hint: "mentioned by demo" },
+      { selector: "b/twin", label: "twin", detail: "b/twin", hint: "mentioned by demo" },
     ]);
 
     expect(picked).toEqual(["helper"]);
     const [{ options, required }] = search.mock.calls[0]!;
-    expect(options.map(({ value, label }) => [value, label])).toEqual([
-      ["helper", "helper"],
-      ["b/twin", "twin  b/twin"],
+    expect(options).toEqual([
+      { value: "helper", label: "helper", hint: "helps" },
+      { value: "b/twin", label: "twin", detail: "b/twin", hint: "mentioned by demo" },
     ]);
     expect(required).toBe(false);
   });

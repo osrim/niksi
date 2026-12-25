@@ -3,7 +3,7 @@ import type { Readable, Writable } from "node:stream";
 import { type CANCEL_SYMBOL, getColumns, getRows, Prompt, type State } from "@clack/core";
 import * as p from "@clack/prompts";
 import { plural } from "../core/plural.ts";
-import { GUIDE_WIDTH, hiddenLine, MIN_WINDOW, windowOf, type Screen } from "./group-picker.ts";
+import { GUIDE_WIDTH, hiddenLine, windowOf, type Screen } from "./group-picker.ts";
 import { wrapInGutter } from "./log.ts";
 import {
   bold,
@@ -27,6 +27,8 @@ import {
 export interface Choice<T extends string = string> {
   value: T;
   label: Printable;
+  // Tells apart two choices with the same label, such as a path.
+  detail?: Printable;
   hint?: Printable;
   disabled?: boolean;
 }
@@ -53,18 +55,30 @@ const MARKER = p.unicodeOr("❯", ">");
 const CARET = p.unicodeOr("▏", "_");
 const SEARCH = "Search: ";
 const FULL_WIDTH_SPACE = "\u3000";
-const HINTS = "type to filter • ↑/↓ move • Space: select • Ctrl+A: all shown • Enter: confirm";
-const SHORT_HINTS = HINTS.replace(" shown", "");
+// The first one that fits the width shows.
+const HINTS = [
+  "type to filter • ↑/↓ move • Space: select • Ctrl+A: all shown • Enter: confirm",
+  "type to filter • ↑/↓ move • Space: select • Ctrl+A: all • Enter: confirm",
+  "↑/↓ move • Space: select • Ctrl+A: all • Enter: confirm",
+  "Space: select • Ctrl+A: all • Enter: confirm",
+  "Space: select • Enter: confirm",
+];
+const HEAD_WIDTH = widthOf(MARKER) + widthOf(p.S_CHECKBOX_INACTIVE) + 2;
+const MIN_DETAIL_WIDTH = 12;
+// The current row, and a count of the hidden rows above and below it.
+const MIN_LIST = 3;
 
 const contains = (text: Printable | undefined, query: string): boolean =>
   String(text ?? "")
     .toLowerCase()
     .includes(query.toLowerCase());
 
-// A hint counts only when no label matches, so a name never drowns in rows that mention it.
+// The rest of a row counts only when no label matches, so a name never drowns in rows that mention it.
 const matching = <T extends string>(options: Choice<T>[], query: string): Choice<T>[] => {
   const named = options.filter(({ label }) => contains(label, query));
-  return named.length > 0 ? named : options.filter(({ hint }) => contains(hint, query));
+  return named.length > 0
+    ? named
+    : options.filter(({ detail, hint }) => contains(detail, query) || contains(hint, query));
 };
 
 const selectable = <T extends string>(options: Choice<T>[]): T[] =>
@@ -107,43 +121,95 @@ const afterKey = <T extends string>(
   return filtered(options, view, query + char);
 };
 
-const renderRow = <T extends string>(
-  { value, label, hint, disabled }: Choice<T>,
-  view: SearchView<T>,
-  { width, column }: { width: number; column: number },
+interface RowLayout {
+  width: number;
+  // Where the hints start.
+  column: number;
+}
+
+const wholeName = <T extends string>({ label, detail }: Choice<T>): SafeText =>
+  detail === undefined ? safe`${label}` : safe`${label}  ${detail}`;
+
+const layoutOf = <T extends string>(rows: Choice<T>[], width: number): RowLayout => ({
+  width: Math.max(width - HEAD_WIDTH, 1),
+  column: Math.min(Math.max(...rows.map((row) => widthOf(wholeName(row)))), Math.floor(width / 2)),
+});
+
+// A long detail loses its middle, so the hint stays in view.
+const fittedName = <T extends string>(
+  choice: Choice<T>,
+  { width, column }: RowLayout,
 ): SafeText => {
+  const { label, detail } = choice;
+  if (detail === undefined) return truncate(label, width);
+  const room = Math.max(column - widthOf(label) - 2, MIN_DETAIL_WIDTH);
+  return truncate(safe`${label}  ${truncate(detail, room, { position: "middle" })}`, width);
+};
+
+const renderRow = <T extends string>(
+  choice: Choice<T>,
+  view: SearchView<T>,
+  layout: RowLayout,
+): SafeText => {
+  const { value, hint, disabled } = choice;
   const marker = value === view.focused ? cyan(MARKER) : pad("", widthOf(MARKER));
   const box = view.value.includes(value)
     ? green(p.S_CHECKBOX_SELECTED)
     : dim(p.S_CHECKBOX_INACTIVE);
   const head = safe`${marker} ${disabled ? pad("", widthOf(p.S_CHECKBOX_INACTIVE)) : box} `;
-  const name = disabled ? dim(label) : safe`${label}`;
-  const row = hint === undefined ? name : safe`${pad(name, column)}  ${dim(hint)}`;
-  return truncate(safe`${head}${row}`, width, { preferTruncationOnSpace: true });
+  const fitted = fittedName(choice, layout);
+  const name = disabled ? dim(fitted) : fitted;
+  const row = hint === undefined ? name : safe`${pad(name, layout.column)}  ${dim(hint)}`;
+  return safe`${head}${truncate(row, layout.width, { preferTruncationOnSpace: true })}`;
+};
+
+// When the current row cuts its name, these lines under it show all of it.
+const wholeNameLines = <T extends string>(choice: Choice<T>, layout: RowLayout): SafeText[] => {
+  const whole = wholeName(choice);
+  if (widthOf(fittedName(choice, layout)) === widthOf(whole)) return [];
+  return wrapInGutter(render(whole), layout.width)
+    .split("\n")
+    .map((line) => safe`${pad("", HEAD_WIDTH)}${dim(recolored(line))}`);
+};
+
+interface RowList<T extends string> {
+  rows: Choice<T>[];
+  cursor: number;
+  layout: RowLayout;
+  under: SafeText[];
+}
+
+const rowList = <T extends string>(
+  options: Choice<T>[],
+  view: SearchView<T>,
+  width: number,
+): RowList<T> => {
+  const rows = matching(options, view.query);
+  const focused = rows.findIndex(({ value }) => value === view.focused);
+  const layout = layoutOf(rows, width);
+  return {
+    rows,
+    cursor: Math.max(focused, 0),
+    layout,
+    under: focused === -1 ? [] : wholeNameLines(rows[focused]!, layout),
+  };
 };
 
 const renderRows = <T extends string>(
-  config: SearchPickerConfig<T>,
+  { rows, cursor, layout, under }: RowList<T>,
   view: SearchView<T>,
-  { width, height }: { width: number; height: number },
+  { height, noun }: { height: number; noun: string },
 ): SafeText[] => {
-  const rows = matching(config.options, view.query);
-  if (rows.length === 0) {
-    return [dim(`No ${config.noun} matches. Press Backspace to widen the search.`)];
+  const size = height - under.length;
+  if (size < MIN_LIST && rows.length > size) {
+    return [renderRow(rows[cursor]!, view, layout), ...under].slice(0, height);
   }
-  const cursor = Math.max(
-    rows.findIndex(({ value }) => value === view.focused),
-    0,
-  );
-  const { start, end } = windowOf(rows.length, cursor, Math.max(height, MIN_WINDOW));
-  const column = Math.min(
-    Math.max(...rows.map(({ label }) => widthOf(label))),
-    Math.floor(width / 2),
-  );
+  const { start, end } = windowOf(rows.length, cursor, size);
+  const shown = rows.slice(start, end).map((row) => renderRow(row, view, layout));
   return [
-    ...hiddenLine(start, "↑", config.noun),
-    ...rows.slice(start, end).map((row) => renderRow(row, view, { width, column })),
-    ...hiddenLine(rows.length - end, "↓", config.noun),
+    ...hiddenLine(start, "↑", noun),
+    ...shown.toSpliced(cursor - start + 1, 0, ...under),
+    ...hiddenLine(rows.length - end, "↓", noun),
   ];
 };
 
@@ -162,9 +228,68 @@ const picksOf = <T extends string>(
 ): Printable => {
   if (value.length === 0) return "none";
   if (echo) return echo(value);
-  return joinText(
-    options.filter((option) => value.includes(option.value)).map(({ label }) => label),
-  );
+  return joinText(options.filter((option) => value.includes(option.value)).map(wholeName));
+};
+
+interface FrameLine {
+  text: string;
+  // A terminal that is too short leaves out the lowest number first. A line without one stays.
+  spare?: number;
+}
+
+const footerLines = (view: SearchView, width: number): FrameLine[] => {
+  if (view.state === "error") {
+    const [problem = "", ...details] = wrapInGutter(render(view.error), width).split("\n");
+    return [
+      { text: safe`${orange(p.S_BAR_END)}  ${orange(problem)}`.painted },
+      ...details.map((line) => ({ text: `   ${orange(line).painted}` })),
+    ];
+  }
+  const hints = HINTS.find((line) => widthOf(line) <= width) ?? HINTS.at(-1)!;
+  return [
+    { text: safe`${cyan(p.S_BAR)}  ${dim(truncate(hints, width))}`.painted, spare: 3 },
+    { text: cyan(p.S_BAR_END).painted, spare: 4 },
+  ];
+};
+
+const renderOpen = <T extends string>(
+  config: SearchPickerConfig<T>,
+  view: SearchView<T>,
+  { columns, rows }: Screen,
+): string => {
+  const width = Math.max(columns - GUIDE_WIDTH, 1);
+  const bar = (view.state === "error" ? orange : cyan)(p.S_BAR);
+  const framed = (line: Printable): string => safe`${bar}  ${line}`.painted;
+  const room = Math.max(width - widthOf(SEARCH) - widthOf(CARET), 1);
+  const query = view.query === "" ? "" : bold(truncate(view.query, room, { position: "middle" }));
+  const above: FrameLine[] = [
+    { text: dim(p.S_BAR).painted, spare: 1 },
+    { text: `${p.symbol(view.state)}  ${truncate(config.message, width).painted}`, spare: 6 },
+    { text: framed(safe`${SEARCH}${query}${cyan(CARET)}`) },
+  ];
+  const below: FrameLine[] = [
+    { text: bar.painted, spare: 2 },
+    { text: framed(truncate(countLine(config, view), width)), spare: 5 },
+    ...footerLines(view, width),
+    { text: "" },
+  ];
+
+  const fixed = [...above, ...below];
+  const spares = fixed
+    .filter(({ spare }) => spare !== undefined)
+    .toSorted((a, b) => a.spare! - b.spare!);
+  const list = rowList(config.options, view, width);
+  const excess = fixed.length + MIN_LIST + list.under.length - rows;
+  const omitted = new Set(spares.slice(0, Math.max(excess, 0)));
+  const height = Math.max(rows - fixed.length + omitted.size, 1);
+  const none = `No ${config.noun} matches. Press Backspace to widen the search.`;
+  const shown =
+    list.rows.length === 0
+      ? wrapInGutter(none, width).split("\n").map(dim).slice(0, height)
+      : renderRows(list, view, { height, noun: config.noun });
+  const kept = (lines: FrameLine[]): string[] =>
+    lines.filter((line) => !omitted.has(line)).map(({ text }) => text);
+  return [...kept(above), ...shown.map(framed), ...kept(below)].join("\n");
 };
 
 export const renderSearchPicker = <T extends string>(
@@ -172,41 +297,16 @@ export const renderSearchPicker = <T extends string>(
   view: SearchView<T>,
   screen: Screen,
 ): string => {
-  const width = screen.columns - GUIDE_WIDTH;
+  if (view.state !== "submit" && view.state !== "cancel") return renderOpen(config, view, screen);
   const guide = dim(p.S_BAR).painted;
-  const failed = view.state === "error";
-  const open = view.state !== "submit" && view.state !== "cancel";
-  const bar = open ? (failed ? orange : cyan)(p.S_BAR).painted : guide;
-  const wrapped = (text: Printable): string[] => wrapInGutter(render(text), width).split("\n");
-  const framed = (lines: string[]): string[] => lines.map((line) => `${bar}  ${line}`);
+  const wrapped = (text: Printable): string[] =>
+    wrapInGutter(render(text), screen.columns - GUIDE_WIDTH).split("\n");
+  const framed = (lines: string[]): string[] => lines.map((line) => `${guide}  ${line}`);
   const [title = "", ...rest] = wrapped(config.message);
   const header = [guide, `${p.symbol(view.state)}  ${title}`, ...framed(rest)];
   if (view.state === "cancel") return [...header, guide].join("\n");
-  if (view.state === "submit") {
-    const picks = wrapped(picksOf(config, view.value)).map((line) => dim(recolored(line)).painted);
-    return [...header, ...framed(picks)].join("\n");
-  }
-
-  const room = width - widthOf(SEARCH) - widthOf(CARET);
-  const query = truncate(view.query, room, { position: "middle" });
-  const search = safe`${SEARCH}${view.query === "" ? "" : bold(query)}${cyan(CARET)}`.painted;
-  const [problem = "", ...details] = wrapped(view.error);
-  const footer = failed
-    ? [
-        safe`${orange(p.S_BAR_END)}  ${orange(problem)}`.painted,
-        ...details.map((line) => `   ${orange(line).painted}`),
-      ]
-    : [
-        ...framed(
-          wrapped(widthOf(HINTS) <= width ? HINTS : SHORT_HINTS).map((line) => dim(line).painted),
-        ),
-        cyan(p.S_BAR_END).painted,
-      ];
-  const above = [...header, ...framed([search])];
-  const below = [bar, ...framed([countLine(config, view)]), ...footer, ""];
-  const height = screen.rows - above.length - below.length;
-  const rows = renderRows(config, view, { width, height }).map((row) => row.painted);
-  return [...above, ...framed(rows), ...below].join("\n");
+  const picks = wrapped(picksOf(config, view.value)).map((line) => dim(recolored(line)).painted);
+  return [...header, ...framed(picks)].join("\n");
 };
 
 export const searchPicker = async <T extends string>(

@@ -95,6 +95,22 @@ describe("keys", () => {
     expect(await answer).toEqual(["tdd"]);
   });
 
+  test("a path that matches does not hide the descriptions that match", async () => {
+    const options = [
+      { value: "glossary/foo", label: "twin", detail: "glossary/foo", hint: "One." },
+      { value: "other/foo", label: "twin", detail: "other/foo", hint: "Two." },
+      { value: "zebra", label: "zebra", hint: "Find our glossary." },
+    ];
+    const answer = open({ options });
+
+    const shown = await press(..."glossary");
+
+    expect(shown).toContain("2 of 3 match");
+    expect(shown).toContain("zebra");
+    await press(CTRL_C);
+    await answer;
+  });
+
   test("a selection survives a change of filter, and the count shows it", async () => {
     const answer = open();
 
@@ -242,6 +258,66 @@ describe("screen", () => {
       expect(row).toEndWith("…");
       expect(Bun.stringWidth(row)).toBeGreaterThan(screen.columns - 12);
     }
+  });
+
+  test.each([
+    [80, 7],
+    [40, 9],
+    [40, 7],
+    [24, 6],
+    [80, 4],
+  ])("at %ix%i, the search and the current row stay on the screen", (columns, rows) => {
+    for (const state of ["active", "error"] as const) {
+      const error = "Select at least one.";
+      const view = { state, error, query: "skill", focused: "skill-20", value: ["skill-20"] };
+      const lines = frame({ options: many }, view, { columns, rows });
+
+      expect(lines.length).toBeLessThanOrEqual(rows);
+      for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
+      expect(lines).toContain("│  Search: skill▏");
+      expect(lines.some((line) => line.includes("❯ ◼ skill-20"))).toBe(true);
+      if (state === "error") expect(lines.join("\n")).toContain("└  Select at least one.");
+    }
+  });
+
+  test("a narrow terminal lists the keys that fit on one line", () => {
+    expect(frame({}, {}, { columns: 60, rows: 24 }).at(-3)).toBe(
+      "│  ↑/↓ move • Space: select • Ctrl+A: all • Enter: confirm",
+    );
+    expect(frame({}, {}, { columns: 40, rows: 24 }).at(-3)).toBe(
+      "│  Space: select • Enter: confirm",
+    );
+  });
+
+  test.each([
+    ["at the end", (part: string) => `${"shared/".repeat(12)}${part}`],
+    ["in the middle", (part: string) => `${"shared/".repeat(12)}${part}${"/shared".repeat(12)}`],
+  ])("the current row shows all of a long path that differs %s", (_, pathOf) => {
+    const options = ["one", "two"].map((part) => ({
+      value: part,
+      label: "twin",
+      detail: pathOf(part),
+      hint: `Skill ${part}.`,
+    }));
+    for (const columns of [80, 40]) {
+      for (const focused of ["one", "two"]) {
+        const lines = frame({ options }, { focused }, { columns, rows: 24 });
+
+        for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
+        const text = lines.map((line) => line.replace(/^│\s*/u, "")).join("");
+        expect(text).toContain(pathOf(focused));
+        expect(text).toContain("Skill one.");
+        expect(text).toContain("Skill two.");
+      }
+    }
+    expect(frame({ options }, { state: "submit", value: ["one"] }).join("")).toContain("twin");
+  });
+
+  test("a path that fits stays on its row", () => {
+    const options = [{ value: "a/twin", label: "twin", detail: "a/twin", hint: "Twin of a." }];
+    expect(frame({ options }).filter((line) => line.includes("twin"))).toEqual([
+      "│  ❯ ◻ twin  a/twin  Twin of a.",
+    ]);
   });
 
   test("one long name keeps its text and leaves the other descriptions in view", () => {

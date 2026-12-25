@@ -61,10 +61,6 @@ export interface PickerRow {
   mark?: string;
 }
 
-// A skill that its name does not select shows its path.
-const pathLabel = (skill: ListedSkill): string =>
-  skill.selector === skill.name ? "" : `  ${skill.path}`;
-
 const unmanagedMark = (skill: ListedSkill, scope: Scope, agents: AgentId[]): string | undefined => {
   const where = occupiedAgents(skill.name, scope).filter((agent) => agents.includes(agent));
   return where.length === 0 ? undefined : `unmanaged in ${where.join(", ")}`;
@@ -84,7 +80,9 @@ export const skillOption = (row: PickerRow): Choice<string> => {
   const glyph = row.mark === undefined ? "" : safe`  ${softOrange(S_WARN)}`;
   return {
     value: row.skill.selector,
-    label: safe`${name}${pathLabel(row.skill)}${glyph}`,
+    label: safe`${name}${glyph}`,
+    // A skill that its name does not select shows its path.
+    ...(row.skill.selector === row.skill.name ? {} : { detail: row.skill.path }),
     ...(hint === "" ? {} : { hint }),
     ...(row.held === true ? { disabled: true } : {}),
   };

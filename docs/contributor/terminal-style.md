@@ -53,7 +53,7 @@ The questions of `add` and `adopt` say what each option does:
 
 The write confirmation is a select with `Yes` (default), `No`, and `Read files…`. `Read files…` opens the pager and then asks the same question again, so reading adds no question. Its hint is `the scan only matches known patterns. Press q to return`. The pager opens on the alternate screen, so after `q` the question sits under its findings and the paged text leaves nothing in the scrollback. A question with nothing to read stays a yes/no confirm. The session contents are in [security-scan.md](../security-scan.md#reading-files).
 
-In a picker, a letter never changes the selection, and the last line lists the keys that do. The searchable picker marks the current row with `❯` and a selected row with a filled box, so both read without color. A picker counts the rows it hides. When an empty answer has no meaning, Enter keeps the picker open and says what to do. The keys are in [commands.md](../commands.md#pickers).
+In a picker, a letter never changes the selection, and the last line lists the keys that do. The searchable picker marks the current row with `❯` and a selected row with a filled box, so both read without color. A picker counts the rows it hides. When the terminal is too short, the searchable picker leaves out the blank lines, then the keys, then the count, and always shows the search and the current row. When an empty answer has no meaning, Enter keeps the picker open and says what to do. The keys are in [commands.md](../commands.md#pickers).
 
 Cancel exits `130` with `Cancelled.` Completed writes remain completed.
 
@@ -174,7 +174,7 @@ logError(safe`${skillName(name)}: ${block(error.message)}`);
 
 Build a message that holds painted text with `` safe`…` `` or `joinText`. An untagged template drops the color. Measure with `widthOf`, `pad`, and `truncate`, which count the text as it shows.
 
-Ask through `askConfirm`, `askSelect`, and `askMultiselect` in `ui/prompt.ts`. `askMultiselect` opens the searchable picker of `ui/search-picker.ts`, and takes whole descriptions as hints, since the picker cuts them to the width. Lint refuses a direct Clack call, and `escapeControl`, `escapeLine`, and `recolored` outside the output modules. Text for another reader keeps its own escaping: the pager session, the Markdown report, `--json`, and the completion helper.
+Ask through `askConfirm`, `askSelect`, and `askMultiselect` in `ui/prompt.ts`. `askMultiselect` opens the searchable picker of `ui/search-picker.ts`, and takes whole descriptions as hints, since the picker cuts them to the width. Pass what tells two equal labels apart, such as a path, as `detail`, never inside the label: only a label counts as a name in the search. Lint refuses a direct Clack call, and `escapeControl`, `escapeLine`, and `recolored` outside the output modules. Text for another reader keeps its own escaping: the pager session, the Markdown report, `--json`, and the completion helper.
 
 ## Width
 

@@ -94,8 +94,6 @@ interface AgentDef {
   name: string;
   display: string;
   reads: Record<Scope, AgentId[]>;
-  // What a person types before a skill's name to call it. Set only where the agent's docs say so.
-  sigil?: "/" | "$";
   detect: () => boolean;
 }
 
@@ -109,14 +107,12 @@ export const AGENTS: AgentDef[] = [
     name: "claude",
     display: "Claude Code",
     reads: reads(["claude"]),
-    sigil: "/",
     detect: () => existsSync(claudeDir()) || inProject(".claude"),
   },
   {
     name: "codex",
     display: "Codex",
     reads: reads(["universal"]),
-    sigil: "$",
     detect: () =>
       existsSync(envPath("CODEX_HOME", false) ?? userPath(".codex")) ||
       existsSync("/etc/codex") ||
@@ -126,7 +122,6 @@ export const AGENTS: AgentDef[] = [
     name: "cursor",
     display: "Cursor",
     reads: reads(["universal", "claude"]),
-    sigil: "/",
     detect: () => inUserHome(".cursor") || inProject(".cursor"),
   },
   {
@@ -139,7 +134,6 @@ export const AGENTS: AgentDef[] = [
     name: "copilot",
     display: "GitHub Copilot",
     reads: reads(["universal", "claude"], ["universal"]),
-    sigil: "/",
     detect: () => inUserHome(".copilot") || onPath("copilot"),
   },
   {
@@ -158,14 +152,12 @@ export const AGENTS: AgentDef[] = [
     name: "antigravity",
     display: "Antigravity",
     reads: reads(["universal"], []),
-    sigil: "/",
     detect: () => inUserHome(".gemini", "antigravity"),
   },
   {
     name: "droid",
     display: "Factory Droid",
     reads: reads(["universal"]),
-    sigil: "/",
     detect: () => inUserHome(".factory") || inProject(".factory") || onPath("droid"),
   },
   {
@@ -178,7 +170,6 @@ export const AGENTS: AgentDef[] = [
     name: "zed",
     display: "Zed",
     reads: reads(["universal"]),
-    sigil: "/",
     detect: () => existsSync(xdgConfigDir("zed")) || onPath("zed"),
   },
   {
@@ -191,14 +182,12 @@ export const AGENTS: AgentDef[] = [
     name: "kilo",
     display: "Kilo Code",
     reads: reads(["universal"], []),
-    sigil: "/",
     detect: () => inUserHome(".kilo") || inUserHome(".kilocode") || inProject(".kilo"),
   },
   {
     name: "warp",
     display: "Warp",
     reads: reads(["universal", "claude", "opencode"]),
-    sigil: "/",
     detect: () => inUserHome(".warp") || onPath("warp"),
   },
   {
@@ -217,21 +206,18 @@ export const AGENTS: AgentDef[] = [
     name: "kiro",
     display: "Kiro",
     reads: reads(["kiro"]),
-    sigil: "/",
     detect: () => inUserHome(".kiro") || inProject(".kiro") || onPath("kiro"),
   },
   {
     name: "cline",
     display: "Cline",
     reads: reads(["cline", "claude"], ["cline"]),
-    sigil: "/",
     detect: () => inUserHome(".cline") || inProject(".cline"),
   },
   {
     name: "qwen",
     display: "Qwen Code",
     reads: reads(["qwen"]),
-    sigil: "/",
     detect: () => inUserHome(".qwen") || inProject(".qwen"),
   },
   {
@@ -392,28 +378,3 @@ export const unreadWarnings = (value: string | string[] | undefined, scope: Scop
     const dir = shortSkillsDir(scope, homeOf(agent));
     return [`${agent.display} does not read ${dir}. Nothing loads in ${scope} scope.`];
   });
-
-export type AgentToTry = Pick<AgentDef, "display" | "sigil">;
-
-// The agent whose words a hint uses: one named by --agent, else a detected one, else the one the
-// skills directory belongs to. Undefined when no agent got the skill.
-export const agentToTry = (
-  chosen: AgentId[],
-  scope: Scope,
-  flag?: string | string[] | undefined,
-): AgentToTry | undefined => {
-  if (chosen.length === 0) return undefined;
-  const readers = AGENTS.filter((agent) => agent.reads[scope].some((id) => chosen.includes(id)));
-  const tokens = agentTokens(flag);
-  const named = AGENTS.some((agent) => tokens.includes(agent.name));
-  const pools = named
-    ? [readers.filter((agent) => tokens.includes(agent.name))]
-    : [
-        readers.filter((agent) => agent.detect()),
-        readers.filter((agent) => chosen.includes(agent.name as AgentId)),
-      ];
-  const pool = pools.find((agents) => agents.length > 0);
-  if (pool === undefined) return named ? undefined : { display: "your agent" };
-  const { display, sigil } = pool.find((agent) => agent.sigil !== undefined) ?? pool[0]!;
-  return sigil === undefined ? { display } : { display, sigil };
-};

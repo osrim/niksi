@@ -1,37 +1,20 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { afterAll, beforeEach, expect, test } from "bun:test";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configPath } from "../core/config.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import { captureEnv } from "../test-env.ts";
-import { firstAddHint } from "./first-add.ts";
+import { firstAddHint, type NewSkill } from "./first-add.ts";
 import { render } from "./style.ts";
 
-let tmp: string;
-const restoreEnv = captureEnv(
-  "HOME",
-  "NIKSI_HOME",
-  "CLAUDE_HOME",
-  "CODEX_HOME",
-  "XDG_CONFIG_HOME",
-  "PATH",
-);
-
-beforeAll(async () => {
-  tmp = await realpath(await mkdtemp(join(tmpdir(), "niksi-first-add-test-")));
-  process.env.HOME = tmp;
-  process.env.NIKSI_HOME = join(tmp, "niksi-home");
-  process.env.XDG_CONFIG_HOME = join(tmp, "no-xdg");
-  process.env.PATH = join(tmp, "empty-bin");
-  delete process.env.CLAUDE_HOME;
-  delete process.env.CODEX_HOME;
-});
+const tmp = await mkdtemp(join(tmpdir(), "niksi-first-add-test-"));
+const cache = join(tmp, "niksi");
+const marker = join(cache, "first-add-hint");
+const restoreEnv = captureEnv("XDG_CACHE_HOME");
+process.env.XDG_CACHE_HOME = tmp;
 
 beforeEach(async () => {
-  await rm(configPath(), { force: true });
-  await rm(join(tmp, ".claude"), { recursive: true, force: true });
-  await rm(join(tmp, ".agents"), { recursive: true, force: true });
+  await rm(cache, { recursive: true, force: true });
 });
 
 afterAll(async () => {
@@ -39,78 +22,87 @@ afterAll(async () => {
   await rm(tmp, { recursive: true, force: true });
 });
 
-const install = async (name: string, ...frontmatter: string[]): Promise<void> => {
-  for (const root of [".claude", ".agents"]) {
-    const dir = join(tmp, root, "skills", name);
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, "SKILL.md"), ["---", ...frontmatter, "---", "body"].join("\n"));
-  }
-};
+const skill = (name: string, ...frontmatter: string[]): NewSkill => ({
+  name,
+  files: [
+    {
+      path: "SKILL.md",
+      mode: "100644",
+      content: Buffer.from(["---", ...frontmatter, "---", "body"].join("\n")),
+    },
+  ],
+});
+
+const plain = (name: string, ...more: string[]): NewSkill =>
+  skill(name, `name: ${name}`, "description: Tests things.", ...more);
 
 const hint = async (
-  names: string[],
+  skills: NewSkill[],
   agents: AgentId[] = ["claude"],
-  agentFlag?: string,
 ): Promise<string | undefined> => {
-  const line = await firstAddHint(names, { scope: "global", agents, agentFlag });
+  const line = await firstAddHint(skills, agents);
   return line === undefined ? undefined : render(line);
 };
 
-test("the first add says how to call the skill, and the second says nothing", async () => {
-  await install("code-review", "name: code-review");
-  expect(await hint(["code-review"])).toBe(
-    "Try it: type /code-review in Claude Code, or ask for it by name.",
-  );
-  expect(await hint(["code-review"])).toBeUndefined();
-});
+const TYPED = "Try it: type /alpha in Claude Code, or ask for it by name.";
 
-test("the line uses the way the agent calls a skill", async () => {
-  await install("code-review", "name: code-review");
-  expect(await hint(["code-review"], ["universal"], "codex")).toBe(
-    "Try it: type $code-review in Codex, or ask for it by name.",
-  );
-});
-
-test("an agent with no documented call gets words that hold for every agent", async () => {
-  await install("code-review", "name: code-review");
-  expect(await hint(["code-review"], ["universal"], "gemini")).toBe(
-    "Try it: ask your agent to use code-review.",
-  );
+test("only the run that creates the marker gets the line", async () => {
+  const lines = await Promise.all(Array.from({ length: 8 }, () => hint([plain("alpha")])));
+  expect(lines.filter((line) => line !== undefined)).toEqual([TYPED]);
+  expect(await readFile(marker, "utf8")).toBe("");
+  expect(await hint([plain("alpha")])).toBeUndefined();
 });
 
 test.each([
-  ["hidden from the menu", ["name: demo", "user-invocable: false"]],
-  ["hidden from the slash commands", ["name: demo", "disable-slash-command: true"]],
-  ["under another name than its directory", ["name: Demo"]],
-  ["without a name", ["description: x"]],
-])("a skill %s is one to ask for", async (_, frontmatter) => {
-  await install("demo", ...frontmatter);
-  expect(await hint(["demo"])).toBe("Try it: ask your agent to use demo.");
+  ["for another agent", plain("alpha"), ["universal"] as AgentId[]],
+  ["hidden from the user", plain("alpha", "user-invocable: false"), undefined],
+  ["with an odd user-invocable", plain("alpha", "user-invocable: [true]"), undefined],
+  ["without a description", skill("alpha", "name: alpha"), undefined],
+  ["without a name", skill("alpha", "description: x"), undefined],
+  ["declared under another name", skill("alpha", "name: Alpha", "description: x"), undefined],
+])("a skill %s gets the general line", async (_, added, agents) => {
+  expect(await hint([added], agents)).toBe("Try it: ask your agent to use alpha.");
 });
 
-test("a skill the agent may not start on its own is one to type", async () => {
-  await install("deploy", "name: deploy", "disable-model-invocation: true");
-  expect(await hint(["deploy"])).toBe("Try it: type /deploy in Claude Code.");
+test.each(["synced", "anthropic-skills", "code-review", "review", "help", "quit", "design-login"])(
+  "%s, a name of Claude Code itself, gets the general line",
+  async (name) => {
+    expect(await hint([plain(name)])).toBe(`Try it: ask your agent to use ${name}.`);
+  },
+);
+
+test("a skill that an agent may not call by itself is passed over", async () => {
+  const manual = plain("manual", "disable-model-invocation: true");
+  expect(await hint([manual])).toBeUndefined();
+  expect(await hint([manual, plain("alpha")])).toBe(TYPED);
 });
 
-test("the line names the first skill a person can use, and waits for one when there is none", async () => {
-  await install(
-    "neither",
-    "name: neither",
-    "user-invocable: false",
-    "disable-model-invocation: true",
-  );
-  await install("broken", "name: [");
-  expect(await hint(["neither", "broken", "gone"])).toBeUndefined();
-  await install("zulu", "name: zulu");
-  expect(await hint(["neither", "broken", "gone", "zulu"])).toBe(
-    "Try it: type /zulu in Claude Code, or ask for it by name.",
-  );
+test.each([
+  ["broken YAML", skill("alpha", "name: [")],
+  ["a cycle", plain("alpha", "disable-model-invocation: &cycle [*cycle]")],
+  ["no SKILL.md", { name: "alpha", files: [] }],
+])("%s gives no line, and a later add still shows it", async (_, broken) => {
+  expect(await hint([broken])).toBeUndefined();
+  expect(await hint([plain("alpha")])).toBe(TYPED);
 });
 
-test("a path copy and a run that added nothing say nothing", async () => {
-  await install("demo", "name: demo");
-  expect(await hint(["demo"], [])).toBeUndefined();
+test("no new skill or no agent gives no line, and a later add still shows it", async () => {
   expect(await hint([])).toBeUndefined();
-  expect(await hint(["demo"])).toStartWith("Try it: ");
+  expect(await hint([plain("alpha")], [])).toBeUndefined();
+  expect(await hint([plain("alpha")])).toBe(TYPED);
+});
+
+test("no line when the marker cannot be created", async () => {
+  await mkdir(cache);
+  await symlink(join(tmp, "missing"), marker);
+  expect(await hint([plain("alpha")])).toBeUndefined();
+  expect((await lstat(marker)).isSymbolicLink()).toBe(true);
+
+  await rm(marker);
+  await chmod(cache, 0o555);
+  expect(await hint([plain("alpha")])).toBeUndefined();
+
+  await rm(cache, { recursive: true });
+  await writeFile(cache, "a file where the directory belongs");
+  expect(await hint([plain("alpha")])).toBeUndefined();
 });

@@ -96,12 +96,9 @@ When you pick a scope or agents in a prompt, or pass `-g`, `-p`, or `--agent`, `
 ```json
 {
   "scope": "project",
-  "agents": ["claude", "universal"],
-  "addHintShown": true
+  "agents": ["claude", "universal"]
 }
 ```
-
-`addHintShown` notes that `add` has shown [how to use a skill](commands.md#add). Remove it to see the line again. When `niksi` can't save the note, because the file is read-only or fails to parse, `add` leaves the line out and works as usual.
 
 ## Project configuration
 
@@ -155,6 +152,7 @@ A `niksi.json` that isn't a JSON object, has a value of the wrong type, or has a
 | config | `~/.config/niksi/config.json` | `XDG_CONFIG_HOME` |
 | clone cache | `~/.cache/niksi/repos` | `XDG_CACHE_HOME` |
 | update-check cache | `~/.cache/niksi/last-update-check` | `XDG_CACHE_HOME` |
+| note that `add` has shown [how to use a skill](commands.md#add) | `~/.cache/niksi/first-add-hint` | `XDG_CACHE_HOME` |
 
 `NIKSI_HOME` replaces the data and config roots at once. `NIKSI_HOME=/tmp/x` puts the global skills, the global lockfile, the store, and the config under `/tmp/x`. It does not move the caches.
 

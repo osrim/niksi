@@ -30,7 +30,7 @@ cli/src/
   ui/                prompts and the frame, error messages, review, gate, decisions, pager, reports, help, status, destination choices, the first-add hint
   core/
     completion/      completion spec from the registered commands, bash, zsh, and fish scripts, skill names for the helper
-    config.ts        remembered scope and agent choices, and the note that the first-add hint was shown
+    config.ts        remembered scope and agent choices
     patch.ts         a Git patch by file, with secrets masked, for the review and the report
     patch-stat.ts    changed line counts by file, from the masked patch
     limit.ts         a cap on jobs that run at once

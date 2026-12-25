@@ -20,11 +20,14 @@ const sshBatchEnv = (): Record<string, string> => {
   return { GIT_SSH_COMMAND: `${program} -o BatchMode=yes${command.slice(program.length)}` };
 };
 
-// Git runs no askpass program when GIT_ASKPASS is empty, whatever core.askPass and SSH_ASKPASS say. A
+// Everything that keeps Git and ssh from asking. An empty GIT_ASKPASS also overrides core.askPass. A
 // credential helper still answers from what it has stored, and Git Credential Manager opens no window.
 const neverAskEnv = (): Record<string, string> => ({
   ...sshBatchEnv(),
+  GIT_TERMINAL_PROMPT: "0",
   GIT_ASKPASS: "",
+  SSH_ASKPASS: "",
+  SSH_ASKPASS_REQUIRE: "never",
   GCM_INTERACTIVE: "never",
 });
 
@@ -240,8 +243,9 @@ const cloneTo = async (repo: string, dest: string, sshBatch: boolean): Promise<G
   const sshRepo = httpsAttempt.code === 0 ? null : sshAlternate(repo);
   if (!sshRepo) return httpsAttempt;
   await rm(dest, { recursive: true, force: true });
-  // The automatic SSH retry must not request credentials or host-key approval.
-  const sshAttempt = await git([...args, "--", sshRepo, dest], undefined, sshBatchEnv());
+  // Nobody asked for the SSH retry, so it never asks. Git's url.<base>.insteadOf can turn its address
+  // back into an HTTPS one.
+  const sshAttempt = await git([...args, "--", sshRepo, dest], undefined, neverAskEnv());
   return sshAttempt.code === 0 ? sshAttempt : httpsAttempt;
 };
 

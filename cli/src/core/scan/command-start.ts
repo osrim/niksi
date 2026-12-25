@@ -156,6 +156,7 @@ const LEAVES_COMMAND =
   /^(?:without|from|into|in|on|onto|at|of|for|as|that|which|who|against|because|since|via|through|using|than|like|outside|inside|besides|so|where|whereas|although|though|once|next|later|finally|we|they|i|is|are)$/iu;
 // An argument that a sentence does not hold: a flag, a redirect, a path, a URL, or a variable.
 const ARGUMENT = /^(?:-|\d*[<>]|&>)|[/$~=@{]|\w\.\w/u;
+const STARTS_SENTENCE = /[.!?][\]"'`)]*$|^["'`(]*(?:run|execute|use|call|invoke|then|now)$/iu;
 const OPENS_QUOTE = /^(?:-\w*|[^"']*=)?(["'])/u;
 
 // The command that a sentence is in the middle of.
@@ -187,7 +188,9 @@ interface Quoted {
   after: string;
 }
 
-// The quoted argument that word `i` opens, if it is closed. A quote between letters is an apostrophe.
+// The quoted argument that word `i` opens, or undefined unless the next quote clearly closes it. One
+// that starts a word, stands between letters, or is escaped may open another argument or be an
+// apostrophe, and then a second command could follow it.
 const quotedFrom = (
   words: readonly string[],
   i: number,
@@ -195,14 +198,20 @@ const quotedFrom = (
 ): Quoted | undefined => {
   const [opener, quote] = OPENS_QUOTE.exec(words[i]!) ?? [];
   if (opener === undefined || quote === undefined || unclosed.has(quote)) return undefined;
-  const closes = quote === '"' ? /"(?!\w)/u : /'(?!\w)/u;
-  for (let end = i; end < words.length; end++) {
-    const word = words[end]!;
-    if (!closes.test(end === i ? word.slice(opener.length) : word)) continue;
-    return { end, after: word.slice(word.lastIndexOf(quote) + 1) };
+  const own = words[i]!.slice(opener.length);
+  const closes = own.indexOf(quote);
+  if (closes !== -1) {
+    return own[closes - 1] === "\\" ? undefined : { end: i, after: own.slice(closes + 1) };
   }
-  unclosed.add(quote);
-  return undefined;
+  const end = words.findIndex((word, n) => n > i && word.includes(quote));
+  if (end === -1) {
+    unclosed.add(quote);
+    return undefined;
+  }
+  const word = words[end]!;
+  const at = word.indexOf(quote);
+  const clear = at > 0 && word[at - 1] !== "\\" && !/\w/u.test(word[at + 1] ?? "");
+  return clear ? { end, after: word.slice(at + 1) } : undefined;
 };
 
 // Where the command that holds each word of a sentence starts, wrappers and the pipe that feeds it
@@ -233,7 +242,12 @@ const readHolders = ({ commands }: Statement): { index: number; holder: number |
       }
       if (open && (quoted || FLAG_OR_REDIRECT.test(word))) open.shown = true;
       const holder = open && (open.shown || open.plain < 2) ? open.start : undefined;
-      for (let at = i; at <= end; at++) read.push({ index: starts[at]!, holder });
+      let held = holder;
+      for (let at = i; at <= end; at++) {
+        read.push({ index: starts[at]!, holder: held });
+        // A sentence inside the quotes can name a command of its own.
+        if (end > i && STARTS_SENTENCE.test(words[at]!)) held = undefined;
+      }
       if (open && ARGUMENT.test(word)) open.shown = true;
       else if (open && !names) open.plain++;
       if (ENDS_CLAUSE.test(after)) open = undefined;
@@ -263,29 +277,42 @@ const spanReach = ({ text, index, commands }: Statement): { from: number; to: nu
 // it the same.
 const QUOTE_REACH = 1000;
 
-// Where the command starts whose quoted argument holds `index`, as in `curl -H "a; b" URL`: a code
-// span splits at a separator inside quotes too. Undefined when no quote is open there, or the span
-// does not close it.
-const quotingCommand = (text: string, index: number): number | undefined => {
+const BEFORE_QUOTE = /[\s=([{,:]/u;
+const AFTER_QUOTE = /[\s;&|)\]},:]/u;
+
+// The command whose quoted argument is open at `index`, as in `curl -H "a; b" URL`: a code span splits
+// at a separator inside quotes too. The command goes on at `closes`, and text inside the quotes can
+// name a command of its own. Undefined when no quote is open there, or when a quote of the span does
+// not clearly open or close an argument, because a second command could follow.
+const quotingCommand = (
+  text: string,
+  index: number,
+): { start: number; closes: number } | undefined => {
   const base = Math.max(0, index - QUOTE_REACH);
   const near = text.slice(base, index + QUOTE_REACH);
   const at = index - base;
   const from = near.lastIndexOf("`", at - 1) + 1;
-  if (from === 0) return undefined;
+  const to = near.indexOf("`", at);
+  if (from === 0 || to === -1) return undefined;
   let start = from;
   let quote: string | undefined;
-  for (let i = from; i < near.length; i++) {
+  let closes: number | undefined;
+  for (let i = from; i < to; i++) {
     const ch = near[i]!;
-    if (ch === "`" || (i >= at && quote === undefined)) return undefined;
-    if (ch === "\\" && quote !== "'") i++;
-    else if (quote === undefined && ";&|".includes(ch)) start = i + 1;
-    else if (quote === undefined && "\"'".includes(ch)) quote = ch;
-    else if (ch === quote) {
-      if (i >= at) return "[{\"'".includes(near[start]!) ? undefined : base + start;
+    if (i === at && (quote === undefined || "[{\"'".includes(near[start]!))) return undefined;
+    if (ch === "\\") return undefined;
+    if (ch === quote) {
+      if (i + 1 < to && !AFTER_QUOTE.test(near[i + 1]!)) return undefined;
       quote = undefined;
-    }
+      if (i >= at) closes ??= i;
+    } else if (quote === undefined && "\"'".includes(ch)) {
+      if (i > from && !BEFORE_QUOTE.test(near[i - 1]!)) return undefined;
+      quote = ch;
+    } else if (quote === undefined && ";&|".includes(ch) && i < at) start = i + 1;
   }
-  return undefined;
+  return quote === undefined && closes !== undefined
+    ? { start: base + start, closes: base + closes }
+    : undefined;
 };
 
 // Where the command that holds a match in Markdown prose starts, for a rule that matches a path, a
@@ -303,7 +330,7 @@ export const holderStarts = (file: TextFile): ((index: number) => number) => {
     const reading = known.get(statement) ?? read(statement);
     known.set(statement, reading);
     const { span, quoting, words } = reading;
-    if (quoting !== undefined) return quoting;
+    if (quoting && index > quoting.closes) return quoting.start;
     if (span && index <= span.to) return index >= span.from ? statement.index : index;
     return words[lastAtOrBefore(words, index, (word) => word.index)]?.holder ?? index;
   };

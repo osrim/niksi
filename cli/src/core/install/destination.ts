@@ -150,14 +150,18 @@ export const modifiedSkills = (skills: InstalledSkill[], scope: Scope): Promise<
 
 // Modified skills with a directory that niksi can't prove it wrote as it is, so replacing it can
 // lose edits.
-export const editedSkills = (skills: InstalledSkill[], scope: Scope): Promise<Set<string>> =>
-  namesWhere(skills, async (skill) => {
+export const editedSkills = (skills: InstalledSkill[], scope: Scope): Promise<Set<string>> => {
+  const isEdited = async (skill: InstalledSkill): Promise<boolean> => {
     const recorded = await recordOf(scope, skill.name);
     for (const path of await differingPaths(skill, scope)) {
       if ((await directoryState(scope, recorded, path)) !== "unchanged") return true;
     }
     return false;
-  });
+  };
+  // One folder that can't be read must not stop the batch. Each write reads the folder again first,
+  // so it fails for this skill alone.
+  return namesWhere(skills, (skill) => isEdited(skill).catch(() => false));
+};
 
 // True when every place `install` would write already holds the recorded content.
 export const skillInPlace = async (
@@ -210,7 +214,9 @@ export const recordedPaths = async (skill: InstalledSkill, scope: Scope): Promis
   return placement.agents.map((agent) => skillPath(skill.name, scope, agent));
 };
 
-export const localSourcePath = (skill: InstalledSkill): string | undefined =>
+export const localSourcePath = (
+  skill: Pick<InstalledSkill, "source" | "path">,
+): string | undefined =>
   skill.source.startsWith(LOCAL_PREFIX) ? join(coordinateFor(skill.source), skill.path) : undefined;
 
 export const localSourceDir = async (skill: InstalledSkill): Promise<string | undefined> => {

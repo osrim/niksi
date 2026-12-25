@@ -14,7 +14,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { shellWord } from "../core/shell-word.ts";
 import {
+  cli,
+  cliEnv,
   cliRunner,
   commitAll,
   initRepo,
@@ -22,6 +25,7 @@ import {
   tagHead,
   terminalRunner,
   type RunCli,
+  type RunResult,
   type RunTerminal,
 } from "../test-cli.ts";
 
@@ -66,17 +70,23 @@ const freshProject = async (name: string): Promise<string> => {
   return dir;
 };
 
-// Everything in the project, and what the home holds besides the clone cache, so any write shows.
+// Of the cache, only what nik keeps besides its clones counts: Bun has a cache of its own there.
+const isLasting = (path: string): boolean =>
+  path.startsWith(".cache")
+    ? path.startsWith(".cache/niksi/") && !path.startsWith(".cache/niksi/repos")
+    : path.startsWith(".") || path.startsWith("niksi-home");
+
+const writtenAtHome = async (): Promise<string[]> =>
+  (await readdir(tmp, { recursive: true })).filter(isLasting);
+
 const written = async (project: string): Promise<string[]> => [
   ...(await readdir(project, { recursive: true })),
-  ...(await readdir(tmp)).filter(
-    (name) => (name.startsWith(".") && name !== ".cache") || name === "niksi-home",
-  ),
+  ...(await writtenAtHome()),
 ];
 
 const snapshot = async (dir: string): Promise<string[]> => {
   const names = (await readdir(dir, { recursive: true })).toSorted();
-  const kept = names.filter((name) => !name.startsWith(".cache"));
+  const kept = names.filter((name) => !name.startsWith(".cache") || isLasting(name));
   return Promise.all(kept.map(async (name) => `${name} ${(await lstat(join(dir, name))).mtimeMs}`));
 };
 
@@ -150,6 +160,135 @@ test.each([["--list"], ["-p"]])(
     ]);
   },
 );
+
+// Returns the source path of every skill that the command installed.
+const paste = async (project: string, command: string): Promise<string[]> => {
+  const words = [process.execPath, cli].map(shellWord).join(" ");
+  const child = Bun.spawn(["sh", "-c", command.replace(/^nik/u, words)], {
+    cwd: project,
+    env: cliEnv(join(tmp, "paste-home")),
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await child.exited;
+  const lock = await readFile(join(project, "niksi-lock.json"), "utf8").catch(() => "{}");
+  const skills: Record<string, { path: string }> = JSON.parse(lock).skills ?? {};
+  return Object.values(skills).map(({ path }) => path);
+};
+
+describe("what add --list prints works when pasted", () => {
+  test("each first column selects exactly its own skill", async () => {
+    const project = await freshProject("round-trip");
+    const paths = ["one group/pdf", "two/pdf", "A^IB/pdf", "--all", "docs", "it's", "=ls"];
+    const source = join(tmp, "round-trip-kit");
+    for (const path of paths) {
+      await mkdir(join(source, path), { recursive: true });
+      await writeFile(join(source, path, "SKILL.md"), `---\ndescription: at ${path}\n---\n`);
+    }
+
+    await mkdir(join(source, "A\tB/pdf"), { recursive: true });
+    await writeFile(join(source, "A\tB/pdf/SKILL.md"), "---\ndescription: at a tab\n---\n");
+
+    const listed = await runCli(project, "add", source, "--list");
+
+    expect(listed.stdout).not.toContain("at a tab");
+    expect(listed.stdout).toContain(
+      "●  1 skill can't be added by name, because its path has a control character:\n│    A^IB/pdf\n",
+    );
+    const rows = [...listed.stdout.matchAll(/^│ {4}(?<word>.+?) +at (?<path>.+)$/gmu)];
+    expect(rows.map((row) => row.groups!.path).toSorted()).toEqual(paths.toSorted());
+    for (const [index, { groups }] of rows.entries()) {
+      const added = await paste(
+        await freshProject(`round-trip-${index}`),
+        `nik add ${source} ${groups!.word} -p --copy --agent claude -y`,
+      );
+      // A lockfile path has no leading slash.
+      expect(added).toEqual([join(source, groups!.path!).slice(1)]);
+    }
+  });
+
+  test("so do the names in the errors of a wrong and a shared name", async () => {
+    const project = await freshProject("refused");
+    for (const path of ["one group/pdf", "two/pdf", "--all"]) {
+      await mkdir(join(project, "kit", path), { recursive: true });
+      await writeFile(join(project, "kit", path, "SKILL.md"), "---\ndescription: test\n---\n");
+    }
+    const run = cliRunner(join(tmp, "refused-home"));
+    const wrong = await run(project, "add", "./kit", "zzz", "-g", "--agent", "claude", "-y");
+    expect(wrong.stderr).toContain("Skills: ./--all, 'one group/pdf', two/pdf");
+    const shared = await run(project, "add", "./kit", "pdf", "-g", "--agent", "claude", "-y");
+    expect(shared.stderr).toContain("Pass a path:\n│    'one group/pdf'\n│    two/pdf");
+  });
+
+  test.each([["-p"], ["-g"]])("the last line keeps %s", async (scope) => {
+    const { stdout } = await runCli(
+      await freshProject(`hint${scope}`),
+      "add",
+      url,
+      "--list",
+      scope,
+    );
+    expect(stdout).toContain(`└  Add skills with \`nik add ${url} <skill>... ${scope}\`.\n`);
+  });
+});
+
+test("add --list never opens a login prompt of Git, and still asks a credential helper", async () => {
+  const log = join(tmp, "asked.log");
+  const stub = async (name: string, says: string): Promise<string> => {
+    const path = join(tmp, name);
+    await writeFile(path, `#!/bin/sh\necho "${says}" >> '${log}'\nexit 1\n`);
+    await chmod(path, 0o755);
+    return path;
+  };
+  const askpass = await stub("askpass", "askpass");
+  const helper = await stub("helper", "helper $1 $GCM_INTERACTIVE");
+  const server = Bun.serve({
+    port: 0,
+    fetch: () =>
+      new Response("", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="x"' } }),
+  });
+  const listFrom = async (base: string): Promise<RunResult> => {
+    const run = cliRunner(join(tmp, "askpass-home"), {
+      GIT_ASKPASS: askpass,
+      SSH_ASKPASS: askpass,
+      GIT_SSH_COMMAND: "false",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_COUNT: "4",
+      GIT_CONFIG_KEY_0: `url.${base}.insteadOf`,
+      GIT_CONFIG_VALUE_0: "https://niksi-test.invalid/",
+      GIT_CONFIG_KEY_1: "core.askPass",
+      GIT_CONFIG_VALUE_1: askpass,
+      GIT_CONFIG_KEY_2: "credential.helper",
+      GIT_CONFIG_VALUE_2: helper,
+      // Git also applies this to the SSH address of the retry, which then asks over HTTP.
+      GIT_CONFIG_KEY_3: `url.${base}.insteadOf`,
+      GIT_CONFIG_VALUE_3: "git@niksi-test.invalid:",
+    });
+    const project = await freshProject("askpass-project");
+    return run(project, "add", "https://niksi-test.invalid/origin", "--list");
+  };
+  const asked = async (): Promise<string[]> => {
+    const lines = (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean);
+    await rm(log, { force: true });
+    return lines;
+  };
+  const locked = `http://127.0.0.1:${server.port}/`;
+  try {
+    const cloning = await listFrom(locked);
+    expect(cloning.exitCode).toBe(1);
+    expect(cloning.stderr).toContain("a git credential helper that can read them");
+    expect(await asked()).toEqual(["helper get never", "helper get never"]);
+
+    expect((await listFrom(`${pathToFileURL(tmp).href}/`)).exitCode).toBe(0);
+    const fetching = await listFrom(locked);
+    expect(fetching.exitCode).toBe(1);
+    const calls = await asked();
+    expect(calls.length).toBeGreaterThan(1);
+    expect(new Set(calls)).toEqual(new Set(["helper get never"]));
+  } finally {
+    await server.stop(true);
+  }
+});
 
 describe("add --list reads", () => {
   test("a pinned ref", async () => {

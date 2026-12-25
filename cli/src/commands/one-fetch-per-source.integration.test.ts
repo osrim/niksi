@@ -589,12 +589,9 @@ test.each([
 });
 
 // macOS can't write a name that is not UTF-8 to disk, so these files exist in Git alone.
-const commitInvalidNames = async (repo: string, dirs: string[]): Promise<void> => {
-  const blob = (await $`git -C ${repo} rev-parse HEAD:good/notes.md`.text()).trim();
-  const records = dirs.flatMap((dir) => [
-    Buffer.from(`100644 ${blob}\t${dir}/`),
-    Buffer.from([0xff, 0]),
-  ]);
+const commitIndexed = async (repo: string, blob: string, paths: Buffer[][]): Promise<void> => {
+  const oid = (await $`git -C ${repo} rev-parse ${blob}`.text()).trim();
+  const records = paths.flatMap((path) => [Buffer.from(`100644 ${oid}\t`), ...path, Buffer.of(0)]);
   await $`git -C ${repo} update-index -z --index-info < ${Buffer.concat(records)}`.quiet();
   await $`git -C ${repo} -c commit.gpgsign=false -c user.email=t@example.com -c user.name=t commit -q -m names`
     .env({ ...process.env, GIT_COMMITTER_DATE: `@${FIXTURE_COMMIT_TIME} +0000` })
@@ -615,7 +612,11 @@ describe("paths that Git or niksi can't read", () => {
       await writeFile(join(repo, dir, "notes.md"), `${skill} notes ${version}\n`);
     }
     await commitAll(repo, version);
-    await commitInvalidNames(repo, ["docs", "broken"]);
+    await commitIndexed(
+      repo,
+      "HEAD:good/notes.md",
+      ["docs/", "broken/"].map((dir) => [Buffer.from(dir), Buffer.of(0xff)]),
+    );
   };
 
   const expectHealthy = async (root: string, version: string): Promise<void> => {
@@ -790,4 +791,28 @@ describe("a source that is lost after its first skill is cached", () => {
     expect(result.stdout + result.stderr).toContain("gamma: cannot fetch blobs (host not found)");
     expect(await installed(project, "alpha")).toBe("alpha notes two\n");
   });
+});
+
+test("add stops when a manifest has a path that is not UTF-8, and installs no example instead", async () => {
+  const repo = join(tmp, "manifest-source");
+  await makeSkill(join(repo, "examples"), "sample");
+  await writeFile(join(repo, "README.md"), "readme\n");
+  await initRepo(repo);
+  const commit = await commitAll(repo, "one");
+  await commitIndexed(repo, `${commit}:examples/sample/SKILL.md`, [
+    [Buffer.from("skills/odd-"), Buffer.of(0xff), Buffer.from("/SKILL.md")],
+  ]);
+  const project = await makeProject("manifest-project");
+
+  const result = await cliRunner(join(tmp, "manifest-home"))(
+    project,
+    "add",
+    pathToFileURL(repo).href,
+    ...ADD,
+  );
+
+  expect(result.exitCode).toBe(1);
+  expect(result.stdout + result.stderr).toMatch(/a path at [0-9a-f]+ is not valid UTF-8/u);
+  expect(existsSync(join(project, "niksi-lock.json"))).toBeFalse();
+  expect(existsSync(join(project, ".claude"))).toBeFalse();
 });

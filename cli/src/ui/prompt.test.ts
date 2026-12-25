@@ -100,16 +100,14 @@ describe("unwrap", () => {
 
 describe("fail", () => {
   test("before the frame opens, it prints one plain block on stderr and exits 1", () => {
-    expect(() => fail("broken\nFix it.")).toThrow("exit");
-    expect(exits).toEqual([1]);
+    expect(() => fail("broken\nFix it.")).toThrow("exit 1");
     expect(output.stderr()).toBe("broken\nFix it.\n");
     expect(output.stdout()).toBe("");
   });
 
   test("after the frame opens, it logs on stderr and closes the frame on stdout", () => {
     intro("nik demo");
-    expect(() => fail("broken")).toThrow("exit");
-    expect(exits).toEqual([1]);
+    expect(() => fail("broken")).toThrow("exit 1");
     expect(output.stderr()).toContain("broken");
     expect(output.stderr()).not.toContain("└");
     expect(output.stdout()).toStartWith("┌  nik demo");
@@ -159,8 +157,7 @@ describe("outro", () => {
 
 describe("requireTTY", () => {
   test("without a terminal it names the question and the remedy and exits 2", () => {
-    expect(() => requireTTY("nik add needs confirmation", "Pass -y to proceed.")).toThrow("exit");
-    expect(exits).toEqual([2]);
+    expect(() => requireTTY("nik add needs confirmation", "Pass -y to proceed.")).toThrow("exit 2");
     expect(output.text()).toContain(
       "nik add needs confirmation, and there is no terminal to ask.\nPass -y to proceed.",
     );
@@ -168,8 +165,7 @@ describe("requireTTY", () => {
 
   test("in a terminal it lets the prompt run", () => {
     setInteractive(true);
-    requireTTY("nik add needs confirmation", "Pass -y to proceed.");
-    expect(exits).toEqual([]);
+    expect(() => requireTTY("nik add needs confirmation", "Pass -y to proceed.")).not.toThrow();
   });
 
   test.each<[SkillOutcome, number]>([
@@ -183,9 +179,8 @@ describe("requireTTY", () => {
       lockfileChanged: false,
     };
     expect(() => requireTTY("nik add needs confirmation", "Pass -y to proceed.", report)).toThrow(
-      "exit",
+      `exit ${code}`,
     );
-    expect(exits).toEqual([code]);
   });
 });
 

@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { DiscoveredSkill } from "../core/source/discover.ts";
 import { GitSource } from "../core/source/git-source.ts";
 import { listingWith } from "../test-cli.ts";
@@ -10,16 +10,11 @@ const SOURCE = new GitSource("https://github.com/o/r");
 const at = (path: string): DiscoveredSkill => ({ name: path.split("/").at(-1)!, path });
 
 const refusalOf = (run: () => unknown): string => {
-  const exit = spyOn(process, "exit").mockImplementation(() => {
-    throw new Error("exit");
-  });
   const output = captureOutput();
   try {
-    expect(run).toThrow("exit");
-    expect(exit).toHaveBeenCalledWith(1);
+    expect(run).toThrow("exit 1");
     return output.text();
   } finally {
-    exit.mockRestore();
     output.restore();
   }
 };
@@ -42,11 +37,11 @@ test("each refusal says what to type instead, and escapes the text that comes fr
     ],
     [
       ["twin"],
-      "twin has more than one match. Pass a path:\n  plugins/a/skills/twin\n  plugins/t^Ix/skills/twin",
+      "twin has more than one match. Pass a path:\n  plugins/a/skills/twin\n1 skill can't be added by name, because its path has a control character:\n  plugins/t^Ix/skills/twin",
     ],
     [
       ["skills/nope"],
-      "o/r has no skill called skills/nope.\nSkills: demo, plugins/a/skills/twin, ",
+      "o/r has no skill called skills/nope.\nSkills: demo, plugins/a/skills/twin\n1 skill can't be added by name",
     ],
     [["no\tpe", "nada"], "o/r has no skills called no^Ipe, nada."],
     [["dem"], "o/r has no skill called dem.\nDid you mean demo?"],

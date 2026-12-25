@@ -65,7 +65,7 @@ In project scope, `.niksi/.gitignore` keeps the skill directories and the [insta
 
 ## Install record
 
-`niksi` keeps a record of what it last wrote, one file per skill: `.niksi/installed/<skill>.json` in a project, and `installed/<skill>.json` in the [data directory](#paths) for the global scope. It holds the scope and the revision of the skill, its local source if it has one, whether it is a copy, and the path, integrity, inode number, and creation time of each directory and link that `niksi` wrote. [`nik install`](commands.md#install) reads it to tell an old copy from one you edited.
+`niksi` keeps a record of what it last wrote, one file per skill: `.niksi/installed/<skill>.json` in a project, and `installed/<skill>.json` in the [data directory](#paths) for the global scope. It holds the scope and the revision of the skill, whether it is a copy, and the path, inode number, and creation time of each directory and link that `niksi` wrote. For a directory, it also holds the integrity, and the source that the files came from. [`nik install`](commands.md#install) reads it to tell an old copy from one you edited.
 
 - Each checkout has its own record, so two worktrees never share one. Don't commit it: `.niksi/.gitignore` already hides it.
 - The record is not the lockfile. `niksi-lock.json` says what your team wants, and the record says what is on this machine.

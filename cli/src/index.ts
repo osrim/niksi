@@ -7,6 +7,7 @@ import { checkReleaseAgeArgs } from "./core/source/release-age.ts";
 import { suggestCommands } from "./core/suggest.ts";
 import { startUpdateCheck } from "./core/update-check.ts";
 import type { ErrorContext } from "./ui/errors.ts";
+import { exitAfterOutput, RunEnded } from "./ui/exit.ts";
 import { applyCommandHelp, applyRootHelp, type CommandHelp } from "./ui/help.ts";
 import { enforceColorPolicy, printError, safe } from "./ui/style.ts";
 import pkg from "../package.json" with { type: "json" };
@@ -59,10 +60,10 @@ const refuseUnknownCommand: (cli: CAC, name: string, prefix: string) => never = 
     printError(
       "niksi has no search.\nIf you know the repository, run `nik add owner/repo` to pick from its skills.",
     );
-    process.exit(2);
+    throw new RunEnded(2);
   }
   printError(safe`Unknown command: ${name}\n${suggestionFor(cli, name, prefix)}`);
-  process.exit(2);
+  throw new RunEnded(2);
 };
 
 const buildCli = (): CAC => {
@@ -223,11 +224,11 @@ try {
   if (argv[2] === SKILLS_HELPER) {
     const [command = "", ...words] = argv.slice(3);
     for (const name of await completeSkills(command, words)) console.log(name);
-    process.exit(0);
+    throw new RunEnded(0);
   }
   if (argv[2] === "__scan-source" && argv[3] !== undefined) {
     await (await import("./commands/scan-source.ts")).run(argv[3]);
-    process.exit(0);
+    throw new RunEnded(0);
   }
   checkReleaseAgeArgs(argv);
   cli = buildCli();
@@ -240,13 +241,13 @@ try {
   if (cli.options.version) {
     console.info(`nik/${pkg.version} ${process.platform}-${process.arch} bun-v${Bun.version}`);
     await printNotice(notice);
-    process.exit(0);
+    throw new RunEnded(0);
   }
 
   if (cli.options.help) {
     await showHelp(cli, cli.matchedCommand);
     if (!matchedHelp) await printNotice(notice);
-    process.exit(0);
+    throw new RunEnded(0);
   }
 
   if (!cli.matchedCommand) {
@@ -254,7 +255,7 @@ try {
       cli.globalCommand.checkUnknownOptions();
       cli.outputHelp();
       await printNotice(notice);
-      process.exit(0);
+      throw new RunEnded(0);
     }
     refuseUnknownCommand(cli, typed, "nik");
   }
@@ -264,21 +265,23 @@ try {
     printError(
       safe`nik install takes no arguments.\nTo add ${cli.args[0]!}, run \`nik add ${cli.args.join(" ")}\`.`,
     );
-    process.exit(2);
+    throw new RunEnded(2);
   }
   const { name } = cli.matchedCommand;
   if ((name === "prune" || name === "audit") && cli.args.length > 0) {
     printError(`nik ${name} takes no arguments.\nSee \`nik ${name} --help\`.`);
-    process.exit(2);
+    throw new RunEnded(2);
   }
 
   await cli.runMatchedCommand();
   if (!matchedHelp) await printNotice(notice);
 } catch (e) {
-  const [{ describeError }, { exitWithError }] = await Promise.all([
+  if (e instanceof RunEnded) await exitAfterOutput(e.exitCode);
+  const [{ describeError }, { printFailure }] = await Promise.all([
     import("./ui/errors.ts"),
     import("./ui/prompt.ts"),
   ]);
   const { message, exitCode } = describeError(e, errorContext(cli));
-  exitWithError(message, exitCode);
+  printFailure(message);
+  await exitAfterOutput(exitCode);
 }

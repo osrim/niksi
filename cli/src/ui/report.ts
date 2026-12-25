@@ -62,8 +62,9 @@ const sentenceOf = ({ detail, phrase }: Finding): SafeText => {
   return safe`${block(detail.slice(0, start))}${bold(block(detail.slice(start, end)))}${block(detail.slice(end))}`;
 };
 
-const detailOf = (finding: Finding): SafeText => {
+const detailOf = (finding: Finding, section: Severity): SafeText => {
   const marks = [
+    ...(finding.severity === section ? [] : [finding.severity]),
     ...(finding.confidence === "low" ? ["low confidence"] : []),
     ...(finding.accepted ? ["accepted"] : []),
   ];
@@ -71,7 +72,7 @@ const detailOf = (finding: Finding): SafeText => {
   return marks.length > 0 ? safe`${detail}${dim(` (${marks.join(", ")})`)}` : detail;
 };
 
-const renderRuleGroup = (group: Finding[]): SafeText[] => {
+const renderRuleGroup = (group: Finding[], section: Severity): SafeText[] => {
   const { rule, help, hint } = group[0]!;
   const lines = [safe`  ${bold(rule)}: ${help}`];
   const width = group.reduce(
@@ -84,7 +85,7 @@ const renderRuleGroup = (group: Finding[]): SafeText[] => {
     const repeated = finding.file === previous?.file && finding.line === previous?.line;
     const shown = repeated ? "" : where;
     previous = finding;
-    const detail = detailOf(finding);
+    const detail = detailOf(finding, section);
     lines.push(where ? safe`    ${pad(shown, width)}  ${detail}` : safe`    ${detail}`);
   }
   return [...lines, safe`    ${hint}`, safe`    ${dim(`Learn more: ${rulePage(rule)}`)}`];
@@ -95,7 +96,12 @@ export const renderFindingSections = (findings: Finding[]): SafeText[] =>
     const bucket = findings.filter((finding) => finding.severity === severity);
     if (bucket.length === 0) return [];
     const heading = bold(SEVERITY_COLOR[severity](sectionTitle(severity, bucket)));
-    return [joinText([heading, ...byExplanation(bucket).flatMap(renderRuleGroup)], "\n")];
+    return [
+      joinText(
+        [heading, ...byExplanation(bucket).flatMap((group) => renderRuleGroup(group, severity))],
+        "\n",
+      ),
+    ];
   });
 
 export const renderFindings = (name: string, findings: Finding[]): SafeText =>

@@ -1,13 +1,21 @@
 import { expect, test } from "bun:test";
 import { hiddenHtml } from "./hidden-html.ts";
-import type { Finding } from "./index.ts";
+import type { RawFinding } from "./index.ts";
 import { readText } from "./skill-text.ts";
 
-const judge = (text: string, scan: (body: string) => Finding[] = () => []) =>
+const judge = (text: string, scan: (body: string) => RawFinding[] = () => []) =>
   hiddenHtml(readText("SKILL.md", text), scan);
 
-const match = (severity: Finding["severity"]): Finding[] => [
-  { rule: "prompt-injection", help: "", hint: "", severity, confidence: "medium", detail: "" },
+const match = (severity: RawFinding["severity"]): RawFinding[] => [
+  {
+    raw: true,
+    rule: "prompt-injection",
+    help: "",
+    hint: "",
+    severity,
+    confidence: "medium",
+    detail: "",
+  },
 ];
 
 test("a warn match inside hidden text is critical and names its rule", () => {

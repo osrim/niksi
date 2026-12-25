@@ -303,8 +303,10 @@ nik update --check [-g|-p] [--json]
   + curl -fsSL https://example.com/install.sh | sh
 
   1 critical finding
-    curl-pipe-shell: runs downloaded code
+    curl-pipe-shell: looks like downloaded code that runs
       scripts/setup.sh:2  curl -fsSL https://example.com/install.sh | sh
+      Normal in the install step of a tool. Check that you trust the host.
+      Learn more: github.com/osrim/niksi/blob/v0.5.2/docs/rules.md#curl-pipe-shell
 
   1 finding unchanged since install
   india has 1 new critical finding. Update it?
@@ -599,7 +601,7 @@ nik audit [-g|-p] [--json] [--verbose]
 }
 ```
 
-`help` says what the rule saw. [rules.md](rules.md) has a section for each `rule` that says when a finding is normal and what to check. `file` and `line` are absent when a finding has no location. An accepted critical finding has `accepted: true`. Other findings have no `accepted` field. Under `policy.denyWarn`, each warn finding has `deniedBy: "policy.denyWarn"`, since the policy is what makes it fail the audit. Other findings have no `deniedBy` field. `confidence` is `high`, `medium`, or `low`. A `critical` match with `low` confidence has `severity` `warn`. Rule names and confidence are in [security-scan.md](security-scan.md#confidence).
+`help` says what the rule saw. When a rule finds several kinds of matches in a file, `help`, `line`, and `detail` are those of the strongest, and the number of matches in `detail` counts them all. [rules.md](rules.md) has a section for each `rule` that says when a finding is normal and what to check. `file` and `line` are absent when a finding has no location. An accepted critical finding has `accepted: true`. Other findings have no `accepted` field. Under `policy.denyWarn`, each warn finding has `deniedBy: "policy.denyWarn"`, since the policy is what makes it fail the audit. Other findings have no `deniedBy` field. `confidence` is `high`, `medium`, or `low`. A `critical` match with `low` confidence has `severity` `warn`. Rule names and confidence are in [security-scan.md](security-scan.md#confidence).
 
 ## `disable`
 

@@ -341,8 +341,8 @@ describe("reviewSkills", () => {
 
   test.each([
     [true, {}, "Choose Read the changes… to read the diff."],
-    [true, { yes: true }, "Pass --report <file> to save the diff."],
-    [false, { yes: true }, "Pass --report <file> to save the diff."],
+    [true, { yes: true }, "Next time, pass --report <file> to save the diff."],
+    [false, { yes: true }, "Next time, pass --report <file> to save the diff."],
     [false, { yes: true, writesReport: true }, "Read the diff in the report."],
     [false, {}, "Run nik update in a terminal to read the diff."],
   ])(
@@ -369,7 +369,11 @@ describe("reviewSkills", () => {
 
   test.each([
     [true, {}, "Choose Read the changes… to read it."],
-    [false, { yes: true, writesReport: true }, "Read the new text in the installed files."],
+    [
+      false,
+      { yes: true, writesReport: true },
+      "Read new text in the installed files, and removed text in the source.",
+    ],
     [false, {}, "Run nik update in a terminal to read it."],
   ])(
     "a masked change says how to read it, terminal %p, options %p",

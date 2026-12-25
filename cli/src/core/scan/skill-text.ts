@@ -15,7 +15,7 @@ import type { LocalLink } from "./confusable-host.ts";
 import { proseJudge, type ProseJudge } from "./context.ts";
 import { maskExfilPaths } from "./exfil-host.ts";
 import { isMedia } from "./file-signature.ts";
-import { maskText } from "./redact.ts";
+import { MASK, maskText } from "./redact.ts";
 import { proseSentences, sentences, type Sentence } from "./prose.ts";
 import { shellStatements, type Statement } from "./shell.ts";
 
@@ -123,7 +123,7 @@ const createReadings = (): Readings => {
     const reading = {
       // An equal text is the same string, so what is kept for one serves the other.
       masked: once(() => {
-        const masked = maskExfilPaths(maskText(text));
+        const masked = maskExfilPaths(maskText(text), MASK);
         return masked === text ? text : masked;
       }),
       map,

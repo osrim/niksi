@@ -367,7 +367,7 @@ The report has these sections. A section with no skills is left out.
 - **Not updated**: each other skill and its reason: declined at review, write not confirmed, update available but not selected, waiting for the cooldown with the upstream revision's age, write failed, pinned, pinned ref rewritten, no longer in the source, no upstream, or disabled.
 - **Up to date**: the names of the checked skills that had no update.
 
-The diff of each skill is cut at 5,000 characters, and a line under it says how many lines are left out. It holds only the files that `niksi` installs, so a change in `node_modules` never shows. Secrets are masked in the whole report, also in file names. See [Masked secrets](security-scan.md#masked-secrets). A skill from `github.com` or `gitlab.com` gets a link to that site's page that compares the two commits. Other hosts and local sources get no link.
+The diff of each skill is cut at 5,000 characters, and a line under it says how many lines are left out. It holds only the files that `niksi` installs, so a change in `node_modules` never shows. Secrets are masked in the whole report, also in file names. See [Masked secrets](security-scan.md#masked-secrets). A skill from `github.com` or `gitlab.com` gets a link to that site's page that compares the two commits. Other hosts, other ports, and local sources get no link, and neither does a repository path that holds a secret.
 
 When every section is empty, the report says `No skill changed.` The report puts upstream text, such as tags, file names, finding details, and diffs, in code spans and fences, so a skill can't add Markdown or HTML to the page.
 

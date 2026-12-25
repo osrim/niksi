@@ -207,3 +207,40 @@ test("upstream counts commits ahead without reading a dash-prefixed commit as an
   expect(upstream).toMatchObject({ outdated: true, ahead: 0 });
   expect((await readdir(tmp)).filter((name) => name.startsWith("probe"))).toEqual([]);
 });
+
+test("changes compares only the files of the skill, and names what it cannot compare", async () => {
+  const work = join(tmp, "excluded");
+  const skill = join(work, "demo");
+  const write = async (text: string): Promise<string> => {
+    await mkdir(join(skill, "node_modules", "lib"), { recursive: true });
+    await writeFile(join(skill, "SKILL.md"), `${text}\n`);
+    await writeFile(join(skill, "node_modules", "lib", "config"), `config ${text}\n`);
+    if (text === "one") await writeFile(join(skill, "gone.md"), "gone\n");
+    else await rm(join(skill, "gone.md"));
+    await $`git -C ${work} add -A -f`.quiet();
+    await $`git -C ${work} -c commit.gpgsign=false -c user.email=t@t -c user.name=t commit -q -m ${text}`.quiet();
+    return (await $`git -C ${work} rev-parse HEAD`.text()).trim();
+  };
+  await mkdir(work);
+  await $`git -C ${work} init -q -b main --template=`.quiet();
+  const [commit, next] = [await write("one"), await write("two")];
+  const source = new GitSource(work);
+  const installed = {
+    name: "demo",
+    source: work,
+    path: "demo",
+    integrity: "",
+    track: "auto",
+  } as const;
+  const after = await source.fetchFiles(next, "demo");
+
+  const { patch, files } = await source.changes({ ...installed, commit }, after, "");
+  expect(files.map(({ path, notes }) => [path, notes])).toEqual([
+    ["SKILL.md", []],
+    ["gone.md", ["deleted"]],
+  ]);
+  expect(patch).not.toContain("config");
+
+  const missing = await source.changes({ ...installed, commit: "a".repeat(40) }, after, "");
+  expect(missing.stat).toBe("(the recorded commit is missing upstream; showing no diff)");
+});

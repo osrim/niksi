@@ -1,5 +1,7 @@
 import { extname } from "node:path";
 import type { Finding } from "../core/scan/index.ts";
+import { masksChange, type FilePatch, type PatchLine } from "../core/patch.ts";
+import { MASK } from "../core/scan/redact.ts";
 import { plural } from "../core/plural.ts";
 import { ARCHIVE_EXTS } from "../core/scan/rules.ts";
 import { asText, parseFrontmatter } from "../core/skill/frontmatter.ts";
@@ -12,7 +14,7 @@ import {
 } from "../core/skill/files.ts";
 import { colorStat } from "./pager.ts";
 import { fileLabel, renderFindings, renderFindingSections } from "./report.ts";
-import { block, joinText, safe, skillName, type SafeText } from "./style.ts";
+import { block, dim, green, joinText, red, safe, skillName, type SafeText } from "./style.ts";
 
 const FRONTMATTER_KEYS = ["description", "allowed-tools"];
 
@@ -125,39 +127,95 @@ const renderFlagged = (
   );
 };
 
-// What an update changes: the revision range and the git diff stat.
+// What an update changes: the revision range, the git diff stat, and the diff by file.
 export interface SkillChange {
   range: string;
   stat: string;
+  patch: FilePatch[];
 }
 
-const renderStat = (stat: string): SafeText[] => (stat === "" ? [] : [colorStat(stat)]);
+// What a change can take on screen before its diff stat stands in for it.
+const SHORT_LINES = 10;
+const SHORT_LENGTH = 4000;
+
+const changedLines = ({ hunks }: FilePatch): PatchLine[] =>
+  hunks.flatMap(({ lines }) => lines.filter(({ sign }) => sign === "+" || sign === "-"));
+
+const isShort = (patch: FilePatch[]): boolean => {
+  const files = patch.map(changedLines);
+  const count = files.reduce((sum, lines) => sum + Math.max(1, lines.length), 0);
+  const length = files.flat().reduce((sum, { text }) => sum + text.length, 0);
+  return count <= SHORT_LINES && length <= SHORT_LENGTH;
+};
+
+// A changed line can differ only in the spaces at its end, so each of them shows as a dot. Two of
+// them break a line in Markdown.
+const markTrailing = (text: string): string => {
+  const kept = text.trimEnd();
+  return kept + text.slice(kept.length).replaceAll(/[^\p{Cc}\p{Cf}]/gu, "·");
+};
+
+const renderLine = ({ sign, text }: PatchLine): SafeText => {
+  const row = text === "" ? safe`${sign}` : safe`${sign} ${markTrailing(text)}`;
+  if (sign === "\\") return dim(row);
+  return sign === "+" ? green(row) : red(row);
+};
+
+const renderFilePatch = ({ path, notes, hunks }: FilePatch): SafeText[] => [
+  notes.length === 0 ? safe`${path}` : safe`${path} ${dim(`(${notes.join(", ")})`)}`,
+  ...hunks.flatMap(({ lines }) => lines.filter(({ sign }) => sign !== " ")).map(renderLine),
+];
+
+// Where to read what the changed lines leave out.
+interface ReadingHints {
+  // A change that is too long to show.
+  howToRead: string;
+  // The text under a mask. The report masks it too.
+  howToReadMasked: string;
+}
+
+const renderEdits = (
+  { stat, patch }: SkillChange,
+  { howToRead, howToReadMasked }: ReadingHints,
+): SafeText[] => {
+  if (patch.length > 0 && isShort(patch)) {
+    return [
+      ...patch.flatMap(renderFilePatch),
+      ...(masksChange(patch) ? [safe`${MASK} hides changed text. ${howToReadMasked}`] : []),
+    ];
+  }
+  return [
+    stat === "" ? dim("No file changes.") : colorStat(stat),
+    ...(patch.length === 0 ? [] : [dim(`Too long to show here. ${howToRead}`)]),
+  ];
+};
 
 export const unchangedLine = (count: number): string =>
   `${plural(count, "finding")} unchanged since install`;
 
-interface ChangeParts {
+interface ChangeParts extends ReadingHints {
   stops: Finding[];
   summary: string | undefined;
   unchanged: Finding[];
   listUnchanged: boolean;
 }
 
-// An update shows the change in place of the inventory: range and diff stat, no file list.
+// An update shows the change in place of the inventory: range and changed lines, no file list.
 const renderChange = (
   name: string,
   change: SkillChange,
-  { stops, summary, unchanged, listUnchanged }: ChangeParts,
+  { stops, summary, unchanged, listUnchanged, ...hints }: ChangeParts,
 ): SafeText => {
+  const edits = renderEdits(change, hints);
   const head = safe`${skillName(name)}: ${change.range}`;
   const fold = unchanged.length === 0 ? undefined : unchangedLine(unchanged.length);
   if (stops.length === 0 && (fold === undefined || !listUnchanged)) {
     const facts = [summary ?? (fold ? "no new findings" : "no findings"), ...(fold ? [fold] : [])];
-    return joinText([safe`${head}, ${facts.join(", ")}`, ...renderStat(change.stat)], "\n");
+    return joinText([safe`${head}, ${facts.join(", ")}`, ...edits], "\n");
   }
   return joinText(
     [
-      joinText([head, ...renderStat(change.stat)], "\n"),
+      joinText([head, ...edits], "\n"),
       ...renderFindingSections(stops),
       ...(summary === undefined ? [] : [summary]),
       ...(fold === undefined ? [] : [fold]),
@@ -171,15 +229,16 @@ export const renderSkillChange = (
   name: string,
   change: SkillChange,
   findings: Finding[],
-  { verbose = false, unchanged = [] as Finding[] } = {},
+  { verbose = false, unchanged = [] as Finding[], howToRead = "", howToReadMasked = "" } = {},
 ): SafeText => {
+  const shared = { unchanged, howToRead, howToReadMasked };
   if (verbose) {
-    const parts = { stops: findings, summary: undefined, unchanged, listUnchanged: true };
+    const parts = { stops: findings, summary: undefined, listUnchanged: true, ...shared };
     return renderChange(name, change, parts);
   }
   const summary = infoSummary(findings.filter((finding) => finding.severity === "info"));
   const stops = findings.filter((finding) => finding.severity !== "info");
-  return renderChange(name, change, { stops, summary, unchanged, listUnchanged: false });
+  return renderChange(name, change, { stops, summary, listUnchanged: false, ...shared });
 };
 
 export const renderSkillReview = (

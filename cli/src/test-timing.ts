@@ -32,18 +32,24 @@ export const slowdown = (
   };
 };
 
-// `run` at `size` against four runs at a quarter of it. A linear scan takes as long either way, and
-// a quadratic one four times as long at full size.
-export const quarterSlowdown = (
+// `run` at `size` against `parts` runs that share the size. A linear scan takes as long either way,
+// and a quadratic one `parts` times as long at full size. More parts leave more room for noise.
+export const partsSlowdown = (
   run: (size: number) => unknown,
   size: number,
+  parts: number,
 ): { ratio: number; rounds: string } =>
   slowdown(
     () => run(size),
     () => {
-      for (let quarter = 0; quarter < 4; quarter++) run(size / 4);
+      for (let part = 0; part < parts; part++) run(size / parts);
     },
   );
+
+export const quarterSlowdown = (
+  run: (size: number) => unknown,
+  size: number,
+): { ratio: number; rounds: string } => partsSlowdown(run, size, 4);
 
 // Whether `run` takes longer at `size` than twice eight runs at an eighth of it. One round settles
 // a linear scan, so a check of many inputs stays short. A round over the limit is measured again.

@@ -1,5 +1,5 @@
 import type { Finding } from "../core/scan/index.ts";
-import { pageSkills, type PagedSkill } from "./pager.ts";
+import { pageSkills, READ_CHANGES, type PagedSkill, type SessionContent } from "./pager.ts";
 import { askConfirm, askMultiselect, askSelect } from "./prompt.ts";
 import type { Choice } from "./search-picker.ts";
 import { safe, skillName, type Printable, type SafeText } from "./style.ts";
@@ -18,29 +18,34 @@ export interface Decisions {
   pickDependencies: (offers: DependencyOffer[]) => Promise<string[]>;
 }
 
-type Answer = "yes" | "no" | "read";
+const SCAN_HINT = "the scan only matches known patterns. Press q to return";
 
-const READ_FILES = {
-  value: "read",
-  label: "Read files…",
-  hint: "the scan only matches known patterns. Press q to return",
-} as const;
+const readChoices = (reading: PagedSkill[]): Choice<SessionContent>[] =>
+  reading.some(({ diff }) => diff?.patch)
+    ? [
+        { value: "changes", label: READ_CHANGES, hint: "press q to return" },
+        { value: "files", label: "Read all files…", hint: SCAN_HINT },
+      ]
+    : [{ value: "files", label: "Read files…", hint: SCAN_HINT }];
 
-// Pulumi's details option: `Read files…` opens the pager and asks the same question again.
+const isReading = (answer: string): answer is SessionContent =>
+  answer === "changes" || answer === "files";
+
+// Pulumi's details option: reading opens the pager and asks the same question again.
 const select = async <T extends string>(
   message: Printable,
-  options: Choice<T | "read">[],
+  options: Choice<T>[],
   initialValue: T,
   reading: PagedSkill[],
 ): Promise<T> => {
   for (;;) {
-    const answer = await askSelect<T | "read">({
+    const answer = await askSelect<T | SessionContent>({
       message,
       initialValue,
-      options: [...options, READ_FILES],
+      options: [...options, ...readChoices(reading)],
     });
-    if (answer !== "read") return answer;
-    await pageSkills(reading);
+    if (!isReading(answer)) return answer;
+    await pageSkills(reading, answer);
   }
 };
 
@@ -50,7 +55,7 @@ export const ask = async (
   reading: PagedSkill[],
 ): Promise<boolean> => {
   if (reading.length === 0) return askConfirm({ message, initialValue });
-  const answer = await select<Exclude<Answer, "read">>(
+  const answer = await select<"yes" | "no">(
     message,
     [
       { value: "yes", label: "Yes" },

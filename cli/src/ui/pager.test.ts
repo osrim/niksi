@@ -41,8 +41,15 @@ const finding = (fields: Partial<Finding>): Finding => ({
   ...fields,
 });
 
+const paged = (patch: string): string =>
+  renderSession(
+    [{ name: "alpha", files: [], findings: [], diff: { stat: "", patch } }],
+    "changes",
+    numberLines,
+  );
+
 describe("renderSession", () => {
-  test("starts a flagged skill with its findings, before its diff and its files", () => {
+  test("starts a flagged skill with its findings, before its files", () => {
     const session = renderSession(
       [
         {
@@ -62,6 +69,7 @@ describe("renderSession", () => {
           ],
         },
       ],
+      "files",
       numberLines,
     );
 
@@ -77,15 +85,12 @@ describe("renderSession", () => {
         "  executable: a file is executable",
         "    scripts/setup.sh:1  mode 755",
         "",
-        "diff --git a/SKILL.md b/SKILL.md",
-        "+a",
-        "",
         "SKILL.md (2 B)",
       ].join("\n"),
     );
   });
 
-  test("puts the diff first, then SKILL.md, then the other files by path", () => {
+  test("puts SKILL.md first, then the other files by path, and no diff", () => {
     const session = renderSession(
       [
         {
@@ -103,15 +108,13 @@ describe("renderSession", () => {
           findings: [],
         },
       ],
+      "files",
       stub,
     );
 
     expect(plain(session)).toBe(
       [
         "==> alpha",
-        "",
-        "diff --git a/SKILL.md b/SKILL.md",
-        "+name: alpha",
         "",
         "SKILL.md (20 B)",
         '[SKILL.md] "---\\nname: alpha\\n---\\n"',
@@ -139,6 +142,7 @@ describe("renderSession", () => {
           findings: [],
         },
       ],
+      "files",
       stub,
     );
 
@@ -156,10 +160,15 @@ describe("renderSession", () => {
     );
   });
 
-  test("shows no diff section without a diff or with an empty patch", () => {
+  test("the changes hold only the diff of each skill, or the reason that there is none", () => {
     const session = renderSession(
       [
-        { name: "alpha", files: [file("SKILL.md", "a\n")], findings: [] },
+        {
+          name: "alpha",
+          files: [file("SKILL.md", "a\n")],
+          findings: [finding({ file: "SKILL.md" })],
+          diff: { stat: " SKILL.md | 1 +", patch: "diff --git a/SKILL.md b/SKILL.md\n+a\n" },
+        },
         {
           name: "beta",
           files: [file("SKILL.md", "b\n")],
@@ -167,6 +176,7 @@ describe("renderSession", () => {
           diff: { stat: "(installed content is missing; showing no diff)", patch: "" },
         },
       ],
+      "changes",
       numberLines,
     );
 
@@ -174,30 +184,30 @@ describe("renderSession", () => {
       [
         "==> alpha",
         "",
-        "SKILL.md (2 B)",
-        "   1 a",
+        "diff --git a/SKILL.md b/SKILL.md",
+        "+a",
         "",
         "==> beta",
         "",
-        "SKILL.md (2 B)",
-        "   1 b",
+        "(installed content is missing; showing no diff)",
         "",
       ].join("\n"),
     );
   });
 
+  test("the changes keep the spaces and the line ending of the last line", () => {
+    expect(plain(paged("-a\n+a  \n"))).toBe("==> alpha\n\n-a\n+a  \n");
+    expect(plain(paged("-a\r\n+b\r\n"))).toBe("==> alpha\n\n-a^M\n+b^M\n");
+  });
+
   test("escapes control characters before the highlighter and in the diff", () => {
-    const session = renderSession(
-      [
-        {
-          name: "alpha",
-          files: [file("SKILL.md", `hidden${ESC}[8m text\n`), file(`bad${ESC}name`, "x")],
-          diff: { stat: "", patch: `diff --git a/SKILL.md b/SKILL.md\n+${ESC}[2J\n` },
-          findings: [],
-        },
-      ],
-      stub,
-    );
+    const skill = {
+      name: "alpha",
+      files: [file("SKILL.md", `hidden${ESC}[8m text\n`), file(`bad${ESC}name`, "x")],
+      diff: { stat: "", patch: `diff --git a/SKILL.md b/SKILL.md\n+${ESC}[2J\n` },
+      findings: [],
+    };
+    const session = renderSession([skill], "changes", stub) + renderSession([skill], "files", stub);
 
     for (const injected of [`${ESC}[8m`, `${ESC}[2J`, `bad${ESC}name`]) {
       expect(session).not.toContain(injected);
@@ -210,6 +220,7 @@ describe("renderSession", () => {
   test("escapes a symlink target", () => {
     const session = renderSession(
       [{ name: "alpha", files: [file("link", `x${ESC}y`, MODE_SYMLINK)], findings: [] }],
+      "files",
       stub,
     );
     expect(plain(session)).toContain("→ x^[y");
@@ -246,13 +257,16 @@ describe("pageSkills", () => {
     process.env.PAGER = "niksi-test-no-such-pager";
     const output = captureOutput();
     try {
-      await pageSkills([
-        {
-          name: "alpha",
-          files: [file("SKILL.md", "inline body\n")],
-          findings: [finding({ file: "SKILL.md" })],
-        },
-      ]);
+      await pageSkills(
+        [
+          {
+            name: "alpha",
+            files: [file("SKILL.md", "inline body\n")],
+            findings: [finding({ file: "SKILL.md" })],
+          },
+        ],
+        "files",
+      );
     } finally {
       output.restore();
       restore();

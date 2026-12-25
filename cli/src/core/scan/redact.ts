@@ -1,16 +1,23 @@
-import { maskSecrets } from "./secret-patterns.ts";
+import { KEY_BODY_LENGTH, maskHeaderValues, maskKeyBlocks, maskTokens } from "./secret-patterns.ts";
 
-const MASK = "********";
+export const MASK = "********";
 
-const SECRET_QUERY_KEY = /^(.*token|.*key|.*secret|sig|signature|password|pass|auth)$/iu;
+// Each pattern reads a long run once: a URL starts at its "://", and a query key stops at "?". Only a
+// secret key takes its value, so an ordinary one cannot take the URL after it.
+const URL_PASSWORD = /(:\/\/[^\s/?#@:]*:)[^\s/?#@]+@/gu;
+const SECRET_QUERY_VALUE =
+  /([?&](?:[^\s=&#?]*(?:token|key|secret)|sig|signature|password|pass|auth)=)[^\s&#]+/giu;
 
-export const redact = (detail: string): string =>
-  maskSecrets(detail, MASK)
-    .replace(/(\b[a-z][\w+.-]*:\/\/[^\s/?#@:]*:)[^\s/?#@]+@/giu, `$1${MASK}@`)
-    .replace(/([?&])([^\s=&#]+)=([^\s&#]+)/gu, (all, sep: string, key: string) =>
-      SECRET_QUERY_KEY.test(key) ? `${sep}${key}=${MASK}` : all,
-    )
+const maskValues = (text: string): string =>
+  maskHeaderValues(text, MASK)
+    .replace(URL_PASSWORD, `$1${MASK}@`)
+    .replace(SECRET_QUERY_VALUE, `$1${MASK}`)
     .replace(/\bbot(\d+):[\w-]+/gu, `bot$1:${MASK}`);
+
+// Tokens go first, because a key block ends at the first "-" and a token can hold one. Values go
+// last, because a value can run into a key header and hide it.
+export const redact = (detail: string): string =>
+  maskValues(maskKeyBlocks(maskTokens(detail), MASK));
 
 // The window holds the longest token a rule masks, a 1019-character PyPI token, past the cut.
 const WINDOW_MARGIN = 1024;
@@ -26,6 +33,9 @@ const KEY_HEADER = /-----BEGIN [ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----$/u;
 
 // A cut URL credential has lost the "@" that redact needs to find it.
 const CUT_URL_CREDENTIAL = /(\b[a-z][\w+.-]*:\/\/[^\s/?#@:]*:)[^\s/?#@]+$/iu;
+
+const redactWindow = (window: string, whole: boolean): string =>
+  whole ? redact(window) : redact(window).replace(CUT_URL_CREDENTIAL, `$1${MASK}`);
 
 const oneLine = (text: string): string =>
   text.replaceAll(/\s+/gu, " ").replaceAll(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}]/gu, "\u{FFFD}");
@@ -66,7 +76,7 @@ const maskedWindow = (flat: string, start: number, max: number, matchAt: number)
   const low = Math.max(0, Math.min(start - WINDOW_MARGIN, reach));
   const window = source.slice(low, start + max + WINDOW_MARGIN);
   const whole = low + window.length === source.length;
-  const masked = whole ? redact(window) : redact(window).replace(CUT_URL_CREDENTIAL, `$1${MASK}`);
+  const masked = redactWindow(window, whole);
   // Only text of the masked window is shown, so a secret cut by `start` stays masked. The two
   // redactions part where a masked token crosses `start`, and the excerpt starts there.
   const cut = sharedLength(masked, redact(source.slice(low, start)));
@@ -85,6 +95,76 @@ export const excerpt = (text: string, max: number, matchAt = 0): string => {
   if (whole && shown.length <= max) return `${lead}${shown}`;
   return `${lead}${shown.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`;
 };
+
+// The label of a delimiter cannot hold the next delimiter, or two of them would read as one.
+const KEY_MARK = /-----(BEGIN|END) (?:(?!-----)[ A-Z0-9_-]){0,100}PRIVATE KEY(?: BLOCK)?-----/gu;
+const LONG_RUN = /[A-Za-z0-9+/=]{16,}/gu;
+
+// Where a part of a text stands: in a key with an END line, after a BEGIN line alone, or outside.
+type Place = "key" | "open" | "outside";
+
+const mapParts = (text: string, change: (part: string, place: Place) => string): string => {
+  const marks = [...text.matchAll(KEY_MARK)];
+  let changed = change(text.slice(0, marks[0]?.index), "outside");
+  for (const [index, mark] of marks.entries()) {
+    const next = marks[index + 1];
+    const part = text.slice(mark.index + mark[0].length, next?.index);
+    const inKey = next?.[1] === "END" ? "key" : "open";
+    changed += change(mark[0], "outside") + change(part, mark[1] === "END" ? "outside" : inKey);
+  }
+  return changed;
+};
+
+// Data split at random places can read as words, so a body as long as the scan needs for a key hides
+// every line. A shorter one is no key, and shows what it says.
+const maskWholeKeys = (text: string): string =>
+  mapParts(text, (part, place) =>
+    place === "key" && part.replaceAll(/\s/gu, "").length >= KEY_BODY_LENGTH
+      ? part.replaceAll(/[^\s][^\n]*/gu, (line) =>
+          /[\w+/=]/u.test(line) ? MASK + line.slice(line.trimEnd().length) : line,
+        )
+      : part,
+  );
+
+// The start of a key that is cut off. A path of 16 characters rarely has letters of both cases.
+const maskLongRuns = (part: string): string =>
+  part.replaceAll(LONG_RUN, (run) => (/[a-z]/u.test(run) && /[A-Z]/u.test(run) ? MASK : run));
+
+const GAP = /\s+/gu;
+
+// A whole file with its secrets masked. Findings read a secret and its label on one line, so this
+// does too, then puts the line breaks back: every line keeps its number. Each part between key
+// delimiters is masked alone, so a value cannot run into one. A long run goes last, because it can
+// hold the label of a value.
+export const maskText = (text: string): string => {
+  const open = maskWholeKeys(text);
+  const gaps = open.match(GAP) ?? [];
+  return mapParts(open.replaceAll(GAP, " "), (part, place) => {
+    const masked = maskValues(maskTokens(part));
+    return place === "outside" ? masked : maskLongRuns(masked);
+  })
+    .split(" ")
+    .map((part, index) => part + (gaps[index] ?? ""))
+    .join("");
+};
+
+// A rule can need the token to end the text, so a name is also read without its extensions.
+const maskName = (name: string): string => {
+  const masked = redact(name);
+  const dot = masked.lastIndexOf(".");
+  return dot <= 0 ? masked : `${maskName(masked.slice(0, dot))}${masked.slice(dot)}`;
+};
+
+export const maskPath = (path: string): string => redact(path).split("/").map(maskName).join("/");
+
+// The place of a finding, as every output names it.
+export const shownPlace = ({
+  file,
+  line,
+}: {
+  file?: string | undefined;
+  line?: number | undefined;
+}): string => (file ? `${maskPath(file)}${line ? `:${line}` : ""}` : "");
 
 export const DETAIL_LENGTH = 160;
 

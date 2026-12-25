@@ -95,7 +95,7 @@ test("the diff describes the update", async () => {
   const [verdict] = await computeVerdicts([skill], [], NO_COOLDOWN);
   const changes = await verdict!.source.changes(
     skill,
-    v2,
+    await verdict!.source.fetchFiles(v2, skill.path),
     storeEntryPath(skill.source, skill.name, skill.integrity),
   );
   expect(changes.patch).toContain("-v1");

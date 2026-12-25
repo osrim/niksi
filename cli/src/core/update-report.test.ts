@@ -1,6 +1,18 @@
 import { expect, test } from "bun:test";
 import type { Change, RunReport, SkillOutcome } from "./run-report.ts";
 import type { Finding } from "./scan/index.ts";
+import {
+  DB_PASSWORD,
+  GITHUB_TOKEN,
+  ends,
+  githubToken,
+  KEY_BODY,
+  keyBlock,
+  leaks,
+  longJwt,
+} from "./scan/test-secrets.ts";
+import { MODE_FILE, type SkillFile } from "./skill/files.ts";
+import { diffFiles } from "./source/files-diff.ts";
 import { sourceFor } from "./source/index.ts";
 import type { UpdateVerdict } from "./source/upstream.ts";
 import { recordVerdicts, renderUpdateReport } from "./update-report.ts";
@@ -166,6 +178,197 @@ test("upstream text stays inside code spans and fences", () => {
   expect(markdown).toContain("`` v1`<b> `` (`aaaaaaaa`) → `bbbbbbbb`");
   expect(markdown).toContain(["````text", " ```evil | 1 +", "````"].join("\n"));
   expect(markdown).toContain(": ``` a ``b`` c ## Approved\\u001b[31m\\u202e ```");
+});
+
+const file = (path: string, content: string): SkillFile => ({
+  path,
+  content: Buffer.from(content),
+  mode: MODE_FILE,
+});
+
+const reportOf = async (
+  before: SkillFile[],
+  after: SkillFile[],
+  over: Partial<Change> = {},
+): Promise<string> => {
+  const { stat, files } = await diffFiles(before, after);
+  const change = { from: { commit: OLD }, to: { commit: NEW }, stat, patch: files, ...over };
+  return renderUpdateReport(empty({ skills: [updated("pdf", change)] }));
+};
+
+// The rows inside the diff's fence. The fence ends at the first line that repeats its backticks.
+const diffRows = (markdown: string): string[] => {
+  const lines = markdown.split("\n");
+  const open = lines.findIndex((line) => /^`{3,}diff$/u.test(line));
+  const ticks = lines[open]!.slice(0, -"diff".length);
+  const close = lines.findIndex((line, at) => at > open && line.trim().startsWith(ticks));
+  expect(lines[close]).toBe(ticks);
+  expect(lines.slice(close + 1)).toContain("</details>");
+  return lines.slice(open + 1, close);
+};
+
+test("an updated skill holds its diff in a folded block, then a compare link", async () => {
+  const url = `https://github.com/acme/skills/compare/${OLD}...${NEW}`;
+  const markdown = await reportOf([file("SKILL.md", "a\none\n")], [file("SKILL.md", "a\ntwo\n")], {
+    compare: { forge: "GitHub", url },
+  });
+
+  expect(markdown.replace(/^index .*$/mu, "index")).toContain(
+    [
+      "```",
+      "",
+      "<details>",
+      "<summary>Read the changes</summary>",
+      "",
+      "```diff",
+      "diff --git a/SKILL.md b/SKILL.md",
+      "index",
+      "--- a/SKILL.md",
+      "+++ b/SKILL.md",
+      "@@ -1,2 +1,2 @@",
+      " a",
+      "-one",
+      "+two",
+      "```",
+      "",
+      "</details>",
+      "",
+      `[Compare on GitHub](${url})`,
+      "",
+      "No findings.",
+    ].join("\n"),
+  );
+});
+
+test("a diff with backticks, HTML, and control characters stays inside its fence", async () => {
+  const hostile = [
+    "```",
+    "`````diff",
+    "</details>",
+    "<img src=x onerror=alert(1)>",
+    "## Approved",
+    "\tindent \u001b[31m\u202e\u{E0041}\r",
+  ];
+  const markdown = await reportOf(
+    [file("SKILL.md", "```\nold\n")],
+    [file("SKILL.md", `\`\`\`\n${hostile.join("\n")}\n`)],
+  );
+
+  const rows = diffRows(markdown);
+  expect(rows).toContain(" ```");
+  expect(rows).toContain("+</details>");
+  expect(rows.at(-1)).toBe("+\tindent \\u001b[31m\\u202e\\u{e0041}\\u000d");
+  expect(markdown.match(/^<\/details>$/gmu)).toHaveLength(1);
+});
+
+test("a long diff is cut at its limit and says what is left out", async () => {
+  const text = "0123456789\n".repeat(1000);
+  const markdown = await reportOf([], [file("a.md", text), file("b.md", "x\n")]);
+
+  const rows = diffRows(markdown);
+  expect(rows.join("\n").length).toBeLessThanOrEqual(5001);
+  expect(markdown).toMatch(
+    /```\n\nThe diff is cut at 5,000 characters\. \d+ more lines not shown\.\n\n<\/details>/u,
+  );
+});
+
+test("control characters count as they show, so they cannot outgrow the limit", async () => {
+  const markdown = await reportOf([], [file("a.md", "\u{E0041}".repeat(4000))]);
+  expect(diffRows(markdown).join("\n").length).toBeLessThan(5010);
+});
+
+test("no part of a secret passes, wherever the limit cuts the diff", async () => {
+  const secrets = [GITHUB_TOKEN, DB_PASSWORD, KEY_BODY];
+  const text = `PADDING\n${GITHUB_TOKEN}\nhttps://u:${DB_PASSWORD}@h.dev/x\n${keyBlock([KEY_BODY])}`;
+  const leaked: string[] = [];
+  for (let padding = 4450; padding < 4950; padding += 25) {
+    const files = [file("a", text.replace("PADDING", "a".repeat(padding)))];
+    for (const markdown of [await reportOf([], files), await reportOf(files, [])]) {
+      expect(markdown).toContain("a".repeat(4450));
+      leaked.push(...secrets.flatMap((secret) => leaks(secret, markdown)));
+    }
+  }
+  expect(leaked).toEqual([]);
+});
+
+test("a token longer than the room left shows only its ends", async () => {
+  const token = longJwt("report", 2200);
+  const files = [file("a", `${"x".repeat(4400)} ${token}\n`)];
+  for (const markdown of [await reportOf([], files), await reportOf(files, [])]) {
+    expect(leaks(token, markdown)).toEqual([]);
+    expect(markdown).toContain(` ${ends(token)}\n`);
+  }
+});
+
+test("a secret in a file name, a tag, an error, or a source is masked in every field", async () => {
+  const token = githubToken("report fields");
+  const markdown = await reportOf(
+    [file(`${token}.md`, "1\n2\n3\n"), file(token, "x\n")],
+    [file(`new-${token}.md`, "1\n2\n3\n")],
+    { to: { tag: token, commit: NEW } },
+  );
+  const others = renderUpdateReport(
+    empty({
+      skills: [
+        { kind: "failed", name: "a", error: `cannot write ${token}` },
+        policyBlocked("b", `https://git.dev/${token}`),
+        blocked("c", { from: { commit: OLD }, to: { commit: NEW }, stat: "" }, [
+          { ...criticalHook, file: `${token}.json` },
+        ]),
+      ],
+    }),
+  );
+
+  expect(leaks(token, markdown + others)).toEqual([]);
+  expect(markdown).toContain(`rename to new-${ends(token)}.md`);
+});
+
+test("spaces at the end of the last changed line stay in the diff", async () => {
+  const markdown = await reportOf([file("a.md", "a\n")], [file("a.md", "a  \n")]);
+  expect(diffRows(markdown).slice(-2)).toEqual(["-a", "+a  "]);
+});
+
+test("a finding shows in the report of a skill whose own files did not change", () => {
+  const change: Change = { from: { commit: OLD }, to: { commit: NEW }, stat: "" };
+  const markdown = renderUpdateReport(
+    empty({
+      skills: [
+        updated("pdf", change, [], 2),
+        blocked("risky", { ...change, compare: { forge: "GitHub", url: "https://github.com/x" } }, [
+          criticalHook,
+        ]),
+      ],
+    }),
+  );
+
+  expect(markdown).toContain(
+    "No file changes.\n\nNo new findings.\n\n2 findings unchanged since install.\n",
+  );
+  expect(markdown).toContain(
+    "No file changes.\n\n[Compare on GitHub](https://github.com/x)\n\nNew critical:\n\n- `hooks` (runs a configured command) in `hooks.json`: `PreToolUse`\n",
+  );
+});
+
+test("a diff that masks a changed line says so, and one with only a shortened token does not", async () => {
+  const notice = "`********` hides changed text.";
+  const key = await reportOf(
+    [file("k", keyBlock([KEY_BODY]))],
+    [file("k", keyBlock([KEY_BODY.toLowerCase()]))],
+  );
+  expect(key).toContain(
+    `\n\`\`\`\n\n${notice} Read it in the source, or with \`nik update\` in a terminal.\n\n</details>\n`,
+  );
+  expect(await reportOf([], [file("a", `${GITHUB_TOKEN}\n`)])).not.toContain(notice);
+  const unchanged = `${keyBlock([KEY_BODY])}\n\n\n\n`;
+  expect(
+    await reportOf([file("a", `${unchanged}x\n`)], [file("a", `${unchanged}y\n`)]),
+  ).not.toContain(notice);
+});
+
+test("a skill whose own files did not change says so", async () => {
+  expect(await reportOf([file("a.md", "a\n")], [file("a.md", "a\n")])).toEndWith(
+    "\n\nNo file changes.\n\nNo findings.\n",
+  );
 });
 
 test("blocked skills ask for a person, and skipped skills give their reason", () => {

@@ -31,6 +31,8 @@ cli/src/
   core/
     completion/      completion spec from the registered commands, bash, zsh, and fish scripts, skill names for the helper
     config.ts        remembered scope and agent choices
+    patch.ts         a Git patch by file, with secrets masked, for the review and the report
+    patch-stat.ts    changed line counts by file, from the masked patch
     paths.ts         XDG roots, project root, lockfile path
     policy.ts        lockfile entries and sources checked against the project policy
     project-config.ts niksi.json: project cooldown and project policy, read in project scope only
@@ -39,7 +41,7 @@ cli/src/
     update-report.ts Markdown report of an update run
     usage.ts         usage error type and its remedy
     verdicts.ts      JSON entry of each verdict and the exit code of update --check
-    source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match
+    source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match, diffs of two sets of files, compare links
     skill/           files, frontmatter, integrity, dependency mentions, Markdown map
     scan/            the skill file reader, scan rules, findings, and per-rule fixtures
     install/         scope, agents, store, target checks, links, path copies, replacement, destination, lockfile, install record, leftovers, unmanaged skills, adoption
@@ -65,6 +67,17 @@ cli/src/
 - `ui/refusal.ts` prints a `Refusal` and exits `1`.
 
 `core/skill/deps.ts` finds the mentions in skill files. It takes names, and paths where they are known, so `remove` and `disable` can use it without a listing.
+
+## Diff of an update
+
+`Source.changes` compares the files that `niksi` installed with the files it would install. A Git source reads both from the clone with `fetchFiles`, and a local source compares with the installed copy. Neither diffs the clone, so a file that `isSkillContent` leaves out never shows.
+
+- `diffFiles` in `core/source/files-diff.ts` writes both sets into a temporary bare repository and runs `git diff` there. `Changes.patch` is what Git printed, for the pager.
+- `readPatch` in `core/patch.ts` takes only the line numbers from that patch. It masks each whole file with `maskText` and picks the lines from the result, so a secret is never masked from a fragment. A line that it can't find in the files is masked.
+- `maskText` and `maskPath` in `core/scan/redact.ts` mask a file and a file name. `redact` masks a short text, such as a finding's detail. All three use the same patterns. `maskText` never judges a single line of a key block: the length of the whole block decides. `masksChange` tells the review and the report that a mask is on a changed line.
+- `statOf` in `core/patch-stat.ts` counts from the masked patch. Git's own `--stat` cuts long names, and so could cut a token to a part that no pattern matches.
+
+Every cut runs on masked text.
 
 ## Clone cache
 
@@ -93,7 +106,7 @@ A fence has two readings, and the scan needs both. `mapMarkdown` ends a fence at
 The action is `action.yml` at the repository root. Its steps run the Bash scripts in `action/`, outside the Bun workspace:
 
 - `setup.sh` downloads the `nik` binary, checks it against `checksums.txt`, and puts it on `PATH`. It takes the `version` input, else the version in `cli/package.json` at the action's ref.
-- `install.sh`, `update.sh`, and `scan.sh` each run one action mode. They call `nik`, `git`, `gh`, and `jq`, and never import from `cli/`. Scan mode uses the internal `nik __scan-source` command to scan skills in place and count findings.
+- `install.sh`, `update.sh`, and `scan.sh` each run one action mode. They call `nik`, `git`, `gh`, `jq`, and `awk`, and never import from `cli/`. `fit-report.awk` shortens the report for the job summary and the pull request body. It finds the parts to leave out by the lines that the report writes itself. Scan mode uses the internal `nik __scan-source` command to scan skills in place and count findings.
 
 `cli/src/commands/github-action.integration.test.ts` runs each mode script against `nik` from source, local Git repositories, and a stub `gh`. It doesn't test `setup.sh`, because tests don't use the network. On pull requests, the `action` job in `checks.yml` runs install mode end to end with the released binary and smoke-tests scan mode with the binary built from the pull request. The user-facing contract is in [ci.md](../ci.md).
 
@@ -190,7 +203,7 @@ New or changed files pass through `ui/gate.ts`. The gate takes a `ReviewOptions`
 
 The run report gives the exit code of `add`, `adopt`, `update`, and `install`. `exitCodeOf` in `core/run-report.ts` works it out from the outcomes: `3` for a blocked skill, which includes a skill of `update` whose source the project policy doesn't allow, else `1` for a failed skill or kept edits, else `0`. A report file that `update --report` cannot write also counts as `1`. Only `ui/recap.ts` applies the code, with the last line. `confirmWrite` and `pickUpdates` take the report, so a prompt without a terminal exits `3` when the run already blocked a skill, and `2` otherwise.
 
-`add` and `update` ask their write confirmation through `confirmWrite` in `ui/gate.ts`, not `confirm`. The gate questions and `confirmWrite` offer `Read files…`, which passes the reviewed skills to `ui/pager.ts`. The pager module builds the session text from pure helpers and pipes it to the pager.
+`add` and `update` ask their write confirmation through `confirmWrite` in `ui/gate.ts`, not `confirm`. The gate questions and `confirmWrite` offer `Read files…`, or `Read the changes…` and `Read all files…` when a skill has a diff, which pass the reviewed skills to `ui/pager.ts`. The pager module builds the session text from pure helpers and pipes it to the pager.
 
 `dangerousSkipCriticalApproval` skips critical approval after findings are printed. It leaves warn finding review controlled by `yes`, except under `denyWarn`, where warn findings gate as critical and the flag skips them too. Commands pass these options through every review path, including dependencies offered by `add`. The options apply only to the current invocation; placement and persistence code do not use the dangerous flag.
 

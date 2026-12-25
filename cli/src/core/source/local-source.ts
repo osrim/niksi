@@ -1,10 +1,9 @@
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { readDirFiles, type SkillFile } from "../skill/files.ts";
 import { discoverIn, type DiscoveredSkill } from "./discover.ts";
-import { diffText, git, PLAIN_DIFF_ARGS, splitDiff } from "./git.ts";
+import { diffFiles, noDiff } from "./files-diff.ts";
 import { integrityOf } from "../skill/integrity.ts";
 import type { Revision } from "./revision.ts";
 import type { InstalledSkill } from "../install/destination.ts";
@@ -100,24 +99,8 @@ export class LocalSource implements Source {
     return Promise.resolve([{}]);
   }
 
-  async changes(from: InstalledSkill, _to: string | undefined, before: string): Promise<Changes> {
-    const after = this.subtree(from.path);
-    if (!existsSync(before)) {
-      return { stat: "(installed content is missing; showing no diff)", patch: "" };
-    }
-    const diffed = await git(
-      [
-        "diff",
-        "--no-index",
-        ...PLAIN_DIFF_ARGS,
-        "--src-prefix=installed/",
-        "--dst-prefix=current/",
-        "--",
-        before,
-        after,
-      ],
-      tmpdir(),
-    );
-    return splitDiff(diffText(diffed, (code) => code <= 1));
+  async changes(_from: InstalledSkill, after: SkillFile[], installed: string): Promise<Changes> {
+    if (!existsSync(installed)) return noDiff("installed content is missing");
+    return diffFiles(await readDirFiles(installed), after);
   }
 }

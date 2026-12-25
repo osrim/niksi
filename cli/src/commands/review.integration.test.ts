@@ -61,11 +61,9 @@ test("a non-interactive add and update print the review and never start a pager"
   const updated = await runCli(project, "update", "--all", "--yes");
 
   expect(updated.exitCode).toBe(0);
-  expect(updated.stdout).toContain("demo/SKILL.md");
-  expect(updated.stdout).toContain("| 1 +");
-  expect(updated.stdout).toContain("1 file changed, 1 insertion(+)");
+  expect(updated.stdout).toContain("\n│  SKILL.md\n│  + version two\n");
+  expect(updated.stdout).not.toContain("1 file changed");
   expect(updated.stdout).not.toContain("diff --git");
-  expect(updated.stdout).not.toContain("+version two");
   expect(updated.stdout).not.toContain("description: test");
   expect(updated.stdout).not.toContain("run.sh (");
   expect(updated.stdout).not.toContain("executable");

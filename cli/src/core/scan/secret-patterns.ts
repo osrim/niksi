@@ -131,15 +131,29 @@ export const maskToken = (found: string): string => `${found.slice(0, 4)}…${fo
 
 export const AUTH_HEADER_NAME = String.raw`(?:Authorization:[ \t]*(?:Bearer|Basic|Token)|X-Api-Key:)`;
 
-const AUTH_VALUE = new RegExp(String.raw`(\b${AUTH_HEADER_NAME}[ \t]*)(?!\$)[^\s"']+`, "giu");
+const AUTH_LABEL = String.raw`\b${AUTH_HEADER_NAME}[ \t]*(?!\$)`;
+
+// A value ends where the next header has one, so a header without a value does not take its label.
+const AUTH_VALUE = new RegExp(
+  String.raw`(${AUTH_LABEL})(?:(?!${AUTH_LABEL}[^\s"'])[^\s"'])+`,
+  "giu",
+);
+
+// The least data, without its whitespace, that counts as a private key.
+export const KEY_BODY_LENGTH = 64;
 
 const KEY_BLOCK = /(-----BEGIN [ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----)\s*[^-\s][^-]*/gu;
 
-export const maskSecrets = (detail: string, mask: string): string =>
+export const maskKeyBlocks = (text: string, mask: string): string =>
+  text.replace(KEY_BLOCK, `$1 ${mask}`);
+
+// No token and no header value holds a space, so these two keep every space of the text.
+export const maskTokens = (text: string): string =>
   TOKEN_RULES.reduce(
     (masked, { pattern }) =>
       masked.replace(pattern, (all: string, found: string) => all.replace(found, maskToken(found))),
-    detail,
-  )
-    .replace(KEY_BLOCK, `$1 ${mask}`)
-    .replace(AUTH_VALUE, `$1${mask}`);
+    text,
+  );
+
+export const maskHeaderValues = (text: string, mask: string): string =>
+  text.replace(AUTH_VALUE, `$1${mask}`);

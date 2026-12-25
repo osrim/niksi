@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { cacheSlot, createWorkDir, placeClone } from "./clone-cache.ts";
 
-interface GitResult {
+export interface GitResult {
   code: number;
   out: string;
   buf: Buffer;
@@ -26,7 +26,7 @@ export const git = async (
   args: string[],
   cwd?: string,
   env?: Record<string, string>,
-  input?: string,
+  input?: string | Buffer,
 ): Promise<GitResult> => {
   const full = cwd ? ["git", "-C", cwd, ...args] : ["git", ...args];
   const batch = cwd !== undefined && batchClones.has(cwd) ? sshBatchEnv() : {};
@@ -88,7 +88,7 @@ const KNOWN_FAILURES: [RegExp, string][] = [
 ];
 
 // Git ends many failures with a generic advisory paragraph, so its last line explains nothing.
-const firstReason = (err: string): string => {
+export const firstReason = (err: string): string => {
   const all = err
     .trim()
     .split(/\r?\n/u)
@@ -398,44 +398,6 @@ export const defaultBranch = async (clone: string): Promise<string> => {
   if (name === undefined) throw new Error("cannot determine the default branch");
   await git(["remote", "set-head", "origin", name], clone);
   return name;
-};
-
-// The stat shows in a note, which wraps its content 6 columns short of the 80-column default.
-const STAT_ARG = "--stat=74";
-// `-O/dev/null` overrides a `diff.orderFile` setting, which stops the diff when its file is gone.
-export const PLAIN_DIFF_ARGS = [
-  "--no-ext-diff",
-  "--no-textconv",
-  "--no-color",
-  "-O/dev/null",
-  STAT_ARG,
-  "--patch",
-];
-
-// The diff, or a note in its place that says why Git could not produce it.
-export const diffText = (result: GitResult, ok: (code: number) => boolean): string => {
-  if (ok(result.code)) return result.buf.toString("utf8");
-  return `(git diff failed: ${firstReason(result.err) || `exit code ${result.code}`}; showing no diff)`;
-};
-
-export const diffSubtree = async (
-  clone: string,
-  oldRev: string,
-  newRev: string,
-  path: string,
-): Promise<string> => {
-  const revspec = (rev: string): string => (path ? `${rev}:${path}` : `${rev}^{tree}`);
-  const result = await git(
-    ["diff", ...PLAIN_DIFF_ARGS, "--end-of-options", revspec(oldRev), revspec(newRev)],
-    clone,
-  );
-  return diffText(result, (code) => code === 0);
-};
-
-export const splitDiff = (text: string): { stat: string; patch: string } => {
-  const start = text.search(/^diff --git /mu);
-  if (start < 0) return { stat: text.trimEnd(), patch: "" };
-  return { stat: text.slice(0, start).trimEnd(), patch: text.slice(start) };
 };
 
 const parseBatchBlobs = (result: GitResult, oids: string[]): Array<Buffer | undefined> => {

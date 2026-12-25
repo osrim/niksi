@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Changes } from "./index.ts";
 import { LocalSource } from "./local-source.ts";
 import { MODE_EXEC, MODE_FILE } from "../skill/files.ts";
 import { captureEnv } from "../../test-env.ts";
@@ -70,55 +71,63 @@ test("splitTree joins every segment into the skill directory", async () => {
   });
 });
 
+const demo = {
+  name: "demo",
+  source: "local:./repo",
+  path: "skills/demo",
+  integrity: "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+  track: "auto",
+} as const;
+
 test("changes shows no diff when the installed content is missing", async () => {
   const changes = await new LocalSource(join(tmp, "repo")).changes(
-    {
-      name: "demo",
-      source: "local:./repo",
-      path: "skills/demo",
-      integrity: "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-      track: "auto",
-    },
-    undefined,
+    demo,
+    [],
     join(tmp, "missing-store-entry"),
   );
 
   expect(changes).toEqual({
     stat: "(installed content is missing; showing no diff)",
     patch: "",
+    files: [],
   });
 });
 
-test("changes ignores a user's external diff tool, text converter, order file, and color setting", async () => {
+const changesUnder = async (gitconfig: string): Promise<Changes> => {
   const restoreEnv = captureEnv("GIT_CONFIG_GLOBAL");
   const config = join(tmp, "hostile-gitconfig");
-  const attributes = join(tmp, "hostile-attributes");
-  await writeFile(attributes, "*.md diff=conv\n");
-  await writeFile(
-    config,
-    `[diff]\n\texternal = echo EXTERNAL\n\torderFile = ${join(tmp, "missing-order-file")}\n[diff "conv"]\n\ttextconv = echo CONVERTED\n[core]\n\tattributesFile = ${attributes}\n[color]\n\tdiff = always\n`,
-  );
+  await writeFile(config, gitconfig);
   const before = join(tmp, "-installed");
   await mkdir(before, { recursive: true });
   await writeFile(join(before, "SKILL.md"), "---\nname: old\n---\n");
+  const source = new LocalSource(join(tmp, "repo"));
   try {
     process.env.GIT_CONFIG_GLOBAL = config;
-    const changes = await new LocalSource(join(tmp, "repo")).changes(
-      {
-        name: "demo",
-        source: "local:./repo",
-        path: "skills/demo",
-        integrity: "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        track: "auto",
-      },
-      undefined,
-      before,
-    );
-    expect(changes.patch).toContain("+name: demo");
-    expect(changes.patch).not.toContain("EXTERNAL");
-    expect(changes.patch).not.toContain("CONVERTED");
-    expect(changes.patch).not.toContain("\u001b[");
+    return await source.changes(demo, await source.fetchFiles(undefined, demo.path), before);
   } finally {
     restoreEnv();
   }
+};
+
+test("changes ignores a user's external diff tool, text converter, order file, color, and prefix settings", async () => {
+  const attributes = join(tmp, "hostile-attributes");
+  await writeFile(attributes, "*.md diff=conv\n");
+
+  const { patch } = await changesUnder(
+    `[diff]\n\texternal = echo EXTERNAL\n\torderFile = ${join(tmp, "missing-order-file")}\n\tnoprefix = true\n\tmnemonicPrefix = true\n[diff "conv"]\n\ttextconv = echo CONVERTED\n[core]\n\tattributesFile = ${attributes}\n[color]\n\tdiff = always\n\tui = always\n`,
+  );
+
+  expect(patch).toContain("diff --git a/SKILL.md b/SKILL.md\n");
+  expect(patch).toContain("+name: demo");
+  expect(patch).not.toContain("EXTERNAL");
+  expect(patch).not.toContain("CONVERTED");
+  expect(patch).not.toContain("\u001b[");
+});
+
+test("changes shows the diff when Git uses only the bare repositories it is told to", async () => {
+  const { stat, files } = await changesUnder("[safe]\n\tbareRepository = explicit\n");
+
+  expect(files.map(({ path }) => path)).toEqual(["SKILL.md", "run.sh"]);
+  expect(stat).toStartWith(" SKILL.md | 2 +-\n");
+  expect(stat).not.toContain(tmpdir());
 });

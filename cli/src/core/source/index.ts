@@ -4,6 +4,7 @@ import { projectRoot, type Scope } from "../paths.ts";
 import type { DiscoveredSkill } from "./discover.ts";
 import type { SourceKind, Coordinate, RefNamespace } from "./coordinate.ts";
 import type { Revision } from "./revision.ts";
+import type { FilePatch } from "../patch.ts";
 import type { SkillFile } from "../skill/files.ts";
 import type { InstalledSkill } from "../install/destination.ts";
 import { GitSource } from "./git-source.ts";
@@ -22,8 +23,12 @@ export interface Upstream {
 }
 
 export interface Changes {
+  // The changed line counts, or a note that says why there is no diff. Secrets are masked.
   stat: string;
+  // What Git prints, with nothing masked, for a person who reads the files in a pager.
   patch: string;
+  // The same changes with secrets masked, for the screen and the report.
+  files: FilePatch[];
 }
 
 // One distinct content of a skill path. A local source has one: its current files.
@@ -50,7 +55,8 @@ export interface Source {
   splitTree(segments: string[], namespace?: RefNamespace): Promise<{ ref?: string; dir: string }>;
   fetchFiles(rev: string | undefined, path: string): Promise<SkillFile[]>;
   history(rev: Revision, path: string): Promise<PastContent[]>;
-  changes(from: InstalledSkill, to: string | undefined, before: string): Promise<Changes>;
+  // What `after` changes. `installed` is the directory of the installed copy.
+  changes(from: InstalledSkill, after: SkillFile[], installed: string): Promise<Changes>;
 }
 
 export const sourceFor = (id: string, base?: string, clone?: CloneOptions): Source => {

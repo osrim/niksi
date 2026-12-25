@@ -133,7 +133,7 @@ test("local changes diff the installed store entry against the directory", async
 
   const changes = await source.changes(
     installed("beta", "skills/beta", integrity, source.id),
-    undefined,
+    await source.fetchFiles(undefined, "skills/beta"),
     entry,
   );
   expect(changes.patch).toContain("-beta");

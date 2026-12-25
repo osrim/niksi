@@ -13,6 +13,7 @@ import {
 import { displayPath } from "../core/install/link.ts";
 import type { Leftover } from "../core/install/leftovers.ts";
 import type { Finding } from "../core/scan/index.ts";
+import { shownPlace } from "../core/scan/redact.ts";
 import { describeWaiting } from "../core/source/release-age.ts";
 import { displayLabel } from "../core/source/revision.ts";
 import { outro } from "./prompt.ts";
@@ -36,9 +37,9 @@ const worstOf = (findings: Finding[]): Finding[] => {
   return critical.length > 0 ? critical : findings.filter((finding) => finding.severity === "warn");
 };
 
-const where = ({ file, line }: Finding): string => {
-  if (!file) return "";
-  return ` at ${line ? `${file}:${line}` : file}`;
+const where = (finding: Finding): string => {
+  const place = shownPlace(finding);
+  return place && ` at ${place}`;
 };
 
 const hasFindings = (findings: Finding[]): boolean => worstOf(findings).length > 0;

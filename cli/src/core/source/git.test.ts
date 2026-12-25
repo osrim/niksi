@@ -19,7 +19,6 @@ import { MODE_EXEC, MODE_FILE, MODE_SYMLINK } from "../skill/files.ts";
 import {
   cloneOrFetch,
   defaultBranch,
-  diffSubtree,
   ensureClone,
   findRef,
   git,
@@ -32,7 +31,6 @@ import {
   pathHistory,
   resolveRef,
   readBlobs,
-  splitDiff,
   sshAlternate,
   subtreeOid,
 } from "./git.ts";
@@ -467,52 +465,10 @@ test("defaultBranch reports an ls-remote failure", async () => {
   await expect(defaultBranch(clone)).rejects.toThrow("cannot determine the default branch");
 });
 
-test("diff operations report fixture changes at the repo and subtree levels", async () => {
-  const clone = await ensureClone(remote);
-  const secondSha = await addSecondCommit();
-  await cloneOrFetch(remote);
-  const diff = await diffSubtree(clone, firstSha, secondSha, "skills/demo");
-  expect(diff).toContain("-first");
-  expect(diff).toContain("+second");
-  expect(diff).toContain("notes.txt");
-});
-
-test("diffSubtree ignores a user's external diff tool, text converter, order file, and color setting", async () => {
-  const clone = await ensureClone(remote);
-  const secondSha = await addSecondCommit();
-  await cloneOrFetch(remote);
-  const attributes = join(tmp, "textconv-attributes");
-  await writeFile(attributes, "*.md diff=conv\n");
-  await writeFile(
-    process.env.GIT_CONFIG_GLOBAL!,
-    `[diff]\n\texternal = echo EXTERNAL\n\torderFile = ${join(tmp, "missing-order-file")}\n[diff "conv"]\n\ttextconv = echo CONVERTED\n[core]\n\tattributesFile = ${attributes}\n[color]\n\tdiff = always\n\tui = always\n`,
-  );
-  const diff = await diffSubtree(clone, firstSha, secondSha, "skills/demo");
-  expect(diff).toContain("+second");
-  expect(diff).not.toContain("EXTERNAL");
-  expect(diff).not.toContain("CONVERTED");
-  expect(diff).not.toContain("\u001b[");
-});
-
-test("splitDiff separates the stat from the patch at the first diff header", () => {
-  const stat = " SKILL.md | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)";
-  const patch = "diff --git a/SKILL.md b/SKILL.md\n@@ -1 +1 @@\n-first\n+second\n";
-  expect(splitDiff(`${stat}\n\n${patch}`)).toEqual({ stat, patch });
-});
-
-test("splitDiff keeps text without a diff header as the stat", () => {
-  expect(splitDiff("(installed content is missing; showing no diff)")).toEqual({
-    stat: "(installed content is missing; showing no diff)",
-    patch: "",
-  });
-  expect(splitDiff("")).toEqual({ stat: "", patch: "" });
-});
-
 test("missing branches and invalid trees use the documented failure values", async () => {
   const clone = await ensureClone(remote);
   await expect(headCommit(clone, "missing")).rejects.toThrow("branch missing not found upstream");
   expect(await lsTreeEntries(clone, "missing", "")).toEqual([]);
-  expect(await diffSubtree(clone, "missing", firstSha, "")).toStartWith("(git diff failed: ");
 });
 
 test("pathHistory lists each content of a path and reports a start that does not exist", async () => {
@@ -597,15 +553,6 @@ test("commitTime reads a dash-prefixed revision as a revision", async () => {
 test("lsTreeEntries reads a dash-prefixed revision as a revision", async () => {
   const clone = await ensureClone(remote);
   expect(await lsTreeEntries(clone, optionProbe(), "skills/demo")).toEqual([]);
-  expect(await probeFiles()).toEqual([]);
-});
-
-test("diffSubtree reads dash-prefixed revisions as revisions", async () => {
-  const clone = await ensureClone(remote);
-  expect(await diffSubtree(clone, optionProbe(), firstSha, "skills/demo")).toStartWith(
-    "(git diff failed: ",
-  );
-  expect(await diffSubtree(clone, firstSha, optionProbe(), "")).toStartWith("(git diff failed: ");
   expect(await probeFiles()).toEqual([]);
 });
 

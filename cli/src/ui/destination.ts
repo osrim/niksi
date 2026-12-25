@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   SKILLS_DIRS,
   agentDisplay,
+  agentsInUse,
   ancestorSkillsDirs,
   defaultAgents,
   detectAgents,
@@ -18,6 +19,7 @@ import {
 import { readConfig, remember } from "../core/config.ts";
 import type { InstalledSkill } from "../core/install/destination.ts";
 import { syncExcludes } from "../core/install/exclude.ts";
+import { leftOutSkills } from "../core/install/left-out.ts";
 import { assertSkillsDirSafe } from "../core/install/link.ts";
 import { placementOf } from "../core/install/lockfile.ts";
 import { projectRoot, type Scope } from "../core/paths.ts";
@@ -28,12 +30,14 @@ import { logInfo, logWarn } from "./report.ts";
 import {
   block,
   dim,
+  holdsControl,
   joinText,
   pad,
   safe,
   skillName,
   tildify,
   widthOf,
+  wrapItems,
   type SafeText,
 } from "./style.ts";
 import { plural } from "../core/plural.ts";
@@ -112,11 +116,14 @@ export type AgentPicker =
 
 const MAX_NAMES = 3;
 
-const readerNames = (id: AgentId, detected: DetectedAgent[]): string => {
-  const names = detected.filter((agent) => agent.reads.includes(id)).map((agent) => agent.display);
+const agentNames = (agents: DetectedAgent[]): string => {
+  const names = agents.map((agent) => agent.display);
   const shown = names.slice(0, MAX_NAMES).join(", ");
   return names.length > MAX_NAMES ? `${shown} +${names.length - MAX_NAMES}` : shown;
 };
+
+const readerNames = (id: AgentId, detected: DetectedAgent[]): string =>
+  agentNames(detected.filter((agent) => agent.reads.includes(id)));
 
 export const agentRows = (
   scope: Scope,
@@ -281,6 +288,29 @@ export const restoreAgents = async (
   const agents = await chooseAgents(options, scope);
   await refuseUnsafeSkillsDirs(scope, agents);
   return agents;
+};
+
+// Names the agent this person uses when none of the restored skills reach it.
+export const noteLeftOutAgents = async (
+  restored: InstalledSkill[],
+  options: AgentSelection,
+  scope: Scope,
+): Promise<void> => {
+  if (process.env.CI) return;
+  const chosen = checkAgentFlag(options.agent) ?? (await readConfig()).agents;
+  const inUse = agentsInUse(scope, chosen);
+  const groups = leftOutSkills(restored, scope, inUse, chosen).filter(
+    ({ command }) => !holdsControl(command),
+  );
+  if (groups.length === 0) return;
+  const agents = agentNames(inUse);
+  const names = groups.flatMap((group) => group.names).toSorted();
+  const lock = scope === "project" ? "niksi-lock.json for your whole team" : "your global lockfile";
+  log.info([
+    wrapItems(`${agents} can't use ${plural(names.length, "skill")}:`, names.map(skillName)),
+    `To add ${agents}, which changes ${lock}, run:`,
+    ...groups.map(({ command }) => safe`  ${dim(command)}`),
+  ]);
 };
 
 export const warnLinkCollisions = (

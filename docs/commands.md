@@ -271,6 +271,25 @@ Link entries install to the agents recorded in the entry. A link entry without r
 
 `install` skips disabled entries. It prints their count and names, and it names `nik enable`. It selects agents only when an enabled link entry without recorded agents exists. Its summary counts enabled entries only.
 
+### Skills your agent can't use
+
+When the lockfile records no agent that you use, `install` names your agent, the skills it can't use, and the command that adds it:
+
+```text
+Kiro can't use 1 skill: changelog
+To add Kiro, which changes niksi-lock.json for your whole team, run:
+  nik add https://github.com/acme/skills@3f2a9c1e5b7d8f60a4c2e1b9d7f5a3c8e6b4d2f0 skills/changelog -p --agent claude,kiro
+```
+
+The command names the recorded commit, so it adds the agent and keeps the version, the pin, and the review of each skill. Skills from different sources or commits get a command each.
+
+`install` prints the note only when it can tell which agent you use:
+
+- The agent is installed: its binary is on `PATH`, or its config directory in your home holds more than a `skills` directory. An agent directory in the project does not count, because it can belong to a teammate.
+- It is the only agent on your machine, or it reads a directory that you chose with `--agent` or in the agent picker.
+
+There is no note when one of the agents you use already gets the skill, also from your own files or the global scope, and none when the `CI` environment variable is set. Path copies, entries without recorded agents, and skills that `install` did not restore are left out. The note does not change the exit code.
+
 ## `update`
 
 ```text

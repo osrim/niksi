@@ -29,6 +29,7 @@ import { safe, skillName, tildify, type SafeText } from "../ui/style.ts";
 import {
   checkAgentFlag,
   hideLinksFromGit,
+  noteLeftOutAgents,
   restoreAgents,
   warnLinkCollisions,
 } from "../ui/destination.ts";
@@ -77,6 +78,12 @@ export const run = async (options: InstallOptions): Promise<void> => {
     const landing = discardEdits ? skills : skills.filter(({ name }) => !edited.has(name));
     outcomes.push(...(await installSkills(landing, scope, agents, edited)));
   }
+  const landed = new Set(outcomes.filter(({ kind }) => kind === "landed").map(({ name }) => name));
+  await noteLeftOutAgents(
+    skills.filter(({ name }) => landed.has(name)),
+    options,
+    scope,
+  );
   finishRun(
     {
       verb: "Installed",

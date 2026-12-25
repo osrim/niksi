@@ -72,6 +72,8 @@ Linking to claude.
 
 `install` and `enable` select agents only when the entries they restore include a link entry without recorded agents. When every link entry records agents, or there are only copies, they print no agent default. With `--agent`, they print `Ignoring --agent. Every skill to restore records its destination.` on stderr. When there is nothing to restore, they print no notice.
 
+Name an agent that gets no skill only when the machine or the person's own choice shows that they use it, as `install` does in [commands.md](../commands.md#skills-your-agent-cant-use). One of several installed agents gets no line until the person chooses it.
+
 ## Result lines
 
 Use `name: result` for one skill. Name the skill once. Put a remedy on the next line when there is one. Never print a stack trace.

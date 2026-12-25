@@ -57,6 +57,8 @@ Without `--agent`, `niksi` asks which agents to link to, one row per skills dire
 
 When a detected agent reads two or more of the chosen directories, `niksi` notes that the agent loads skills twice and names the directories you can drop. A directory can be dropped when every detected agent still reads one of the remaining ones. When every chosen directory is needed, there is no note.
 
+When the skills of a project don't reach the agent you use, `nik install` [prints the command that adds it](commands.md#skills-your-agent-cant-use).
+
 Editing a linked skill changes it for every linked agent.
 
 `niksi` won't write to a skills directory that lands inside its data directory (`NIKSI_HOME`, or `~/.local/share/niksi` by default, see [Paths](#paths)). In project scope, it also won't write to one that lands inside a global skills directory from the table above. This covers a project `.claude` that links to `~/.claude`, a project inside a global skills directory, and `-p` run from your home directory, where `.claude/skills` is `~/.claude/skills`. `add`, `install`, `enable`, `remove`, and `disable` check every skills directory they will touch first, and exit `1` before they change any skill, so one refused directory stops the whole selection. When a symlink causes the overlap, the error names it so you can remove it. Otherwise, run project installs from a project outside that directory, and point global agent directories outside the data directory.

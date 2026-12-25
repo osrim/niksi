@@ -4,6 +4,7 @@ import { chmod, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  agentsInUse,
   ancestorSkillsDirs,
   defaultAgents,
   detectAgents,
@@ -217,6 +218,36 @@ test("a detected agent carries the directories it reads in that scope", async ()
   await project("reads", [".cline"]);
   expect(detectAgents("project")).toEqual([{ display: "Cline", reads: ["cline", "claude"] }]);
   expect(detectAgents("global")).toEqual([{ display: "Cline", reads: ["cline"] }]);
+});
+
+const namesInUse = (chosen?: Parameters<typeof agentsInUse>[1]): string[] =>
+  agentsInUse("project", chosen).map((used) => used.display);
+
+test("the only agent on the machine is in use, and a second one leaves it open", async () => {
+  await project("in-use-only", [".cursor"]);
+  await homeDir(".kiro", "settings");
+  expect(namesInUse()).toEqual(["Kiro"]);
+  await homeDir(".qwen", "tmp");
+  expect(namesInUse()).toEqual([]);
+});
+
+test("a chosen directory says which of several installed agents are in use", async () => {
+  await project("in-use-chosen");
+  await homeDir(".kiro", "settings");
+  await homeDir(".claude", "projects");
+  await homeDir(".cursor", "extensions");
+  expect(namesInUse(["kiro"])).toEqual(["Kiro"]);
+  expect(namesInUse(["claude"])).toEqual(["Claude Code", "Cursor"]);
+  expect(namesInUse(["qwen"])).toEqual([]);
+});
+
+test("a home directory that holds only skills is no sign of use, a binary is", async () => {
+  await project("in-use-skills");
+  await homeDir(".kiro", "skills");
+  expect(namesInUse()).toEqual([]);
+  expect(namesInUse(["kiro"])).toEqual([]);
+  await binary("kiro");
+  expect(namesInUse()).toEqual(["Kiro"]);
 });
 
 const claude = agent("Claude Code", ["claude"]);

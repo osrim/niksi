@@ -1,4 +1,4 @@
-import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync, statSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import {
   projectRoot,
@@ -38,10 +38,6 @@ export const onPath = (binary: string): boolean =>
   (process.env.PATH ?? "")
     .split(delimiter)
     .some((dir) => dir !== "" && isExecutableFile(join(dir, binary)));
-
-const inProject = (dir: string): boolean => existsSync(join(projectRoot(), dir));
-
-const inUserHome = (...segments: string[]): boolean => existsSync(userPath(...segments));
 
 export const SKILLS_DIRS: SkillsDirDef[] = [
   {
@@ -94,7 +90,10 @@ interface AgentDef {
   name: string;
   display: string;
   reads: Record<Scope, AgentId[]>;
-  detect: () => boolean;
+  homes: () => string[];
+  projectDir?: string;
+  binary?: string;
+  systemDir?: string;
 }
 
 const reads = (project: AgentId[], global: AgentId[] = project): Record<Scope, AgentId[]> => ({
@@ -107,125 +106,145 @@ export const AGENTS: AgentDef[] = [
     name: "claude",
     display: "Claude Code",
     reads: reads(["claude"]),
-    detect: () => existsSync(claudeDir()) || inProject(".claude"),
+    homes: () => [claudeDir()],
+    projectDir: ".claude",
   },
   {
     name: "codex",
     display: "Codex",
     reads: reads(["universal"]),
-    detect: () =>
-      existsSync(envPath("CODEX_HOME", false) ?? userPath(".codex")) ||
-      existsSync("/etc/codex") ||
-      onPath("codex"),
+    homes: () => [envPath("CODEX_HOME", false) ?? userPath(".codex")],
+    binary: "codex",
+    systemDir: "/etc/codex",
   },
   {
     name: "cursor",
     display: "Cursor",
     reads: reads(["universal", "claude"]),
-    detect: () => inUserHome(".cursor") || inProject(".cursor"),
+    homes: () => [userPath(".cursor")],
+    projectDir: ".cursor",
   },
   {
     name: "gemini",
     display: "Gemini CLI",
     reads: reads(["universal"]),
-    detect: () => inUserHome(".gemini") || inProject(".gemini") || onPath("gemini"),
+    homes: () => [userPath(".gemini")],
+    projectDir: ".gemini",
+    binary: "gemini",
   },
   {
     name: "copilot",
     display: "GitHub Copilot",
     reads: reads(["universal", "claude"], ["universal"]),
-    detect: () => inUserHome(".copilot") || onPath("copilot"),
+    homes: () => [userPath(".copilot")],
+    binary: "copilot",
   },
   {
     name: "windsurf",
     display: "Windsurf",
     reads: reads(["universal"]),
-    detect: () => inUserHome(".codeium", "windsurf") || inProject(".windsurf"),
+    homes: () => [userPath(".codeium", "windsurf")],
+    projectDir: ".windsurf",
   },
   {
     name: "amp",
     display: "Amp",
     reads: reads(["universal", "claude"]),
-    detect: () => existsSync(xdgConfigDir("amp")) || onPath("amp"),
+    homes: () => [xdgConfigDir("amp")],
+    binary: "amp",
   },
   {
     name: "antigravity",
     display: "Antigravity",
     reads: reads(["universal"], []),
-    detect: () => inUserHome(".gemini", "antigravity"),
+    homes: () => [userPath(".gemini", "antigravity")],
   },
   {
     name: "droid",
     display: "Factory Droid",
     reads: reads(["universal"]),
-    detect: () => inUserHome(".factory") || inProject(".factory") || onPath("droid"),
+    homes: () => [userPath(".factory")],
+    projectDir: ".factory",
+    binary: "droid",
   },
   {
     name: "roo",
     display: "Roo Code",
     reads: reads(["universal"]),
-    detect: () => inUserHome(".roo") || inProject(".roo"),
+    homes: () => [userPath(".roo")],
+    projectDir: ".roo",
   },
   {
     name: "zed",
     display: "Zed",
     reads: reads(["universal"]),
-    detect: () => existsSync(xdgConfigDir("zed")) || onPath("zed"),
+    homes: () => [xdgConfigDir("zed")],
+    binary: "zed",
   },
   {
     name: "junie",
     display: "Junie",
     reads: reads(["universal"]),
-    detect: () => inUserHome(".junie") || inProject(".junie"),
+    homes: () => [userPath(".junie")],
+    projectDir: ".junie",
   },
   {
     name: "kilo",
     display: "Kilo Code",
     reads: reads(["universal"], []),
-    detect: () => inUserHome(".kilo") || inUserHome(".kilocode") || inProject(".kilo"),
+    homes: () => [userPath(".kilo"), userPath(".kilocode")],
+    projectDir: ".kilo",
   },
   {
     name: "warp",
     display: "Warp",
     reads: reads(["universal", "claude", "opencode"]),
-    detect: () => inUserHome(".warp") || onPath("warp"),
+    homes: () => [userPath(".warp")],
+    binary: "warp",
   },
   {
     name: "augment",
     display: "Augment Code",
     reads: reads(["universal", "claude"]),
-    detect: () => inUserHome(".augment") || inProject(".augment"),
+    homes: () => [userPath(".augment")],
+    projectDir: ".augment",
   },
   {
     name: "trae",
     display: "Trae",
     reads: reads(["universal"], []),
-    detect: () => inUserHome(".trae") || inProject(".trae"),
+    homes: () => [userPath(".trae")],
+    projectDir: ".trae",
   },
   {
     name: "kiro",
     display: "Kiro",
     reads: reads(["kiro"]),
-    detect: () => inUserHome(".kiro") || inProject(".kiro") || onPath("kiro"),
+    homes: () => [userPath(".kiro")],
+    projectDir: ".kiro",
+    binary: "kiro",
   },
   {
     name: "cline",
     display: "Cline",
     reads: reads(["cline", "claude"], ["cline"]),
-    detect: () => inUserHome(".cline") || inProject(".cline"),
+    homes: () => [userPath(".cline")],
+    projectDir: ".cline",
   },
   {
     name: "qwen",
     display: "Qwen Code",
     reads: reads(["qwen"]),
-    detect: () => inUserHome(".qwen") || inProject(".qwen"),
+    homes: () => [userPath(".qwen")],
+    projectDir: ".qwen",
   },
   {
     name: "opencode",
     display: "OpenCode",
     reads: reads(["universal", "claude", "opencode"]),
-    detect: () =>
-      existsSync(xdgConfigDir("opencode")) || onPath("opencode") || inProject(".opencode"),
+    homes: () => [xdgConfigDir("opencode")],
+    projectDir: ".opencode",
+    binary: "opencode",
   },
 ];
 
@@ -258,11 +277,43 @@ export interface DetectedAgent {
   reads: AgentId[];
 }
 
+const isDetected = ({ homes, projectDir, binary, systemDir }: AgentDef): boolean =>
+  homes().some((dir) => existsSync(dir)) ||
+  (projectDir !== undefined && existsSync(join(projectRoot(), projectDir))) ||
+  (binary !== undefined && onPath(binary)) ||
+  (systemDir !== undefined && existsSync(systemDir));
+
+const readersIn = (scope: Scope, agents: AgentDef[]): DetectedAgent[] =>
+  agents
+    .filter((agent) => agent.reads[scope].length > 0)
+    .map((agent) => ({ display: agent.display, reads: agent.reads[scope] }));
+
 export const detectAgents = (scope: Scope): DetectedAgent[] =>
-  AGENTS.filter((agent) => agent.reads[scope].length > 0 && agent.detect()).map((agent) => ({
-    display: agent.display,
-    reads: agent.reads[scope],
-  }));
+  readersIn(scope, AGENTS.filter(isDetected));
+
+// niksi and other installers create `<home>/skills` for agents that nobody uses.
+const holdsMoreThanSkills = (home: string): boolean => {
+  try {
+    const names = readdirSync(home);
+    return names.length !== 1 || names[0] !== "skills";
+  } catch {
+    return false;
+  }
+};
+
+const isPersonal = ({ homes, binary }: AgentDef): boolean =>
+  homes().some(holdsMoreThanSkills) || (binary !== undefined && onPath(binary));
+
+// The agents this person uses, as far as their machine and their own choice of directories prove
+// it. A directory in the project proves only that a teammate uses the agent, and several installed
+// agents do not say which one is in use.
+export const agentsInUse = (scope: Scope, chosen: AgentId[] | undefined): DetectedAgent[] => {
+  const personal = AGENTS.filter(isPersonal);
+  if (chosen === undefined) return personal.length === 1 ? readersIn(scope, personal) : [];
+  return readersIn(scope, personal).filter((agent) =>
+    agent.reads.some((id) => chosen.includes(id)),
+  );
+};
 
 const homeCount = (ids: AgentId[], detected: DetectedAgent[]): number =>
   new Set(detected.map((agent) => agent.reads[0]!).filter((home) => ids.includes(home))).size;

@@ -123,16 +123,16 @@ A coordinate is `owner/repo`, `owner/repo/path/to/skill`, `owner/repo@v1.2.0` to
 
 ## Compared with other installers
 
-Checked against each tool's documentation on 2026-09-19. The lockfile and restore entries for `npx skills` were checked on 2026-12-25.
+Checked against each tool's documentation on 2026-09-19. The lockfile, content integrity, and restore entries for `npx skills` were checked on 2026-12-25.
 
-|                          | niksi                                     | `npx skills`                        | `gh skill`                               |
-| ------------------------ | ----------------------------------------- | ----------------------------------- | ---------------------------------------- |
-| lockfile                 | `niksi-lock.json` in the project          | `skills-lock.json` in the project   | none, provenance in SKILL.md frontmatter |
-| content integrity        | sha256 of the files, checked on `install` | tree SHA, for update detection      | tree SHA, for update detection           |
-| pre-install scan         | local, offline, gates the write           | third-party web audits on skills.sh | none                                     |
-| restore from lockfile    | `nik install`                             | `npx skills install`                | none                                     |
-| telemetry                | none                                      | on by default                       | none                                     |
-| search                   | none                                      | `find`                              | `search`                                 |
+|                       | niksi                                     | `npx skills`                                                          | `gh skill`                               |
+| --------------------- | ----------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------- |
+| lockfile              | `niksi-lock.json` in the project          | `skills-lock.json` in the project                                     | none, provenance in SKILL.md frontmatter |
+| content integrity     | sha256 of the files, checked on `install` | sha256 of the files, checked on `install`; tree SHA for global skills | tree SHA, for update detection           |
+| pre-install scan      | local, offline, gates the write           | third-party web audits on skills.sh                                   | none                                     |
+| restore from lockfile | `nik install`                             | `npx skills install`                                                  | none                                     |
+| telemetry             | none                                      | on by default                                                         | none                                     |
+| search                | none                                      | `find`                                                                | `search`                                 |
 
 ## Let your agent install skills
 

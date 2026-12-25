@@ -503,7 +503,9 @@ Every URL is listed as `info` with its file and line, grouped by host.
 
 Findings, the changed lines on the screen, and the report of `update` mask secret values. File names are masked there too. URL passwords, query values for keys such as `token`, `api_key`, `secret`, and `sig`, Telegram bot tokens in a `/bot` URL, `Authorization` and `X-Api-Key` header values, and private key bodies show as `********`. A token that [embedded secrets](#embedded-secrets) finds shows its first and last four characters, such as `AKIA…Q2LM`.
 
-`update` masks the whole old file and the whole new file before it shows a line of them. So a secret stays masked when its label is some lines above it, and when the change shows only the middle of a private key. A changed secret shows as a removed line and an added line, without its value. Between the first and the last line of a private key, only a sentence stays readable.
+`update` masks the whole old file and the whole new file before it shows a line of them. So a secret stays masked when its label is some lines above it, and when the change shows only the middle of a private key. A changed secret shows as a removed line and an added line, without its value.
+
+Between the first and the last line of a private key, every line is masked, because key data can be split so that it reads as words. This holds from 64 characters, the least that [embedded secrets](#embedded-secrets) reports as a key. Shorter text between these lines is no key and stays readable. In it, and after a first line without a last line, only runs of 16 or more characters with letters of both cases are masked.
 
 ## Limits
 

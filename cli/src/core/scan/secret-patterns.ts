@@ -133,15 +133,21 @@ export const AUTH_HEADER_NAME = String.raw`(?:Authorization:[ \t]*(?:Bearer|Basi
 
 const AUTH_VALUE = new RegExp(String.raw`(\b${AUTH_HEADER_NAME}[ \t]*)(?!\$)[^\s"']+`, "giu");
 
+// The least data, without its whitespace, that counts as a private key.
+export const KEY_BODY_LENGTH = 64;
+
 const KEY_BLOCK = /(-----BEGIN [ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----)\s*[^-\s][^-]*/gu;
 
 export const maskKeyBlocks = (text: string, mask: string): string =>
   text.replace(KEY_BLOCK, `$1 ${mask}`);
 
-// Tokens and header values. None holds a space, so every space of the text stays.
-export const maskCredentials = (text: string, mask: string): string =>
+// No token and no header value holds a space, so these two keep every space of the text.
+export const maskTokens = (text: string): string =>
   TOKEN_RULES.reduce(
     (masked, { pattern }) =>
       masked.replace(pattern, (all: string, found: string) => all.replace(found, maskToken(found))),
     text,
-  ).replace(AUTH_VALUE, `$1${mask}`);
+  );
+
+export const maskHeaderValues = (text: string, mask: string): string =>
+  text.replace(AUTH_VALUE, `$1${mask}`);

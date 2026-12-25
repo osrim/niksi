@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { slowdown } from "../test-timing.ts";
+import { partsSlowdown } from "../test-timing.ts";
 import { type FilePatch, readPatch } from "./patch.ts";
 import {
   BEARER,
@@ -9,6 +9,8 @@ import {
   KEY_BODY,
   keyBlock,
   leaks,
+  seeded,
+  splitAtRandom,
 } from "./scan/test-secrets.ts";
 import { MODE_EXEC, MODE_FILE, MODE_SYMLINK, type SkillFile } from "./skill/files.ts";
 import { diffFiles } from "./source/files-diff.ts";
@@ -103,6 +105,29 @@ test("a key body stays masked when the diff shows neither its first nor its last
   expect(new Set(lines)).toEqual(new Set([" ********", "-********", "+********"]));
 });
 
+const keyFiles = (bodies: string[]): SkillFile[] =>
+  bodies.map((body, i) => file(`k${i}`, keyBlock([body])));
+
+test("both sides of a changed key are masked, however its data is split", async () => {
+  const next = seeded(143);
+  const lead = `${KEY_BODY.slice(0, 3)}\n`;
+  const words = `${KEY_BODY.slice(3, 6)} ${KEY_BODY.slice(6, 9)} ${KEY_BODY.slice(9)}`;
+  const splits = [
+    `${lead}${words}`,
+    ...Array.from({ length: 99 }, () => splitAtRandom(KEY_BODY, next)),
+  ];
+  const patch = [
+    ...(await read(keyFiles(splits), keyFiles(splits.toReversed()))),
+    ...(await read([], keyFiles(splits))),
+    ...(await read(keyFiles(splits), [])),
+  ];
+
+  expect(patch.length).toBeGreaterThan(290);
+  const lines = patch.flatMap(({ hunks }) => hunks.flatMap((hunk) => hunk.lines));
+  const shows = /^\s*(?:\*{8}\s*|-----.*-----)?$/u;
+  expect(lines.filter(({ sign, text }) => sign !== "\\" && !shows.test(text)).length).toBe(0);
+});
+
 test("a changed secret shows as a changed line without its value", async () => {
   const [before, after] = [githubToken("before"), githubToken("after")];
   const [change] = await read([file("a", `k: ${before}\n`)], [file("a", `k: ${after}\n`)]);
@@ -174,13 +199,19 @@ const patchOf = (hunks: number): string =>
   ).join("")}`;
 
 test("a large file with many hunks reads in linear time", () => {
-  const [large, small] = [patchOf(20_000), patchOf(5000)];
-  const [largeFile, smallFile] = [200_000, 50_000].map((n) => [file("x", "b\n".repeat(n))]);
-  const { ratio, rounds } = slowdown(
-    () => readPatch(large, largeFile!, largeFile!),
-    () => {
-      for (let i = 0; i < 4; i++) readPatch(small, smallFile!, smallFile!);
-    },
+  const inputs = new Map(
+    [16_000, 1000].map((hunks) => [
+      hunks,
+      { patch: patchOf(hunks), files: [file("x", "b\n".repeat(hunks * 10))] },
+    ]),
   );
-  expect(ratio, rounds).toBeLessThan(3);
+  const { ratio, rounds } = partsSlowdown(
+    (hunks) => {
+      const { patch, files } = inputs.get(hunks)!;
+      return readPatch(patch, files, files);
+    },
+    16_000,
+    16,
+  );
+  expect(ratio, rounds).toBeLessThan(6);
 });

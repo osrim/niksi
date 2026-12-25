@@ -6,6 +6,8 @@ import { cli, cliEnv } from "../test-cli.ts";
 
 const SKILLS = 100;
 const LONG = "word ".repeat(6_000).trim();
+// More than a pipe holds, and less than the 128 KB that Linux allows for one argument.
+const LONG_WORD = 100_000;
 
 let tmp: string;
 let project: string;
@@ -82,7 +84,7 @@ test("a long error reaches a slow reader whole", async () => {
     ["sh", "-c", '"$@" 2>&1 >/dev/null | { sleep 2; cat; }', "sh", process.execPath, cli].concat([
       "add",
       "./long",
-      `nope-${"x".repeat(200_000)}`,
+      `nope-${"x".repeat(LONG_WORD)}`,
       "-p",
       "--agent",
       "claude",
@@ -91,7 +93,7 @@ test("a long error reaches a slow reader whole", async () => {
   );
   const stderr = await new Response(child.stdout).text();
 
-  expect(stderr.length).toBeGreaterThan(200_000);
+  expect(stderr.length).toBeGreaterThan(LONG_WORD);
   expect(stderr.trimEnd()).toEndWith(nameOf(SKILLS - 1));
 });
 

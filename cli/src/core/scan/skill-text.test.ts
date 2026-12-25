@@ -4,6 +4,7 @@ import { MODE_FILE, MODE_SYMLINK, type SkillFile } from "../skill/files.ts";
 import * as files from "../skill/files.ts";
 import * as markdown from "../skill/markdown.ts";
 import * as prose from "./prose.ts";
+import { linksToOneTarget } from "../skill/test-reference-links.ts";
 import * as text from "../skill/text.ts";
 import type { Member } from "./archive.ts";
 import { runScanners } from "./index.ts";
@@ -117,13 +118,12 @@ test("many links that share one long target merge without a copy of it for each"
   expect(ratio, rounds).toBeLessThan(3);
 });
 
+const merge = (body: string) => () =>
+  expect(readText("SKILL.md", `---\nname: x\n---\n${body}`).links).toHaveLength(32_000);
+
 test("links of both readings merge without rereading the long target they share", () => {
-  const times = 32_000;
-  const links = `---\nname: x\n---\n${"[a.com][r]\n".repeat(times)}\n[r]: https://b.com/`;
-  const tail = "a".repeat(times * 10);
-  const merge = (body: string) => () =>
-    expect(readText("SKILL.md", body).links).toHaveLength(times);
-  const { ratio, rounds } = slowdown(merge(`${links}${tail}\n`), merge(`${links}\n\n${tail}\n`));
+  const { long, short } = linksToOneTarget(32_000);
+  const { ratio, rounds } = slowdown(merge(long), merge(short));
   expect(ratio, rounds).toBeLessThan(3);
 });
 

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { afterManyReferenceLinks } from "../skill/test-reference-links.ts";
+import { slowdown } from "../../test-timing.ts";
+import { afterManyReferenceLinks, linksToOneTarget } from "../skill/test-reference-links.ts";
 import { linkMismatch } from "./link-mismatch.ts";
 import { readText } from "./skill-text.ts";
 
@@ -85,6 +86,15 @@ test("a reference-style link after many others is compared, in the whole text an
       detail: "acme.dev → https://evil.dev/x.sh",
     });
   }
+});
+
+test("many links to one long target are judged in linear time", () => {
+  const { long, short } = linksToOneTarget(8_000);
+  const { ratio, rounds } = slowdown(
+    () => expect(check(long)?.matches).toHaveLength(8_000),
+    () => expect(check(short)?.matches).toHaveLength(8_000),
+  );
+  expect(ratio, rounds).toBeLessThan(3);
 });
 
 test("a long password in the target is masked before the detail is shortened", () => {

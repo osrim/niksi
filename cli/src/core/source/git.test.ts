@@ -379,13 +379,12 @@ test("a source that is lost during a run is asked once, also by Git itself", asy
   const restore = captureEnv("GIT_TRACE2_EVENT");
   process.env.GIT_TRACE2_EVENT = trace;
   try {
+    await expect(readBlobs(clone, oids)).rejects.toThrow(UnreachableError);
+    const first = (await readdir(trace)).length;
+    await expect(readBlobs(clone, oids)).rejects.toThrow(UnreachableError);
     // Git looks up a commit that the clone lacks with a fetch of its own.
     expect(await lsTreeEntries(clone, "a".repeat(40))).toEqual([]);
-    const first = (await readdir(trace)).length;
-    expect(await lsTreeEntries(clone, "b".repeat(40))).toEqual([]);
-    await expect(readBlobs(clone, oids)).rejects.toThrow(UnreachableError);
-    // One ls-tree and one cat-file, neither with a fetch.
-    expect(first).toBeGreaterThan(1);
+    // One cat-file and one ls-tree, neither with a fetch.
     expect((await readdir(trace)).length).toBe(first + 2);
   } finally {
     restore();

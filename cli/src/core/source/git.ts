@@ -37,8 +37,8 @@ const readText = async (
   return text + decoder.decode();
 };
 
-// The clones that `ensureClone` opened in this run, and the failure of each one whose source can't be
-// reached any more. Every Git call goes through `git`, so nothing asks a lost source again.
+// The clones that `ensureClone` opened in this run, and the failed request of each one whose source
+// can't be reached any more. Every Git call goes through `git`, so none asks that source again.
 const openClones = new Set<string>();
 const lostClones = new Map<string, GitResult>();
 const ASKS_SOURCE = new Set(["fetch", "ls-remote"]);
@@ -61,18 +61,14 @@ export const git = (
 ): Promise<GitResult> =>
   oneOfFew(async () => {
     const lost = cwd === undefined ? undefined : lostClones.get(cwd);
-    if (lost && ASKS_SOURCE.has(commandOf(args))) return lost;
+    const asksSource = ASKS_SOURCE.has(commandOf(args));
+    if (lost && asksSource) return lost;
     // Git also fetches on its own when it reads an object that the clone lacks.
     const offline = lost ? { GIT_NO_LAZY_FETCH: "1" } : {};
     const result = await runGit(args, cwd, { ...offline, ...env }, input, onErr);
-    if (
-      cwd !== undefined &&
-      openClones.has(cwd) &&
-      result.code !== 0 &&
-      isUnreachable(result.err)
-    ) {
-      lostClones.set(cwd, result);
-    }
+    // Any other command can quote a path of one skill, or fail for the object of one skill.
+    const failed = asksSource && result.code !== 0 && isUnreachable(result.err);
+    if (failed && cwd !== undefined && openClones.has(cwd)) lostClones.set(cwd, result);
     return result;
   });
 
@@ -403,6 +399,9 @@ const decodePath = (bytes: Buffer): Pick<TreeEntry, "path" | "invalid"> => {
     return { path: bytes.toString("utf8"), invalid: true };
   }
 };
+
+export const invalidPathError = (rev: string): Error =>
+  new Error(`a path at ${rev} is not valid UTF-8`);
 
 export const lsTreeEntries = async (
   clone: string,

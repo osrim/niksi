@@ -129,6 +129,18 @@ test.each(DIRECTIONS)(
   },
 );
 
+test("remove with a source that only the other scope records names that scope", async () => {
+  const fixture = await setup("remove-source", "-p", ["code-review", "tidy"]);
+
+  const refused = await fixture.runCli(fixture.project, "remove", join(source, "tidy"), "-p", "-y");
+
+  expect(refused.exitCode).toBe(1);
+  expect(printedCommands(refused.stderr)).toEqual([`nik remove ${join(source, "tidy")} -g`]);
+  expect((await paste(fixture, printedCommands(refused.stderr)[0]!)).exitCode).toBe(0);
+  expect(Object.keys(await entries(fixture, "-g"))).toEqual(["code-review"]);
+  expect(Object.keys(await entries(fixture, "-p"))).toEqual(["here"]);
+});
+
 test("disable with a source that only the other scope records names that scope", async () => {
   const fixture = await setup("source", "-p", ["code-review"]);
   const path = join(source, "code-review");

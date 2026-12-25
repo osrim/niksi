@@ -41,7 +41,7 @@ import {
   unstruck,
   type SafeText,
 } from "./style.ts";
-import { refuseUnknownSkills } from "./unknown-skills.ts";
+import { refuseUnknownSkills, type RecordedCommand } from "./unknown-skills.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "./log.ts";
 
@@ -403,9 +403,15 @@ const selectArgument = (arg: string, lock: Lockfile): string[] => {
     .filter((name) => sourceMatches(lock.skills[name]!, coordinate));
 };
 
-const expandSources = async (
+interface RecordedArguments {
+  command: RecordedCommand;
+  scope: Scope;
+  lock: Lockfile;
+}
+
+export const expandSources = async (
   args: string[],
-  { command, scope, lock }: Pick<RecordedSelection, "command" | "scope" | "lock">,
+  { command, scope, lock }: RecordedArguments,
 ): Promise<string[]> => {
   const selected = args.map((arg) => ({ arg, names: selectArgument(arg, lock) }));
   await refuseUnknownSkills({
@@ -421,10 +427,8 @@ const expandSources = async (
 
 const REQUESTED_STATE = { disable: "disabled", enable: "enabled" } as const;
 
-interface RecordedSelection {
+interface RecordedSelection extends RecordedArguments {
   command: keyof typeof REQUESTED_STATE;
-  scope: Scope;
-  lock: Lockfile;
   locations: Map<string, Location>;
   offered: string[];
   all: boolean | undefined;

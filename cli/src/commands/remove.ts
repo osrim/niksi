@@ -18,20 +18,20 @@ import { noteReferrers } from "../ui/deps.ts";
 import { confirm, landAndClose } from "../ui/flow.ts";
 import { countLine } from "../ui/recap.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { pickRecorded } from "../ui/pick.ts";
+import { expandSources, pickRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { askSelect, intro, outro, noteInFrame, requireTTY } from "../ui/prompt.ts";
 import { logWarn } from "../ui/report.ts";
 import { emptyScopeMessage, reportModified } from "../ui/status.ts";
 import { joinText, safe, skillName, type SafeText } from "../ui/style.ts";
-import { refuseUnknownSkills } from "../ui/unknown-skills.ts";
 
 export const help: CommandHelp = {
   description:
-    "Remove selected lockfile entries and managed links or copies. A skill that has no other source keeps its files, unless you pass --purge.",
+    "Remove selected lockfile entries and managed links or copies. A source such as owner/repo or a local path selects every skill from it. A skill that has no other source keeps its files, unless you pass --purge.",
   examples: [
     "$ nik remove",
     "$ nik rm grilling",
+    "$ nik remove owner/repo",
     "$ nik remove --all -y",
     "$ nik rm -g grilling",
     "$ nik remove my-notes --purge",
@@ -154,17 +154,8 @@ export const run = async (args: string[], options: RemoveOptions): Promise<void>
   }
   const skills = installedSkills(loaded.lock);
   const locations = await locationsOf(skills, scope);
-  const names = [...new Set(args)];
 
-  await refuseUnknownSkills({
-    command: "remove",
-    scope,
-    lock: loaded.lock,
-    typed: names.filter((name) => !installed.includes(name)),
-    installed,
-  });
-
-  let selection = names;
+  let selection = await expandSources(args, { command: "remove", scope, lock: loaded.lock });
   if (selection.length === 0 && options.all) selection = installed;
   if (selection.length === 0) {
     selection = await pickRecorded({

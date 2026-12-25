@@ -506,3 +506,155 @@ test("remove keeps a copy whose source the same run deleted", async () => {
   expect(removed.stdout).toContain("nested: no longer tracked, files kept in");
   expect(await readLockJson(project)).toEqual({});
 });
+
+// Records the skill as one that came from GitHub, so no test needs the network.
+const recordFromGitHub = async (project: string, repo: string, names: string[]): Promise<void> => {
+  const file = join(project, "niksi-lock.json");
+  const lock = JSON.parse(await readFile(file, "utf8"));
+  for (const name of names) {
+    Object.assign(lock.skills[name], {
+      source: `https://github.com/${repo}`,
+      path: name,
+      commit: "a".repeat(40),
+      branch: "main",
+    });
+  }
+  await writeFile(file, JSON.stringify(lock));
+};
+
+const fromGitHub = async (name: string): Promise<{ project: string; source: string }> => {
+  const made = await setup(name);
+  await makeSkill(made.source, "planner");
+  for (const skill of ["grilling", "implement", "wayfinder", "planner"]) {
+    await addLink(made.project, made.source, skill);
+  }
+  await recordFromGitHub(made.project, "owner/repo", ["grilling", "implement", "wayfinder"]);
+  await recordFromGitHub(made.project, "owner/repo-two", ["planner"]);
+  return made;
+};
+
+const linked = (project: string, name: string): boolean =>
+  existsSync(join(project, ".claude", "skills", name));
+
+test("remove owner/repo names every skill from that source, and Enter removes none", async () => {
+  const { project } = await fromGitHub("source-ask");
+  expect((await runCli(project, "disable", "wayfinder", "-y")).exitCode).toBe(0);
+  const question = "Remove grilling, implement, wayfinder (project)?";
+
+  const declined = await runTerminal(
+    project,
+    [{ on: question, send: "\r" }],
+    "remove",
+    "owner/repo",
+  );
+
+  expect(declined.exitCode).toBe(0);
+  expect(declined.stdout).toContain("Nothing removed.");
+  expect(Object.keys(await readLockJson(project))).toHaveLength(4);
+  expect(linked(project, "grilling")).toBe(true);
+
+  const removed = await runTerminal(
+    project,
+    [{ on: question, send: "y\r" }],
+    "remove",
+    "owner/repo",
+  );
+
+  expect(removed.exitCode).toBe(0);
+  expect(removed.stdout).toContain("Removed 3 skills (project).");
+  expect(Object.keys(await readLockJson(project))).toEqual(["planner"]);
+  expect(linked(project, "grilling")).toBe(false);
+  expect(linked(project, "implement")).toBe(false);
+  expect(linked(project, "planner")).toBe(true);
+});
+
+test("remove takes a source and names together, and counts a skill that both select once", async () => {
+  const { project } = await fromGitHub("source-and-name");
+
+  const removed = await runCli(project, "remove", "grilling", "owner/repo", "planner", "-y");
+
+  expect(removed.exitCode).toBe(0);
+  expect(removed.stdout.match(/grilling: removed/gu)).toHaveLength(1);
+  expect(removed.stdout).toContain("Removed 4 skills (project).");
+  expect(await readLockJson(project)).toEqual({});
+});
+
+test.each([
+  { args: ["owner/other"], exitCode: 1 },
+  { args: ["grilling", "owner/other"], exitCode: 1 },
+  { args: ["owner/repo", "grillin"], exitCode: 1 },
+  { args: ["grill/ing"], exitCode: 1 },
+  { args: ["./grilling"], exitCode: 1 },
+  { args: ["grilling/"], exitCode: 1 },
+  { args: ["owner"], exitCode: 1 },
+  { args: ["repo"], exitCode: 1 },
+  { args: ["constructor"], exitCode: 1 },
+  { args: [""], exitCode: 1 },
+  { args: ["owner/repo@v1"], exitCode: 2 },
+  { args: ["owner/repo/grilling"], exitCode: 2 },
+])("remove $args exits $exitCode and changes nothing", async ({ args, exitCode }) => {
+  const { project } = await fromGitHub(
+    `source-refused-${args.join("+").replaceAll(/[/@]/gu, "_")}`,
+  );
+  const before = await readFile(join(project, "niksi-lock.json"), "utf8");
+
+  const refused = await runCli(project, "remove", ...args, "-y");
+
+  expect(refused.exitCode).toBe(exitCode);
+  expect(await readFile(join(project, "niksi-lock.json"), "utf8")).toBe(before);
+  for (const name of ["grilling", "implement", "wayfinder", "planner"]) {
+    expect(linked(project, name)).toBe(true);
+  }
+});
+
+test("a name wins over a folder of the same name, and ./ makes it a source", async () => {
+  const { project, source } = await setup("name-or-folder");
+  const inside = join(project, "grilling");
+  await makeSkill(inside, "implement");
+  await addLink(project, source, "grilling");
+  await addLink(project, inside, "implement");
+
+  expect((await runCli(project, "remove", "./grilling", "-y")).exitCode).toBe(0);
+  expect(Object.keys(await readLockJson(project))).toEqual(["grilling"]);
+  expect(existsSync(join(inside, "implement", "SKILL.md"))).toBe(true);
+
+  expect((await runCli(project, "remove", "grilling", "-y")).exitCode).toBe(0);
+  expect(await readLockJson(project)).toEqual({});
+});
+
+test("remove ./ -y keeps the files of every skill that is its own source", async () => {
+  const { project, source } = await ownSource("source-own");
+  await makeSkill(join(project, ".claude", "skills"), "my-plans");
+  await adoptAll(project);
+  await addLink(project, source, "grilling");
+
+  const removed = await runCli(project, "remove", "./", "-y");
+
+  expect(removed.exitCode).toBe(0);
+  expect(removed.stdout).toContain("my-notes: no longer tracked, files kept in ");
+  expect(removed.stdout).toContain("my-plans: no longer tracked, files kept in ");
+  expect(existsSync(join(project, NOTES, "todo.txt"))).toBe(true);
+  expect(existsSync(join(project, ".claude", "skills", "my-plans", "SKILL.md"))).toBe(true);
+  expect(Object.keys(await readLockJson(project))).toEqual(["grilling"]);
+});
+
+test("a source with skills of both kinds asks about the only copies and the rest apart", async () => {
+  const { project } = await ownSource("source-mixed");
+  await makeSkill(join(project, "shared"), "grilling");
+  await addLink(project, join(project, "shared"), "grilling");
+
+  const result = await runTerminal(
+    project,
+    [
+      { on: OWN_QUESTION, send: "\r" },
+      { on: "Remove grilling (project)?", send: "\r" },
+    ],
+    "remove",
+    "./",
+  );
+
+  expect(result.exitCode).toBe(0);
+  expect(existsSync(join(project, NOTES, "todo.txt"))).toBe(true);
+  expect(Object.keys(await readLockJson(project))).toEqual(["grilling"]);
+  expect(linked(project, "grilling")).toBe(true);
+});

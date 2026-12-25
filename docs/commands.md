@@ -473,14 +473,16 @@ jq -r '.skills[] | select(.verdict != "up-to-date") | "\(.name): \(.verdict)"' u
 ## `remove`
 
 ```text
-nik remove [...skills] [-g|-p] [-a] [-y] [--purge]
+nik remove [...skills|source] [-g|-p] [-a] [-y] [--purge]
 ```
 
 `remove` deletes the selected lockfile entries and the links or copies that `niksi` created. It keeps the files of a [skill with no other source](#skills-with-no-other-source). For a path copy, it deletes only the named skill directory. It keeps the destination root and does not use the network.
 
 Without names or `--all`, it opens a picker. `--all` selects every installed skill. `--yes` skips the confirmation.
 
-An unknown name changes nothing and exits `1`. See [unknown names](#unknown-names).
+An argument that contains `/` names a source: `owner/repo`, a Git URL, or a local path. It selects every recorded skill from that source, disabled ones too, and the question names each one. A local path selects every recorded skill in that directory or below it. A source with a skill segment or `@ref` exits `2`.
+
+An unknown name, or a source with no recorded skills, changes nothing and exits `1`. See [unknown names](#unknown-names).
 
 `remove` also deletes disabled entries. The picker labels them `[disabled]`. For a disabled entry, `remove` deletes only the lockfile entry and leaves its old location alone, since `disable` already deleted the links or copies.
 
@@ -786,7 +788,7 @@ For any other name or source, the message lists the installed skills. When `niks
 | prompt | replacement |
 | --- | --- |
 | Which skills | Pass names or `--all`. |
-| Which skills to disable or enable | Pass names, a source, or `--all`. |
+| Which skills to remove, disable, or enable | Pass names, a source, or `--all`. |
 | Scope or agents | Pass `-g`, `-p`, or `--agent`. |
 | Path-copy destination | Pass `--copy --path <directory>`. Do not pass an agent flag. |
 | Write confirmation | Pass `--yes`. |

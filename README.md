@@ -103,6 +103,7 @@ nik install
 | `nik disable`, `nik enable`     | Disable and enable recorded skills. No new review.                     |
 | `nik prune`                     | Delete unrecorded store entries.                                       |
 | `nik completion <shell>`        | Print a completion script for bash, zsh, or fish.                      |
+| `nik help [command]`            | Show help for `nik` or one command.                                    |
 
 A coordinate is `owner/repo`, `owner/repo/path/to/skill`, `owner/repo@v1.2.0` to pin a ref, a forge URL, a Git URL, or a local directory. See [docs/commands.md](docs/commands.md) for more information.
 

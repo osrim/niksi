@@ -33,7 +33,7 @@ export const fixtureSpec: CompletionSpec = {
     },
     {
       name: "remove",
-      aliases: ["rm"],
+      aliases: ["rm", "uninstall"],
       description: "Remove skills",
       flags: [global, help],
       positional: "skills",
@@ -51,6 +51,13 @@ export const fixtureSpec: CompletionSpec = {
       description: "Delete store entries",
       flags: [help],
       positional: "none",
+    },
+    {
+      name: "help",
+      aliases: [],
+      description: "Show help",
+      flags: [help],
+      positional: "commands",
     },
   ],
   rootFlags: [

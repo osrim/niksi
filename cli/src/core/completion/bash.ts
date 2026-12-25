@@ -1,4 +1,5 @@
 import {
+  offeredNames,
   SHELLS,
   type CompletionCommand,
   type CompletionFlag,
@@ -26,7 +27,10 @@ const valueArms = (command: CompletionCommand, agents: string[]): string[] =>
     return [];
   });
 
-const positionalLines = (command: CompletionCommand): string[] => {
+const commandWords = (spec: CompletionSpec): string =>
+  spec.commands.flatMap(offeredNames).join(" ");
+
+const positionalLines = (command: CompletionCommand, spec: CompletionSpec): string[] => {
   switch (command.positional) {
     case "skills":
       return [
@@ -34,6 +38,8 @@ const positionalLines = (command: CompletionCommand): string[] => {
       ];
     case "shells":
       return [`      words="${SHELLS.join(" ")}"`];
+    case "commands":
+      return [`      words="${commandWords(spec)}"`];
     case "files":
       return [`      [[ $cur == -* ]] || { _nik_files -f; return; }`];
     case "none":
@@ -41,13 +47,13 @@ const positionalLines = (command: CompletionCommand): string[] => {
   }
 };
 
-const commandArm = (command: CompletionCommand, agents: string[]): string => {
-  const values = valueArms(command, agents);
+const commandArm = (command: CompletionCommand, spec: CompletionSpec): string => {
+  const values = valueArms(command, spec.agents);
   return [
     `    ${[command.name, ...command.aliases].join("|")})`,
     ...(values.length > 0 ? ["      case $prev in", ...values, "      esac"] : []),
     `      flags="${flagWords(command.flags)}"`,
-    ...positionalLines(command),
+    ...positionalLines(command, spec),
     "      ;;",
   ].join("\n");
 };
@@ -87,9 +93,9 @@ _nik() {
   case $command in
     "")
       flags="${flagWords(spec.rootFlags)}"
-      words="${spec.commands.map((command) => command.name).join(" ")}"
+      words="${commandWords(spec)}"
       ;;
-${spec.commands.map((command) => commandArm(command, spec.agents)).join("\n")}
+${spec.commands.map((command) => commandArm(command, spec)).join("\n")}
   esac
   if [[ $cur == -* ]]; then
     COMPREPLY=($(compgen -W "$flags" -- "$cur"))

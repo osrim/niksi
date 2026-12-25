@@ -45,7 +45,14 @@ const complete = async (line: string): Promise<string[]> => {
 const hasFish = Boolean(Bun.which("fish"));
 
 test.skipIf(!hasFish)("completes command names and root flags", async () => {
-  expect(await complete("nik ")).toEqual(["add", "completion", "prune", "remove"]);
+  expect(await complete("nik ")).toEqual([
+    "add",
+    "completion",
+    "help",
+    "prune",
+    "remove",
+    "uninstall",
+  ]);
   expect(await complete("nik --v")).toEqual(["--version"]);
 });
 
@@ -95,5 +102,18 @@ test.skipIf(!hasFish)(
     expect(await complete("nik completion ")).toEqual(["bash", "fish", "zsh"]);
     expect(await complete("nik add skills-")).toEqual(["skills-dir/", "skills-file"]);
     expect(await complete("nik prune ")).toEqual([]);
+  },
+);
+
+test.skipIf(!hasFish)(
+  "completes skill names after a spelled-out alias, and command names after help",
+  async () => {
+    expect(await complete("nik uninstall gr")).toEqual(["grilling"]);
+    expect((await readFile(stub.argsFile, "utf8")).split("\n")).toEqual([
+      "__complete-skills",
+      "remove",
+      "",
+    ]);
+    expect(await complete("nik help un")).toEqual(["uninstall"]);
   },
 );

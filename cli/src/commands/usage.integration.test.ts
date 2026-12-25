@@ -78,9 +78,81 @@ test("--help lists every command", async () => {
     "disable",
     "enable",
     "prune",
+    "help",
   ]) {
     expect(result.stdout).toMatch(new RegExp(`^\\s+${command}\\b`, "mu"));
   }
+});
+
+test.each([
+  { typed: ["help"], same: ["--help"] },
+  { typed: ["help", "add"], same: ["add", "--help"] },
+  { typed: ["help", "rm"], same: ["remove", "--help"] },
+  { typed: ["help", "help"], same: ["help", "--help"] },
+  { typed: ["uninstall", "--help"], same: ["remove", "--help"] },
+  { typed: ["upgrade", "--help"], same: ["update", "--help"] },
+])("$typed prints what $same prints and exits 0", async ({ typed, same }) => {
+  const [result, expected] = [await runCli(root, ...typed), await runCli(root, ...same)];
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toStartWith(`nik/${pkg.version}\n\nUsage:\n`);
+  expect(result.stdout).toBe(expected.stdout);
+  expect(result.stderr).toBe("");
+});
+
+test("nik help --help describes help, not the whole CLI", async () => {
+  const result = await runCli(root, "help", "--help");
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("$ nik help [command]");
+  expect(result.stdout).toContain("Examples:");
+  expect(result.stdout).not.toContain("Exit codes:");
+});
+
+test.each([["rm"], ["uninstall"]])("%s removes the skill as remove does", async (alias) => {
+  const project = await freshProject(`alias-${alias}`);
+  await makeSkill(join(project, "skills"), "demo");
+  const added = await runCli(project, "add", "./skills/demo", "-p", "--agent", "claude", "-y");
+  expect(added.exitCode).toBe(0);
+
+  const unconfirmed = await runCli(project, alias, "demo", "-p");
+  expect(unconfirmed.exitCode).toBe(2);
+  expect(unconfirmed.stderr).toContain("nik remove needs confirmation");
+
+  const unknown = await runCli(project, alias, "nope", "-p", "-y");
+  expect(unknown.exitCode).toBe(1);
+
+  const removed = await runCli(project, alias, "demo", "-p", "-y");
+  expect(removed.exitCode).toBe(0);
+  expect(existsSync(join(project, ".claude", "skills", "demo"))).toBe(false);
+  expect(JSON.parse(await readFile(join(project, "niksi-lock.json"), "utf8")).skills).toEqual({});
+});
+
+test.each([["up"], ["upgrade"]])("%s finds the updates that update finds", async (alias) => {
+  const project = await freshProject(`alias-${alias}`);
+  await makeSkill(join(project, "skills"), "demo");
+  const added = await runCli(project, "add", "./skills/demo", "-p", "--agent", "claude", "-y");
+  expect(added.exitCode).toBe(0);
+  const current = await runCli(project, alias, "--check", "-p");
+  expect(current.exitCode).toBe(0);
+  await writeFile(join(project, "skills", "demo", "extra.md"), "More.\n");
+
+  const outdated = await runCli(project, alias, "--check", "-p");
+  expect(outdated.exitCode).toBe(1);
+
+  const updated = await runCli(project, alias, "demo", "-p", "-y");
+  expect(updated.exitCode).toBe(0);
+  expect(existsSync(join(project, ".claude", "skills", "demo", "extra.md"))).toBe(true);
+});
+
+test.each([
+  ["i", "install"],
+  ["ls", "list"],
+])("%s runs %s", async (alias, command) => {
+  const [short, full] = [await runCli(root, alias, "-p"), await runCli(root, command, "-p")];
+
+  expect(short.exitCode).toBe(0);
+  expect(short.stdout).toBe(full.stdout);
 });
 
 test.each([
@@ -92,6 +164,32 @@ test.each([
     args: ["frobnicate"],
     message: "Unknown command: frobnicate\nRun `nik --help` for the command list.",
   },
+  {
+    args: ["uninstal", "demo"],
+    message: "Unknown command: uninstal\nDid you mean `nik uninstall`?",
+  },
+  { args: ["uinstall", "demo"], message: "Did you mean `nik uninstall`?" },
+  { args: ["unstall", "demo"], message: "Did you mean `nik uninstall`?" },
+  { args: ["upgrad"], message: "Did you mean `nik upgrade`?" },
+  {
+    args: ["search", "foo"],
+    message:
+      "niksi has no search.\nIf you know the repository, run `nik add owner/repo` to pick from its skills.",
+  },
+  { args: ["help", "search"], message: "niksi has no search." },
+  {
+    args: ["help", "nope"],
+    message: "Unknown command: nope\nRun `nik --help` for the command list.",
+  },
+  {
+    args: ["help", "isntall"],
+    message: "Unknown command: isntall\nDid you mean `nik help install`?",
+  },
+  {
+    args: ["help", "add", "list"],
+    message: "Unused args: `list`\nSee `nik help --help`.",
+  },
+  { args: ["help", "--bogus"], message: "Unknown option `--bogus`\nSee `nik help --help`." },
   {
     args: ["list", "-g", "-p"],
     message: "Pass either -g or -p, not both.\nSee `nik list --help`.",

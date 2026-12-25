@@ -19,7 +19,7 @@ export interface CompletionCommand {
   aliases: string[];
   description: string;
   flags: CompletionFlag[];
-  positional: "skills" | "shells" | "files" | "none";
+  positional: "skills" | "shells" | "commands" | "files" | "none";
 }
 
 export interface CompletionSpec {
@@ -62,6 +62,7 @@ const toFlag = (option: { rawName: string; description: string }): CompletionFla
 const ARG_KINDS: Record<string, CompletionCommand["positional"]> = {
   skills: "skills",
   shell: "shells",
+  command: "commands",
 };
 
 const positionalOf = (command: Command): CompletionCommand["positional"] => {
@@ -70,6 +71,12 @@ const positionalOf = (command: Command): CompletionCommand["positional"] => {
   if (first === "skills" && !completesRecordedSkills(command.name)) return "none";
   return ARG_KINDS[first] ?? "files";
 };
+
+// Offering `i` or `ls` would stop `i<Tab>` and `l<Tab>` from completing to the full name.
+export const offeredNames = (command: CompletionCommand): string[] => [
+  command.name,
+  ...command.aliases.filter((alias) => alias.length > 2),
+];
 
 const toCommand = (command: Command, helpFlags: CompletionFlag[]): CompletionCommand => {
   return {

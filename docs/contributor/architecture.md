@@ -26,7 +26,7 @@ cli/src/
   test-output.ts     output capture and fake terminal, tests only
   test-color.ts      fresh-process probe for color output, tests only
   test-timing.ts     slowdown against a same-size linear baseline, tests only
-  commands/          add, adopt, install, update, remove, list, audit, disable, enable, prune, completion, scan-source
+  commands/          add, adopt, install, update, remove, list, audit, disable, enable, prune, completion, help, scan-source
   ui/                prompts and the frame, error messages, review, gate, decisions, pager, reports, help, status, destination choices
   core/
     completion/      completion spec from the registered commands, bash, zsh, and fish scripts, skill names for the helper

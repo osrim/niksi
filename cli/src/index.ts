@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { cac, type CAC } from "cac";
+import { cac, type CAC, type Command } from "cac";
 import { completeSkills, SKILLS_HELPER } from "./core/completion/skills.ts";
 import { checkReleaseAgeArgs } from "./core/source/release-age.ts";
 import { nearest } from "./core/suggest.ts";
@@ -24,6 +24,7 @@ const LOADERS = {
   enable: () => import("./commands/enable.ts"),
   prune: () => import("./commands/prune.ts"),
   completion: () => import("./commands/completion.ts"),
+  help: () => import("./commands/help.ts"),
 };
 
 type CommandName = keyof typeof LOADERS;
@@ -32,6 +33,38 @@ const isCommandName = (name: string | undefined): name is CommandName =>
   name !== undefined && name in LOADERS;
 
 let matchedHelp: CommandHelp | undefined;
+
+const showHelp = async (cli: CAC, command: Command | undefined): Promise<void> => {
+  if (isCommandName(command?.name)) matchedHelp = (await LOADERS[command.name]()).help;
+  (command ?? cli.globalCommand).outputHelp();
+};
+
+const suggestCommand = (cli: CAC, typo: string): string | undefined => {
+  const names = [
+    ...cli.commands.map((command) => command.name),
+    ...cli.commands.flatMap((command) => command.aliasNames),
+  ];
+  // A misspelled `uninstall` can be closer to `install`, which does the opposite.
+  return nearest(typo, typo.startsWith("u") ? names.filter((name) => name !== "install") : names);
+};
+
+const refuseUnknownCommand: (cli: CAC, name: string, prefix: string) => never = (
+  cli,
+  name,
+  prefix,
+) => {
+  if (name === "search") {
+    printError(
+      "niksi has no search.\nIf you know the repository, run `nik add owner/repo` to pick from its skills.",
+    );
+    process.exit(2);
+  }
+  const guess = suggestCommand(cli, name);
+  printError(
+    safe`Unknown command: ${name}\n${guess ? `Did you mean \`${prefix} ${guess}\`?` : "Run `nik --help` for the command list."}`,
+  );
+  process.exit(2);
+};
 
 // cac keeps the words after `--` apart, and they are skill names too.
 const operands = (skills: string[], options: { "--"?: string[] }): string[] => [
@@ -92,6 +125,7 @@ const buildCli = (): CAC => {
   cli
     .command("update [...skills]", "Update skills from upstream")
     .alias("up")
+    .alias("upgrade")
     .option("-g, --global", "Use global scope")
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all outdated skills")
@@ -115,6 +149,7 @@ const buildCli = (): CAC => {
   cli
     .command("remove [...skills]", "Remove installed skills")
     .alias("rm")
+    .alias("uninstall")
     .option("-g, --global", "Use global scope")
     .option("-p, --project", "Use project scope")
     .option("-a, --all", "Select all installed skills")
@@ -165,6 +200,13 @@ const buildCli = (): CAC => {
   cli
     .command("completion <shell>", "Print a shell completion script: bash, zsh, or fish")
     .action(async (shell) => (await LOADERS.completion()).run(shell, cli));
+  cli
+    .command("help [command]", "Show help for nik or one command")
+    .action(async (name: string | undefined) => {
+      const command = cli.commands.find((entry) => name !== undefined && entry.isMatched(name));
+      if (name !== undefined && !command) refuseUnknownCommand(cli, name, "nik help");
+      await showHelp(cli, command);
+    });
 
   cli.help((sections) => {
     if (matchedHelp) applyCommandHelp(sections, matchedHelp);
@@ -175,12 +217,6 @@ const buildCli = (): CAC => {
   cli.showVersionOnExit = false;
   return cli;
 };
-
-const suggestCommand = (cli: CAC, typo: string): string | undefined =>
-  nearest(typo, [
-    ...cli.commands.map((command) => command.name),
-    ...cli.commands.flatMap((command) => command.aliasNames),
-  ]);
 
 const errorContext = (cli: CAC | undefined): ErrorContext => {
   const command = cli?.matchedCommand;
@@ -223,9 +259,7 @@ try {
   }
 
   if (cli.options.help) {
-    if (isCommandName(cli.matchedCommand?.name))
-      matchedHelp = (await LOADERS[cli.matchedCommand.name]()).help;
-    cli.outputHelp();
+    await showHelp(cli, cli.matchedCommand);
     if (!matchedHelp) await printNotice(notice);
     process.exit(0);
   }
@@ -238,11 +272,7 @@ try {
       await printNotice(notice);
       process.exit(0);
     }
-    const guess = suggestCommand(cli, typo);
-    printError(
-      safe`Unknown command: ${typo}\n${guess ? `Did you mean \`nik ${guess}\`?` : "Run `nik --help` for the command list."}`,
-    );
-    process.exit(2);
+    refuseUnknownCommand(cli, typo, "nik");
   }
 
   if (cli.matchedCommand.name === "install" && cli.args.length > 0) {
@@ -258,7 +288,7 @@ try {
   }
 
   await cli.runMatchedCommand();
-  await printNotice(notice);
+  if (!matchedHelp) await printNotice(notice);
 } catch (e) {
   const [{ describeError }, { exitWithError }] = await Promise.all([
     import("./ui/errors.ts"),

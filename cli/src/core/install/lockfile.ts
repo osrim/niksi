@@ -309,6 +309,12 @@ export class LockfileError extends Error {
   }
 }
 
+export class LockfileConflictError extends LockfileError {
+  constructor(file: string, options?: ErrorOptions) {
+    super(file, undefined, "has merge conflict markers from Git", options);
+  }
+}
+
 const parseError = (file: string, error: z.ZodError, skill?: string): LockfileError => {
   const issue = error.issues[0]!;
   const entry = skill ?? (issue.path[0] === "skills" ? String(issue.path[1]) : undefined);
@@ -332,12 +338,16 @@ const lockEntry = (entry: z.infer<typeof EntrySchema>): LockEntry => ({
   ...(entry.disabled === undefined ? {} : { disabled: entry.disabled }),
 });
 
+// A JSON string holds no raw newline, so no line of a valid lockfile starts with a marker.
+const CONFLICT_MARKER = /^(?:<{7}|\|{7}|={7}|>{7})(?:\s|$)/mu;
+
 export const parseLock = (text: string, file: string): Lockfile => {
   if (!text.trim()) return emptyLock();
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch (e) {
+    if (CONFLICT_MARKER.test(text)) throw new LockfileConflictError(file, { cause: e });
     throw new LockfileError(file, undefined, (e as Error).message, { cause: e });
   }
   const version = VersionSchema.safeParse(raw);

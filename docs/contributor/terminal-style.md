@@ -199,6 +199,7 @@ Fix the entry by hand, or delete it and add the skill again.
 niksi-lock.json: grilling: missing integrity
 niksi-lock.json: "": invalid skill name
 niksi-lock.json: unsupported lockfile version 9
+niksi-lock.json: has merge conflict markers from Git
 ```
 
-An entry error ends with `Fix the entry by hand, or delete it and add the skill again.` A file-level error ends with `Fix the file by hand, or restore it from version control.`
+An entry error ends with `Fix the entry by hand, or delete it and add the skill again.` A file-level error ends with `Fix the file by hand, or restore it from version control.` A merge conflict ends with ``Keep each skill from both sides once, as a complete entry. Remove the marker lines, then run `nik install`.``

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { LockfileError } from "../core/install/lockfile.ts";
+import { LockfileConflictError, LockfileError } from "../core/install/lockfile.ts";
 import { usageError } from "../core/usage.ts";
 import { captureEnv } from "../test-env.ts";
 import { describeError } from "./errors.ts";
@@ -45,6 +45,18 @@ test("a lockfile error about the whole file names a remedy for the file", () => 
   expect(describeError(error, UPDATE).message).toBe(
     "/srv/niksi-lock.json: missing lockfileVersion\nFix the file by hand, or restore it from version control.",
   );
+});
+
+test("a lockfile with a merge conflict says how to resolve it", () => {
+  const error = new LockfileConflictError("/home/ada/p/niksi-lock.json");
+
+  expect(describeError(error, UPDATE)).toEqual({
+    message: [
+      "~/p/niksi-lock.json: has merge conflict markers from Git",
+      "Keep each skill from both sides once, as a complete entry. Remove the marker lines, then run `nik install`.",
+    ].join("\n"),
+    exitCode: 1,
+  });
 });
 
 test("a usage error points at the help of the command that was run", () => {

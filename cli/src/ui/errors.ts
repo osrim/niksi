@@ -1,4 +1,4 @@
-import { LockfileError } from "../core/install/lockfile.ts";
+import { LockfileConflictError, LockfileError } from "../core/install/lockfile.ts";
 import { tildify } from "../core/paths.ts";
 import { nearest } from "../core/suggest.ts";
 import { USAGE_ERROR, type UsageError } from "../core/usage.ts";
@@ -16,6 +16,8 @@ export interface ErrorReport {
 
 const ENTRY_REMEDY = "Fix the entry by hand, or delete it and add the skill again.";
 const FILE_REMEDY = "Fix the file by hand, or restore it from version control.";
+const CONFLICT_REMEDY =
+  "Keep each skill from both sides once, as a complete entry. Remove the marker lines, then run `nik install`.";
 
 const helpHint = (command: string | undefined): string =>
   `See \`nik${command ? ` ${command}` : ""} --help\`.`;
@@ -25,10 +27,13 @@ export const lockfileProblem = (
   shownFile = file,
 ): SafeText => safe`${shownFile}: ${entry === undefined ? "" : `${entry}: `}${block(problem)}`;
 
-const lockfileMessage = (error: LockfileError): string => {
-  const remedy = error.entry === undefined ? FILE_REMEDY : ENTRY_REMEDY;
-  return String(safe`${lockfileProblem(error, tildify(error.file))}\n${remedy}`);
+const lockfileRemedy = (error: LockfileError): string => {
+  if (error instanceof LockfileConflictError) return CONFLICT_REMEDY;
+  return error.entry === undefined ? FILE_REMEDY : ENTRY_REMEDY;
 };
+
+const lockfileMessage = (error: LockfileError): string =>
+  String(safe`${lockfileProblem(error, tildify(error.file))}\n${lockfileRemedy(error)}`);
 
 const UNKNOWN_OPTION = /^Unknown option `(--[^`]+)`$/u;
 

@@ -194,6 +194,62 @@ A skill with two files:
 
 Fields that this page does not define are ignored, at every level, and are gone after the next write. Don't store data of your own in the lockfile.
 
+### Merge conflicts
+
+When two branches add skills, Git can leave conflict markers in the lockfile. Every command that reads the lockfile then stops with exit code `1`, and changes nothing:
+
+```text
+niksi-lock.json: has merge conflict markers from Git
+Keep each skill from both sides once, as a complete entry. Remove the marker lines, then run `nik install`.
+```
+
+Git can leave the lines that two entries share, such as `track` and `agents`, only once, below the conflict. Here `pdf` ends after `integrity`:
+
+```text
+<<<<<<< HEAD
+    "pdf": {
+      "source": "https://github.com/acme/agent-skills",
+      "path": "skills/pdf",
+      "integrity": "sha256-fiekTL6uyu/7cm4eIS6G6wajw0J7tGDiFbaRvbt/Tfk=",
+=======
+    "tdd": {
+      "source": "https://github.com/acme/agent-skills",
+      "path": "skills/tdd",
+      "integrity": "sha256-cK+7w8B4PYFOwOYiIEm6U+QcZIGnDh12sE+ehQfgKus=",
+>>>>>>> add-tdd
+      "track": "auto",
+      "agents": [
+        "claude"
+      ]
+    }
+```
+
+1. Copy the shared lines to the end of the first entry, and put a comma after its closing brace.
+2. If both sides changed the same skill, keep the entry of one side. If a `|||||||` block is there, delete it: it holds the old version.
+3. Remove the marker lines.
+4. Run `nik install`.
+
+```json
+    "pdf": {
+      "source": "https://github.com/acme/agent-skills",
+      "path": "skills/pdf",
+      "integrity": "sha256-fiekTL6uyu/7cm4eIS6G6wajw0J7tGDiFbaRvbt/Tfk=",
+      "track": "auto",
+      "agents": [
+        "claude"
+      ]
+    },
+    "tdd": {
+      "source": "https://github.com/acme/agent-skills",
+      "path": "skills/tdd",
+      "integrity": "sha256-cK+7w8B4PYFOwOYiIEm6U+QcZIGnDh12sE+ehQfgKus=",
+      "track": "auto",
+      "agents": [
+        "claude"
+      ]
+    }
+```
+
 ## Versions
 
 `niksi` reads lockfile versions 1 and 2 and always writes version 2. Any other `lockfileVersion` fails to load with `unsupported lockfile version <value>`, where the value is shown as JSON: the string `"2"` reads `unsupported lockfile version "2"`.

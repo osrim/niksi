@@ -8,6 +8,7 @@ import {
   filterLock,
   isApproved,
   loadLock,
+  LockfileConflictError,
   LockfileError,
   parseLock,
   placementOf,
@@ -395,6 +396,48 @@ test("parse errors: bad version, unparseable JSON, bad track, missing or non-SRI
     ),
   ).toThrow("niksi-lock.json: a: integrity must be sha256-<base64>");
   expect(parseLock("", "f")).toEqual(emptyLock());
+});
+
+const parseFailure = (text: string): unknown => {
+  try {
+    return parseLock(text, "niksi-lock.json");
+  } catch (e) {
+    return e;
+  }
+};
+
+test.each([
+  ["merge", "<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> theirs\n"],
+  ["diff3", "{\n<<<<<<< HEAD\n||||||| 1a2b3c4\n=======\n>>>>>>> theirs\n}\n"],
+  ["merge, with CRLF line ends", "{\r\n<<<<<<< HEAD\r\n=======\r\n>>>>>>> theirs\r\n}\r\n"],
+  ["a start marker that was missed", "{\n<<<<<<< HEAD\n}\n"],
+  ["a base marker that was missed", "{\n||||||| 1a2b3c4\n}\n"],
+  ["a separator that was missed", "{\r\n=======\r\n}\r\n"],
+  ["an end marker that was missed", "{\n>>>>>>> theirs\n}\n"],
+])("parse errors: conflict markers from Git, %s", (_, text) => {
+  const error = parseFailure(text);
+
+  expect(error).toBeInstanceOf(LockfileConflictError);
+  expect((error as Error).message).toBe("niksi-lock.json: has merge conflict markers from Git");
+});
+
+test("marker characters inside a string are not a merge conflict", () => {
+  const text = `{
+  "lockfileVersion": 2,
+  "skills": {
+    "<<<<<<< HEAD": {
+      "source": "local:/src/=======",
+      "path": ">>>>>>> theirs",
+      "integrity": "${integrity}",
+      "track": "auto"
+    }
+  }
+}`;
+  expect(Object.keys(parseLock(text, "f").skills)).toEqual(["<<<<<<< HEAD"]);
+
+  const broken = parseFailure(text.slice(0, -1));
+  expect(broken).toBeInstanceOf(LockfileError);
+  expect(broken).not.toBeInstanceOf(LockfileConflictError);
 });
 
 const lockWith = (fields: Record<string, string>): string =>

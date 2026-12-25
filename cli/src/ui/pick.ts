@@ -35,6 +35,7 @@ import type { Choice } from "./search-picker.ts";
 import { requireDistinct } from "./refusal.ts";
 import { describeCandidate, friendlySource, groupLabel } from "./status.ts";
 import {
+  frameWidth,
   joinText,
   oneLine,
   pad,
@@ -43,10 +44,11 @@ import {
   softOrange,
   truncate,
   widthOf,
+  type Printable,
   type SafeText,
 } from "./style.ts";
 import { plural } from "../core/plural.ts";
-import { frameWidth, log } from "./log.ts";
+import { log } from "./log.ts";
 
 const COORDINATE_REMEDY = "Pass skill names, owner/repo/skill, or --all.";
 const SELECTION_REMEDY = "Pass skill names or --all.";
@@ -104,13 +106,20 @@ const DESCRIPTION_WIDTH = 60;
 const MIN_DESCRIPTION_WIDTH = 20;
 
 // Each row starts with the selector, so the text works when pasted after the coordinate.
-export const skillRows = (rows: PickerRow[], width = frameWidth()): SafeText[] => {
+// Without a width, the reader is a script or an agent, and gets the whole description.
+export const skillRows = (
+  rows: PickerRow[],
+  width = process.stdout.isTTY ? frameWidth() : undefined,
+): SafeText[] => {
   const options = rows.map(skillOption);
   const nameWidth = Math.max(...options.map(({ value }) => widthOf(value)));
-  const room = width === undefined ? DESCRIPTION_WIDTH : width - nameWidth - 4;
-  const column = Math.max(MIN_DESCRIPTION_WIDTH, Math.min(DESCRIPTION_WIDTH, room));
+  const shown = (hint: Printable): Printable => {
+    if (width === undefined) return hint;
+    const room = Math.min(DESCRIPTION_WIDTH, width - nameWidth - 4);
+    return truncate(hint, Math.max(MIN_DESCRIPTION_WIDTH, room), { preferTruncationOnSpace: true });
+  };
   return options.map(({ value, hint = "" }) =>
-    safe`  ${pad(skillName(value), nameWidth)}  ${truncate(hint, column, { preferTruncationOnSpace: true })}`.trimEnd(),
+    safe`  ${pad(skillName(value), nameWidth)}  ${shown(hint)}`.trimEnd(),
   );
 };
 

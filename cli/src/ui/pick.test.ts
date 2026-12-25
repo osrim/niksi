@@ -122,13 +122,35 @@ describe("skillRows", () => {
     ["code-review", "Review the changes since a fixed point (commit, branch, tag, or base)."],
   ].map(([name = "", description = ""]) => ({ skill: skill({ name, description }) }));
 
-  test("names line up, and a long description is cut", () => {
-    expect(skillRows(matt, undefined).map(String)).toEqual([
+  test("in a terminal, names line up and a long description is cut", () => {
+    expect(skillRows(matt, 100).map(String)).toEqual([
       "  ask-matt        Ask which skill or flow fits your situation. A router over…",
       "  chief-of-staff  Pursue a long-running goal in a single session by co-ordina…",
       "  claude-handoff  Hand the current conversation off to a fresh background age…",
       "  code-review     Review the changes since a fixed point (commit, branch, tag…",
     ]);
+  });
+
+  test("without a terminal, each skill is one row with its whole description", () => {
+    const long = "Plan the work. ".repeat(400).trim();
+    const rows = [
+      { skill: skill({ name: "ask-matt", description: long }) },
+      { skill: skill({ name: "pr", description: "One.\r\n\r\n  Two.\u2028Three.\n" }) },
+    ];
+    expect(skillRows(rows, undefined).map(String)).toEqual([
+      `  ask-matt  ${long}`,
+      "  pr        One. Two. Three.",
+    ]);
+  });
+
+  test("a terminal that does not report its size still gets the cut rows", () => {
+    const { isTTY, columns } = process.stdout;
+    Object.assign(process.stdout, { isTTY: true, columns: 0 });
+    try {
+      expect(String(skillRows(matt)[0])).toEndWith("A router over…");
+    } finally {
+      Object.assign(process.stdout, { isTTY, columns });
+    }
   });
 
   test("a row fits a narrow terminal, and a name is never cut", () => {

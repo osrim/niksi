@@ -81,7 +81,7 @@ test("add --list prints every skill with its description, writes nothing, and ex
   expect(stdout).toContain(" @ v2.0.0: 3 skills\n");
   expect(stdout).toContain(
     [
-      "│    ask          Ask which skill or flow fits your situation. A router over…",
+      `│    ask          ${LONG}`,
       "│    code-review  Review the changes.",
       "│    early        test",
       "",
@@ -92,12 +92,15 @@ test("add --list prints every skill with its description, writes nothing, and ex
   expect(await written(project)).toEqual([".git"]);
 });
 
-test("add --list asks nothing in a terminal", async () => {
+test("add --list asks nothing in a terminal, and cuts a long description", async () => {
   const project = await freshProject("terminal");
 
   const { exitCode, stdout } = await runTerminal(project, [], "add", url, "--list");
 
   expect(exitCode).toBe(0);
+  expect(stdout).toContain(
+    "ask          Ask which skill or flow fits your situation. A router over…",
+  );
   expect(stdout).toContain("code-review  Review the changes.");
   expect(stdout).not.toContain("Add where?");
   expect(await written(project)).toEqual([".git"]);
@@ -118,6 +121,26 @@ test("add --list runs ssh in batch mode, so ssh fails instead of asking for a pa
   // ssh keeps the first value of an option, so the user's BatchMode=no doesn't apply.
   for (const call of calls) expect(call).toStartWith("-o BatchMode=yes -o BatchMode=no ");
 });
+
+test.each([["--list"], ["-p"]])(
+  "add %s without a terminal prints one row per skill, whatever its description holds",
+  async (flag) => {
+    const project = await freshProject(`rows${flag}`);
+    const long = "Plan the work, then do it. ".repeat(200).trim();
+    await describeSkill(join(project, "kit"), "a-long", long);
+    await describeSkill(join(project, "kit"), "b-lines", "One.\r\n\n  - Two.\n\tThree.\n");
+    await describeSkill(join(project, "kit"), "c-codes", "Red\u001B[31m\u0085next\u202Eend");
+
+    const run = cliRunner(join(tmp, `rows-home${flag}`));
+    const { stdout } = await run(project, "add", "./kit", flag);
+
+    expect(stdout.split("\n").filter((line) => line.startsWith("│    "))).toEqual([
+      `│    a-long   ${long}`,
+      "│    b-lines  One. - Two. Three.",
+      "│    c-codes  Red^[[31m<U+0085>next<U+202E>end",
+    ]);
+  },
+);
 
 describe("add --list reads", () => {
   test("a pinned ref", async () => {
@@ -236,7 +259,7 @@ test("add without a terminal prints the skills on stdout before the error that a
 
   expect(result.exitCode).toBe(2);
   expect(result.stdout).toContain(
-    "│    ask          Ask which skill or flow fits your situation. A router over…\n│    code-review  Review the changes.\n",
+    `│    ask          ${LONG}\n│    code-review  Review the changes.\n`,
   );
   expect(result.stderr).toContain(
     "nik add needs to know which skills, and there is no terminal to ask.\n│  Pass skill names, owner/repo/skill, or --all.",

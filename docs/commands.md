@@ -126,7 +126,7 @@ When a skill mentions a name that several skills in the source share, the depend
 └  Add skills with `nik add mattpocock/skills <skill>...`.
 ```
 
-- Every skill gets one row, and a long description is cut. The first column is what you type after the coordinate: the name, or a path when several skills share the name.
+- Every skill gets one row. In a terminal, a long description is cut to fit. When the output goes to a pipe or a file, the row holds the whole description, with its line breaks as spaces. The first column is what you type after the coordinate: the name, or a path when several skills share the name.
 - `@ref`, a forge URL that names a directory, and a local directory work as in any `add`.
 - It leaves out what `add` doesn't offer, such as a plugin's copy of a skill in `skills/`.
 - In project scope, which is the default, it checks the source against the policy in `niksi.json` before it fetches. A source that the policy doesn't allow exits `1`. `-g` ignores `niksi.json`.

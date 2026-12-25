@@ -39,7 +39,7 @@ cli/src/
     update-report.ts Markdown report of an update run
     usage.ts         usage error type and its remedy
     verdicts.ts      JSON entry of each verdict and the exit code of update --check
-    source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match
+    source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match, diffs of local files
     skill/           files, frontmatter, integrity, dependency mentions, Markdown map
     scan/            the skill file reader, scan rules, findings, and per-rule fixtures
     install/         scope, agents, store, target checks, links, path copies, replacement, destination, lockfile, install record, leftovers, unmanaged skills, adoption

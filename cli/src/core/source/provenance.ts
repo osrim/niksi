@@ -74,24 +74,31 @@ export const ghSkillHint = (files: SkillFile[]): UpstreamHint | undefined => {
   };
 };
 
-// `npx skills` writes version 1 in the project and version 3 in ~/.agents, which gh skill shares.
-const SkillsLockSchema = z.object({
-  version: z.literal([1, 3]),
-  skills: z.record(
-    z.string(),
-    z.object({
-      source: z.string(),
-      sourceType: z.string(),
-      sourceUrl: z.string().optional(),
-      skillPath: z.string().optional(),
-      ref: z.string().optional(),
-      pinnedRef: z.string().optional(),
-      skillFolderHash: z.string().optional(),
-    }),
-  ),
+// `npx skills` writes versions 1 and 2 in the project and version 3 in ~/.agents, which gh skill shares.
+const VersionSchema = z.object({
+  version: z.literal([1, 2, 3], {
+    error: (issue) =>
+      issue.input === undefined
+        ? "missing version"
+        : `unsupported lockfile version ${JSON.stringify(issue.input)}`,
+  }),
 });
 
-type SkillsLockEntry = z.infer<typeof SkillsLockSchema>["skills"][string];
+const SkillsSchema = z.object({
+  skills: z.record(z.string(), z.unknown(), { error: "skills must be an object" }),
+});
+
+const EntrySchema = z.object({
+  source: z.string(),
+  sourceType: z.string(),
+  sourceUrl: z.string().optional(),
+  skillPath: z.string().optional(),
+  ref: z.string().optional(),
+  pinnedRef: z.string().optional(),
+  skillFolderHash: z.string().optional(),
+});
+
+type SkillsLockEntry = z.infer<typeof EntrySchema>;
 
 const GITHUB_SHORTHAND = /^[\w.-]+\/[\w.-]+$/u;
 
@@ -119,20 +126,44 @@ const entryHint = (entry: SkillsLockEntry, via: string): UpstreamHint | undefine
   };
 };
 
-export const skillsLockHints = (raw: string, via: string): Map<string, UpstreamHint> => {
-  const hints = new Map<string, UpstreamHint>();
-  let parsed: z.ZodSafeParseResult<z.infer<typeof SkillsLockSchema>>;
+export interface SkillsLock {
+  hints: Map<string, UpstreamHint>;
+  problem?: string;
+}
+
+const unusable = (via: string, problem: string): SkillsLock => ({
+  hints: new Map(),
+  problem: `${via}: ${problem}`,
+});
+
+export const parseSkillsLock = (raw: string, via: string): SkillsLock => {
+  let json: unknown;
   try {
-    parsed = SkillsLockSchema.safeParse(JSON.parse(raw));
+    json = JSON.parse(raw);
   } catch {
-    return hints;
+    return unusable(via, "not valid JSON");
   }
-  if (!parsed.success) return hints;
-  for (const [name, entry] of Object.entries(parsed.data.skills)) {
-    const hint = entryHint(entry, via);
+  if (typeof json !== "object" || json === null || Array.isArray(json)) {
+    return unusable(via, "not a JSON object");
+  }
+  const version = VersionSchema.safeParse(json);
+  if (!version.success) return unusable(via, version.error.issues[0]!.message);
+  const shape = SkillsSchema.safeParse(json);
+  if (!shape.success) return unusable(via, shape.error.issues[0]!.message);
+  const hints = new Map<string, UpstreamHint>();
+  const malformed: string[] = [];
+  for (const [name, value] of Object.entries(shape.data.skills)) {
+    const entry = EntrySchema.safeParse(value);
+    if (!entry.success) {
+      malformed.push(name);
+      continue;
+    }
+    const hint = entryHint(entry.data, via);
     if (hint) hints.set(name, hint);
   }
-  return hints;
+  if (malformed.length === 0) return { hints };
+  const entries = malformed.length === 1 ? "invalid entry" : "invalid entries";
+  return { hints, problem: `${via}: ${entries} for ${malformed.join(", ")}` };
 };
 
 export const skillsLockPath = (scope: Scope): string =>
@@ -140,11 +171,14 @@ export const skillsLockPath = (scope: Scope): string =>
     ? join(projectRoot(), "skills-lock.json")
     : join(userHome(), ".agents", ".skill-lock.json");
 
-export const readSkillsLockHints = async (scope: Scope): Promise<Map<string, UpstreamHint>> => {
-  const file = skillsLockPath(scope);
-  const raw = await readFile(file, "utf8").catch(() => "");
-  return skillsLockHints(
-    raw,
-    scope === "project" ? "skills-lock.json" : "~/.agents/.skill-lock.json",
-  );
+export const readSkillsLock = async (scope: Scope): Promise<SkillsLock> => {
+  const via = scope === "project" ? "skills-lock.json" : "~/.agents/.skill-lock.json";
+  let raw: string;
+  try {
+    raw = await readFile(skillsLockPath(scope), "utf8");
+  } catch (e) {
+    const { code } = e as NodeJS.ErrnoException;
+    return code === "ENOENT" ? { hints: new Map() } : unusable(via, `cannot be read (${code})`);
+  }
+  return parseSkillsLock(raw, via);
 };

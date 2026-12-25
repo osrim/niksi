@@ -25,7 +25,12 @@ import {
   type Source,
 } from "../core/source/index.ts";
 import { matchSkill, type Match } from "../core/source/match.ts";
-import { ghSkillHint, readSkillsLockHints, type UpstreamHint } from "../core/source/provenance.ts";
+import {
+  ghSkillHint,
+  readSkillsLock,
+  type SkillsLock,
+  type UpstreamHint,
+} from "../core/source/provenance.ts";
 import { displayLabel, type Revision } from "../core/source/revision.ts";
 import { usageError, USAGE_ERROR } from "../core/usage.ts";
 import { land } from "../ui/flow.ts";
@@ -359,7 +364,12 @@ const resolveAll = async (
   report: RunReport,
 ): Promise<Resolved[]> => {
   const { scope, from } = resolving;
-  const hints = from ? new Map<string, UpstreamHint>() : await readSkillsLockHints(scope);
+  const { hints, problem }: SkillsLock = from ? { hints: new Map() } : await readSkillsLock(scope);
+  if (problem !== undefined) {
+    logWarn(
+      safe`${problem}\nA skill recorded without its source gets no updates. To name the source, pass \`--source owner/repo\`.`,
+    );
+  }
   const failed: Array<[string, unknown]> = [];
   const resolved = await withSpinner(
     `Matching ${plural(skills.length, "skill")} with their sources`,

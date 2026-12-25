@@ -156,6 +156,10 @@ not offered.
    `skills-lock.json` at the project root in project scope, or
    `~/.agents/.skill-lock.json` in global scope. Entries from a Git
    repository count. Local and npm entries don't.
+   When the file can't be read, isn't valid JSON, has a version `adopt` doesn't
+   know, or has an entry of the wrong shape, `adopt` prints one warning that
+   names the file and the problem. It still reads the valid entries, and still
+   offers every skill. The exit code doesn't change.
 
 A source from `SKILL.md` or from the `npx skills` lockfile can't ask you for
 anything: SSH fails instead of asking for a passphrase or for approval of an

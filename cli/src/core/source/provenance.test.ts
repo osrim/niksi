@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { SkillFile } from "../skill/files.ts";
-import { ghSkillHint, skillsLockHints } from "./provenance.ts";
+import { ghSkillHint, parseSkillsLock } from "./provenance.ts";
 
 const skillMd = (text: string): SkillFile[] => [
   { path: "SKILL.md", content: Buffer.from(text), mode: "100644" },
@@ -61,7 +61,7 @@ test("ghSkillHint uses only an https repository, as gh skill writes", () => {
   }
 });
 
-// The shape `npx skills` writes, from vercel-labs/skills src/local-lock.ts.
+// The shape `npx skills` writes, from vercel-labs/skills src/lock/local.ts.
 const PROJECT_LOCK = JSON.stringify({
   version: 1,
   skills: {
@@ -84,8 +84,9 @@ const PROJECT_LOCK = JSON.stringify({
   },
 });
 
-test("skillsLockHints maps each remote entry to its source, path, and pinned ref", () => {
-  const hints = skillsLockHints(PROJECT_LOCK, "skills-lock.json");
+test("parseSkillsLock maps each remote entry to its source, path, and pinned ref", () => {
+  const { hints, problem } = parseSkillsLock(PROJECT_LOCK, "skills-lock.json");
+  expect(problem).toBeUndefined();
   expect(hints.get("pdf")).toEqual({
     source: "https://github.com/anthropics/skills",
     path: "skills/pdf",
@@ -102,7 +103,7 @@ test("skillsLockHints maps each remote entry to its source, path, and pinned ref
 });
 
 // The global lockfile that npx skills and gh skill share, version 3.
-test("skillsLockHints reads the global lockfile and its pinnedRef", () => {
+test("parseSkillsLock reads the global lockfile and its pinnedRef", () => {
   const global = JSON.stringify({
     version: 3,
     skills: {
@@ -118,7 +119,7 @@ test("skillsLockHints reads the global lockfile and its pinnedRef", () => {
       },
     },
   });
-  expect(skillsLockHints(global, ".skill-lock.json").get("pdf")).toEqual({
+  expect(parseSkillsLock(global, ".skill-lock.json").hints.get("pdf")).toEqual({
     source: "https://github.com/anthropics/skills",
     path: "skills/pdf",
     pinned: "v1.2.0",
@@ -127,9 +128,60 @@ test("skillsLockHints reads the global lockfile and its pinnedRef", () => {
   });
 });
 
-test("skillsLockHints returns no hints for a file it cannot read", () => {
-  expect(skillsLockHints("", "skills-lock.json").size).toBe(0);
-  expect(skillsLockHints("{not json", "skills-lock.json").size).toBe(0);
-  expect(skillsLockHints('{"version":9,"skills":{}}', "skills-lock.json").size).toBe(0);
-  expect(skillsLockHints('{"version":1}', "skills-lock.json").size).toBe(0);
+// The file `npx skills` 1.12.2 wrote for `add mattpocock/skills --skill grilling --skill tdd`, with
+// the hash of tdd emptied, as a version 1 entry it could not verify has.
+test("parseSkillsLock reads version 2, with or without a computedHash", () => {
+  const entry = {
+    commit: "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    source: "mattpocock/skills",
+    sourceType: "github",
+  };
+  const project = JSON.stringify({
+    skills: {
+      grilling: {
+        ...entry,
+        computedHash: "d5a97de4772ce8bd340be2870235fe94a0c97ec19cfb33f1d9459d59a9dbbd40",
+        skillPath: "skills/productivity/grilling/SKILL.md",
+      },
+      tdd: { ...entry, computedHash: "", skillPath: "skills/engineering/tdd/SKILL.md" },
+    },
+    version: 2,
+  });
+  const hint = { source: "https://github.com/mattpocock/skills", via: "skills-lock.json" };
+  expect(parseSkillsLock(project, "skills-lock.json")).toEqual({
+    hints: new Map([
+      ["grilling", { ...hint, path: "skills/productivity/grilling" }],
+      ["tdd", { ...hint, path: "skills/engineering/tdd" }],
+    ]),
+  });
+});
+
+test("parseSkillsLock names the file and what is wrong with it", () => {
+  for (const [text, problem] of [
+    ["", "not valid JSON"],
+    ["<<<<<<< HEAD\n{}", "not valid JSON"],
+    ["[]", "not a JSON object"],
+    ["null", "not a JSON object"],
+    ["{}", "missing version"],
+    ['{"version":4,"packages":{}}', "unsupported lockfile version 4"],
+    ['{"version":1}', "skills must be an object"],
+    ['{"version":2,"skills":[]}', "skills must be an object"],
+  ] as const) {
+    expect(parseSkillsLock(text, "skills-lock.json")).toEqual({
+      hints: new Map(),
+      problem: `skills-lock.json: ${problem}`,
+    });
+  }
+});
+
+test("parseSkillsLock keeps the valid entries beside entries of the wrong shape", () => {
+  const pdf = { source: "anthropics/skills", sourceType: "github" };
+  const one = JSON.stringify({ version: 2, skills: { pdf, odd: { source: 7 } } });
+  const parsed = parseSkillsLock(one, "skills-lock.json");
+  expect([...parsed.hints.keys()]).toEqual(["pdf"]);
+  expect(parsed.problem).toBe("skills-lock.json: invalid entry for odd");
+  const two = JSON.stringify({ version: 2, skills: { odd: null, pdf, worse: "x" } });
+  expect(parseSkillsLock(two, "skills-lock.json").problem).toBe(
+    "skills-lock.json: invalid entries for odd, worse",
+  );
 });

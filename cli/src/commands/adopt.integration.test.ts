@@ -161,6 +161,93 @@ test("an npx skills copy and its symlink match the commit in skills-lock.json, t
   expect(await readFile(join(dir, ".agents", "skills", "pdf", "SKILL.md"), "utf8")).toBe(V2);
 });
 
+// Shape of the file that `npx skills` 1.12.2 writes. An empty computedHash is an unverified entry.
+const npxEntry = (computedHash: string): Record<string, unknown> => ({
+  commit: commits[0],
+  computedHash,
+  skillPath: "skills/pdf/SKILL.md",
+  source: repoUrl,
+  sourceType: "git",
+});
+
+const npxProject = async (name: string, lockfile: string | undefined): Promise<string> => {
+  const dir = await project(name);
+  await writeSkillMd(join(dir, ".claude", "skills", "pdf"), V1);
+  await makeSkill(join(dir, ".claude", "skills"), "notes");
+  if (lockfile !== undefined) await writeFile(join(dir, "skills-lock.json"), lockfile);
+  return dir;
+};
+
+test("adopt --all matches the skills in a version 2 skills-lock.json and warns about nothing", async () => {
+  const dir = await npxProject(
+    "npx-v2",
+    JSON.stringify({ skills: { pdf: npxEntry("") }, version: 2 }),
+  );
+  const adopted = await runCli(dir, "adopt", "--all", "-y");
+  expect(adopted.exitCode).toBe(0);
+  expect(adopted.stderr).not.toContain("skills-lock.json");
+  const lock = await readLockJson(dir);
+  expect(lock["pdf"]).toMatchObject({ source: repoUrl, commit: commits[0], track: "auto" });
+  expect(lock["notes"]).toMatchObject({ source: "local:." });
+});
+
+test("adopt warns once on stderr about a skills-lock.json it cannot use, and still adopts", async () => {
+  const cases: Array<[name: string, lockfile: string, problem: string, pdfSource: string]> = [
+    [
+      "version-4",
+      JSON.stringify({ skills: { pdf: npxEntry("0") }, version: 4 }),
+      "unsupported lockfile version 4",
+      "local:.",
+    ],
+    ["not-json", "<<<<<<< HEAD\n", "not valid JSON", "local:."],
+    [
+      "bad-entry",
+      JSON.stringify({ skills: { notes: { source: 7 }, pdf: npxEntry("0") }, version: 2 }),
+      "invalid entry for notes",
+      repoUrl,
+    ],
+  ];
+  for (const [name, lockfile, problem, pdfSource] of cases) {
+    const dir = await npxProject(`npx-${name}`, lockfile);
+    const adopted = await runCli(dir, "adopt", "--all", "-y");
+    expect(adopted.exitCode).toBe(0);
+    expect(adopted.stderr.split("skills-lock.json").length - 1).toBe(1);
+    expect(adopted.stderr).toContain(`skills-lock.json: ${problem}\n`);
+    expect(adopted.stdout).not.toContain(problem);
+    const lock = await readLockJson(dir);
+    expect(lock["pdf"]).toMatchObject({ source: pdfSource });
+    expect(lock["notes"]).toMatchObject({ source: "local:." });
+  }
+});
+
+test("adopt warns about a skills-lock.json it cannot open, and not about a missing one", async () => {
+  const unreadable = await npxProject("npx-unreadable", undefined);
+  await mkdir(join(unreadable, "skills-lock.json"));
+  const warned = await runCli(unreadable, "adopt", "--all", "-y");
+  expect(warned.exitCode).toBe(0);
+  expect(warned.stderr).toContain("skills-lock.json: cannot be read (EISDIR)\n");
+
+  const missing = await runCli(await npxProject("npx-none", undefined), "adopt", "--all", "-y");
+  expect(missing.exitCode).toBe(0);
+  expect(missing.stderr).not.toContain("skills-lock.json");
+});
+
+test("adopt -g warns about the global lockfile of npx skills by its own name", async () => {
+  const lockfile = join(tmp, ".agents", ".skill-lock.json");
+  const skill = join(tmp, ".claude", "skills", "global-notes");
+  await writeSkillMd(skill, V1.replaceAll("pdf", "global-notes"));
+  await mkdir(join(tmp, ".agents"), { recursive: true });
+  await writeFile(lockfile, JSON.stringify({ version: 9, skills: {} }));
+  try {
+    const adopted = await runCli(tmp, "adopt", "global-notes", "-g", "-y");
+    expect(adopted.exitCode).toBe(0);
+    expect(adopted.stderr).toContain("~/.agents/.skill-lock.json: unsupported lockfile version 9");
+  } finally {
+    await rm(lockfile);
+    await runCli(tmp, "remove", "global-notes", "-g", "-y");
+  }
+});
+
 test("an adopted npx copy whose real directory is gone is missing, and install restores it", async () => {
   const dir = await project("npx-lost");
   const source = join(tmp, "npx-lost-source");

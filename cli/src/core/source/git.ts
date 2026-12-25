@@ -60,8 +60,9 @@ const runGit = async (
   // Bun.spawn, not Bun.$: the shell's captured promise can stay pending after the child exits
   // (oven-sh/bun#26580).
   const child = Bun.spawn(full, {
-    // Prevent Git from waiting for credentials during non-interactive runs.
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...batch, ...env },
+    // Git must not wait for credentials in a non-interactive run. niksi reads Git's messages, so
+    // they stay in English: `LC_ALL=C` also overrides `LANGUAGE`, and Git passes file names as bytes.
+    env: { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", ...batch, ...env },
     stdin: input === undefined ? "inherit" : new Blob([input]),
     stdout: "pipe",
     stderr: "pipe",
@@ -98,8 +99,7 @@ const failureLine = (lines: string[]): string | undefined => {
   return lines[fatal] === REMOTE_UNREADABLE && before?.trim() ? before : lines[fatal];
 };
 
-// Failures with a plain-words reason, matched on the line `firstReason` picks. Git, curl, and
-// ssh print these in English only, so a translated Git keeps its own line.
+// Failures with a plain-words reason, matched on the line `firstReason` picks.
 const KNOWN_FAILURES: [RegExp, string][] = [
   [
     /does not appear to be a git repository|^repository '.*' does not exist$/u,
@@ -490,8 +490,7 @@ const BLOB_FETCH = [
 
 export type FetchProgress = (done: number, total: number) => void;
 
-// Reads `Receiving objects: 40% (2/5)`, which Git prints in the user's language. The server's own
-// counts start with `remote:`.
+// Reads `Receiving objects: 40% (2/5)`. The server's own counts start with `remote:`.
 const progressReader = (total: number, onProgress: FetchProgress): ((text: string) => void) => {
   let unfinished = "";
   return (text) => {

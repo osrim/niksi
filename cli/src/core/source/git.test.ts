@@ -305,6 +305,25 @@ test("a short network failure does not replace the cached clone", async () => {
   expect(await readdir(dirname(clone))).toEqual([basename(clone)]);
 });
 
+test("a clone whose refs stay locked is replaced without another fetch", async () => {
+  const { log, ssh } = await fakeSsh();
+  process.env.GIT_SSH_COMMAND = ssh;
+  const clone = await cloneOrFetch(sshUrl());
+  const lock = join(clone, ".git", "refs", "remotes", "origin", "main.lock");
+  await mkdir(dirname(lock), { recursive: true });
+  await writeFile(lock, "");
+  const secondSha = await addSecondCommit();
+  await rm(log);
+
+  const replacement = await cloneOrFetch(sshUrl());
+
+  expect(replacement).not.toBe(clone);
+  expect(await headCommit(replacement, "main")).toBe(secondSha);
+  // 3 refused fetches and the new clone.
+  expect(await sshCalls(log)).toHaveLength(4);
+  expect(await Bun.file(lock).exists()).toBe(true);
+});
+
 const lookalikeSources = async (): Promise<{
   trusted: string;
   lookalike: string;

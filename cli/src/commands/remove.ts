@@ -46,25 +46,17 @@ interface RemoveOptions extends ScopeOptions {
 interface OnlyCopy {
   name: string;
   folders: string[];
-  outdated: boolean;
 }
-
-const whyOnlyCopies = (copies: OnlyCopy[]): SafeText => {
-  const [first] = copies;
-  if (first && copies.length === 1) {
-    return first.outdated
-      ? safe`The source of ${skillName(first.name)} has other content now.`
-      : safe`${skillName(first.name)} has no other source.`;
-  }
-  const same = copies.some(({ outdated }) => outdated) ? " with the same content" : "";
-  return safe`${plural(copies.length, "skill")} have no other source${same}.`;
-};
 
 const warnOnlyCopies = (copies: OnlyCopy[], last: Printable): void => {
   const folders = copies.flatMap((copy) => copy.folders).map(displayPath);
+  const who =
+    copies.length === 1
+      ? safe`${skillName(copies[0]!.name)} has`
+      : safe`${plural(copies.length, "skill")} have`;
   const what =
     folders.length === 1 ? "This folder is the only copy" : "These folders are the only copies";
-  logWarn(safe`${whyOnlyCopies(copies)} ${what}:\n${joinText(folders, "\n")}${last}`);
+  logWarn(safe`${who} no other source. ${what}:\n${joinText(folders, "\n")}${last}`);
 };
 
 const removeQuestion = (names: string[], scope: Scope): SafeText =>
@@ -223,7 +215,7 @@ export const run = async (args: string[], options: RemoveOptions): Promise<void>
       const replaceable = decision.purged.includes(name);
       const verdict: Verdict =
         decision.spared.includes(name) && folders.length > 0
-          ? { kind: "only-copy", folders, outdated: false }
+          ? { kind: "only-copy", folders }
           : await canGo(skill, { scope, folders, replaceable });
       if (verdict.kind === "holds-skill" && replaceable) {
         throw new Error(

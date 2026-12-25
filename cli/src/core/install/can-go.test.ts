@@ -119,7 +119,7 @@ const LAYOUTS: Record<string, Layout> = {
     gone: NAMES,
     purged: NAMES,
   },
-  "a source that its author wrote inside another folder": {
+  "a source that its author wrote inside another folder, and changed since": {
     make: async (scope) => {
       const parent = await shipped(scope, "zparent");
       const source = claude(scope, "zparent", "mine");
@@ -132,7 +132,7 @@ const LAYOUTS: Record<string, Layout> = {
       await appendFile(join(source, "SKILL.md"), "newer\n");
       return { skills, mine: [join(source, "SKILL.md")] };
     },
-    gone: ["msibling"],
+    gone: ["achild", "msibling"],
     purged: ["achild", "msibling"],
   },
   "an edited only copy inside another folder": {
@@ -230,19 +230,19 @@ describe.each(["project", "global"] as const)("%s scope", (scope) => {
 const judge = async (skill: InstalledSkill, replaceable = false): Promise<Verdict> =>
   canGo(skill, { scope: "project", folders: await foldersOf(skill, "project"), replaceable });
 
-test("a local source counts only while it has the files itself", async () => {
+test("a local source counts, changed or not, while it has files of its own", async () => {
   const source = outside("achild");
   await write(join(source, "SKILL.md"), "achild as shipped\n");
   const skill = await shipped("project", "achild", source);
   const folders = [claude("project", "achild")];
-  const only = { kind: "only-copy", folders, outdated: false } as const;
+  const only = { kind: "only-copy", folders } as const;
   expect(await judge(skill)).toEqual({ kind: "goes" });
 
   await write(join(source, "more.md"), "more in the source\n");
   expect(await judge(skill)).toEqual({ kind: "goes" });
 
   await writeFile(join(source, "SKILL.md"), "newer\n");
-  expect(await judge(skill)).toEqual({ ...only, outdated: true });
+  expect(await judge(skill)).toEqual({ kind: "goes" });
   await appendFile(join(folders[0]!, "SKILL.md"), "an ordinary edit\n");
   expect(await judge(skill)).toEqual({ kind: "goes" });
 

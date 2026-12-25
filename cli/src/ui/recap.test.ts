@@ -494,7 +494,7 @@ test("an install recap names the skills it moved, removed, and kept", () => {
     "Kept 1 skill that niksi-lock.json no longer has: india",
     "These skills are read from its folder: alpha",
     "Kept 1 skill that niksi-lock.json no longer has: juliett",
-    "Its source is gone or has other content, so this is the only copy. Delete it yourself if you do not need it: .claude/skills/x",
+    "There is no other source for it, so this is the only copy. Delete it yourself if you do not need it: .claude/skills/x",
     "Removed 1 skill that niksi-lock.json disables: echo",
     "Installed 3 skills",
   ].map((line) => text.indexOf(line));

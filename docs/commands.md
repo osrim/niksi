@@ -279,7 +279,7 @@ Removed 1 skill that niksi-lock.json no longer has: code-review
 - It is a copy: you added it with `--copy`, or you adopted it. `install` never deletes a copy. Delete the folder yourself if you don't need it.
 - You edited it, or it holds something `niksi` did not write, such as `node_modules`.
 - Something else still uses it: a link that `niksi` did not make, in a skills directory of the project or your home, or another skill whose local source is in its folder.
-- It is the only copy: its local source is gone, has other content by now, or only links to the installed copy.
+- It is the only copy: its local source is gone, or only links to the installed copy.
 - An interrupted run left its files in a hidden folder. Move them back or delete them.
 
 The note comes back with each `install` until the files are gone. It does not change the exit code. Without a lockfile, `install` removes nothing.
@@ -511,7 +511,8 @@ When the files on disk are the only copy of a skill, `remove` deletes the lockfi
 
 - a skill you wrote that [`nik adopt`](#adopt) recorded as its own source
 - a skill from a local directory that no longer has it, or whose files there are links into the installed copy
-- a skill you did not edit, from a local directory that has other content by now
+
+A skill from a local directory that still has it is not such a skill, also after you changed it there. Your work is in that directory, so `remove` deletes the installed copy.
 
 The result line says where the files are:
 

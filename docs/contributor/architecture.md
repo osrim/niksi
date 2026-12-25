@@ -149,11 +149,11 @@ Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFi
 
 `canGo` in `core/install/can-go.ts` answers whether folders of a skill may be deleted or replaced. `remove`, `disable`, the cleanup of `install`, and `applySkill` ask it right before they do so. It looks only at those folders and at the source of their content. It reads no other lockfile entry, so nothing it relies on can be out of date.
 
-- `only-copy`: the local source is gone, is in one of the folders, or has a file that leads into one. For a folder with exactly the recorded content, also when the source has other content now. A Git source always has the content.
+- `only-copy`: the local source is gone, is in one of the folders, or has a file that leads into one. A local source elsewhere may have changed since: it is where its author works, and the folder is a copy of it. A Git source always has the content.
 - `holds-skill`: a `SKILL.md` lies below the folder that the recorded content does not have. `node_modules` and `.git` count. The recorded content comes from the folder itself when it is unedited, else from the store.
 - `goes`: everything else. An edited folder gets the usual warning first.
 
-A replacement by the next version from the same source skips the first question, because a local skill is outdated exactly when its source has other content. `innermostFirst` sorts a batch, so a folder is judged after the folders in it. A link from another skill protects nothing: where the content that goes is what a source still has, no file is lost.
+A replacement by the next version from the same source skips the first question, because a skill that is its own source is updated in place. `innermostFirst` sorts a batch, so a folder is judged after the folders in it. A link from another skill protects nothing: where the content that goes is what a source still has, no file is lost.
 
 `adopt` does not use `applySkill`. `core/install/unmanaged.ts` finds skill directories in agent skills directories that the lockfile does not record. `core/source/provenance.ts` reads where `gh skill` and `npx skills` say a skill came from, and `core/source/match.ts` compares the files with the past contents of that source from `Source.history`. `adoptSkill` in `core/install/adopt.ts` records an agent copy entry for the directories on disk. It writes a file only to replace the `SKILL.md` of a `gh skill` copy.
 

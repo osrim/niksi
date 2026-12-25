@@ -473,20 +473,36 @@ test.each(["remove", "disable"])(
   },
 );
 
-test("a local source with other content by now makes the installed version an only copy", async () => {
-  const { project, source } = await setup("moved-on");
-  await succeed(project, "add", source, "zparent", ...LINK);
-  await makeSkill(source, "zparent", "next version\n");
-  const folder = join(project, ".niksi", "skills", "zparent");
+test.each(["remove", "disable", "install"])(
+  "%s takes an installed skill away after its local source changed",
+  async (command) => {
+    for (const flags of [LINK, COPY]) {
+      if (command === "install" && flags === COPY) continue;
+      const { project, source } = await setup(`developed-${command}-${flags.length}`);
+      const skill = join(project, "skills", "zparent");
+      await makeSkill(source, "zparent", "first version\n");
+      await mkdir(join(project, "skills"));
+      await rename(join(source, "zparent"), skill);
+      await writeFile(join(skill, "old.md"), "dropped later\n");
+      await succeed(project, "add", "./skills/zparent", ...flags);
+      await rm(join(skill, "old.md"));
+      await appendFile(join(skill, "SKILL.md"), MINE);
+      if (command === "install") await dropEntry(project, "zparent");
 
-  const disabled = await runCli(project, "disable", "zparent", "-y");
-  expect(disabled.stderr).toContain("the source has other content now");
-  await succeed(project, "update", "zparent", "-y");
-  expect(await text(folder)).toEndWith("next version\n");
-  await makeSkill(source, "zparent", "third version\n");
-  expect(await succeed(project, "remove", "zparent", "-y")).toContain("files kept in");
-  expect(await text(folder)).toEndWith("next version\n");
-});
+      const names = command === "install" ? [] : ["zparent"];
+      const result = await runCli(project, command, ...names, "-y");
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).not.toContain("only copy");
+      expect(result.stdout + result.stderr).not.toContain("modified since install");
+      expect(await lstat(join(project, PARENT)).catch(() => null)).toBeNull();
+      expect(existsSync(join(project, ".niksi", "skills", "zparent"))).toBe(false);
+      expect(await text(skill)).toEndWith(MINE);
+      const { zparent } = await entries(project);
+      expect(zparent?.disabled).toBe(command === "disable" ? true : undefined);
+    }
+  },
+);
 
 test.each(["remove", "disable", "update", "install"])(
   "%s -y warns that a file the user added goes",

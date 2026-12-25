@@ -1,7 +1,7 @@
-import { lstat, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import type { Scope } from "../paths.ts";
-import { isSymlink, readDirFiles, type SkillFile } from "../skill/files.ts";
+import { readDirFiles } from "../skill/files.ts";
 import { integrityOf } from "../skill/integrity.ts";
 import { localSourcePath, recordedPaths, type InstalledSkill } from "./destination.ts";
 import { directoryState, recordOf } from "./install-record.ts";
@@ -10,8 +10,8 @@ import { isInside, realpathOrNearest } from "./target.ts";
 
 export type Verdict =
   | { kind: "goes" }
-  // Nothing else has these files. `outdated` when the source has other content by now.
-  | { kind: "only-copy"; folders: string[]; outdated: boolean }
+  // The skill has no source of its own elsewhere.
+  | { kind: "only-copy"; folders: string[] }
   // `inside` is the folder of a skill that someone put there.
   | { kind: "holds-skill"; folders: string[]; inside: string };
 
@@ -52,42 +52,20 @@ const leadsInto = async (path: string, roots: string[]): Promise<boolean> => {
   return real !== undefined && roots.some((root) => isInside(real, root));
 };
 
-const holds = (dir: string, { path, content, mode }: SkillFile): Promise<boolean> => {
-  const file = join(dir, path);
-  const found = isSymlink(mode) ? readlink(file, { encoding: "buffer" }) : readFile(file);
-  return found.then(
-    (now) => content.equals(now),
-    () => false,
-  );
-};
-
-// Whether a local source still has the skill in files of its own.
-const sourceState = async (
-  source: string,
-  folders: string[],
-  files: SkillFile[],
-): Promise<"has-it" | "outdated" | "none"> => {
+// A local source elsewhere is where its author works, so the installed folder is a copy of it, also
+// after the source changed.
+const isOnlyCopy = async (skill: Recorded, folders: string[]): Promise<boolean> => {
+  const source = localSourcePath(skill);
+  if (source === undefined || folders.length === 0) return false;
   const roots = await Promise.all(folders.map(realpathOrNearest));
   const skillFile = await stat(join(source, "SKILL.md")).catch(() => undefined);
-  if (!skillFile?.isFile() || (await leadsInto(source, roots))) return "none";
-  for (const { path } of files) if (await leadsInto(join(source, path), roots)) return "none";
-  const held = await Promise.all(files.map((file) => holds(source, file)));
-  return held.every(Boolean) ? "has-it" : "outdated";
-};
-
-const onlyCopyOf = async (skill: Recorded, folders: string[]): Promise<Verdict | undefined> => {
-  const source = localSourcePath(skill);
-  if (source === undefined) return undefined;
+  if (!skillFile?.isFile() || (await leadsInto(source, roots))) return true;
   for (const folder of folders) {
-    const files = await readDirFiles(folder);
-    const state = await sourceState(source, folders, files);
-    if (state === "none") return { kind: "only-copy", folders, outdated: false };
-    // An edited folder no longer is what the source once had, so its edits get the usual warning.
-    if (state === "outdated" && integrityOf(files) === skill.integrity) {
-      return { kind: "only-copy", folders, outdated: true };
+    for (const { path } of await readDirFiles(folder)) {
+      if (await leadsInto(join(source, path), roots)) return true;
     }
   }
-  return undefined;
+  return false;
 };
 
 const skillFilesBelow = async (dir: string, below = ""): Promise<string[]> => {
@@ -124,8 +102,7 @@ export const canGo = async (
   skill: Recorded,
   { scope, folders, replaceable = false }: Going,
 ): Promise<Verdict> => {
-  const only = replaceable ? undefined : await onlyCopyOf(skill, folders);
-  if (only !== undefined) return only;
+  if (!replaceable && (await isOnlyCopy(skill, folders))) return { kind: "only-copy", folders };
   for (const folder of folders) {
     const inside = await skillInside(skill, scope, folder);
     if (inside !== undefined) return { kind: "holds-skill", folders, inside };

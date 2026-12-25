@@ -182,7 +182,7 @@ const KEPT_LEFTOVER = {
   source: { noun: "skill", why: "These skills are read from its folder" },
   "only-copy": {
     noun: "skill",
-    why: "Its source is gone or has other content, so this is the only copy. Delete it yourself if you do not need it",
+    why: "There is no other source for it, so this is the only copy. Delete it yourself if you do not need it",
   },
   interrupted: {
     noun: "skill",

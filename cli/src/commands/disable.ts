@@ -40,8 +40,7 @@ const whyNot = (verdict: Exclude<Verdict, { kind: "goes" }>): string => {
   if (verdict.kind === "holds-skill") {
     return `another skill lies in ${displayPath(verdict.inside)}, so disabling would delete it.`;
   }
-  const source = verdict.outdated ? "the source has other content now" : "no other source";
-  return `${source}, so disabling would delete the only copy.`;
+  return "no other source, so disabling would delete the only copy.";
 };
 
 export const run = async (args: string[], options: DisableOptions): Promise<void> => {

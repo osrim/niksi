@@ -207,7 +207,7 @@ const localSkill = async (name: string, lock?: Lockfile): Promise<string> => {
   return dir;
 };
 
-test("removeLeftovers keeps a dropped skill that its local source no longer has", async () => {
+test("removeLeftovers keeps a dropped skill that has no local source elsewhere", async () => {
   await localSkill("plain");
   await rename(await localSkill("gone"), at("moved"));
   await writeFile(join(await localSkill("changed"), "SKILL.md"), "newer\n");
@@ -216,7 +216,7 @@ test("removeLeftovers keeps a dropped skill that its local source no longer has"
   await symlink(at(".niksi", "skills", "linked", "SKILL.md"), join(linked, "SKILL.md"));
 
   expect(await kinds()).toEqual([
-    ["changed", "only-copy"],
+    ["changed", "removed"],
     ["gone", "only-copy"],
     ["linked", "only-copy"],
     ["plain", "removed"],

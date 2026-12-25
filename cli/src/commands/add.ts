@@ -10,7 +10,8 @@ import {
   readProjectConfig,
   type ProjectConfig,
 } from "../core/project-config.ts";
-import type { Revisions, RunReport, SkillOutcome } from "../core/run-report.ts";
+import type { NotConfirmed, Revisions, RunReport, SkillOutcome } from "../core/run-report.ts";
+import type { Finding } from "../core/scan/index.ts";
 import {
   COMMIT_HASH,
   displayLabel,
@@ -156,11 +157,15 @@ const runAdd = async (coordinate: string, names: string[], options: AddOptions):
     agents,
     options: { all: options.all, copy, copyPath },
   });
+  report.revisions = revisionsOf(picked, loaded.lock, listing);
+  report.skills.push(
+    ...picked.upToDate.map((name) => ({ kind: "up-to-date" as const, name })),
+    ...picked.held.map((name) => ({ kind: "held" as const, name })),
+  );
   if (picked.skills.length === 0 && picked.extend.length === 0) {
     outro(mode.nothingToDo);
     return;
   }
-  report.revisions = revisionsOf(picked, loaded.lock, listing);
 
   const context: AddContext = {
     listing,
@@ -199,6 +204,10 @@ const runAdd = async (coordinate: string, names: string[], options: AddOptions):
       command: "add",
       plan: addPlan({ landing, approved, stopped, context, cooldown }),
       report,
+      unconfirmed: [
+        ...approved.map(({ skill, findings }) => notConfirmed(skill.name, findings)),
+        ...picked.extend.map(({ skill }) => notConfirmed(skill.name, [])),
+      ],
     },
   );
   if (!proceed) {
@@ -209,6 +218,12 @@ const runAdd = async (coordinate: string, names: string[], options: AddOptions):
   await landSkills([...approved, ...picked.extend], context, loaded, report);
   printRecap(report);
 };
+
+const notConfirmed = (name: string, findings: Finding[]): NotConfirmed => ({
+  kind: "not-confirmed",
+  name,
+  findings,
+});
 
 interface PlanInput {
   landing: string[];
@@ -253,16 +268,17 @@ const addReport = (scope: Scope): RunReport => ({
 });
 
 const revisionsOf = (
-  { skills, extend }: Picked,
+  { skills, extend, upToDate, held }: Picked,
   lock: Lockfile,
   { rev }: Listing,
 ): Map<string, Revisions> => {
   const revisions = new Map<string, Revisions>();
   for (const { name } of skills) revisions.set(name, { from: lock.skills[name] ?? {}, to: rev });
-  for (const { skill } of extend) {
-    const kept = lock.skills[skill.name] ?? {};
-    revisions.set(skill.name, { from: kept, to: kept });
+  for (const name of [...extend.map(({ skill }) => skill.name), ...upToDate]) {
+    const kept = lock.skills[name] ?? {};
+    revisions.set(name, { from: kept, to: kept });
   }
+  for (const name of held) revisions.set(name, { from: lock.skills[name] ?? {} });
   return revisions;
 };
 

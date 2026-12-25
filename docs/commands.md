@@ -816,46 +816,86 @@ Ctrl-C exits `130`. Files already written stay written.
 }
 ```
 
-| field | meaning |
-| --- | --- |
-| `scope` | `project` or `global`. |
-| `lockfile` | The path of the scope's lockfile. The file doesn't exist before the first skill lands. |
-| `lockfileChanged` | Whether the run changed the lockfile. |
-| `skills` | One entry for each skill with an outcome, sorted by name. Every entry has every field below. |
-| `name` | The skill's name. |
-| `outcome` | What happened to the skill. See the next table. |
-| `from` | The revision that the lockfile recorded before the run. Empty for a new skill. |
-| `to` | The revision that the run would install. The skill is at `to` only when its `outcome` is `landed` or `up-to-date`. |
-| `findings` | The findings of the scan, with the fields of [`audit --json`](#audit). In `update`, only the new warn and critical findings, and every `info` finding. Empty when the run didn't scan the skill. No finding has an `accepted` field. |
-| `unchanged` | In `update`, the number of warn and critical findings that the installed copy already had. `0` in `add`. |
+The fields, the outcome words, and when each one appears are a contract. A later version may add a field or an outcome, so ignore the ones you don't know.
+
+The object has these fields:
+
+| field | when | meaning |
+| --- | --- | --- |
+| `scope` | always | `project` or `global`. |
+| `lockfile` | always | The path of the scope's lockfile. The file doesn't exist before the first skill lands. |
+| `lockfileChanged` | always | Whether the run changed the lockfile. |
+| `error` | the run stopped before its end | The message that stderr shows, with what to do next. See [Runs that stop](#runs-that-stop). |
+| `skills` | always | The skills with an outcome, sorted by name. |
+
+Each skill has these fields:
+
+| field | when | meaning |
+| --- | --- | --- |
+| `name` | always | The skill's name. |
+| `outcome` | always | What happened to the skill. See the next table. |
+| `from` | always | The revision that the lockfile recorded before the run. Empty for a new skill. |
+| `to` | always | The revision that the run would install. The skill is at `to` only when its `outcome` is `landed` or `up-to-date`. |
+| `findings` | always | The findings of the scan, with the fields of [`audit --json`](#audit). In `update`, only the new warn and critical findings, and every `info` finding. Empty when the run didn't scan the skill. No finding has an `accepted` field. |
+| `unchanged` | always | In `update`, the number of warn and critical findings that the installed copy already had. `0` in `add`. |
+| `error` | `outcome` is `failed` or `unreachable` | Why, as text. |
 
 `from` and `to` carry `commit`, `tag`, and `pinnedAs` as `recorded` and `upstream` do in [`update --check --json`](#check-for-updates), so both are empty for a local source.
 
-| outcome | meaning |
-| --- | --- |
-| `landed` | The run added or updated the skill, or recorded a new revision with the same files. |
-| `blocked` | A finding needs a person to approve it. With no `findings`, the policy in `niksi.json` doesn't allow the skill's source, and `to` is empty. |
-| `failed` | The skill couldn't be written. The message is on stderr. |
-| `declined` | A person said no at the review. `--json` never asks, so a run doesn't give this outcome today. |
-| `waiting` | The only newer revision is younger than the [cooldown](#cooldown). |
-| `not-selected` | A person left the skill's update out in the picker. `--json` never asks, so a run doesn't give this outcome today. |
-| `up-to-date` | The installed files match upstream and the revision didn't move. |
-| `pinned` | The skill is pinned, and upstream has a newer revision. Only `nik update <skill>` takes it. |
-| `rewritten` | The pinned ref now resolves to a different commit. `to` is the latest upstream revision. |
-| `gone` | The source no longer has the skill. `to` is the revision that no longer has it. |
-| `unreachable` | The source can't be cloned or fetched. `to` is empty, and the message is on stderr. |
-| `disabled` | The skill is disabled, so `update` didn't check it. `to` is empty. |
+| outcome | command | when |
+| --- | --- | --- |
+| `landed` | both | The run added or updated the skill, or recorded a new revision with the same files. |
+| `not-confirmed` | both | The run reviewed the skill and stopped at the write confirmation, because you didn't pass `--yes`. Nothing was written. `findings` holds what the scan found. |
+| `blocked` | both | A finding needs a person to approve it. In `update`, also a skill whose source the policy in `niksi.json` doesn't allow: then `findings` and `to` are empty. |
+| `failed` | both | The skill couldn't be written. |
+| `up-to-date` | both | In `update`, the installed files match upstream and the revision didn't move. In `add`, the skill is already in place with the files of the source. `add` leaves its recorded revision as it is, and `to` is that revision. |
+| `held` | `add` | You passed `--all`, and the scope has a skill by that name that is disabled, or that came from another source, path, or placement. `add` leaves it alone, and `to` is empty. Without names or `--all`, a source where every skill is in place or held gives the same outcomes, and there a skill whose files differ from the source is `held` too. |
+| `not-selected` | `update` | The skill has an update, and you passed no names, `--all`, or `--source`. |
+| `waiting` | `update` | The only newer revision is younger than the [cooldown](#cooldown), and you didn't name the skill. |
+| `pinned` | `update` | The skill is pinned, and upstream has a newer revision. Only `nik update <skill>` takes it. |
+| `rewritten` | `update` | The pinned ref now resolves to a different commit. `to` is the latest upstream revision. |
+| `gone` | `update` | The source no longer has the skill. `to` is the revision that no longer has it. |
+| `unreachable` | `update` | The source can't be cloned or fetched. `to` is empty. |
+| `disabled` | `update` | The skill is disabled, so `update` didn't check it. `to` is empty. |
+| `declined` | both | A person said no at the review. `--json` never asks, so no run gives this outcome today. |
 
-`skills` leaves out a skill that has no outcome:
+A skill that another skill only mentions isn't in the object, because `--json` never adds one. stderr has the `nik add` command.
 
-- A skill that a run without `--yes` would write. The run scans it, prints its findings on stderr, and stops at the confirmation with exit `2`, or `3` when it blocked another skill. A blocked skill is in `skills`.
-- A skill with an update when `update` stops because you passed no names, `--all`, or `--source`. `nik update --check --json` lists it.
-- A skill that `add` finds already in place, or that `--all` leaves out because the scope has a skill by that name that is disabled, or that came from another source, path, or placement.
-- A dependency that a skill mentions. `--json` never adds one. stderr has the `nik add` command.
+When `--report` can't write its file, the run exits `1` and the message is only on stderr.
 
-An error that stops the run, such as an unknown skill name, a source that `add` can't reach, or an unreadable `niksi-lock.json`, prints on stderr. The object still comes, with the skills that already had an outcome, so read the exit code first. Stdout is empty only when `nik` refuses the flags or the coordinate, or when a signal such as Ctrl-C stops the run.
+### Runs that stop
 
-Control characters in the text of a skill or a source are written as `\uXXXX`, so they can't act on your terminal. A JSON parser gives back the original text.
+Every run that gets past its flags and its coordinate writes the object, also when it stops with an error. `error` then says why, and `skills` holds the skills that had an outcome by then. The exit code is the one the run has without `--json`. For example, a run without `--yes` stops at the confirmation with exit `2`, or `3` when it also blocked a skill:
+
+```json
+{
+  "scope": "project",
+  "lockfile": "/work/repo/niksi-lock.json",
+  "lockfileChanged": false,
+  "error": "nik add needs confirmation, and --json never asks.\nPass -y to proceed.",
+  "skills": [
+    {
+      "name": "pdf",
+      "outcome": "not-confirmed",
+      "from": {},
+      "to": {
+        "commit": "9d1c2b7f0a6e4d3c8b5a2f1e0d9c8b7a6f5e4d3c",
+        "tag": "v1.1.0"
+      },
+      "findings": [],
+      "unchanged": 0
+    }
+  ]
+}
+```
+
+An unknown skill name, a source that `add` can't reach, an unreadable `niksi-lock.json`, and an invalid `niksi.json` stop the run too. `skills` is then often empty.
+
+Stdout stays empty in two cases: `nik` refuses a flag or the coordinate, or a signal such as Ctrl-C stops the run.
+
+### Text from a source
+
+An `error` can hold text from a source. Known secrets, such as the password in a URL, are [masked](security-scan.md#masked-secrets), and control characters show as markers, such as `^[` for ESC. In every other field, a control character is written as `\uXXXX`. It can't act on your terminal, and a JSON parser gives back the original text.
 
 To list the blocked skills of a run with the rules that blocked them:
 

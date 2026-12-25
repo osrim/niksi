@@ -355,7 +355,7 @@ test("blocked skills ask for a person, and skipped skills give their reason", ()
           [criticalHook],
         ),
         { kind: "declined", name: "declined", findings: [] },
-        { kind: "not-confirmed", name: "unconfirmed" },
+        { kind: "not-confirmed", name: "unconfirmed", findings: [] },
         { kind: "not-selected", name: "later" },
         { kind: "waiting", name: "fresh-tag", to: { tag: "v2.0.0", commit: NEW }, age: 86_400 },
         { kind: "failed", name: "broken", error: "disk full" },

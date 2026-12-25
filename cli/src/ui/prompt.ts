@@ -50,7 +50,7 @@ export const exitWithError = (message: Printable, exitCode: number): never => {
   } else {
     process.stderr.write(`${[...heldNotes.splice(0), message].map(render).join("\n")}\n`);
   }
-  endJson();
+  endJson(message);
   process.exit(exitCode);
 };
 

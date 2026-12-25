@@ -42,9 +42,20 @@ export type StoppedCheck =
       requested: boolean;
     };
 
+// A reviewed skill that waits for the write confirmation, or got a no there.
+export interface NotConfirmed {
+  kind: "not-confirmed";
+  name: string;
+  findings: Finding[];
+  unchanged?: number;
+}
+
 // A skill the run left alone. The recap does not count it, the update report lists it.
 export type LeftAlone =
-  | { kind: "not-confirmed" | "not-selected" | "disabled"; name: string }
+  | NotConfirmed
+  | { kind: "not-selected" | "disabled"; name: string }
+  // `add` left it out: the scope has it in a way that this run does not replace.
+  | { kind: "held"; name: string }
   | { kind: "up-to-date"; name: string }
   | { kind: "pinned"; name: string; from: Labelled; to: Labelled };
 

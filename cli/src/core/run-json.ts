@@ -1,6 +1,7 @@
 import { lockPath, type Scope } from "./paths.ts";
 import type { OutcomeKind, RunReport, SkillOutcome } from "./run-report.ts";
 import { markDenyWarn, type Finding } from "./scan/index.ts";
+import { redact } from "./scan/redact.ts";
 import { idsOf, type RevisionIds } from "./verdicts.ts";
 
 type FindingEntry = Pick<
@@ -15,12 +16,14 @@ interface SkillEntry {
   to: RevisionIds;
   findings: FindingEntry[];
   unchanged: number;
+  error?: string;
 }
 
 export interface RunJson {
   scope: Scope;
   lockfile: string;
   lockfileChanged: boolean;
+  error?: string;
   skills: SkillEntry[];
 }
 
@@ -50,15 +53,18 @@ const skillEntry = (skill: SkillOutcome, { revisions, denyWarn }: RunReport): Sk
     to: idsOf(to),
     findings: markDenyWarn(findings, denyWarn).map(findingEntry),
     unchanged: ("unchanged" in skill ? skill.unchanged : undefined) ?? 0,
+    ...("error" in skill ? { error: redact(skill.error) } : {}),
   };
 };
 
 const byName = (a: SkillEntry, b: SkillEntry): number =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 
-export const runJson = (report: RunReport): RunJson => ({
+// `error` is the message of a run that stopped before its end.
+export const runJson = (report: RunReport, error?: string): RunJson => ({
   scope: report.scope,
   lockfile: lockPath(report.scope),
   lockfileChanged: report.lockfileChanged,
+  ...(error === undefined ? {} : { error: redact(error) }),
   skills: report.skills.map((skill) => skillEntry(skill, report)).toSorted(byName),
 });

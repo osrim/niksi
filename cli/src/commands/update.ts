@@ -61,7 +61,7 @@ import { findingsOf as bySeverity } from "../ui/plan.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { endJson, setJsonReport, startJson } from "../ui/json-output.ts";
 import { pickUpdates } from "../ui/pick.ts";
-import { fail, intro, outro, noteInFrame, withSpinner } from "../ui/prompt.ts";
+import { fail, intro, isInteractive, outro, noteInFrame, withSpinner } from "../ui/prompt.ts";
 import { finishRun, printRecap } from "../ui/recap.ts";
 import { logError, logInfo, logSkillError } from "../ui/report.ts";
 import {
@@ -328,30 +328,27 @@ const chooseUpdates = async (
 
   let selected = selection.selected;
   if (selection.needsPrompt) {
+    // Without a terminal, the picker ends the run.
+    if (!isInteractive()) report.skills.push(...candidates.map((left) => leftOut(left, names)));
     const picked = await pickUpdates(candidates, report);
     selected = selectUpdates(candidates, picked, false).selected;
   }
   const selectedNames = new Set(selected.map((verdict) => verdict.skill.name));
   for (const verdict of candidates) {
     if (selectedNames.has(verdict.skill.name)) continue;
-    if (holdsBack(verdict, names)) recordWaiting(verdict, report);
-    else {
-      log.info(safe`${skillName(verdict.skill.name)}: update available, not selected`);
-      report.skills.push({ kind: "not-selected", name: verdict.skill.name });
-    }
+    if (holdsBack(verdict, names)) reportWaiting(verdict, report.scope);
+    else log.info(safe`${skillName(verdict.skill.name)}: update available, not selected`);
+    report.skills.push(leftOut(verdict, names));
   }
   reportNewer(selected, report.scope);
   return { selected, asked: selection.needsPrompt };
 };
 
-const recordWaiting = (verdict: UpdatableVerdict, report: RunReport): void => {
-  reportWaiting(verdict, report.scope);
-  report.skills.push({
-    kind: "waiting",
-    name: verdict.skill.name,
-    to: verdict.upstream,
-    age: verdict.age ?? 0,
-  });
+const leftOut = (verdict: UpdatableVerdict, names: string[]): SkillOutcome => {
+  const { name } = verdict.skill;
+  return holdsBack(verdict, names)
+    ? { kind: "waiting", name, to: verdict.upstream, age: verdict.age ?? 0 }
+    : { kind: "not-selected", name };
 };
 
 const writeUpdates = async (
@@ -390,13 +387,14 @@ const writeUpdates = async (
       notDone: "not updated",
     },
     report,
+    unconfirmed: prepared.map((item) => ({
+      kind: "not-confirmed",
+      name: updateName(item),
+      findings: item.kind === "moved" ? [] : item.findings,
+      unchanged: item.kind === "moved" ? 0 : item.unchanged,
+    })),
   });
-  if (!proceed) {
-    report.skills.push(
-      ...prepared.map((item) => ({ kind: "not-confirmed" as const, name: updateName(item) })),
-    );
-    return "Nothing updated.";
-  }
+  if (!proceed) return "Nothing updated.";
 
   const destinationOf = (skill: InstalledSkill): Promise<Destination> =>
     destinationFor(skill, scope, loaded.lock);

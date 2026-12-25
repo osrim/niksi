@@ -32,7 +32,7 @@ import {
 } from "./skill-review.ts";
 import { joinText, safe, skillName, type Printable, type SafeText } from "./style.ts";
 import { plural } from "../core/plural.ts";
-import type { RunReport } from "../core/run-report.ts";
+import type { NotConfirmed, RunReport } from "../core/run-report.ts";
 
 export interface ReviewOptions {
   yes?: boolean;
@@ -200,13 +200,25 @@ const printPlan = (plan: Plan, yes: boolean | undefined): void => {
   else if (plan.cooldown !== undefined) log.info(plan.cooldown);
 };
 
-export const confirmWrite = (
+interface WriteConfirmation {
+  yes?: boolean | undefined;
+  command: string;
+  plan?: Plan;
+  report: RunReport;
+  // What the report holds for each skill when nobody says yes.
+  unconfirmed?: NotConfirmed[];
+}
+
+export const confirmWrite = async (
   message: Printable,
   reviewed: PagedSkill[],
-  options: { yes?: boolean | undefined; command: string; plan?: Plan; report: RunReport },
+  { yes, command, plan, report, unconfirmed = [] }: WriteConfirmation,
 ): Promise<boolean> => {
-  if (options.plan) printPlan(options.plan, options.yes);
-  if (options.yes) return Promise.resolve(true);
-  requireTTY(`nik ${options.command} needs confirmation`, "Pass -y to proceed.", options.report);
-  return ask(message, true, reviewed);
+  if (plan) printPlan(plan, yes);
+  if (yes) return true;
+  if (!isInteractive()) report.skills.push(...unconfirmed);
+  requireTTY(`nik ${command} needs confirmation`, "Pass -y to proceed.", report);
+  const proceed = await ask(message, true, reviewed);
+  if (!proceed) report.skills.push(...unconfirmed);
+  return proceed;
 };

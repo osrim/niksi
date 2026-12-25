@@ -13,8 +13,11 @@ import type { UpdateVerdict } from "./source/upstream.ts";
 
 type Reviewed = Extract<Blocked, { retry: string }>;
 type Refused = Exclude<Blocked, Reviewed>;
-// `install` alone keeps edits, so an update report never lists that outcome.
-type NotUpdated = Exclude<SkillOutcome, { kind: "landed" | "blocked" | "up-to-date" | "kept" }>;
+// `install` alone keeps edits, and `add` alone holds a skill, so an update report never lists them.
+type NotUpdated = Exclude<
+  SkillOutcome,
+  { kind: "landed" | "blocked" | "up-to-date" | "kept" | "held" }
+>;
 
 // Warn and critical findings are only the new ones, info findings are all of them.
 const SEVERITIES: [Severity, string][] = [
@@ -224,7 +227,8 @@ const isNotUpdated = (skill: SkillOutcome): skill is NotUpdated =>
   skill.kind !== "landed" &&
   skill.kind !== "blocked" &&
   skill.kind !== "up-to-date" &&
-  skill.kind !== "kept";
+  skill.kind !== "kept" &&
+  skill.kind !== "held";
 
 const renderUpdated = ({ skills }: RunReport): string[] =>
   skills.flatMap((skill) => (skill.kind === "landed" ? renderChange(skill) : []));

@@ -121,6 +121,9 @@ export interface Picked {
   extend: Extension[];
   // Skills whose path copy was missing when picked: placing them must not replace what appeared since.
   restore: Set<string>;
+  // Chosen skills that are in place already, and skills that `add` does not offer.
+  upToDate: string[];
+  held: string[];
 }
 
 interface AddSelection {
@@ -196,6 +199,35 @@ const recordedLocation = (entry: LockEntry): string =>
 const installedElsewhere = (entry: LockEntry, source: Source, path: string): string | undefined =>
   sameSkill(entry, { source: source.id, path }) ? undefined : recordedLocation(entry);
 
+const isComplete = ({ approved }: Shortfalls, skill: ListedSkill): boolean => {
+  const missing = approved.get(skill.path);
+  return missing !== undefined && shortfallEmpty(missing);
+};
+
+const splitChosen = (
+  shortfalls: Shortfalls,
+  chosen: ListedSkill[],
+  left: ListedSkill[],
+): Picked => {
+  const names = new Set(chosen.map(({ name }) => name));
+  const picked: Picked = {
+    skills: [],
+    extend: [],
+    restore: new Set(),
+    upToDate: chosen.filter((skill) => isComplete(shortfalls, skill)).map(({ name }) => name),
+    held: [...new Set(left.map(({ name }) => name))].filter((name) => !names.has(name)),
+  };
+  for (const skill of chosen) {
+    const missing = shortfalls.approved.get(skill.path);
+    if (missing?.restore === true || shortfalls.changedMissing.has(skill.path)) {
+      picked.restore.add(skill.name);
+    }
+    if (missing === undefined) picked.skills.push(skill);
+    else if (!shortfallEmpty(missing)) picked.extend.push({ skill, agents: missing.agents });
+  }
+  return picked;
+};
+
 export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> => {
   const { listing, requested, lock, scope, agents, options } = selection;
   const { offered: skills, source } = listing;
@@ -223,28 +255,16 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     fail(
       safe`${skill.name} is already ${why}.\nRun \`${command} ${skill.name}${scopeFlag(scope)}\` first.`,
     );
-  const { approved: lacking, changedMissing } = await shortfallsByPath(selection, held);
-  const complete = (skill: ListedSkill): boolean => {
-    const missing = lacking.get(skill.path);
-    return missing !== undefined && shortfallEmpty(missing);
-  };
+  const shortfalls = await shortfallsByPath(selection, held);
+  const { approved: lacking, changedMissing } = shortfalls;
+  const complete = (skill: ListedSkill): boolean => isComplete(shortfalls, skill);
   const alreadyIn = options.copyPath
     ? `already at ${options.copyPath}, skipped`
     : `already in ${agents.join(", ")}, skipped`;
   const skipComplete = (skill: ListedSkill): void =>
     log.info(safe`${skillName(skill.name)}: ${alreadyIn}`);
-  const split = (chosen: ListedSkill[]): Picked => {
-    const picked: Picked = { skills: [], extend: [], restore: new Set() };
-    for (const skill of chosen) {
-      const missing = lacking.get(skill.path);
-      if (missing?.restore === true || changedMissing.has(skill.path)) {
-        picked.restore.add(skill.name);
-      }
-      if (missing === undefined) picked.skills.push(skill);
-      else if (!shortfallEmpty(missing)) picked.extend.push({ skill, agents: missing.agents });
-    }
-    return picked;
-  };
+  const split = (chosen: ListedSkill[], left: ListedSkill[] = []): Picked =>
+    splitChosen(shortfalls, chosen, left);
 
   if (requested.length > 0) {
     for (const skill of requested) {
@@ -258,7 +278,10 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
   if (options.all) {
     const offered = skills.filter((skill) => held(skill) === undefined);
     requireDistinct(offered, source.id);
-    return split(offered);
+    return split(
+      offered,
+      skills.filter((skill) => held(skill) !== undefined),
+    );
   }
 
   if (skills.length === 1) {
@@ -282,7 +305,10 @@ export const pickSkillsToAdd = async (selection: AddSelection): Promise<Picked> 
     listHeld(rows, (row) =>
       complete(row.skill) ? alreadyIn : "already installed, use nik update",
     );
-    return split([]);
+    return split(
+      skills.filter(complete),
+      skills.filter((skill) => !complete(skill)),
+    );
   }
 
   return split(await pickFrom(source.id, rows));

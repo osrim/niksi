@@ -82,7 +82,7 @@ Use these terms in code, docs, and output.
 | disabled | Recorded, and absent from disk on purpose. `install` and `update` skip it until `enable` restores it. | off, paused, muted, inactive |
 | state | What `list --json` reports for one lockfile entry: installed, modified, missing, or disabled. Distinct from `update`'s verdict. | status, presence |
 | enable | Restore a disabled skill from the lockfile with no new review. | re-enable, turn on, reinstall |
-| held | Installed skill that the `add` picker shows but does not offer. | taken |
+| held | Installed skill that the `add` picker shows but does not offer, and that `--all` leaves out. | taken |
 | extend | Add an installed skill to more agents without a new review. | relink, widen |
 | adopt | Record an unmanaged skill directory in an agent's skills directory as a lockfile entry, after a review. The files stay where they are. | import, take over, claim |
 | destination | Where `niksi` writes a skill: its scope, placement, and agents or destination root. | target |

@@ -132,7 +132,7 @@ test.each<[number, SkillOutcome[]]>([
   [0, [{ kind: "pinned", name: "k", from: REVISION, to: REVISION }]],
   [0, [{ kind: "disabled", name: "k" }]],
   [0, [{ kind: "not-selected", name: "k" }]],
-  [0, [{ kind: "not-confirmed", name: "k" }]],
+  [0, [{ kind: "not-confirmed", name: "k", findings: [] }]],
   [0, [LANDED, DECLINED, WAITING, gone(false)]],
   [1, [FAILED, LANDED, DECLINED]],
   [1, [LANDED, KEPT, WAITING]],

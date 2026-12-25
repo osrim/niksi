@@ -200,6 +200,8 @@ describe("pickSkillsToAdd", () => {
       skills: [],
       extend: [{ skill: only, agents: ["universal"] }],
       restore: new Set(),
+      upToDate: [],
+      held: [],
     });
 
     const same = await pickSkillsToAdd({
@@ -209,7 +211,42 @@ describe("pickSkillsToAdd", () => {
       agents: ["claude"],
       options: { copy: false },
     });
-    expect(same).toEqual({ skills: [], extend: [], restore: new Set() });
+    expect(same).toEqual({
+      skills: [],
+      extend: [],
+      restore: new Set(),
+      upToDate: ["adhd"],
+      held: [],
+    });
+  });
+
+  test("a source with nothing to add tells the skills in place from the held ones", async () => {
+    const lock = emptyLock();
+    const current = skill({ name: "current", path: "adhd" });
+    const disabled = skill({ name: "disabled", path: "copied" });
+    const elsewhere = skill({ name: "elsewhere", path: "here" });
+    for (const { name, path } of [current, disabled, { name: "elsewhere", path: "there" }]) {
+      await applySkill(
+        { name, source: sourceId, path, revision: rev, files: () => Promise.resolve(files) },
+        { kind: "link", scope: "global", agents: ["claude"], lock },
+      );
+    }
+    lock.skills["disabled"]!.disabled = true;
+
+    const picked = await pickSkillsToAdd({
+      ...(await listed([current, disabled, elsewhere])),
+      lock,
+      scope: "global",
+      agents: ["claude"],
+      options: { copy: false },
+    });
+
+    expect(picked).toMatchObject({
+      skills: [],
+      extend: [],
+      upToDate: ["current"],
+      held: ["disabled", "elsewhere"],
+    });
   });
 
   test("changed upstream bytes return an installed skill for review", async () => {
@@ -234,7 +271,13 @@ describe("pickSkillsToAdd", () => {
       options: { copy: false },
     });
 
-    expect(picked).toEqual({ skills: [changed], extend: [], restore: new Set() });
+    expect(picked).toEqual({
+      skills: [changed],
+      extend: [],
+      restore: new Set(),
+      upToDate: [],
+      held: [],
+    });
   });
 
   test("--all extends a copy entry into the chosen agents its row does not name", async () => {
@@ -261,6 +304,8 @@ describe("pickSkillsToAdd", () => {
       skills: [],
       extend: [{ skill: copied, agents: ["opencode"] }],
       restore: new Set(),
+      upToDate: [],
+      held: [],
     });
   });
 
@@ -306,6 +351,8 @@ describe("pickSkillsToAdd", () => {
       skills: [],
       extend: [{ skill: copied, agents: [] }],
       restore: new Set(["copied"]),
+      upToDate: [],
+      held: [],
     });
   });
 
@@ -328,6 +375,8 @@ describe("pickSkillsToAdd", () => {
         skills: [changed],
         extend: [],
         restore: new Set(["changed"]),
+        upToDate: [],
+        held: [],
       });
       const [{ options }] = search.mock.calls[0]!;
       expect(options.find((option) => option.value === "changed")).toMatchObject({

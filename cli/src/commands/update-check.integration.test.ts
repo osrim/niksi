@@ -337,7 +337,9 @@ test("update --json without names or --all stops instead of asking, exits 2, and
       outcome,
     ]),
   ).toEqual([
+    ["changed", "waiting"],
     ["mine", "up-to-date"],
+    ["moved", "not-selected"],
     ["pinned", "pinned"],
   ]);
   expect(await readFile(lockPath, "utf8")).toBe(before);

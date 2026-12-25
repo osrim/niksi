@@ -16,10 +16,13 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { $ } from "bun";
 import {
+  cli,
+  cliEnv,
   cliRunner,
   commitAll,
   initRepo,
   makeSkill,
+  tagHead,
   terminalRunner,
   type RunCli,
   type RunTerminal,
@@ -273,6 +276,150 @@ test("adopt matches skills whose npx skills folder is spelled unlike the name in
   for (const entry of Object.values(lock)) expect(entry).toMatchObject({ source: url, commit });
 });
 
+interface RenamedCase {
+  from: string;
+  dir: string;
+  alias: string;
+  ref?: string;
+}
+
+// Adopts skills that `npx skills` renamed, and returns the command each warning prints.
+const adoptRenamed = async (
+  dir: string,
+  source: string,
+  cases: RenamedCase[],
+): Promise<Map<string, string>> => {
+  const skills: Record<string, unknown> = {};
+  for (const { from, dir: path, alias, ref } of cases) {
+    await writeSkillMd(
+      join(dir, ".claude", "skills", alias),
+      V1.replace("name: pdf", `name: ${alias}`),
+    );
+    skills[alias] = {
+      ...npxEntry("0"),
+      source,
+      skillName: from,
+      skillPath: join(path, "SKILL.md"),
+      ...(ref === undefined ? {} : { ref }),
+    };
+  }
+  await writeFile(join(dir, "skills-lock.json"), JSON.stringify({ skills, version: 2 }));
+  const adopted = await runCli(dir, "adopt", "--all", "-y");
+  expect(adopted.exitCode).toBe(0);
+  const commands = new Map<string, string>();
+  for (const { from, alias } of cases) {
+    const warning = adopted.stderr.split("\u25B2").find((text) => text.includes(` ${alias}: `));
+    expect(warning).toContain(`${alias}: npx skills renamed it from ${from}`);
+    commands.set(alias, /`(?<command>nik add .*)`/u.exec(warning!)!.groups!["command"]!);
+  }
+  return commands;
+};
+
+// Runs a printed command in a shell, as a person who pastes it does.
+const paste = async (
+  dir: string,
+  command: string,
+): Promise<{ exitCode: number; stderr: string }> => {
+  const script = `nik() { sub=$1; shift; '${process.execPath}' '${cli}' "$sub" --agent claude -y "$@"; }\n${command}`;
+  const ran = await $`sh -c ${script}`.cwd(dir).env(cliEnv(tmp)).nothrow().quiet();
+  return { exitCode: ran.exitCode, stderr: ran.stderr.toString() };
+};
+
+const renamedRepo = async (name: string, skills: Array<[string, string]>): Promise<string> => {
+  const path = join(tmp, name);
+  await mkdir(path);
+  await initRepo(path);
+  for (const [skillDir, declared] of skills) {
+    await writeSkillMd(join(path, skillDir), V1.replace("name: pdf", `name: ${declared}`));
+  }
+  await commitAll(path, "skills");
+  return path;
+};
+
+test("the command printed for a renamed skill installs it from its source", async () => {
+  const path = await renamedRepo("renamed-repo", [
+    ["skills/pdf", "pdf"],
+    ["skills/base-skill", "Base Skill"],
+    ["skills/Foo", "Foo-Bar"],
+    ["skills/it's one", "Twin"],
+    ["skills/other", "Twin"],
+    ["skills/-lead", '"-"'],
+  ]);
+  await tagHead(path, "v1.0.0");
+  await tagHead(path, "release/1");
+  const source = `file://${path}`;
+  const cases = [
+    { from: "pdf", dir: "skills/pdf", alias: "my-pdf", ref: "v1.0.0", name: "pdf" },
+    { from: "Base Skill", dir: "skills/base-skill", alias: "my-base", name: "base-skill" },
+    { from: "Foo-Bar", dir: "skills/Foo", alias: "my-foo", ref: "release/1", name: "foo-bar" },
+    { from: "Twin", dir: "skills/it's one", alias: "my-twin", name: "twin" },
+    { from: "-", dir: "skills/-lead", alias: "my-lead", name: "-lead" },
+  ];
+  const dir = await project("renamed-commands");
+  const commands = await adoptRenamed(dir, source, cases);
+  for (const { alias, name, dir: skillPath, ref } of cases) {
+    expect(await paste(dir, commands.get(alias)!)).toMatchObject({ exitCode: 0 });
+    expect((await readLockJson(dir))[name]).toMatchObject({
+      source,
+      path: skillPath,
+      track: ref === undefined ? "auto" : "pin",
+    });
+  }
+  const lock = await readLockJson(dir);
+  expect(lock["pdf"]).toMatchObject({ pinnedAs: "v1.0.0" });
+  for (const { alias } of cases) expect(lock[alias]).toMatchObject({ source: "local:." });
+});
+
+test("the command for a renamed skill in a hidden directory names its tree URL", async () => {
+  const path = await renamedRepo("renamed-hidden", [
+    ["skills/pdf", "pdf"],
+    [".claude/skills/deep one", "Deep One"],
+  ]);
+  const forge = "https://github.com/acme/hidden";
+  const dir = await project("renamed-tree");
+  await withForge(
+    forge,
+    async () => {
+      const commands = await adoptRenamed(dir, forge, [
+        { from: "Deep One", dir: ".claude/skills/deep one", alias: "my-deep" },
+      ]);
+      expect(await paste(dir, commands.get("my-deep")!)).toMatchObject({ exitCode: 0 });
+    },
+    `file://${path}`,
+  );
+  expect((await readLockJson(dir))["deep-one"]).toMatchObject({
+    source: forge,
+    path: ".claude/skills/deep one",
+    track: "auto",
+  });
+});
+
+test("a renamed skill that nik add cannot name gets the source alone and the skill to pick", async () => {
+  const path = await renamedRepo("renamed-unlisted", [
+    ["skills/pdf", "pdf"],
+    [".claude/skills/deep", "Deep"],
+  ]);
+  const dir = await project("renamed-unsure");
+  const commands = await adoptRenamed(dir, `file://${path}`, [
+    { from: "Deep", dir: ".claude/skills/deep", alias: "my-deep" },
+  ]);
+  expect(commands.get("my-deep")).toBe(`nik add file://${path} -p`);
+  expect(await paste(dir, `${commands.get("my-deep")!} --all`)).toMatchObject({ exitCode: 0 });
+});
+
+test("a renamed skill whose first name is taken can be added once that skill is removed", async () => {
+  const path = await renamedRepo("renamed-taken", [["skills/base", "Base Skill"]]);
+  const dir = await project("renamed-taken-project");
+  const commands = await adoptRenamed(dir, `file://${path}`, [
+    { from: "Base Skill", dir: "skills/base", alias: "base-skill" },
+  ]);
+  const command = commands.get("base-skill")!;
+  expect((await paste(dir, command)).exitCode).toBe(1);
+  expect((await runCli(dir, "remove", "base-skill", "-p", "-y")).exitCode).toBe(0);
+  expect(await paste(dir, command)).toMatchObject({ exitCode: 0 });
+  expect((await readLockJson(dir))["base-skill"]).toMatchObject({ path: "skills/base" });
+});
+
 test("adopt says on stderr that a skill npx skills renamed gets no updates", async () => {
   const dir = await project("npx-renamed");
   await writeSkillMd(
@@ -414,10 +561,14 @@ test("an ssh entry in skills-lock.json is cloned with ssh set to fail instead of
 });
 
 // gh skill records only https repositories, so the test points one at the local repository.
-const withForge = async <T>(forge: string, body: () => Promise<T>): Promise<T> => {
+const withForge = async <T>(
+  forge: string,
+  body: () => Promise<T>,
+  target = repoUrl,
+): Promise<T> => {
   const restore = captureEnv("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0");
   process.env.GIT_CONFIG_COUNT = "1";
-  process.env.GIT_CONFIG_KEY_0 = `url.${repoUrl}.insteadOf`;
+  process.env.GIT_CONFIG_KEY_0 = `url.${target}.insteadOf`;
   process.env.GIT_CONFIG_VALUE_0 = forge;
   try {
     return await body();

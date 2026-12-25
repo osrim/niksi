@@ -16,6 +16,7 @@ import {
 } from "../core/project-config.ts";
 import type { RunReport, SkillOutcome } from "../core/run-report.ts";
 import type { SkillFile } from "../core/skill/files.ts";
+import { addTarget, type AddTarget } from "../core/source/add-target.ts";
 import { parseSource } from "../core/source/coordinate.ts";
 import { GitSource } from "../core/source/git-source.ts";
 import {
@@ -43,7 +44,17 @@ import { findingsOf } from "../ui/plan.ts";
 import { finishRun, printRecap } from "../ui/recap.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
 import { friendlySource } from "../ui/status.ts";
-import { bold, dim, joinText, pad, safe, skillName, widthOf } from "../ui/style.ts";
+import {
+  bold,
+  dim,
+  joinText,
+  pad,
+  safe,
+  skillName,
+  widthOf,
+  holdsControl,
+  type SafeText,
+} from "../ui/style.ts";
 import { nikCommand, shellWord } from "../core/shell-word.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "../ui/log.ts";
@@ -74,7 +85,12 @@ interface Resolved {
   matched: boolean;
   note: string;
   // Set when the skill stays local because `npx skills` rewrote its name.
-  renamed?: { from: string; source: string };
+  renamed?: Renamed;
+}
+
+interface Renamed {
+  from: string;
+  target: AddTarget;
 }
 
 const SOURCE_REMEDY = "Pass the source alone: owner/repo, a Git URL, or a local path.";
@@ -114,7 +130,15 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
 
   const resolved = await resolveAll(
     selected,
-    { scope, from, policy, yes: options.yes === true },
+    {
+      scope,
+      from,
+      policy,
+      yes: options.yes === true,
+      taken: new Set(
+        [...skills, ...skipped].map(({ name }) => name).concat(Object.keys(loaded.lock.skills)),
+      ),
+    },
     report,
   );
   if (resolved.length === 0) {
@@ -348,6 +372,8 @@ interface Resolving {
   from: Source | undefined;
   policy: ProjectPolicy | undefined;
   yes: boolean;
+  // Skill names that `nik add` cannot install under in this scope.
+  taken: Set<string>;
 }
 
 const resolveOne = async (
@@ -364,25 +390,36 @@ const resolveOne = async (
   const match = await matchSkill(source, { name: skill.name, files: skill.files, ...hint });
   if (!match) {
     const local = asLocal(skill, scope, `no match in ${friendlySource(source.display)}`);
-    return hint?.renamedFrom === undefined
-      ? local
-      : { ...local, renamed: { from: hint.renamedFrom, source: hint.source } };
+    if (hint?.renamedFrom === undefined) return local;
+    const firstName = hint.renamedFrom;
+    const target = await addTarget(source, { ...hint, name: firstName }, scope).catch(
+      (): AddTarget => ({ coordinate: hint.source }),
+    );
+    return { ...local, renamed: { from: firstName, target } };
   }
   return asMatched(skill, source.forScope(scope), match, hint);
 };
 
 const NO_UPDATES = "A skill recorded without its source gets no updates.";
 
-const warnRenamed = (resolved: Resolved[], scope: Scope): void => {
+const renamedRemedy = ({ from, target }: Renamed, { scope, taken }: Resolving): SafeText => {
+  const { coordinate, skill } = target;
+  const known = skill !== undefined && !holdsControl(skill.selector) ? skill : undefined;
+  const command = nikCommand(`add ${shellWord(coordinate)}`, known ? [known.selector] : [], [
+    scope === "global" ? "-g" : "-p",
+  ]);
+  if (known === undefined)
+    return safe`To get updates, run \`${command}\` and pick ${from} if it is listed.`;
+  return taken.has(known.name)
+    ? safe`A skill named ${known.name} is already here. To get updates, remove that one, then run \`${command}\`.`
+    : safe`To get updates, add ${known.name} from its source: \`${command}\`.`;
+};
+
+const warnRenamed = (resolved: Resolved[], resolving: Resolving): void => {
   for (const { skill, renamed } of resolved) {
     if (!renamed) continue;
-    const add = nikCommand(
-      "add",
-      [renamed.source, renamed.from],
-      [scope === "global" ? "-g" : "-p"],
-    );
     logWarn(
-      safe`${skillName(skill.name)}: npx skills renamed it from ${renamed.from}, so it does not match its source\n${NO_UPDATES} To get updates, install it under its first name: \`${add}\`.`,
+      safe`${skillName(skill.name)}: npx skills renamed it from ${renamed.from}, so it does not match its source\n${NO_UPDATES} ${renamedRemedy(renamed, resolving)}`,
     );
   }
 };
@@ -421,7 +458,7 @@ const resolveAll = async (
     logSkillError(name, error);
     report.skills.push({ kind: "failed", name, error: errorText(error) });
   }
-  warnRenamed(resolved, scope);
+  warnRenamed(resolved, resolving);
   return resolved;
 };
 

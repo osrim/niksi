@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
@@ -27,6 +28,7 @@ const makeRemote = async (name: string): Promise<string> => {
   await mkdir(repo, { recursive: true });
   await initRepo(repo);
   await $`git -C ${repo} config uploadpack.allowFilter true`.quiet();
+  await $`git -C ${repo} config uploadpack.allowAnySHA1InWant true`.quiet();
   return repo;
 };
 
@@ -36,6 +38,13 @@ const bodies = (read: SkillRead[]): (string[] | Error)[] =>
       ? files
       : files.map(({ path, content }) => `${path}: ${String(content).split("\n").at(-2)}`),
   );
+
+const loseObject = async (repo: string, name: string): Promise<string> => {
+  const oid = (await $`git -C ${repo} rev-parse ${name}`.text()).trim();
+  const object = join(repo, ".git", "objects", oid.slice(0, 2), oid.slice(2));
+  await rm(object, { force: true });
+  return object;
+};
 
 test("reads skills of several commits in the order asked, and finds nothing where nothing is", async () => {
   const repo = await makeRemote("commits");
@@ -130,4 +139,93 @@ test("one path that Git refuses or could read as a pattern leaves the other skil
     [],
     ["SKILL.md: brackets"],
   ]);
+});
+
+describe("a failed tree lookup leaves the other skills their first fetch", () => {
+  test("when Git quotes a path that sounds like a network failure", async () => {
+    const repo = await makeRemote("quoted");
+    await makeSkill(repo, "good");
+    await makeSkill(repo, "fine");
+    const commit = await commitAll(repo, "one");
+    const clone = await ensureClone(`file://${repo}`);
+
+    const read = await readSkills(
+      clone,
+      ["good", "../Could not resolve host", "fine"].map((path) => ({ commit, path })),
+    );
+
+    expect(bodies(read)).toEqual([["SKILL.md: # good"], [], ["SKILL.md: # fine"]]);
+  });
+
+  test("when the connection fails only while Git looks up a missing commit", async () => {
+    const repo = await makeRemote("flaky");
+    await makeSkill(repo, "good");
+    await makeSkill(repo, "fine");
+    const commit = await commitAll(repo, "one");
+    const refuse = join(tmp, "refuse");
+    // Git calls a program with another name once more, to learn its options.
+    const ssh = join(tmp, "flaky-bin", "ssh");
+    await mkdir(join(tmp, "flaky-bin"));
+    await writeFile(
+      ssh,
+      `#!/bin/sh
+if [ -e '${refuse}' ]; then
+  rm '${refuse}'
+  echo "ssh: connect to host flaky port 22: Connection refused" >&2
+  exit 255
+fi
+for last; do :; done
+exec sh -c "$last"
+`,
+    );
+    await chmod(ssh, 0o755);
+    const restore = captureEnv("GIT_SSH_COMMAND");
+    process.env.GIT_SSH_COMMAND = ssh;
+    try {
+      const clone = await ensureClone(`ssh://niksi-test.invalid${repo}`);
+      await writeFile(refuse, "");
+      const read = await readSkills(clone, [
+        { commit, path: "good" },
+        { commit: "a".repeat(40), path: "good" },
+        { commit, path: "fine" },
+      ]);
+
+      expect(existsSync(refuse)).toBeFalse();
+      expect(bodies(read)).toEqual([["SKILL.md: # good"], [], ["SKILL.md: # fine"]]);
+    } finally {
+      restore();
+    }
+  });
+
+  test("when the directory of one skill is damaged", async () => {
+    const repo = await makeRemote("damaged-tree");
+    await makeSkill(repo, "good");
+    await makeSkill(repo, "broken");
+    const commit = await commitAll(repo, "one");
+    await loseObject(repo, `${commit}:broken`);
+
+    const read = await readSkills(repo, [
+      { commit, path: "broken" },
+      { commit, path: "good" },
+    ]);
+
+    expect(bodies(read)).toEqual([[], ["SKILL.md: # good"]]);
+  });
+});
+
+test("a damaged file in the clone fails only its own skill", async () => {
+  const repo = await makeRemote("damaged-file");
+  await makeSkill(repo, "good");
+  await makeSkill(repo, "broken");
+  const commit = await commitAll(repo, "one");
+  const object = await loseObject(repo, `${commit}:broken/SKILL.md`);
+  await writeFile(object, "damaged");
+
+  const [broken, good] = await readSkills(repo, [
+    { commit, path: "broken" },
+    { commit, path: "good" },
+  ]);
+
+  expect(broken).toBeInstanceOf(Error);
+  expect(bodies([good!])).toEqual([["SKILL.md: # good"]]);
 });

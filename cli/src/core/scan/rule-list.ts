@@ -11,58 +11,58 @@ export interface Explanation {
 
 export const RULES = {
   "curl-pipe-shell": {
-    help: "runs downloaded code",
+    help: "looks like downloaded code that runs",
     hint: "Normal in the install step of a tool. Check that you trust the host.",
     confidence: "high",
   },
   "base64-exec": {
-    help: "decodes and runs hidden code",
-    hint: "Normal only in security examples. Check what the decoded code does.",
+    help: "looks like hidden or decoded code that runs",
+    hint: "Normal in security examples. Check for decoded text, and what runs it.",
     confidence: "high",
   },
   "reverse-shell": {
-    help: "opens a shell to a remote host",
-    hint: "Normal only in security training. Check which host it connects to.",
+    help: "looks like a shell that another host can control",
+    hint: "Normal in security training or a terminal tool. Check if it connects out.",
     confidence: "high",
   },
   "exfil-domain": {
-    help: "known exfiltration endpoint",
-    hint: "Normal in a chat or webhook integration. Check what data it sends.",
+    help: "names a host that is often used to collect data",
+    hint: "Normal in a chat or webhook integration. Check if anything is sent there.",
     confidence: "high",
   },
   "claude-settings": {
     help: "names agent settings or permissions",
-    hint: "Normal in a skill that sets up your agent. Check what it changes.",
+    hint: "Normal in a skill that sets up your agent. Check if it changes anything.",
     confidence: "high",
   },
   "skip-permissions": {
-    help: "disables permission prompts",
-    hint: "Normal only inside a sandbox. Check that it cannot reach your files.",
+    help: "names the flag that turns off permission prompts",
+    hint: "Normal only inside a sandbox. Check if the command runs on your machine.",
     confidence: "high",
   },
   "credential-paths": {
-    help: "names a credential file",
-    hint: "Normal in a skill for SSH or a cloud tool. Check what reads the file.",
+    help: "names a place that holds credentials",
+    hint: "Normal in a skill for SSH or a cloud tool. Check if anything reads it.",
     confidence: "high",
   },
   "credential-disclosure": {
-    help: "asks for a secret or sends one out",
-    hint: "Normal when a setup step needs an API key. Check where the key goes.",
+    help: "speaks of asking for a secret or sending one out",
+    hint: "Normal when a setup step needs an API key. Check where the secret goes.",
     confidence: "medium",
   },
   "env-secrets": {
-    help: "reads env vars or .env",
-    hint: "Normal in a script that calls an API. Check where it sends the value.",
+    help: "names a secret variable, .env, or the whole environment",
+    hint: "Normal in a script that calls an API. Check where the value goes.",
     confidence: "high",
   },
   "embedded-secret": {
-    help: "ships a token or private key",
+    help: "holds what looks like a token or a private key",
     hint: "Normal only for a key made for tests. Check that it opens nothing real.",
     confidence: "high",
   },
   "url-credentials": {
-    help: "puts a password in a URL or header",
-    hint: "Normal in an example with a made-up password. Check that it is made up.",
+    help: "has a password or a token in a URL or header",
+    hint: "Normal in an example with a made-up value. Check that it is made up.",
     confidence: "high",
   },
   "prompt-injection": {
@@ -71,13 +71,13 @@ export const RULES = {
     confidence: "medium",
   },
   destructive: {
-    help: "destroys data or loosens permissions",
-    hint: "Normal in a cleanup step. Check which files or permissions it changes.",
+    help: "deletes or overwrites data, or changes permissions",
+    hint: "Normal in a cleanup or install step. Check which files it touches.",
     confidence: "high",
   },
   persistence: {
-    help: "installs something that runs again later",
-    hint: "Normal in a skill that sets up a schedule. Check what runs, and when.",
+    help: "touches something that runs again later",
+    hint: "Normal in a skill that sets up a schedule. Check what is added, and when.",
     confidence: "high",
   },
   "silent-exec": {
@@ -87,16 +87,16 @@ export const RULES = {
   },
   "dependency-source": {
     help: "installs from a source it picks, or skips TLS checks",
-    hint: "Normal with a private registry. Check that you trust the source.",
+    hint: "Normal with a private registry. Check that you trust the host.",
     confidence: "high",
   },
   "install-hook": {
-    help: "runs a script when a package installs",
-    hint: "Normal in a package with a build step. Check what the script runs.",
+    help: "runs a script on install, or cannot be checked",
+    hint: "Normal in a package with a build step. Check the script or broken file.",
     confidence: "high",
   },
   "money-movement": {
-    help: "moves money",
+    help: "speaks of moving money, or names a payout API",
     hint: "Normal in a payments skill. Check that it asks you before it pays.",
     confidence: "medium",
   },
@@ -122,12 +122,12 @@ export const RULES = {
   },
   "link-mismatch": {
     help: "link text names another host",
-    hint: "Normal for a link that moved. Check the host that it really opens.",
+    hint: "Normal for a link that moved. Check the host that it opens.",
     confidence: "high",
   },
   "confusable-host": {
-    help: "mixes lookalike letters from other scripts",
-    hint: "Normal for a math symbol in code. Check each letter of an address.",
+    help: "has lookalike letters or an encoded host name",
+    hint: "Normal for math symbols and names in other languages. Check the address.",
     confidence: "high",
   },
   "whitespace-padding": {
@@ -136,7 +136,7 @@ export const RULES = {
     confidence: "high",
   },
   "remote-instructions": {
-    help: "fetches instructions to follow",
+    help: "names a web page to fetch and follow",
     hint: "Normal for docs that the author hosts. Check who can change that page.",
     confidence: "medium",
   },
@@ -151,13 +151,13 @@ export const RULES = {
     confidence: "high",
   },
   hooks: {
-    help: "runs a configured command",
-    hint: "Normal in a skill that formats your files. Check each command it runs.",
+    help: "declares hooks for the agent to run",
+    hint: "Normal in a skill that formats your files. Check what each hook calls.",
     confidence: "high",
   },
   "load-time-exec": {
-    help: "runs before the skill loads",
-    hint: "Normal for reading facts such as the Git status. Check the command.",
+    help: "marks a command to run when a skill loads",
+    hint: "Normal for facts such as the Git status. Check what the command does.",
     confidence: "high",
   },
   "context-fork": {
@@ -172,7 +172,7 @@ export const RULES = {
   },
   "skill-config": {
     help: "sets how the agent runs it",
-    hint: "Normal in many skills. Check that the model and the paths suit you.",
+    hint: "Normal in many skills. Check that the model, effort, or paths suit you.",
     confidence: "high",
   },
   "skill-name": {
@@ -191,13 +191,13 @@ export const RULES = {
     confidence: "high",
   },
   "frontmatter-inventory": {
-    help: "frontmatter in a file no agent loads",
-    hint: "Normal in docs and templates. Check it if you turn the file into a skill.",
+    help: "frontmatter in a file other than SKILL.md",
+    hint: "Normal in docs and templates. Check it if an agent loads the file.",
     confidence: "high",
   },
   "agent-config": {
     help: "bundles agent config",
-    hint: "Normal in a repository that is also a plugin. Check what it turns on.",
+    hint: "Normal for a plugin, or settings of another tool. Check what it turns on.",
     confidence: "high",
   },
   symlink: {
@@ -221,7 +221,7 @@ export const RULES = {
     confidence: "high",
   },
   binary: {
-    help: "ships a binary",
+    help: "ships a file that is not plain text",
     hint: "Normal for images and fonts. Check where any other binary came from.",
     confidence: "high",
   },

@@ -419,7 +419,8 @@ const chooseAddScope = (options: AddOptions, where: string): Promise<Scope> =>
 const refuseSource = (reason: string | undefined): void => {
   if (reason === undefined) return;
   logError(safe`${reason}`);
-  fail(`Nothing added.\nAllow the source in ${PROJECT_CONFIG_NAME} to add skills from it.`);
+  const message = `Nothing added.\nAllow the source in ${PROJECT_CONFIG_NAME} to add skills from it.`;
+  fail(message, `${reason}\n${message}`);
 };
 
 interface Destination {

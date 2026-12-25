@@ -20,7 +20,7 @@ Commands, flags, aliases, and exit codes are compatibility contracts. Paths, env
 
 Words after `--` are skill names, so a name that starts with a dash reads as a name, as in `nik update -p -- --sample`. A command that `nik` prints for you to paste puts such a name after `--`.
 
-A command checks its flags, `niksi-lock.json`, and `niksi.json` before it prints anything. A problem there prints one message on stderr, with what to do next, and nothing on stdout. An unknown option suggests the nearest option, as in ``Did you mean `--check`?``.
+A command checks its flags, `niksi-lock.json`, and `niksi.json` before it prints anything. A problem there prints one message on stderr, with what to do next, and nothing on stdout. Only `add --json` and `update --json` still [write their object](#runs-that-stop) when one of the two files has a problem. An unknown option suggests the nearest option, as in ``Did you mean `--check`?``.
 
 ## `add`
 
@@ -825,7 +825,7 @@ The object has these fields:
 | `scope` | always | `project` or `global`. |
 | `lockfile` | always | The path of the scope's lockfile. The file doesn't exist before the first skill lands. |
 | `lockfileChanged` | always | Whether the run changed the lockfile. |
-| `error` | the run stopped before its end | The message that stderr shows, with what to do next. See [Runs that stop](#runs-that-stop). |
+| `error` | the run stopped before its end, or `--report` couldn't write its file | The reason that stderr shows, as text. See [Runs that stop](#runs-that-stop). |
 | `skills` | always | The skills with an outcome, sorted by name. |
 
 Each skill has these fields:
@@ -861,7 +861,7 @@ Each skill has these fields:
 
 A skill that another skill only mentions isn't in the object, because `--json` never adds one. stderr has the `nik add` command.
 
-When `--report` can't write its file, the run exits `1` and the message is only on stderr.
+When `--report` can't write its file, the run still does its work and `skills` is complete. `error` says why the file is missing, and the run exits `1`, or `3` when it blocked a skill.
 
 ### Runs that stop
 
@@ -889,7 +889,7 @@ Every run that gets past its flags and its coordinate writes the object, also wh
 }
 ```
 
-An unknown skill name, a source that `add` can't reach, an unreadable `niksi-lock.json`, and an invalid `niksi.json` stop the run too. `skills` is then often empty.
+An unknown skill name, a source that `add` can't reach, a source that the policy in `niksi.json` doesn't allow in `add`, an unreadable `niksi-lock.json`, and an invalid `niksi.json` stop the run too. `skills` is then often empty.
 
 Stdout stays empty in two cases: `nik` refuses a flag or the coordinate, or a signal such as Ctrl-C stops the run.
 

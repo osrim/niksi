@@ -60,11 +60,14 @@ const skillEntry = (skill: SkillOutcome, { revisions, denyWarn }: RunReport): Sk
 const byName = (a: SkillEntry, b: SkillEntry): number =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 
-// `error` is the message of a run that stopped before its end.
-export const runJson = (report: RunReport, error?: string): RunJson => ({
-  scope: report.scope,
-  lockfile: lockPath(report.scope),
-  lockfileChanged: report.lockfileChanged,
-  ...(error === undefined ? {} : { error: redact(error) }),
-  skills: report.skills.map((skill) => skillEntry(skill, report)).toSorted(byName),
-});
+// `stoppedBy` is the message of a run that stopped before its end.
+export const runJson = (report: RunReport, stoppedBy?: string): RunJson => {
+  const error = stoppedBy ?? report.reportFileError;
+  return {
+    scope: report.scope,
+    lockfile: lockPath(report.scope),
+    lockfileChanged: report.lockfileChanged,
+    ...(error === undefined ? {} : { error: redact(error) }),
+    skills: report.skills.map((skill) => skillEntry(skill, report)).toSorted(byName),
+  };
+};

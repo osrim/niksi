@@ -77,7 +77,7 @@ import {
   reportWaiting,
   revisionRange,
 } from "../ui/status.ts";
-import { block, dim, joinText, safe, skillName, wrapItems, type Printable } from "../ui/style.ts";
+import { dim, joinText, safe, skillName, wrapItems, type Printable } from "../ui/style.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "../ui/log.ts";
 
@@ -158,8 +158,8 @@ const writeReport = async (path: string, report: RunReport): Promise<void> => {
     await writeFile(path, renderUpdateReport(report));
     log.info(safe`Wrote ${tildify(path)}`);
   } catch (cause) {
-    logError(safe`Could not write the report: ${block((cause as Error).message)}`);
-    report.reportFileFailed = true;
+    report.reportFileError = `Could not write the report: ${(cause as Error).message}`;
+    logError(report.reportFileError);
   }
 };
 

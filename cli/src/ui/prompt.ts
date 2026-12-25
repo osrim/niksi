@@ -42,7 +42,12 @@ export const unwrap = <T>(value: T | typeof p.CANCEL_SYMBOL): T => {
   return value as T;
 };
 
-export const exitWithError = (message: Printable, exitCode: number): never => {
+// `error` is what the JSON says, when a line printed before the message holds part of the reason.
+export const exitWithError = (
+  message: Printable,
+  exitCode: number,
+  error: Printable = message,
+): never => {
   if (frameOpen) {
     logError(message);
     frameOpen = false;
@@ -50,11 +55,12 @@ export const exitWithError = (message: Printable, exitCode: number): never => {
   } else {
     process.stderr.write(`${[...heldNotes.splice(0), message].map(render).join("\n")}\n`);
   }
-  endJson(message);
+  endJson(error);
   process.exit(exitCode);
 };
 
-export const fail = (message: Printable): never => exitWithError(message, 1);
+export const fail = (message: Printable, error?: Printable): never =>
+  exitWithError(message, 1, error);
 
 // A command that can block a skill before it asks passes its run report.
 export const requireTTY = (question: string, remedy: string, report?: RunReport): void => {

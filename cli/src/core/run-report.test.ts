@@ -143,8 +143,8 @@ test.each<[number, SkillOutcome[]]>([
 });
 
 test("an unwritten report file exits 1, and a blocked skill still exits 3", () => {
-  expect(exitCodeOf({ ...report([LANDED]), reportFileFailed: true })).toBe(1);
-  expect(exitCodeOf({ ...report([BLOCKED]), reportFileFailed: true })).toBe(3);
+  expect(exitCodeOf({ ...report([LANDED]), reportFileError: "read-only" })).toBe(1);
+  expect(exitCodeOf({ ...report([BLOCKED]), reportFileError: "read-only" })).toBe(3);
 });
 
 test("a prompt without a terminal exits 3 only after a blocked skill", () => {

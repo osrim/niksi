@@ -227,7 +227,7 @@ export const withCommitHint = (
   lockfileChanged && scope === "project" ? safe`${line} Commit niksi-lock.json.` : line;
 
 const withReportNote = (line: Printable, report: RunReport): Printable =>
-  report.reportFileFailed ? safe`${line} Could not write the report.` : line;
+  report.reportFileError === undefined ? line : safe`${line} Could not write the report.`;
 
 const lastLine = (report: RunReport): Printable =>
   withCommitHint(

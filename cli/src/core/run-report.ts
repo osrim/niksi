@@ -102,8 +102,8 @@ export interface RunReport {
   // Skills on disk that the lockfile dropped or disabled. One that `install` could not remove is a
   // failed skill too.
   leftovers?: Leftover[];
-  // Set when `update` could not write its --report file. It fails the run, and no skill counts for it.
-  reportFileFailed?: boolean;
+  // Why `update` could not write its --report file. It fails the run, and no skill counts for it.
+  reportFileError?: string;
 }
 
 export type RecapGroup = "landed" | "declined" | "waiting" | "kept" | "failed" | "blocked";
@@ -163,7 +163,7 @@ export const exitCodeOf = (report: RunReport): number =>
       const group = groupOf(skill);
       return group === null ? worst : Math.max(worst, GROUP_EXIT[group]);
     },
-    report.reportFileFailed ? 1 : 0,
+    report.reportFileError === undefined ? 0 : 1,
   );
 
 // The code of a run that stops at a prompt with no terminal to ask in.

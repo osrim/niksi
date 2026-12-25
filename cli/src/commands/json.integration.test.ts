@@ -505,6 +505,52 @@ test("update --json reports a rewritten pin and a source that the policy blocks"
   });
 });
 
+test("add --json names the source that the policy refuses", async () => {
+  const dir = await project("refused");
+  await writeFile(
+    join(dir, "niksi.json"),
+    JSON.stringify({ policy: { sources: { git: ["https://example.com/other.git"] } } }),
+  );
+
+  const result = await runCli(dir, "add", source, "alpha", ...LINK, "-y", "--json");
+
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout)).toEqual({
+    ...emptyRun(dir),
+    error: `source ${source} is not allowed by policy.sources in niksi.json\nNothing added.\nAllow the source in niksi.json to add skills from it.`,
+  });
+});
+
+test.skipIf(process.getuid?.() === 0)(
+  "update --json carries the error of a report file that can't be written",
+  async () => {
+    const dir = await project("report-file");
+    expect((await runCli(dir, "add", source, "alpha", ...LINK, "-y")).exitCode).toBe(0);
+    const file = join(dir, "locked.md");
+    await writeFile(file, "old\n");
+    await chmod(file, 0o444);
+
+    const result = await runCli(dir, "update", "-p", "--json", "--report", "locked.md");
+
+    expect(result.exitCode).toBe(1);
+    const current = { commit: firstCommit, tag: "v1.0.0" };
+    expect(JSON.parse(result.stdout)).toEqual({
+      ...emptyRun(dir),
+      error: expect.stringMatching(/^Could not write the report: EACCES: .*locked\.md/u),
+      skills: [
+        {
+          name: "alpha",
+          outcome: "up-to-date",
+          from: current,
+          to: current,
+          findings: [],
+          unchanged: 0,
+        },
+      ],
+    });
+  },
+);
+
 test("an error masks a password and shows control characters as the terminal does", async () => {
   const dir = await project("secret");
   await writeFile(

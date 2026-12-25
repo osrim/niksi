@@ -136,7 +136,7 @@ const isUnmanaged = async (path: string, scope: Scope): Promise<boolean> =>
 
 export const displayPath = (path: string): string => {
   const rel = relative(process.cwd(), path);
-  return rel.startsWith("..") ? tildify(path) : rel;
+  return rel === "" || rel.startsWith("..") ? tildify(path) : rel;
 };
 
 export const refuseUnmanaged = async (
@@ -155,7 +155,7 @@ export const refusePresent = (path: string): void => {
 // `displayPath` for a command to paste, where a quoted `~` would not expand.
 const typedPath = (path: string): string => {
   const rel = relative(process.cwd(), path);
-  return shellWord(rel.startsWith("..") ? path : rel);
+  return shellWord(/^(?:$|-|\.\.)/u.test(rel) ? path : rel);
 };
 
 // niksi's own folder is hidden, so the way out is a command to paste.

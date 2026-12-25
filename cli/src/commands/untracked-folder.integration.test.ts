@@ -106,6 +106,18 @@ test("the command moves to a free name, and works for the global folder from any
   expect((await run(elsewhere, "add", source, "grilling", ...flags)).exitCode).toBe(0);
 });
 
+test("the command works from inside the folder it moves", async () => {
+  const { project, source } = await installed("inside");
+  await dropEntry(project);
+  await appendFile(join(folderOf(project), "SKILL.md"), MINE);
+
+  const refused = await add(folderOf(project), source, "grilling");
+
+  expect(refused.stderr).toContain(`${join(".niksi", "skills", "grilling")} exists`);
+  await $`sh -c ${moveCommand(refused.stderr)}`.cwd(folderOf(project)).quiet();
+  expect(await readSkill(`${folderOf(project)}.old`)).toEndWith(MINE);
+});
+
 test("add leaves an edited leftover that install kept", async () => {
   const { project, source } = await installed("leftover");
   await add(project, source, "wayfinder");

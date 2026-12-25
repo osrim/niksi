@@ -1,5 +1,12 @@
 import { MODE_GITLINK, isSkillContent, type SkillFile } from "../skill/files.ts";
-import { hasTree, lsTreeEntries, readBlobs, type FetchProgress, type TreeEntry } from "./git.ts";
+import {
+  hasTree,
+  invalidPathError,
+  lsTreeEntries,
+  readBlobs,
+  type FetchProgress,
+  type TreeEntry,
+} from "./git.ts";
 import type { SkillContent, SkillRead } from "./index.ts";
 
 const pathInSkill = (entry: TreeEntry, skill: string): string =>
@@ -9,7 +16,7 @@ const pathInSkill = (entry: TreeEntry, skill: string): string =>
 const entriesOf = (entries: TreeEntry[], commit: string, skill: string): TreeEntry[] | Error => {
   const inSkill = entries.filter((entry) => skill === "" || entry.path.startsWith(`${skill}/`));
   if (inSkill.some(({ invalid }) => invalid)) {
-    return new Error(`a path at ${commit} is not valid UTF-8`);
+    return invalidPathError(commit);
   }
   return inSkill.filter(
     (entry) => entry.mode !== MODE_GITLINK && isSkillContent(pathInSkill(entry, skill)),

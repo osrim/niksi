@@ -194,6 +194,13 @@ test("the exclude line reports only the links this run hid or stopped hiding", (
   expect(excludeChange([kept, ".claude/skills/a"], [kept, ".claude/skills/b"])).toBe(
     "Hid 1 new link and stopped hiding 1 removed link from Git (.git/info/exclude).",
   );
+  const gone = [".claude/skills/a", ".agents/skills/a"];
+  expect(excludeChange([...gone, kept], [], [kept])).toBe(
+    "Stopped hiding 2 removed links and 1 kept link from Git (.git/info/exclude).",
+  );
+  expect(excludeChange([kept], [], [kept])).toBe(
+    "Stopped hiding 1 kept link from Git (.git/info/exclude).",
+  );
   expect(excludeChange([kept], [kept])).toBeNull();
 });
 

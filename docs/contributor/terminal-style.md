@@ -119,7 +119,7 @@ The last line is `<Verb> N of M skills (<scope>). <other outcomes, worst last>. 
 
 `remove`, `disable`, and `enable` print a result line per skill and no recap. Their last line has the same form with their own verb, a `failed` count, and in `remove` a `declined` count, as in `Removed 1 of 2 skills (project). 1 failed. Commit niksi-lock.json.`
 
-The exclude line reports what this run changed in the exclude block, as in `Hid 2 new links from Git (.git/info/exclude).` or `Stopped hiding 1 removed link from Git (.git/info/exclude).` It does not print when the block stayed the same.
+The exclude line reports what this run changed in the exclude block, as in `Hid 2 new links from Git (.git/info/exclude).` or `Stopped hiding 1 removed link from Git (.git/info/exclude).` A link that is still on disk is a `kept link`, as in `Stopped hiding 1 kept link from Git (.git/info/exclude).` It does not print when the block stayed the same.
 
 A run that does nothing ends with one message for its cause:
 

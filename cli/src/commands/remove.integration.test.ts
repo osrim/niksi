@@ -421,6 +421,8 @@ test("remove -g keeps a global skill that is its own source", async () => {
 
 test("remove deletes the copy of a local source elsewhere, and keeps the copy once that source is gone", async () => {
   const { project, source } = await setup("local-elsewhere");
+  await rm(join(project, ".git"), { recursive: true });
+  await Bun.$`git init -q ${project}`.quiet();
   await addLink(project, source, "grilling");
   await addLink(project, source, "wayfinder");
   const canonical = (name: string): string => join(project, ".niksi", "skills", name);
@@ -436,6 +438,7 @@ test("remove deletes the copy of a local source elsewhere, and keeps the copy on
   expect(removed.stdout).toContain(
     `wayfinder: no longer tracked, files kept in ${join(".niksi", "skills", "wayfinder")}\n`,
   );
+  expect(removed.stdout).toContain("Stopped hiding 1 kept link from Git");
   expect(await readLockJson(project)).toEqual({});
   expect((await runCli(project, "install", "-y")).exitCode).toBe(0);
   expect(existsSync(join(canonical("wayfinder"), "SKILL.md"))).toBe(true);

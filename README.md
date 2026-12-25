@@ -93,6 +93,7 @@ nik install
 | command                         | what it does                                                           |
 | ------------------------------- | ---------------------------------------------------------------------- |
 | `nik add <coordinate> [skills]` | Fetch a source, pick skills, review and scan them, write the lockfile. |
+| `nik add <coordinate> --list`   | List the skills in a source. Installs nothing.                         |
 | `nik adopt [skills]`            | Record skills that `gh skill`, `npx skills`, or you put on disk.       |
 | `nik install`                   | Match `niksi-lock.json`: restore, update, and remove skills.           |
 | `nik update [skills]`           | Compare installed skills with upstream and review the diff.            |

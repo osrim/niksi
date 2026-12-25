@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -418,31 +418,23 @@ describe("refuseViolations", () => {
 
   test("names each entry and its refused source, then exits 1", () => {
     intro("nik install");
-    const exit = spyOn(process, "exit").mockImplementation((() => {
-      throw new Error("exit");
-    }) as typeof process.exit);
-    try {
-      expect(() =>
-        refuseViolations(
-          [
-            {
-              name: "grilling",
-              reason:
-                "source https://github.com/evil/skills is not allowed by policy.sources in niksi.json",
-            },
-            {
-              name: "tdd",
-              reason:
-                "source git@gitlab.com:acme/skills.git is not allowed by policy.sources in niksi.json",
-            },
-          ],
-          "Nothing installed.",
-        ),
-      ).toThrow("exit");
-      expect(exit).toHaveBeenCalledWith(1);
-    } finally {
-      exit.mockRestore();
-    }
+    expect(() =>
+      refuseViolations(
+        [
+          {
+            name: "grilling",
+            reason:
+              "source https://github.com/evil/skills is not allowed by policy.sources in niksi.json",
+          },
+          {
+            name: "tdd",
+            reason:
+              "source git@gitlab.com:acme/skills.git is not allowed by policy.sources in niksi.json",
+          },
+        ],
+        "Nothing installed.",
+      ),
+    ).toThrow("exit 1");
 
     const text = output.text();
     expect(text).toContain(

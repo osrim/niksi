@@ -27,7 +27,7 @@ cli/src/
   test-color.ts      fresh-process probe for color output, tests only
   test-timing.ts     slowdown against a same-size linear baseline, tests only
   commands/          add, adopt, install, update, remove, list, audit, disable, enable, prune, completion, help, scan-source
-  ui/                prompts and the frame, error messages, review, gate, decisions, pager, reports, help, status, destination choices
+  ui/                prompts and the frame, the end of a run, error messages, review, gate, decisions, pager, reports, help, status, destination choices
   core/
     completion/      completion spec from the registered commands, bash, zsh, and fish scripts, skill names for the helper
     config.ts        remembered scope and agent choices
@@ -240,7 +240,8 @@ The `acceptedRules` of an approved review are the critical rules it asked about,
 - `update` leaves out a skill whose source the project policy doesn't allow before it checks upstream. It reaches the gate only when skill files changed. A moved revision with identical files skips it. Missing dependencies are reported, not installed.
 - `install` never reaches the gate. Every lockfile entry records content that already passed it, and the integrity check proves the files still match.
 - `enable` never reaches the gate. It restores a disabled entry through `restoreSkill`, the same path as `install`.
-- `update --check` never reaches the gate. It computes the same verdicts as `update`, with the cooldown of `niksi.json` and ssh in batch mode, prints them, and installs or records nothing.
+- `add --list` never reaches the gate. It checks the source against the project policy, opens the listing with Git and ssh set to fail instead of asking, and prints what `offered` holds. It reads no lockfile, and installs or records nothing.
+- `update --check` never reaches the gate. It computes the same verdicts as `update`, with the cooldown of `niksi.json` and with Git and ssh set to fail instead of asking, prints them, and installs or records nothing.
 - `audit` never reaches the gate. It calls `runScanners` on the installed files, marks the critical findings that the entry's `review.acceptedRules` accepts with `markAccepted` when `integrityOf` the files equals the entry's `integrity`, and prints the findings with `logFindings`. In project scope, it marks each warn finding with `markDenyWarn` when the project policy sets `denyWarn`, and a marked finding exits `3`. It asks nothing and writes nothing.
 
 An approval covers one source, path, integrity, and scope. Adding approved content to another agent does not reopen the gate.

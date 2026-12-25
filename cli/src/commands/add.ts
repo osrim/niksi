@@ -17,7 +17,7 @@ import {
   revisionLabel,
   type Labelled,
 } from "../core/source/revision.ts";
-import { checkScopeFlags, type ScopeOptions } from "../core/install/scope.ts";
+import { checkScopeFlags, resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import {
   describeAge,
   minReleaseAge,
@@ -37,7 +37,7 @@ import { readOtherScopeLock } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
 import { confirmWrite, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { pickSkillsToAdd, type Extension } from "../ui/pick.ts";
+import { pickSkillsToAdd, printSkills, type Extension } from "../ui/pick.ts";
 import { createSpinner, fail, intro, outro } from "../ui/prompt.ts";
 import { finishRun, printRecap } from "../ui/recap.ts";
 import { selectTyped } from "../ui/refusal.ts";
@@ -73,6 +73,7 @@ export const help: CommandHelp = {
   ].join("\n"),
   examples: [
     "$ nik add anthropics/skills",
+    "$ nik add anthropics/skills --list",
     "$ nik add anthropics/skills/pdf -g",
     "$ nik add owner/repo@v1.2.0 --all -y",
     "$ nik add owner/repo/pdf --copy",
@@ -82,6 +83,7 @@ export const help: CommandHelp = {
 
 interface AddOptions extends ScopeOptions, ReviewOptions {
   all?: boolean;
+  list?: boolean;
   agent?: string | string[];
   copy?: boolean;
   path?: string;
@@ -110,6 +112,7 @@ export const run = async (
   names: string[],
   options: AddOptions,
 ): Promise<void> => {
+  if (options.list) return listSkills(coordinate, names, options);
   const copy = options.copy ?? false;
   const mode = MODES[copy ? "copy" : "link"];
   const early = await preflight(coordinate, options);
@@ -200,6 +203,43 @@ export const run = async (
     loaded,
   );
   printRecap(addReport(scope, [...outcomes, ...stopped], lockfileChanged));
+};
+
+const LIST_CONFLICTS = [
+  ["all", "--all"],
+  ["yes", "--yes"],
+  ["dangerousSkipCriticalApproval", "--dangerous-skip-critical-approval"],
+  ["verbose", "--verbose"],
+  ["agent", "--agent"],
+  ["copy", "--copy"],
+  ["path", "--path"],
+  ["minReleaseAge", "--min-release-age"],
+] as const;
+
+const refuseListConflicts = (names: string[], options: AddOptions): void => {
+  if (names.length > 0) throw usageError("Do not combine --list with skill names.");
+  const conflict = LIST_CONFLICTS.find(([key]) => options[key] !== undefined);
+  if (conflict) throw usageError(`Do not combine --list with ${conflict[1]}.`);
+};
+
+const listSkills = async (
+  coordinate: string,
+  names: string[],
+  options: AddOptions,
+): Promise<void> => {
+  const parsed = parseCoordinateOrFail(coordinate);
+  refuseListConflicts(parsed.skill ? [parsed.skill, ...names] : names, options);
+  // The saved scope is for installs. The policy of the project that you are in applies here.
+  const scope = resolveScope(options, () => undefined) ?? "project";
+  const { policy } = await readProjectConfig(scope);
+  intro("nik add --list");
+  const source = sourceForCoordinate(parsed, { sshBatch: true });
+  refuseSource(sourceViolation(policy, source.id));
+  const opened = await openSource(source, parsed, scope);
+  if (!opened) return;
+  printSkills(opened.listing.offered.map((skill) => ({ skill })));
+  const flag = options.global ? " -g" : options.project ? " -p" : "";
+  outro(safe`Add skills with \`nik add ${shellWord(coordinate)} <skill>...${flag}\`.`);
 };
 
 interface PlanInput {

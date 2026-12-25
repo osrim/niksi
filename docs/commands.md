@@ -4,7 +4,7 @@ Commands, flags, aliases, and exit codes are compatibility contracts. Paths, env
 
 | command | alias | purpose |
 | --- | --- | --- |
-| `add <coordinate> [...skills]` | | Fetch, review, and add skills. |
+| `add <coordinate> [...skills]` | | Fetch, review, and add skills. `--list` only shows which skills the source has. |
 | `adopt [...skills]` | | Record skills that are already in agent skills directories. |
 | `install` | `i` | Restore every enabled skill in `niksi-lock.json`. |
 | `update [...skills]` | `up`, `upgrade` | Check upstream and update skills. `--check` only shows which skills have updates. |
@@ -29,6 +29,7 @@ A command checks its flags, `niksi-lock.json`, and `niksi.json` before it prints
 
 ```text
 nik add <coordinate> [...skills] [-g|-p] [-a] [-y] [--agent <id>] [--copy [--path <directory>]] [--dangerous-skip-critical-approval] [--verbose] [--min-release-age <days>]
+nik add <coordinate> --list [-g|-p]
 ```
 
 A coordinate names a source:
@@ -59,7 +60,7 @@ When a skill mentions a name that several skills in the source share, the depend
 
 `niksi` rejects plain `http://` URLs, URLs that carry a username or password, and any coordinate that contains `#`.
 
-- Without skill names, `add` opens a [picker](#pickers). A source with one skill skips the picker.
+- Without skill names, `add` opens a [picker](#pickers). A source with one skill skips the picker. Without a terminal, `add` prints the names and descriptions in place of the picker, and exits `2`. A question before the picker, such as the one about a local directory outside the project, stops the run first. `--list` always prints them. See [List the skills in a source](#list-the-skills-in-a-source).
 - `--all` selects every skill in the source.
 - When a forge URL names a directory, `add` searches only that directory.
   `https://github.com/o/r/tree/main/plugins/x` searches `plugins/x`.
@@ -109,6 +110,29 @@ When a skill mentions a name that several skills in the source share, the depend
 - `add` ends with a recap. It lists each skill that was declined, failed, or blocked, and each skill added with warn or critical findings, with its worst finding. A blocked skill comes with the command to run in a terminal. The added skills follow on one line of names per revision, as in `Added @ v1.2.0: alpha, bravo`. The last line counts the outcomes, as in `Added 8 of 9 skills (project). 1 blocked. Commit niksi-lock.json.`
 - In project scope, a command that changes `niksi-lock.json` ends its last line with `Commit niksi-lock.json.` A run in global scope, or one that leaves the lockfile as it was, does not.
 - In project scope, a command that changes the exclude block in `.git/info/exclude` prints one line that counts what this run changed, as in `Hid 2 new links from Git (.git/info/exclude).` or `Stopped hiding 1 removed link from Git (.git/info/exclude).` A `kept link` is one that Git now shows because `niksi` left it on disk without tracking it. A run that leaves the block as it was prints no such line.
+
+### List the skills in a source
+
+`nik add <coordinate> --list` prints the name and description of every skill you can add. It asks nothing, writes nothing in the project, and exits `0`:
+
+```text
+┌  nik add --list
+│
+◇  mattpocock/skills @ v1.3.2: 38 skills
+│
+│    ask-matt        Ask which skill or flow fits your situation. A router over…
+│    chief-of-staff  Pursue a long-running goal in a single session by co-ordina…
+│
+└  Add skills with `nik add mattpocock/skills <skill>...`.
+```
+
+- Every skill gets one row. In a terminal, a long description is cut to fit. When the output goes to a pipe or a file, the row holds the whole description, with its line breaks as spaces. The first column is what you type after the coordinate: the name, or a path when the name does not select that skill. It is ready to paste, so it has quotes where a shell needs them, and `./` before a name that starts with a dash. A skill whose path has a control character gets no row, because its printed path could select another skill. A line below the rows names it.
+- `@ref`, a forge URL that names a directory, and a local directory work as in any `add`.
+- It leaves out what `add` doesn't offer, such as a plugin's copy of a skill in `skills/`.
+- In project scope, which is the default, it checks the source against the policy in `niksi.json` before it fetches. A source that the policy doesn't allow exits `1`. `-g` ignores `niksi.json`.
+- It never asks for a login, a passphrase, or a host key. For a private source, sign in to Git first, with an SSH key or a credential helper that answers without a question. Otherwise it exits `1`.
+- Like every command, it keeps a clone of the source in the [cache](configuration.md#paths), and in a terminal it can check for a [new version of `niksi`](configuration.md#update-notice).
+- It takes only `-g` and `-p`, and saves neither. Skill names, also in the coordinate, and every other flag of `add` with `--list` exit `2`.
 
 ### Tag or branch
 
@@ -803,6 +827,7 @@ An unknown shell exits `2`.
 | `--purge` | `remove` | Also delete the files of a [skill with no other source](#skills-with-no-other-source). It does not confirm the removal. |
 | `--copy` | `add` | Write directories instead of links. |
 | `--path <directory>` | `add` | With `--copy`, write named skill directories below a project destination root. |
+| `--list` | `add` | Only list the skills in the source. Install and record nothing, and never ask. |
 | `--frozen-lockfile` | `install` | Fail with exit `1` when there is no `niksi-lock.json`. |
 | `--check` | `update` | Only show which skills have updates. Install and record nothing, and never ask. |
 | `--json` | `list`, `audit`, `update --check` | Write JSON only. |
@@ -824,7 +849,7 @@ Running a command from your home directory selects global scope.
 
 | prompt | replacement |
 | --- | --- |
-| Which skills | Pass names or `--all`. |
+| Which skills | Pass names or `--all`. `nik add <coordinate> --list` prints the names. |
 | Which skills to disable or enable | Pass names, a source, or `--all`. |
 | Scope or agents | Pass `-g`, `-p`, or `--agent`. |
 | Path-copy destination | Pass `--copy --path <directory>`. Do not pass an agent flag. |

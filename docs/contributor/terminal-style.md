@@ -8,6 +8,8 @@ Human output goes to stdout inside a Clack frame. Runtime warnings, errors, and 
 
 A command checks its flags, `niksi-lock.json`, and `niksi.json` before it opens the frame. An error found then is one plain block on stderr and stdout stays empty: the first line says what happened and why, the next says what to do. A usage error ends with `` See `nik <command> --help`. ``, and an unknown option first suggests the nearest option of that command. A `niksi.json` error links to the configuration docs instead. A note from those checks, such as `Home directory. Using global scope.`, prints once the frame opens. An error after the frame opens goes to stderr, and the frame closes on stdout with `Stopped.`, so stdout never holds an open frame.
 
+A pipe can take less than a run prints, and `process.exit` drops the rest. So only `exitAfterOutput` in `ui/exit.ts` ends a run, after both streams are written. To stop a command, call `fail` or `exitWithError`: they throw `RunEnded`, which `index.ts` catches. A `catch` around code that can stop the run must rethrow it. A cancelled prompt exits at once, since it needs a terminal.
+
 ```text
 Unknown option `--chek`
 Did you mean `--check`? See `nik update --help`.
@@ -24,7 +26,7 @@ Every prompt has a flag replacement, and the replacements do not overlap:
 - `--purge` deletes the only copy of a skill in `remove`. `--yes` alone keeps it.
 - `--dangerous-skip-critical-approval` skips critical approval for the current invocation. It keeps findings visible and does not accept warn findings or confirm a write. Under `denyWarn`, it skips the approval of warn findings too, since they gate as critical.
 - In `add`, `adopt`, and `update`, a critical finding needs a terminal unless `--dangerous-skip-critical-approval` is provided. Without either, the skill is skipped with exit `3`. Under `denyWarn`, a warn finding gets the same critical question and the same exit.
-- An ordinary prompt with no terminal and no replacement flag exits `2` with a message that names the flag, except in `install`. When the run already blocked a skill, it exits `3` instead.
+- An ordinary prompt with no terminal and no replacement flag exits `2` with a message that names the flag, except in `install`. When the run already blocked a skill, it exits `3` instead. In place of its skill picker, `add` first prints the skills it offers on stdout, in the rows of `add --list`, so the reader can choose. Those rows cut a description only in a terminal.
 
 Without a terminal, `install` keeps edited skills and installs the other entries, because restoring silently would destroy edits. A skill that nobody edited needs no question, so `install` updates it, or removes a linked one, with and without a terminal.
 
@@ -180,7 +182,7 @@ Ask through `askConfirm`, `askSelect`, and `askMultiselect` in `ui/prompt.ts`. `
 
 ## Width
 
-Print inside the frame through `log` in `ui/log.ts`, never `p.log` directly. In a terminal, it wraps each line inside the `│` gutter and indents continuation lines by two spaces. Spinners from `ui/prompt.ts` wrap their final line the same way. The closing line from `outro` wraps too, with its continuation lines indented under its text and no `│`, since the frame has ended. Piped output keeps whole lines, so a log reader can still match them.
+Print inside the frame through `log` in `ui/log.ts`, never `p.log` directly. In a terminal, it wraps each line inside the `│` gutter and indents continuation lines by two spaces. `logRows` does not wrap: use it for rows that hold a word to copy, and cut them to the width first. Spinners from `ui/prompt.ts` wrap their final line the same way. The closing line from `outro` wraps too, with its continuation lines indented under its text and no `│`, since the frame has ended. Piped output keeps whole lines, so a log reader can still match them.
 
 ## Tables and spinners
 

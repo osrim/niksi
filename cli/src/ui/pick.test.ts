@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { applySkill } from "../core/install/apply.ts";
 import { emptyLock, type Lockfile } from "../core/install/lockfile.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
@@ -10,8 +10,17 @@ import { GitSource } from "../core/source/git-source.ts";
 import type { Source } from "../core/source/index.ts";
 import type { ListedSkill, Listing } from "../core/source/listing.ts";
 import { LocalSource } from "../core/source/local-source.ts";
-import { groupOptionsBySource, pickSkillsToAdd, skillOption } from "./pick.ts";
+import {
+  groupOptionsBySource,
+  pickSkillsToAdd,
+  printSkills,
+  skillOption,
+  skillRows,
+} from "./pick.ts";
+import { parseWords } from "../core/command-line.ts";
+import { cac } from "cac";
 import * as picker from "./search-picker.ts";
+import { widthOf } from "./style.ts";
 import { listingWith } from "../test-cli.ts";
 import { captureEnv } from "../test-env.ts";
 import { captureOutput, setInteractive } from "../test-output.ts";
@@ -113,6 +122,205 @@ describe("skillOption", () => {
   });
 });
 
+describe("skillRows", () => {
+  const matt = [
+    ["ask-matt", "Ask which skill or flow fits your situation. A router over the skills here."],
+    ["chief-of-staff", "Pursue a long-running goal in a single session by co-ordinating agents."],
+    ["claude-handoff", "Hand the current conversation off to a fresh background agent."],
+    ["code-review", "Review the changes since a fixed point (commit, branch, tag, or base)."],
+  ].map(([name = "", description = ""]) => ({ skill: skill({ name, description }) }));
+
+  test("in a terminal, names line up and a long description is cut", () => {
+    expect(skillRows(matt, 100).map(String)).toEqual([
+      "  ask-matt        Ask which skill or flow fits your situation. A router over…",
+      "  chief-of-staff  Pursue a long-running goal in a single session by co-ordina…",
+      "  claude-handoff  Hand the current conversation off to a fresh background age…",
+      "  code-review     Review the changes since a fixed point (commit, branch, tag…",
+    ]);
+  });
+
+  test("without a terminal, each skill is one row with its whole description", () => {
+    const long = "Plan the work. ".repeat(400).trim();
+    const rows = [
+      { skill: skill({ name: "ask-matt", description: long }) },
+      { skill: skill({ name: "pr", description: "One.\r\n\r\n  Two.\u2028Three.\n" }) },
+    ];
+    const restore = setInteractive(false);
+    try {
+      expect(skillRows(rows).map(String)).toEqual([
+        `  ask-matt  ${long}`,
+        "  pr        One. Two. Three.",
+      ]);
+    } finally {
+      restore();
+    }
+  });
+
+  test("a terminal that does not report its size still gets the cut rows", () => {
+    const { isTTY, columns } = process.stdout;
+    Object.assign(process.stdout, { isTTY: true, columns: 0 });
+    try {
+      expect(String(skillRows(matt)[0])).toEndWith("A router over…");
+    } finally {
+      Object.assign(process.stdout, { isTTY, columns });
+    }
+  });
+
+  test("a row fits a narrow terminal, and a name is never cut", () => {
+    for (const row of skillRows(matt, 50)) expect(widthOf(row)).toBeLessThanOrEqual(50);
+    const [row] = skillRows([{ skill: skill({ name: "a".repeat(60), description: "Plan." }) }], 40);
+    expect(String(row)).toBe(`  ${"a".repeat(60)}  Plan.`);
+  });
+
+  test("a description takes the room that a long name leaves", () => {
+    const rows = [
+      { skill: skill({ name: "a".repeat(30), description: "Plan the work, then do it." }) },
+      { skill: skill({ name: "beta", description: "One. Twice. Three." }) },
+    ];
+    expect(skillRows(rows, 47).map(String)).toEqual([
+      `  ${"a".repeat(30)}  Plan the wor…`,
+      `  beta${" ".repeat(28)}One. Twice.…`,
+    ]);
+  });
+
+  test("a row fits a terminal of 40 columns", () => {
+    const { isTTY, columns } = process.stdout;
+    Object.assign(process.stdout, { isTTY: true, columns: 40 });
+    try {
+      const rows = [
+        { skill: skill({ name: "a".repeat(30) }) },
+        { skill: skill({ name: "beta", description: "One. Twice. Three." }) },
+      ];
+      // The frame takes three columns.
+      expect(skillRows(rows).map(widthOf)).toEqual([32, 37]);
+    } finally {
+      Object.assign(process.stdout, { isTTY, columns });
+    }
+  });
+
+  test("a name that needs quotes or starts with a dash shows as the word to paste", () => {
+    const rows = [
+      { skill: skill({ name: "pdf", path: "one group/pdf", selector: "one group/pdf" }) },
+      { skill: skill({ name: "--all", path: "skills/--all" }) },
+      { skill: skill({ name: "$(id)" }) },
+    ];
+    expect(skillRows(rows, 80).map(String)).toEqual([
+      "  'one group/pdf'",
+      "  ./--all",
+      "  '$(id)'",
+    ]);
+  });
+
+  test("a skill without a description is its name alone", () => {
+    expect(skillRows([{ skill: skill() }]).map(String)).toEqual(["  tdd"]);
+  });
+
+  test("text from the source stays on one row, with its control characters escaped", () => {
+    const [row] = skillRows([
+      {
+        skill: skill({
+          name: "a\tb",
+          path: "x/a\tb",
+          selector: "x/a\tb",
+          description: "One.\n\u001B[2JTwo.\u202E",
+        }),
+      },
+    ]);
+    expect(String(row)).toBe("  'x/a^Ib'  One. ^[[2JTwo.<U+202E>");
+  });
+});
+
+const ODD_NAMES =
+  `pdf|a b| lead|trail |it's|"q"|$(id)|$HOME|\`x\`|a;b|a&b|a<b|--all|-p|-|--|--list=x|-g false
+true|false|~|~root|=ls|a=b|*|?|[a]|{a,b}|#x|!x|!!|%1|@v1|+x|^x|a\\b|a\\tb|A^IB|A^JB|<U+202E>pdf|\u00E9|e\u0301|...`
+    .split(/[|\n]/u)
+    .concat("a|b", "A\tB", "A\nB", "\u001B[2J", "\u202Epdf", "\u{1F469}\u200D\u{1F4BB}");
+
+const ODD_PATHS = ODD_NAMES.flatMap((odd) => [
+  odd,
+  `${odd}/pdf`,
+  `skills/${odd}`,
+  `x/${odd}/${odd}`,
+  `${odd}/it's a pdf`,
+]);
+
+const parsedByShell = async (shell: string, words: string[]): Promise<string[]> => {
+  const command = `printf '%s\\0' ${words.join(" ")}`;
+  const child = Bun.spawn([shell, "-c", command], { stdout: "pipe" });
+  return (await new Response(child.stdout).text()).split("\0").slice(0, -1);
+};
+
+const parsedByNik = (word: string): string[] => {
+  const nik = cac("nik");
+  nik
+    .command("add <coordinate> [...skills]")
+    .option("-g, --global", "")
+    .option("-p, --project", "")
+    .option("-a, --all", "")
+    .option("--list", "")
+    .option("--agent <id>", "");
+  parseWords(nik, ["add", "owner/repo", word]);
+  expect(nik.options).toEqual({ "--": [] });
+  return nik.args.slice(1);
+};
+
+const printedLines = (listing: Listing): string[] => {
+  const restore = setInteractive(false);
+  const output = captureOutput();
+  try {
+    printSkills(listing.offered.map((item) => ({ skill: { ...item, description: "@@@" } })));
+    return output.stdout().split("\n");
+  } finally {
+    output.restore();
+    restore();
+  }
+};
+
+describe("printSkills", () => {
+  test("a name longer than the terminal stays in one piece", () => {
+    const { isTTY, columns } = process.stdout;
+    Object.assign(process.stdout, { isTTY: true, columns: 40 });
+    const output = captureOutput();
+    try {
+      printSkills([{ skill: skill({ name: "a".repeat(60), description: "Plan." }) }]);
+      expect(output.stdout()).toContain(`│    ${"a".repeat(60)}  Plan.\n`);
+    } finally {
+      output.restore();
+      Object.assign(process.stdout, { isTTY, columns });
+    }
+  });
+
+  const shells = ["sh", "bash", "zsh"].filter((name) => Bun.which(name) !== null);
+
+  test.each(shells.flatMap((shell) => ["", "my kit"].map((root) => ({ shell, root }))))(
+    "every printed word selects exactly its own skill: $shell, root '$root'",
+    async ({ shell, root }) => {
+      const found = ODD_PATHS.map((path) => ({
+        name: basename(path),
+        path: root === "" ? path : `${root}/${path}`,
+      }));
+      const listing = await listingWith(found, root);
+      const lines = printedLines(listing);
+      const words = lines
+        .filter((line) => line.endsWith("  @@@"))
+        .map((line) => line.slice("│    ".length, -"  @@@".length).trimEnd());
+
+      const selected = (await parsedByShell(shell, words)).map((word) => {
+        const selection = listing.select(parsedByNik(word));
+        return selection.kind === "selected" ? selection.skills.map(({ path }) => path) : selection;
+      });
+
+      const typable = listing.offered.filter(({ selector }) => !/[\p{Cc}\p{Cf}]/u.test(selector));
+      expect(selected).toEqual(typable.map(({ path }) => [path]));
+      const left = listing.offered.length - typable.length;
+      expect(left).toBe(25);
+      expect(lines).toContain(
+        `●  ${left} skills can't be added by name, because their paths have control characters:`,
+      );
+    },
+  );
+});
+
 describe("pickSkillsToAdd", () => {
   let tmp: string;
   let upstream: LocalSource;
@@ -154,9 +362,6 @@ describe("pickSkillsToAdd", () => {
   });
 
   test("--all with two skills of one name stops the run and names both paths", async () => {
-    const exit = spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("exit");
-    });
     const output = captureOutput();
     try {
       await expect(
@@ -170,10 +375,9 @@ describe("pickSkillsToAdd", () => {
           agents: ["claude"],
           options: { all: true, copy: false },
         }),
-      ).rejects.toThrow("exit");
+      ).rejects.toThrow("exit 1");
       expect(output.text()).toInclude("Cannot install two skills named auto: a/auto and b/auto");
     } finally {
-      exit.mockRestore();
       output.restore();
     }
   });
@@ -347,9 +551,6 @@ describe("pickSkillsToAdd", () => {
       { name: "tdd", ...entry, revision: rev, files: () => Promise.resolve(files) },
       { kind: "link", scope: "global", agents: ["claude"], lock },
     );
-    const exit = spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("exit");
-    });
     const output = captureOutput();
     try {
       await expect(
@@ -360,10 +561,9 @@ describe("pickSkillsToAdd", () => {
           agents: ["claude"],
           options: { copy: false },
         }),
-      ).rejects.toThrow("exit");
+      ).rejects.toThrow("exit 1");
       return output.text();
     } finally {
-      exit.mockRestore();
       output.restore();
     }
   };

@@ -328,9 +328,30 @@ test("spaces at the end of the last changed line stay in the diff", async () => 
   expect(diffRows(markdown).slice(-2)).toEqual(["-a", "+a  "]);
 });
 
+test("a finding shows in the report of a skill whose own files did not change", () => {
+  const change: Change = { from: { commit: OLD }, to: { commit: NEW }, stat: "" };
+  const markdown = renderUpdateReport(
+    empty({
+      skills: [
+        updated("pdf", change, [], 2),
+        blocked("risky", { ...change, compare: { forge: "GitHub", url: "https://github.com/x" } }, [
+          criticalHook,
+        ]),
+      ],
+    }),
+  );
+
+  expect(markdown).toContain(
+    "No file changes.\n\nNo new findings.\n\n2 findings unchanged since install.\n",
+  );
+  expect(markdown).toContain(
+    "No file changes.\n\n[Compare on GitHub](https://github.com/x)\n\nNew critical:\n\n- `hooks` (runs a configured command) in `hooks.json`: `PreToolUse`\n",
+  );
+});
+
 test("a skill whose own files did not change says so", async () => {
   expect(await reportOf([file("a.md", "a\n")], [file("a.md", "a\n")])).toEndWith(
-    "\n\nNo file changes.\n",
+    "\n\nNo file changes.\n\nNo findings.\n",
   );
 });
 

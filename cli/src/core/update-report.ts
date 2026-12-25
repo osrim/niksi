@@ -127,6 +127,12 @@ const renderDiff = (patch: FilePatch[]): string[] => {
 const renderCompare = ({ compare }: Change): string[] =>
   compare === undefined ? [] : [`[Compare on ${compare.forge}](${compare.url})`, ""];
 
+const renderFiles = ({ stat = "", patch }: Change): string[] =>
+  stat === ""
+    ? ["No file changes.", ""]
+    : [...fence(stat.trimEnd()), "", ...(patch?.length ? renderDiff(patch) : [])];
+
+// Without a stat only the revision moved, so there was no review.
 const renderChange = ({ name, change, findings, unchanged = 0 }: Reported): string[] =>
   change === undefined
     ? []
@@ -135,15 +141,10 @@ const renderChange = ({ name, change, findings, unchanged = 0 }: Reported): stri
         "",
         `${revision(change.from)} → ${revision(change.to)}`,
         "",
-        ...(!change.stat
-          ? ["No file changes.", ""]
-          : [
-              ...fence(change.stat.trimEnd()),
-              "",
-              ...(change.patch?.length ? renderDiff(change.patch) : []),
-              ...renderCompare(change),
-              ...renderReviewed(findings, unchanged),
-            ]),
+        ...renderFiles(change),
+        ...(change.stat === undefined
+          ? []
+          : [...renderCompare(change), ...renderReviewed(findings, unchanged)]),
       ];
 
 const reason = (skip: NotUpdated): string => {

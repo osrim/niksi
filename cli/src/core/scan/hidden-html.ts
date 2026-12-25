@@ -1,6 +1,6 @@
 import type { Hidden, HiddenKind } from "../skill/markdown.ts";
-import type { Detected, Finding, Severity } from "./index.ts";
-import { excerpt } from "./redact.ts";
+import type { Detected, RawFinding, Severity } from "./index.ts";
+import { excerpt, worded, type Mask } from "./redact.ts";
 import { stronger } from "./severity.ts";
 import type { TextFile } from "./skill-text.ts";
 
@@ -30,7 +30,7 @@ interface Judged {
 const judge = (
   hidden: Hidden,
   body: string,
-  scan: (body: string) => Finding[],
+  scan: (body: string) => RawFinding[],
 ): Judged | undefined => {
   const rules = [...new Set(scan(body).flatMap((f) => (f.severity === "info" ? [] : [f.rule])))];
   if (rules.length > 0) return { hidden, body, severity: "critical", rules };
@@ -40,16 +40,16 @@ const judge = (
   return undefined;
 };
 
-const shown = ({ hidden, body, rules }: Judged): string =>
+const shown = ({ hidden, body, rules }: Judged, mask?: Mask): string =>
   [
-    `${KIND[hidden.kind]}: "${excerpt(body, SNIPPET_LENGTH)}"`,
+    `${KIND[hidden.kind]}: "${excerpt(body, SNIPPET_LENGTH, 0, mask)}"`,
     ...(rules.length > 0 ? [`(${rules.join(", ")})`] : []),
   ].join(" ");
 
 // `scan` runs the text rules over one hidden text.
 export const hiddenHtml = (
   { text, hidden }: TextFile,
-  scan: (body: string) => Finding[],
+  scan: (body: string) => RawFinding[],
 ): Detected | undefined => {
   const judged = hidden.flatMap((span) => {
     const body = text.slice(span.start, span.end).trim();
@@ -60,11 +60,11 @@ export const hiddenHtml = (
     undefined,
   );
   if (!best) return undefined;
-  const detail = [shown(best), ...(judged.length > 1 ? [`(${judged.length} hidden texts)`] : [])];
+  const marks = judged.length > 1 ? [`(${judged.length} hidden texts)`] : [];
   return {
     severity: best.severity,
     line: best.hidden.line,
-    detail: detail.join(" "),
+    ...worded((mask) => [shown(best, mask), ...marks].join(" ")),
     matches: judged.map((each) => ({
       severity: each.severity,
       line: each.hidden.line,

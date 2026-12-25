@@ -75,17 +75,28 @@ const namesOf = (header: string[]): Names => {
   return { before: name, after: name };
 };
 
-const escaped = (name: string): string => JSON.stringify(name).slice(1, -1);
+const written = (name: string): string => (/[\p{Cc}"\\]/u.test(name) ? JSON.stringify(name) : name);
 
-// Git's lines with each name that holds a secret replaced by its masked form.
-const maskHeader = (header: string[], names: [written: string, masked: string][]): string[] => {
-  const secret = names.filter(([written, masked]) => unquote(written) !== masked);
-  return header.map((line) =>
-    secret.reduce(
-      (text, [written, masked]) => text.replaceAll(written, () => escaped(masked)),
-      line,
-    ),
-  );
+// Git's lines with each name in them written from its own masked form. One name can be a part of the
+// other, so replacing a name in the finished line could leave a part of the other one.
+const maskedHeader = (header: string[], from: string, path: string): string[] => {
+  const [before, after] = [written(`a/${from}`), written(`b/${path}`)];
+  const none = "/dev/null";
+  const fields: [start: string, line: (line: string) => string][] = [
+    ["diff --git ", () => `diff --git ${before} ${after}`],
+    ["rename from ", () => `rename from ${written(from)}`],
+    ["rename to ", () => `rename to ${written(path)}`],
+    ["copy from ", () => `copy from ${written(from)}`],
+    ["copy to ", () => `copy to ${written(path)}`],
+    ["--- ", (line) => (line === `--- ${none}` ? line : `--- ${before}`)],
+    ["+++ ", (line) => (line === `+++ ${none}` ? line : `+++ ${after}`)],
+    [
+      "Binary files ",
+      (line) =>
+        `Binary files ${line.startsWith(`Binary files ${none} `) ? none : before} and ${line.endsWith(` ${none} differ`) ? none : after} differ`,
+    ],
+  ];
+  return header.map((line) => fields.find(([start]) => line.startsWith(start))?.[1](line) ?? line);
 };
 
 const isBinary = (header: string[]): boolean => valueOf(header, "Binary files ") !== undefined;
@@ -188,10 +199,7 @@ const maskFile = (
     path,
     from: oldName === newName ? undefined : from,
     notes: notesOf(header, from),
-    header: maskHeader(header, [
-      [names.before, from],
-      [names.after, path],
-    ]),
+    header: from === oldName && path === newName ? header : maskedHeader(header, from, path),
     hunks: hunks.map((hunk) => maskHunk(hunk, oldLines, newLines)),
     bytes: isBinary(header)
       ? [oldFile?.content.length ?? 0, newFile?.content.length ?? 0]

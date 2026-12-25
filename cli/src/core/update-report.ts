@@ -59,15 +59,23 @@ const revision = (entry: Labelled): string => {
 const location = (finding: Finding): string =>
   finding.file ? ` in ${code(shownPlace(finding))}` : "";
 
-const confidenceNote = ({ confidence }: Finding): string =>
-  confidence === "low" ? " (low confidence)" : "";
+const notes = ({ severity, confidence }: Finding, section: Severity): string => {
+  const parts = [
+    ...(severity === section ? [] : [severity]),
+    ...(confidence === "low" ? ["low confidence"] : []),
+  ];
+  return parts.length > 0 ? ` (${parts.join(", ")})` : "";
+};
 
-const findingLine = (finding: Finding): string =>
-  `- ${code(finding.rule)} (${finding.help})${location(finding)}: ${code(finding.detail)}${confidenceNote(finding)}`;
+const findingLine = (finding: Finding, section: Severity): string =>
+  `- ${code(finding.rule)} (${finding.help})${location(finding)}: ${code(finding.detail)}${notes(finding, section)}`;
 
-const explainedLines = (group: Finding[]): string[] => {
+const explainedLines = (group: Finding[], section: Severity): string[] => {
   const { rule, hint } = group[0]!;
-  return [...group.map(findingLine), `  - ${hint} [Learn more](https://${rulePage(rule)})`];
+  return [
+    ...group.map((finding) => findingLine(finding, section)),
+    `  - ${hint} [Learn more](https://${rulePage(rule)})`,
+  ];
 };
 
 const renderFindings = (findings: Finding[]): string[] => {
@@ -75,7 +83,12 @@ const renderFindings = (findings: Finding[]): string[] => {
   for (const [severity, title] of SEVERITIES) {
     const bucket = findings.filter((finding) => finding.severity === severity);
     if (bucket.length > 0)
-      lines.push(`${title}:`, "", ...byExplanation(bucket).flatMap(explainedLines), "");
+      lines.push(
+        `${title}:`,
+        "",
+        ...byExplanation(bucket).flatMap((group) => explainedLines(group, severity)),
+        "",
+      );
   }
   return lines;
 };

@@ -16,7 +16,7 @@ test("each author-side suppression marker is found", () => {
 });
 
 test("one finding per file names the first marker and the count", () => {
-  expect(suppressionComments("a\nrun()  # nosec\nb  # NOQA\n")).toEqual({
+  expect(suppressionComments("a\nrun()  # nosec\nb  # NOQA\n")).toMatchObject({
     severity: "info",
     line: 2,
     detail: "# nosec (2 matches)",

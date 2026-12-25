@@ -1,8 +1,11 @@
 import type { Severity } from "./index.ts";
 import type { JudgedRule, Sighting } from "./judged-finding.ts";
 import { isMap, keyIndex, readJson } from "./manifest.ts";
+import { KINDS, type Explanation } from "./rule-list.ts";
 import type { Command } from "./shell.ts";
 import type { TextFile } from "./skill-text.ts";
+
+const { source: SOURCE, unverified: UNVERIFIED } = KINDS["dependency-source"];
 
 const PYPI_HOSTS = new Set(["pypi.org", "files.pythonhosted.org"]);
 const NPM_HOSTS = new Set(["registry.npmjs.org"]);
@@ -146,24 +149,31 @@ const readOptions = (
   return { options, operands };
 };
 
+type Judged = [Severity | undefined, Explanation];
+
 // `npm config set registry URL`, `npm set registry=URL`, and `pip config set global.index-url URL`.
-const configSeverity = (operands: string[], { hosts, configKey }: Ecosystem): Severity[] => {
+const configSeverity = (operands: string[], { hosts, configKey }: Ecosystem): Judged[] => {
   const set = operands.indexOf("set");
   if (set === -1 || (set > 0 && operands[set - 1] !== "config")) return [];
   const [first = "", second] = operands.slice(set + 1);
   const eq = first.indexOf("=");
   const [key, value] = eq === -1 ? [first, second] : [first.slice(0, eq), first.slice(eq + 1)];
   const severity = configKey.test(key) && value !== undefined && indexSeverity(value, hosts);
-  return severity ? [severity] : [];
+  return severity ? [[severity, SOURCE]] : [];
 };
 
-const packageSeverities = (ecosystem: Ecosystem, args: string[]): (Severity | undefined)[] => {
+const packageSeverities = (ecosystem: Ecosystem, args: string[]): Judged[] => {
   const { options, operands } = readOptions(args, ecosystem.flags);
   const [subcommand = "", ...packages] = operands;
   if (!ecosystem.installs.test(subcommand)) return configSeverity(operands, ecosystem);
   return [
-    ...options.map((option) => optionSeverity(option, ecosystem)),
-    ...packages.filter((arg) => ecosystem.source.test(arg)).map(sourceSeverity),
+    ...options.map((option): Judged => [
+      optionSeverity(option, ecosystem),
+      option.kind === "trusted" ? UNVERIFIED : SOURCE,
+    ]),
+    ...packages
+      .filter((arg) => ecosystem.source.test(arg))
+      .map((arg): Judged => [sourceSeverity(arg), SOURCE]),
   ];
 };
 
@@ -188,14 +198,15 @@ const insecure = (words: string[]): boolean => {
   return name === "wget" && args.includes("--no-check-certificate");
 };
 
-const commandSeverities = (words: string[]): (Severity | undefined)[] => {
+const commandSeverities = (words: string[]): Judged[] => {
   const ecosystem = ecosystemOf(words);
   if (ecosystem) return packageSeverities(...ecosystem);
-  return insecure(words) ? ["warn"] : [];
+  return insecure(words) ? [["warn", UNVERIFIED]] : [];
 };
 
 interface Found {
   severity: Severity | undefined;
+  explanation: Explanation;
   // Where in the scanned text the match starts.
   index: number;
 }
@@ -208,13 +219,15 @@ const variables = (command: Command): Found[] =>
         value,
         variable.toUpperCase() === "NPM_CONFIG_REGISTRY" ? NPM_HOSTS : PYPI_HOSTS,
       ),
+      explanation: SOURCE,
       index: command.index + index,
     }),
   );
 
 const commandMatches = (command: Command): Found[] => [
-  ...commandSeverities(command.words).map((severity) => ({
+  ...commandSeverities(command.words).map(([severity, explanation]) => ({
     severity,
+    explanation,
     index: command.starts[0] ?? command.index,
   })),
   ...variables(command),
@@ -222,12 +235,13 @@ const commandMatches = (command: Command): Found[] => [
 
 const statementSightings = ({ statements }: TextFile): Sighting[] =>
   statements.flatMap((statement) =>
-    statement.commands.flatMap(commandMatches).flatMap(({ severity, index }) =>
+    statement.commands.flatMap(commandMatches).flatMap(({ severity, index, explanation }) =>
       severity === undefined
         ? []
         : [
             {
               severity,
+              explanation,
               index,
               command: statement.index,
               statement,
@@ -252,6 +266,7 @@ const manifestSightings = (text: string): Sighting[] => {
       return [
         {
           severity: sourceSeverity(value),
+          explanation: SOURCE,
           index,
           command: index,
           quote: { text: `${field} ${dependency}: ${value}`, at: 0 },

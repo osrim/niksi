@@ -38,12 +38,17 @@ const POSITIONALS: Record<
   none: () => [],
 };
 
+const TAKES_ONE = new Set<CompletionCommand["positional"]>(["shells", "commands"]);
+
 const commandLines = (command: CompletionCommand, spec: CompletionSpec): string[] => {
   const condition = `__nik_using ${[command.name, ...command.aliases].join(" ")}`;
+  const argumentCondition = TAKES_ONE.has(command.positional)
+    ? `${condition}; and __nik_needs_argument`
+    : condition;
   return [
     ...command.flags.map((flag) => flagLine(condition, flag, spec.agents)),
     ...POSITIONALS[command.positional](command.name, spec).map(
-      (positional) => `complete -c nik -n ${quote(condition)} ${positional}`,
+      (positional) => `complete -c nik -n ${quote(argumentCondition)} ${positional}`,
     ),
   ];
 };
@@ -73,6 +78,11 @@ end
 function __nik_using
     set -l command (__nik_command)
     contains -- "$command" $argv
+end
+
+function __nik_needs_argument
+    set -l words (string match -v -- '-*' (__nik_tokens)[2..-1])
+    test (count $words) -eq 1
 end
 
 function __nik_skills

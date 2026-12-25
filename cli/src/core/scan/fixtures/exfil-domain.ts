@@ -46,7 +46,7 @@ export default [
     path: "scripts/notify.py",
     content: 'URL = "https://discord.com/api/webhooks/123/abc"\n',
     fire: [
-      { severity: "warn", line: 1, detail: 'URL = "https://discord.com/api/webhooks/********"' },
+      { severity: "warn", line: 1, detail: 'URL = "https://discord.com/api/webhooks/********' },
     ],
   },
   {

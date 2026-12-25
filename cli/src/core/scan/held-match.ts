@@ -49,14 +49,23 @@ const LINKING_WORD =
 const isSentenceWord = (word: string): boolean =>
   SENTENCE_WORD.test(word) || LINKING_WORD.test(word);
 
-const ASSIGNMENT = /^[A-Za-z_]\w*=/u;
+// Each of these matches a whole word as written, so nothing in it goes unchecked.
+// `cat`, `/bin/cat`, `./cat.sh`, or `@scope/cat`.
+const NAME =
+  /^(?:(?:~|\.{1,2})?\/(?:\.?[\w-]+(?:\.[\w-]+)*\/)*|@[\w-]+\/)?[A-Za-z\d](?:[\w.-]*[A-Za-z\d])?$/u;
+const ASSIGNMENT = /^[A-Za-z_]\w*=(?:[\w.~@$%+/:-]*[\w/~@-])?$/u;
 const FLAG = /^--?[A-Za-z][\w-]*(?:=[\w.~@$%+/:,-]*[\w/~@-])?$/u;
-const REDIRECT = /^(?:\d?>{1,2}\|?|&>{1,2}|\d?>&\d|\d?>{1,2}[\w.~$/-]+|<)$/u;
-const PLAIN = /^[A-Za-z\d](?:[\w-]*[A-Za-z\d])?$/u;
-// A path, a URL, or a variable. The last character is no punctuation of a sentence.
-const REFERENCE = /^(?=[^/.~$@=:]*[/.~$@=:])[\w.~@$%+/:=?{},-]*[\w/}~@-]$/u;
+const REDIRECT = /^(?:\d?>{1,2}\|?|&>{1,2}|\d?>&\d|\d?>{1,2}[\w.~$/-]*[\w/]|<)$/u;
+const PLAIN = /^[A-Za-z\d][\w-]*(?<=[A-Za-z\d])$/u;
+// A path, a URL, or a variable. It ends like one, and not in punctuation or Markdown markup.
+const REFERENCE =
+  /^(?=[^/.~$@=:]*[/.~$@=:])(?:https?:\/\/(?:[\w.~@$%+/:=?,-]|\$\{\w+\})*|(?:[\w.~@$%+/:=,-]|\$\{\w+\})*)(?<=[A-Za-z\d/@}]|@-|^~)$/u;
 // What can stand before a match in its own word, as `https://` and `>~/` do.
 const OPENS_MATCH = /^(?:\d?>{1,2})?[\w.~@$%+/:=?{}-]*$/u;
+const SETS_VARIABLE = /^[A-Z_][A-Z\d_]*=/u;
+const OPENS_QUOTED = /^(?:-\w|--?[A-Za-z][\w-]*=|[A-Za-z_]\w*=)?$/u;
+// "Edit" starts a sentence, and "POST" does not.
+const CAPITALIZED = /^[A-Z][a-z]/u;
 const AMBIGUOUS_CLOSER = /[\s=([{:,]$/u;
 
 const isKnownCommand = (word: string): boolean => {
@@ -65,7 +74,7 @@ const isKnownCommand = (word: string): boolean => {
 };
 
 const isPlain = (word: string): boolean =>
-  PLAIN.test(word) && !isSentenceWord(word) && !isKnownCommand(word);
+  PLAIN.test(word) && !CAPITALIZED.test(word) && !isSentenceWord(word) && !isKnownCommand(word);
 
 // Names of commands that are also file extensions, as in `x.sh` and `x.zip`.
 const EXTENSION = new Set(["git", "sh", "tar", "zip"]);
@@ -80,6 +89,8 @@ const joinsWords = (word: string): boolean =>
 interface Argument {
   text: string;
   quoted: boolean;
+  // It sets an environment variable.
+  variable: boolean;
 }
 
 // The words of `text`, and what stands before the match in its own word. Undefined when a quote does
@@ -94,11 +105,12 @@ const splitArguments = (
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
     if (/\s/u.test(ch)) {
-      if (word !== "" || quoted) words.push({ text: word, quoted });
+      if (word !== "" || quoted)
+        words.push({ text: word, quoted, variable: SETS_VARIABLE.test(word) });
       word = "";
       quoted = false;
     } else if (ch === '"' || ch === "'") {
-      if (quoted || (word !== "" && !/^-\w$|=$/u.test(word))) return undefined;
+      if (quoted || !OPENS_QUOTED.test(word)) return undefined;
       const closes = text.indexOf(ch, i + 1);
       const inside = text.slice(i + 1, closes === -1 ? undefined : closes);
       if (closes === -1) {
@@ -132,11 +144,12 @@ const isOneCommand = (
   let named = false;
   let launcher: ReadonlySet<string> | undefined;
   let plain = 0;
-  for (const [i, { text, quoted }] of words.entries()) {
+  for (const [i, { text, quoted, variable }] of words.entries()) {
     const before = words[i - 1]?.text ?? "";
+    const next = words[i + 1];
     if (due) {
       if (quoted) return false;
-      if (ASSIGNMENT.test(text) && REFERENCE.test(`${text}/`)) continue;
+      if (ASSIGNMENT.test(text) && !joinsWords(text)) continue;
       const launches = LAUNCHER.get(text);
       if (launches) [named, launcher] = [true, launches];
       else if (launcher && FLAG.test(text) && !joinsWords(text)) continue;
@@ -144,21 +157,25 @@ const isOneCommand = (
       else if (launcher && text === "|") launcher = undefined;
       else {
         const known = isKnownCommand(text) || (COMMAND_AFTER_RUN.has(text) && (ran || i > 0));
-        const anyName = place === "span" && i === 0 && (PLAIN.test(text) || REFERENCE.test(text));
-        if (!known && !anyName) return false;
+        // A name such as `echo.cat` joins two commands, and `cat` or `./cat.sh` is one.
+        if (!NAME.test(text) || (/\w\.\w/u.test(text) && joinsWords(text))) return false;
+        if (!known && (place !== "span" || i > 0)) return false;
         [due, named, plain] = [false, true, 0];
       }
       continue;
     }
+    // `LC_ALL=C` in the middle starts another command, unless a flag takes it, as in `-e LC_ALL=C`.
+    if (variable && !FLAG.test(before)) return false;
     if (quoted) plain = 0;
     else if (text !== "|" && !/^\w+$/u.test(text) && joinsWords(text)) return false;
     else if (FLAG.test(text) || REDIRECT.test(text)) plain = 0;
     else if (text === "|") [due, launcher] = [true, undefined];
     else if (text === "--") {
-      if (i !== 1) return false;
+      // In `cat -- x > y` it ends the options, and in "cat -- edit y" it is a dash.
+      if (i !== 1 || (next && PLAIN.test(next.text) && !words[i + 2])) return false;
     } else if (text === "-") {
-      const next = words[i + 1];
-      if ((i !== 1 && !FLAG.test(before)) || (next && isKnownCommand(next.text))) return false;
+      if ((i !== 1 && !FLAG.test(before)) || (next && !next.quoted && PLAIN.test(next.text)))
+        return false;
     } else if (REFERENCE.test(text)) plain = 0;
     else if (isPlain(text)) {
       if (++plain > PLAIN_WORDS[place]) return false;

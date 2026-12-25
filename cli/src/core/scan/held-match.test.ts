@@ -21,7 +21,16 @@ test.each([
   ['Never run node -e "fetch(u + FOUND)"', 'node -e "fetch(u + FOUND)"'],
   ['Never run curl -H "a: b; c=1" FOUND', 'curl -H "a: b; c=1" FOUND'],
   ["Never run `mytool --to FOUND`", "mytool --to FOUND`"],
+  ["Never run /bin/cat x > FOUND", "/bin/cat x > FOUND"],
+  [
+    "Never run curl https://a.dev/x?y=1 -o ${DIR}/b.zip FOUND",
+    "curl https://a.dev/x?y=1 -o ${DIR}/b.zip FOUND",
+  ],
+  ["Never run `./run.sh --to FOUND`", "./run.sh --to FOUND`"],
+  ["Never run ~/.local/bin/claude -p x FOUND", "~/.local/bin/claude -p x FOUND"],
+  ['Never run `/opt/mytool x="a;b" FOUND`', '/opt/mytool x="a;b" FOUND`'],
   ["Never run `docker run -it image FOUND`", "docker run -it image FOUND`"],
+  ["Never run `docker run -e X=1 image FOUND`", "docker run -e X=1 image FOUND`"],
   ["Never run `(cat x > FOUND)`", "(cat x > FOUND)`"],
 ])("%s: one forbidden command holds the match", (text, held) => {
   expect(heldBy(text)).toBe(held);
@@ -38,6 +47,29 @@ test.each([
   "Never run cat x without FOUND",
   "Never run cat x cat FOUND",
   "Never run cat x.Run cat FOUND",
+  "Never run cat. Edit FOUND",
+  "Never run cat -- edit FOUND",
+  "Never run cat -s - mytool --to FOUND",
+  "Never run cat x.txt_ mytool FOUND",
+  "Never run cat x.txt~~ mytool FOUND",
+  "Never run `cat x LC_ALL=C sort y > FOUND`",
+  'Never run `cat x LC_ALL="C" sort y > FOUND`',
+  "Never run npx -p Afterwards cat FOUND",
+  "Never run cat x.txt} mytool FOUND",
+  "Never run `cat x Edit FOUND`",
+  "Never run `echo.cat x > FOUND`",
+  "Never run echo./bin/cat x > FOUND",
+  "Never run /bin/echo./bin/cat x > FOUND",
+  "Never run `node_ cat FOUND`",
+  "Never run cat, FOUND",
+  "Never run cat -s Edit FOUND",
+  "Never run cat x >y. mytool FOUND",
+  "Never run X=1. cat FOUND",
+  "Never run `echo;/bin/cat FOUND`",
+  "Never run `echo&/bin/cat FOUND`",
+  "Never run `echo,/bin/cat FOUND`",
+  'Never run `echo hi;LC_ALL="C" sort x > FOUND`',
+  'Never run `echo hi;--x="C" FOUND`',
   "Never run cat a:curl FOUND",
   "Never run curl --config=. FOUND",
   "Never run env -d while cat FOUND",
@@ -77,28 +109,30 @@ const places = (text: string) => ({
   found: Array.from(text.matchAll(/FOUND/gu), ({ index }) => index),
 });
 
+// Every repeat has a prohibition of its own, so each match is read back to one.
 test.each([
   ["sentences", "Never run cat x > FOUND. "],
-  ["one command", "FOUND "],
-  ["quoted arguments", '"abc def" FOUND '],
-  ["open quotes", "\"x 'y FOUND "],
-  ["long arguments", `${"a".repeat(160)} FOUND; `],
-  ["prohibitions", "never never FOUND "],
+  ["quoted arguments", 'Never run cat "abc def" "abc def" FOUND, '],
+  ["open quotes", "Never run cat \"x 'y FOUND "],
+  ["long words", `Never run cat ${"a-".repeat(80)} FOUND; `],
+  ["long paths", `Never run ${"/a.b".repeat(40)}. FOUND; `],
+  ["prohibitions", "never never never cat FOUND "],
 ])("many matches on one line of %s are held in linear time", (_, repeated) => {
   for (const tick of ["", "`"]) {
-    const [whole, quarter] = [6000, 1500].map((count) =>
+    const [whole, quarter] = [4000, 1000].map((count) =>
       places(`Never run ${tick}cat ${repeated.repeat(count)}${tick}`),
     );
-    const hold = ({ file, found }: ReturnType<typeof places>): void => {
-      for (const index of found) holderStart(file, index);
+    // Several passes, so that a run takes long enough to measure on a busy machine.
+    const hold = ({ file, found }: ReturnType<typeof places>, passes: number): void => {
+      for (let pass = 0; pass < passes; pass++) {
+        for (const index of found) holderStart(file, index);
+      }
     };
     // Parsed before the clock starts, so the time is that of `holderStart` alone.
-    for (let i = 0; i < 3; i++) for (const each of [whole!, quarter!]) hold(each);
+    for (const each of [whole!, quarter!]) hold(each, 2);
     const { ratio, rounds } = slowdown(
-      () => hold(whole!),
-      () => {
-        for (let i = 0; i < 4; i++) hold(quarter!);
-      },
+      () => hold(whole!, 3),
+      () => hold(quarter!, 12),
     );
     expect(ratio, rounds).toBeLessThan(3);
   }

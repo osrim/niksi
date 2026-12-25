@@ -2,15 +2,9 @@ import { existsSync } from "node:fs";
 import { lstat, rm } from "node:fs/promises";
 import { AGENT_IDS, type AgentId } from "./agents.ts";
 import type { SkillFile } from "../skill/files.ts";
-import { holdsOwnSource } from "./destination.ts";
-import { recordSkill } from "./install-record.ts";
-import {
-  placementOf,
-  type LockEntry,
-  type Lockfile,
-  type Placement,
-  type Review,
-} from "./lockfile.ts";
+import { holdsOwnSource, targetPaths } from "./destination.ts";
+import { placeState, recordOf, recordSkill, type WrittenPlace } from "./install-record.ts";
+import { placementOf, type LockEntry, type Lockfile, type Review } from "./lockfile.ts";
 import {
   refuseUnmanaged,
   refusePresent,
@@ -25,7 +19,8 @@ import {
 import type { Scope } from "../paths.ts";
 import { revisionLabel, type Revision } from "../source/revision.ts";
 import { readDirFiles } from "../skill/files.ts";
-import { integrityOf } from "../skill/integrity.ts";
+import { holdsOnly, integrityOf, integrityOfDir } from "../skill/integrity.ts";
+import type { PreviousCheck, Written } from "./replace.ts";
 import { materialize, storeEntryPath, type Materialized } from "./store.ts";
 import {
   pathCopyState,
@@ -47,8 +42,14 @@ interface ApplyPlan {
 }
 
 // `createOnly` marks a location the skill gave up: each write must create its target, and a
-// failure removes only the targets this attempt created.
-export type Destination = { scope: Scope; lock?: Lockfile; createOnly?: boolean } & (
+// failure removes only the targets this attempt created. `keepEdits` refuses to replace a directory
+// that changed since niksi wrote it, for a write that nobody was asked about.
+export type Destination = {
+  scope: Scope;
+  lock?: Lockfile;
+  createOnly?: boolean;
+  keepEdits?: boolean;
+} & (
   | { kind: "link"; agents: AgentId[] }
   | { kind: "agent-copy"; agents: AgentId[]; managed: AgentId[] }
   | { kind: "path-copy"; root: string; managed: boolean }
@@ -136,15 +137,20 @@ interface Created {
 // What one attempt wrote: its targets, the ones it created, and work directories it could not remove.
 class PlacementAttempt {
   readonly leftovers: string[] = [];
-  readonly written: string[] = [];
+  readonly written: WrittenPlace[] = [];
   private readonly created: Created[] = [];
 
   constructor(private readonly createOnly: boolean) {}
 
-  async write(path: string, write: () => Promise<string | undefined | void>): Promise<void> {
+  // `integrity` is the content of a directory. A link has none.
+  async write(
+    path: string,
+    integrity: string | undefined,
+    write: () => Promise<Written>,
+  ): Promise<void> {
     if (this.createOnly) refusePresent(path);
-    const leftover = await write();
-    this.written.push(path);
+    const { identity, leftover } = await write();
+    this.written.push({ path, identity, integrity });
     if (leftover) this.leftovers.push(leftover);
     if (this.createOnly) {
       const { dev, ino } = await lstat(path);
@@ -161,6 +167,30 @@ class PlacementAttempt {
   }
 }
 
+const checksFor = async (
+  name: string,
+  destination: Destination,
+  integrity: string,
+): Promise<(path: string) => PreviousCheck | undefined> => {
+  if (destination.keepEdits !== true) return () => undefined;
+  const { scope } = destination;
+  const recorded = await recordOf(scope, name);
+  // A dangling link holds no files. One write can restore what the link of another agent leads to,
+  // so this looks before the first write.
+  const missing = (await targetPaths(name, destination)).filter((path) => !existsSync(path));
+  return (path) => async (previous) =>
+    (missing.includes(path) && (await lstat(previous)).isSymbolicLink()) ||
+    (await holdsOnly(previous, integrity)) ||
+    (await placeState(scope, recorded, path, previous)) === "unchanged";
+};
+
+// The files are right and something else is there too, such as `node_modules`, or the directory is a
+// link. A rewrite would only lose that.
+const holdsMore = async (path: string, integrity: string): Promise<boolean> =>
+  existsSync(path) &&
+  (await integrityOfDir(path)) === integrity &&
+  !(await holdsOnly(path, integrity));
+
 const place = async (
   name: string,
   files: SkillFile[],
@@ -169,28 +199,57 @@ const place = async (
   placed: PlacementAttempt,
 ): Promise<void> => {
   const { scope } = destination;
+  const { integrity } = entry;
+  const checkFor = await checksFor(name, destination, integrity);
   if (destination.kind === "link") {
-    await placed.write(canonicalPath(name, scope), () => writeCanonical(name, files, scope));
+    const canonical = canonicalPath(name, scope);
+    if (destination.createOnly || !(await holdsMore(canonical, integrity))) {
+      await placed.write(canonical, integrity, () =>
+        writeCanonical(name, files, scope, checkFor(canonical)),
+      );
+    }
     for (const agent of destination.agents) {
-      await placed.write(skillPath(name, scope, agent), () => linkSkill(name, scope, agent));
+      await placed.write(skillPath(name, scope, agent), undefined, () =>
+        linkSkill(name, scope, agent),
+      );
     }
     const agents = await linkAgentsToRecord(name, scope, destination.lock?.skills[name]);
     if (agents.length > 0) entry.agents = agents;
   } else if (destination.kind === "agent-copy") {
     const { agents, managed } = destination;
     for (const agent of agents) {
-      await placed.write(skillPath(name, scope, agent), () =>
-        copySkill(name, files, scope, agent, managed.includes(agent)),
-      );
+      const path = skillPath(name, scope, agent);
+      const replaces = managed.includes(agent) && (checkFor(path) ?? true);
+      await placed.write(path, integrity, () => copySkill(name, files, scope, agent, replaces));
     }
     Object.assign(entry, { copy: true, agents: [...new Set([...managed, ...agents])] });
   } else {
     const { root, managed } = destination;
-    await placed.write(await pathCopyTarget(name, root), () =>
-      writePathCopy(name, files, root, managed),
-    );
+    const path = await pathCopyTarget(name, root);
+    const replaces = managed && (checkFor(path) ?? true);
+    await placed.write(path, integrity, () => writePathCopy(name, files, root, replaces));
     Object.assign(entry, { copy: true, copyPath: root });
   }
+};
+
+const entryOf = (plan: ApplyPlan, integrity: string): LockEntry => ({
+  source: plan.source,
+  path: plan.path,
+  ...(plan.root ? { root: plan.root } : {}),
+  ...plan.revision,
+  integrity,
+});
+
+const recordPlaces = async (
+  { name, revision }: ApplyPlan,
+  entry: LockEntry,
+  scope: Scope,
+  written: WrittenPlace[],
+): Promise<void> => {
+  // A skill that is its own source has no other copy, so niksi never counts as its writer.
+  const own = await holdsOwnSource({ name, ...entry }, scope);
+  const recorded = { label: revisionLabel(revision), placement: placementOf(entry) };
+  await recordSkill(scope, name, recorded, own ? null : written);
 };
 
 export const applySkill = async (plan: ApplyPlan, destination: Destination): Promise<Applied> => {
@@ -201,9 +260,8 @@ export const applySkill = async (plan: ApplyPlan, destination: Destination): Pro
       const { integrity } = plan;
       const state = await pathCopyState(plan.name, integrity, destination.root);
       if (!state.missing && !state.modified) {
-        const placement: Placement = { kind: "path-copy", copyPath: destination.root };
-        const label = revisionLabel(plan.revision);
-        await recordSkill(destination.scope, plan.name, { integrity, label, placement }, []);
+        const entry: LockEntry = { ...entryOf(plan, integrity), copyPath: destination.root };
+        await recordPlaces(plan, entry, destination.scope, []);
         return { integrity, restored: false, leftovers: [] };
       }
     }
@@ -221,13 +279,7 @@ export const applySkill = async (plan: ApplyPlan, destination: Destination): Pro
 
   const { integrity, restored, files } = await ensureStoreEntry(plan);
   const previous = destination.lock?.skills[plan.name];
-  const entry: LockEntry = {
-    source: plan.source,
-    path: plan.path,
-    ...(plan.root ? { root: plan.root } : {}),
-    ...plan.revision,
-    integrity,
-  };
+  const entry = entryOf(plan, integrity);
 
   const placed = new PlacementAttempt(destination.createOnly === true);
   try {
@@ -241,13 +293,6 @@ export const applySkill = async (plan: ApplyPlan, destination: Destination): Pro
   const review = reviewOf(plan, previous, integrity);
   if (review) entry.review = review;
   if (destination.lock) destination.lock.skills[plan.name] = entry;
-  // A skill that is its own source has no other copy, so `install` must never delete it.
-  const own = await holdsOwnSource({ name: plan.name, ...entry }, destination.scope);
-  await recordSkill(
-    destination.scope,
-    plan.name,
-    { integrity, label: revisionLabel(plan.revision), placement: placementOf(entry) },
-    own ? [] : placed.written,
-  );
+  await recordPlaces(plan, entry, destination.scope, placed.written);
   return { integrity, restored, leftovers };
 };

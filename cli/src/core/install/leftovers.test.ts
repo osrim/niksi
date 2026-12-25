@@ -1,11 +1,14 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
+import * as fsp from "node:fs/promises";
 import {
   chmod,
+  cp,
   lstat,
   mkdir,
   mkdtemp,
   readFile,
+  readlink,
   realpath,
   rename,
   rm,
@@ -13,12 +16,13 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { captureEnv } from "../../test-env.ts";
 import type { SkillFile } from "../skill/files.ts";
 import { integrityOf } from "../skill/integrity.ts";
+import type { AgentId } from "./agents.ts";
 import { applySkill, type Destination } from "./apply.ts";
-import { readRecord } from "./install-record.ts";
+import { removeInstalledSkill } from "./destination.ts";
 import { removeLeftovers } from "./leftovers.ts";
 import { emptyLock, type Lockfile } from "./lockfile.ts";
 
@@ -50,17 +54,20 @@ beforeAll(async () => {
   tmp = await realpath(await mkdtemp(join(tmpdir(), "niksi-leftovers-test-")));
   process.env.HOME = tmp;
   process.env.NIKSI_HOME = join(tmp, "niksi-home");
-  process.env.CLAUDE_HOME = join(tmp, "claude-home");
   process.env.XDG_CONFIG_HOME = join(tmp, "xdg-config");
 });
 
 beforeEach(async () => {
   root = join(tmp, `project-${count++}`);
+  process.env.CLAUDE_HOME = join(tmp, `claude-home-${count}`);
   await mkdir(join(root, ".git"), { recursive: true });
   process.chdir(root);
 });
 
-afterEach(() => process.chdir(cwd));
+afterEach(() => {
+  mock.restore();
+  process.chdir(cwd);
+});
 
 afterAll(async () => {
   restoreEnv();
@@ -89,17 +96,18 @@ const writeSkill = async (dir: string): Promise<void> => {
   await chmod(join(dir, "scripts", "run.sh"), 0o755);
 };
 
-const plant = async (skills: Record<string, unknown>): Promise<void> => {
-  await mkdir(at(".niksi"), { recursive: true });
-  await writeFile(at(".niksi", "installed.json"), JSON.stringify({ version: 1, skills }));
+const plant = async (name: string, placement: unknown, paths: string[] = []): Promise<void> => {
+  const guess = { kind: "directory", integrity: integrityOf(FILES), inode: "1", born: "1" };
+  const written = paths.map((path) => Object.assign({ path }, guess));
+  await mkdir(at(".niksi", "installed"), { recursive: true });
+  await writeFile(
+    at(".niksi", "installed", `${name}.json`),
+    JSON.stringify({ version: 1, name, label: "v1.0.0", placement, written }),
+  );
 };
 
-const planted = (placement: unknown, created: string[] = []): unknown => ({
-  integrity: integrityOf(FILES),
-  label: "v1.0.0",
-  placement,
-  created,
-});
+const recordFiles = (): Promise<string[]> =>
+  Array.fromAsync(new Bun.Glob("**/*.json").scan({ cwd: at(".niksi"), absolute: true }));
 
 const kinds = async (lock = emptyLock()): Promise<[string, string][]> =>
   (await removeLeftovers("project", lock)).map(({ name, kind }) => [name, kind]);
@@ -119,9 +127,9 @@ test("removeLeftovers removes a dropped skill from every place and forgets it", 
   await apply(PATH_COPY, "exported");
 
   expect(await kinds()).toEqual([
-    ["linked", "removed"],
     ["copied", "removed"],
     ["exported", "removed"],
+    ["linked", "removed"],
   ]);
 
   for (const dir of [".niksi/skills", ".claude/skills", ".agents/skills", "vendor"]) {
@@ -167,7 +175,7 @@ test.each([
   ["a path copy", "src", { kind: "path-copy", copyPath: "src" }],
 ])("a planted record does not delete %s that niksi did not write", async (_, dir, placement) => {
   await writeSkill(at(dir, "demo"));
-  await plant({ demo: planted(placement, ["1", "2", "3"]) });
+  await plant("demo", placement, [`${dir}/demo`]);
 
   expect(await kinds()).toEqual([["demo", "not-created"]]);
 
@@ -187,10 +195,7 @@ test("removeLeftovers keeps a directory that replaced the one niksi wrote", asyn
 
 test("removeLeftovers ignores planted paths outside the skill's own places", async () => {
   await writeSkill(join(tmp, "victim"));
-  await plant({
-    "../victim": planted({ kind: "agent-copy", agents: ["claude"] }),
-    victim: planted({ kind: "path-copy", copyPath: ".." }),
-  });
+  await plant("victim", { kind: "path-copy", copyPath: ".." }, ["../victim"]);
 
   expect(await kinds()).toEqual([]);
 
@@ -234,31 +239,37 @@ test("a skill renamed only in case keeps the directory both names share", async 
   const lock = emptyLock();
   await apply(COPIES, "Demo", lock);
   if (!existsSync(at(".claude", "skills", "demo"))) return;
-  const { Demo } = await readRecord("project");
-  await plant({ demo: Demo });
+  await plant("demo", { kind: "agent-copy", agents: ["claude", "universal"] });
 
   expect(await kinds(lock)).toEqual([]);
 
   expect(existsSync(at(".claude", "skills", "Demo", "SKILL.md"))).toBe(true);
 });
 
-test("a skill that is its own source is never a leftover to delete", async () => {
-  await writeSkill(at(".claude", "skills", "demo"));
-  await applySkill(
-    {
-      name: "demo",
-      source: "local:./.claude/skills/demo",
-      path: "",
-      revision: { track: "auto" },
-      files: () => Promise.resolve(FILES),
-    },
-    { ...COPIES, agents: ["claude"], managed: ["claude"] } as Destination,
-  );
+test.each([
+  ["an agent copy", ".claude/skills", { ...COPIES, agents: ["claude"], managed: ["claude"] }],
+  ["a path copy", "vendor", { ...PATH_COPY, managed: true }],
+] as [string, string, Destination][])(
+  "%s that became its own source is no longer a leftover to delete",
+  async (_, dir, destination) => {
+    await apply(destination);
+    await applySkill(
+      {
+        name: "demo",
+        source: `local:./${dir}/demo`,
+        path: "",
+        revision: { track: "auto" },
+        integrity: integrityOf(FILES),
+        files: () => Promise.resolve(FILES),
+      },
+      destination,
+    );
 
-  expect(await kinds()).toEqual([["demo", "not-created"]]);
+    expect(await kinds()).toEqual([["demo", "not-created"]]);
 
-  expect(existsSync(at(".claude", "skills", "demo", "SKILL.md"))).toBe(true);
-});
+    expect(existsSync(at(dir, "demo", "SKILL.md"))).toBe(true);
+  },
+);
 
 test.skipIf(process.getuid?.() === 0)(
   "removeLeftovers reports a skill it could not remove and continues with the next",
@@ -271,8 +282,135 @@ test.skipIf(process.getuid?.() === 0)(
     await chmod(at("vendor"), 0o755);
 
     expect(found).toEqual([
-      ["stuck", "failed"],
       ["free", "removed"],
+      ["stuck", "failed"],
     ]);
   },
 );
+
+test.each([
+  ["a canonical copy", LINK, ".niksi/skills"],
+  ["an agent copy", COPIES, ".agents/skills"],
+  ["a path copy", PATH_COPY, "vendor"],
+] as const)(
+  "removeLeftovers keeps an edit that is saved to %s after the inspection",
+  async (_, destination, dir) => {
+    await apply(destination);
+    const edited = at(dir, "demo", "SKILL.md");
+    let saved = false;
+    const saveFirst =
+      <A extends unknown[], R>(change: (...args: A) => Promise<R>) =>
+      async (...args: A): Promise<R> => {
+        if (!saved) {
+          saved = true;
+          await writeFile(edited, "saved late\n");
+        }
+        return change(...args);
+      };
+    const { rename: realRename, rm: realRm } = { ...fsp };
+    spyOn(fsp, "rename").mockImplementation(saveFirst(realRename));
+    spyOn(fsp, "rm").mockImplementation(saveFirst(realRm));
+
+    const found = await kinds();
+    mock.restore();
+
+    expect(await readFile(edited, "utf8")).toBe("saved late\n");
+    expect(found).toEqual([["demo", "edited"]]);
+    if (destination.kind !== "path-copy") {
+      expect(existsSync(at(".claude", "skills", "demo", "SKILL.md"))).toBe(true);
+      expect(existsSync(at(".agents", "skills", "demo", "SKILL.md"))).toBe(true);
+    }
+  },
+);
+
+test.each([".claude", ".claude/skills"])(
+  "removeLeftovers deletes nothing from the global skills that %s now links to",
+  async (link) => {
+    await apply(COPIES);
+    const target = join(process.env.CLAUDE_HOME!, link.slice(".claude".length));
+    await mkdir(dirname(target), { recursive: true });
+    await rename(at(link), target);
+    await symlink(target, at(link));
+
+    expect(await kinds()).toEqual([["demo", "not-created"]]);
+
+    const copy = join(process.env.CLAUDE_HOME!, "skills", "demo", "SKILL.md");
+    expect(await readFile(copy, "utf8")).toBe("hello\n");
+    expect(existsSync(at(".agents", "skills", "demo", "SKILL.md"))).toBe(true);
+  },
+);
+
+test("removeLeftovers keeps the canonical copy while a link niksi did not make leads to it", async () => {
+  await apply({ ...LINK, agents: ["claude"] });
+  await mkdir(at(".agents", "skills"), { recursive: true });
+  await symlink("../../.niksi/skills/demo", at(".agents", "skills", "demo"));
+
+  expect(await kinds()).toEqual([["demo", "not-created"]]);
+
+  expect(await readFile(at(".agents", "skills", "demo", "SKILL.md"), "utf8")).toBe("hello\n");
+  expect(await readFile(at(".claude", "skills", "demo", "SKILL.md"), "utf8")).toBe("hello\n");
+});
+
+test("removeLeftovers keeps a dangling link that only a copied record claims", async () => {
+  await apply(LINK);
+  const other = join(tmp, `copied-${count}`);
+  await mkdir(join(other, ".git"), { recursive: true });
+  await mkdir(join(other, ".claude", "skills"), { recursive: true });
+  await cp(at(".niksi"), join(other, ".niksi"), { recursive: true });
+  await rm(join(other, ".niksi", "skills"), { recursive: true });
+  const link = join(other, ".claude", "skills", "demo");
+  await symlink("../../.niksi/skills/demo", link);
+  process.chdir(other);
+
+  expect(await kinds()).toEqual([["demo", "not-created"]]);
+
+  expect(await readlink(link)).toBe("../../.niksi/skills/demo");
+});
+
+test("removeLeftovers keeps a directory that got the inode number of the one niksi wrote", async () => {
+  await apply(PATH_COPY);
+  const dir = at("vendor", "demo");
+  const before = String((await lstat(dir)).ino);
+  await rename(dir, at("aside"));
+  await writeSkill(dir);
+  const reused = String((await lstat(dir)).ino);
+  for (const file of await recordFiles()) {
+    await writeFile(file, (await readFile(file, "utf8")).replaceAll(before, reused));
+  }
+
+  expect(await kinds()).toEqual([["demo", "not-created"]]);
+
+  expect(await readFile(join(dir, "SKILL.md"), "utf8")).toBe("hello\n");
+});
+
+test("a linked skill renamed only in case keeps the link both names share", async () => {
+  const lock = emptyLock();
+  await apply(LINK, "demo", lock);
+  if (!existsSync(at(".claude", "skills", "Demo"))) return;
+  lock.skills = { Demo: lock.skills["demo"]! };
+  await writeFile(at(".niksi", "skills", "demo", "SKILL.md"), "mine\n");
+
+  expect(await kinds(lock)).toEqual([]);
+
+  expect(await readFile(at(".claude", "skills", "Demo", "SKILL.md"), "utf8")).toBe("mine\n");
+  expect(await readFile(at(".agents", "skills", "Demo", "SKILL.md"), "utf8")).toBe("mine\n");
+});
+
+test("removeLeftovers knows every skill of parallel writers, and none that one removed", async () => {
+  const names = ["alpha", "bravo", "charlie", "delta"];
+  const gone = ["echo", "foxtrot"];
+  for (const name of gone) await apply(COPIES, name);
+  const agents: AgentId[] = ["claude", "universal"];
+  await Promise.all([
+    ...names.map((name) => apply(COPIES, name)),
+    ...gone.map((name) =>
+      removeInstalledSkill(name, "project", { kind: "agent-copy", agents, occupied: agents }),
+    ),
+  ]);
+
+  const records = await Promise.all((await recordFiles()).map((file) => readFile(file, "utf8")));
+  expect(records.join("\n")).not.toMatch(/echo|foxtrot/u);
+  expect((await kinds()).toSorted()).toEqual(names.map((name) => [name, "removed"]));
+
+  for (const name of names) expect(existsSync(at(".claude", "skills", name))).toBe(false);
+});

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, mock, spyOn, test } from "bun:test";
+import { existsSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import {
   chmod,
@@ -9,13 +10,15 @@ import {
   readFile,
   readlink,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tildify } from "../paths.ts";
 import { readDirFiles, type SkillFile } from "../skill/files.ts";
-import { RecoveryError, replaceDir } from "./replace.ts";
+import { RecoveryError, replaceDir, setAside } from "./replace.ts";
+import { identityOf } from "./target.ts";
 
 let tmp: string;
 let count = 0;
@@ -79,8 +82,9 @@ afterAll(async () => {
 test("a replacement holds exactly the new files, with modes and symlinks", async () => {
   const { parent, target } = await fixture();
 
-  expect(await replaceDir(target, next)).toBeUndefined();
+  const written = await replaceDir(target, next);
 
+  expect(written).toEqual({ identity: await identityOf(target), leftover: undefined });
   expect(await contents(target)).toEqual({
     "SKILL.md": "100644 new\n",
     "link.md": "120000 SKILL.md",
@@ -94,7 +98,7 @@ test("a new install creates the directory and its parents", async () => {
   const { parent } = await fixture(false);
   const nested = join(parent, "skills", "demo");
 
-  expect(await replaceDir(nested, next)).toBeUndefined();
+  expect((await replaceDir(nested, next)).leftover).toBeUndefined();
 
   expect(Object.keys(await contents(nested))).toEqual(["SKILL.md", "link.md", "scripts/run.sh"]);
   expect(await readdir(join(parent, "skills"))).toEqual(["demo"]);
@@ -156,7 +160,7 @@ test.skipIf(process.getuid?.() === 0)(
     await writeFile(join(target, "locked", "kept.md"), "kept\n");
     await chmod(join(target, "locked"), 0o555);
 
-    const leftover = await replaceDir(target, next);
+    const { leftover } = await replaceDir(target, next);
 
     expect(leftover).toBeDefined();
     expect(await readFile(join(target, "SKILL.md"), "utf8")).toBe("new\n");
@@ -166,3 +170,48 @@ test.skipIf(process.getuid?.() === 0)(
     await chmod(join(leftover!, "old", "locked"), 0o755);
   },
 );
+
+test("a check that refuses the previous directory keeps it and writes nothing", async () => {
+  const { parent, target } = await fixture();
+  const before = await identityOf(target);
+  let judged: Record<string, string> = {};
+
+  const replaced = replaceDir(target, next, async (previous) => {
+    judged = await contents(previous);
+    return existsSync(target);
+  });
+
+  await expect(replaced).rejects.toThrow("changed after niksi checked it, so niksi kept it.");
+  expect(judged).toEqual(oldContents);
+  expect(await contents(target)).toEqual(oldContents);
+  expect(await identityOf(target)).toEqual(before);
+  expect(await readdir(parent)).toEqual(["demo"]);
+});
+
+test("setAside takes a directory off its path until it is restored or discarded", async () => {
+  const { parent, target } = await fixture();
+
+  const kept = await setAside(target);
+  expect(existsSync(target)).toBe(false);
+  expect(await contents(kept.path)).toEqual(oldContents);
+  await kept.restore("changed");
+  expect(await contents(target)).toEqual(oldContents);
+
+  const gone = await setAside(target);
+  expect(await gone.discard()).toBeUndefined();
+  expect(await readdir(parent)).toEqual([]);
+});
+
+test("setAside never restores over something that took the place", async () => {
+  const { parent } = await fixture();
+  const target = join(parent, "link");
+  await symlink("demo", target);
+  const aside = await setAside(target);
+  await writeFile(target, "someone else's\n");
+
+  const error = await aside.restore("changed").catch((e: unknown) => e);
+
+  expect(error).toBeInstanceOf(RecoveryError);
+  expect(await readFile(target, "utf8")).toBe("someone else's\n");
+  expect(await readlink((error as RecoveryError).recovery)).toBe("demo");
+});

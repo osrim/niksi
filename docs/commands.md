@@ -229,6 +229,8 @@ For a local source, `install` reads the source directory even when the store hol
 
 `install` updates a skill you did not edit without asking, also when it goes back to an older revision. To undo `nik update`, run `git checkout niksi-lock.json` and then `nik install`.
 
+A skill also counts as edited when `install` would replace a directory that holds something `niksi` did not write, such as `.git` or `node_modules`, or when `niksi` can't tell that it wrote the directory.
+
 Restoring a skill you edited discards your edits, so `install` asks first. Without a terminal it keeps the edits and installs the other entries. `--yes` restores without asking. A skill whose edits `install` kept is listed under `Kept your edits`, and the command exits `1`, because that skill does not match its recorded integrity.
 
 `install` prints a line for a skill only when it needs attention: a warning, or an error on stderr. The rest is counts, such as `13 skills in place: 2 written, 11 already present`. Already present means the skill was on disk with its recorded content before the run. Then the recap lists the skills under `Kept your edits` and `Failed`, and the last line counts them:
@@ -252,9 +254,9 @@ When a skill is gone from `niksi-lock.json`, or your team disabled it, `install`
 Removed 1 skill that niksi-lock.json no longer has: code-review
 ```
 
-- `install` removes only links that `niksi` made, and files that `niksi` wrote in this checkout and nobody changed since.
+- `install` removes only links and files that `niksi` wrote in this checkout and nobody changed since. It moves them aside, checks them again, and puts them back when something changed.
 - A skill you edited stays, also with `--yes`. So does one that holds something `niksi` did not write, such as `node_modules`. A note names the skill and its files, and the exit code stays `0`.
-- A skill that `niksi` did not write stays too, such as one you adopted. A note names it.
+- A skill stays too when `niksi` did not write all of it: one you adopted, a copy you replaced, or a link of your own that leads to it. A note names it.
 - Without a lockfile, `install` removes nothing.
 
 To tell your edits from an old copy, `niksi` keeps a record of what it last wrote. See [Install record](configuration.md#install-record). Without a record, such as for a skill that an older `nik` installed, `install` asks before it replaces files that differ from the lockfile, and removes nothing. The next `install` that restores the skill starts the record.

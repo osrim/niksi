@@ -1,8 +1,15 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import { tmpdir } from "node:os";
-import { isInside, present, realpathOrNearest, relativeInside } from "./target.ts";
+import {
+  identityOf,
+  isInside,
+  present,
+  realpathOrNearest,
+  relativeInside,
+  sameIdentity,
+} from "./target.ts";
 
 let tmp: string;
 
@@ -38,4 +45,19 @@ test("realpathOrNearest resolves the deepest existing ancestor and keeps the res
   );
   expect(present(join(tmp, "alias"))).toBe(true);
   expect(present(join(tmp, "alias", "new"))).toBe(false);
+});
+
+test("an identity survives a rename and a write, and no other directory has it", async () => {
+  const dir = join(tmp, "identity");
+  await mkdir(dir);
+  const before = (await identityOf(dir))!;
+
+  await writeFile(join(dir, "SKILL.md"), "x\n");
+  await rename(dir, join(tmp, "moved"));
+  await mkdir(dir);
+
+  expect(sameIdentity(before, await identityOf(join(tmp, "moved")))).toBe(true);
+  expect(sameIdentity(before, await identityOf(dir))).toBe(false);
+  expect(sameIdentity(before, { ...before, born: "1" })).toBe(false);
+  expect(await identityOf(join(tmp, "absent"))).toBeUndefined();
 });

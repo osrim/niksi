@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { git } from "../source/git.ts";
-import { readRecord } from "./install-record.ts";
+import { placeState, readRecord } from "./install-record.ts";
 import { linkedAgents, ownLinkAgents, skillPath } from "./link.ts";
 import { placementOf, readLock } from "./lockfile.ts";
 import { installedSkills } from "./destination.ts";
@@ -56,11 +56,12 @@ const managedLinks = async (): Promise<string[]> => {
       paths.push(skillPath(skill.name, "project", agent));
     }
   }
-  // Links of a leftover that `install` kept because its files were edited.
-  for (const [name, { placement }] of Object.entries(await readRecord("project"))) {
-    if (placement.kind !== "link" || enabled.some((skill) => skill.name === name)) continue;
+  // Links niksi made for a leftover that `install` kept.
+  for (const [name, recorded] of Object.entries(await readRecord("project"))) {
+    if (enabled.some((skill) => skill.name === name)) continue;
     for (const agent of await ownLinkAgents(name, "project")) {
-      paths.push(skillPath(name, "project", agent));
+      const path = skillPath(name, "project", agent);
+      if ((await placeState("project", recorded, path)) === "unchanged") paths.push(path);
     }
   }
   return paths;

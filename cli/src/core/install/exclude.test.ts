@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { applySkill } from "./apply.ts";
 import { syncExcludes } from "./exclude.ts";
 import { copySkill, linkSkill, removeCanonical, writeCanonical } from "./link.ts";
 import { loadLock, writeLock, type LockEntry } from "./lockfile.ts";
@@ -126,6 +127,24 @@ test("only link entries are listed, never a unmanaged link, a copy entry, or an 
   const loaded = await loadLock("project");
   loaded.lock.skills["copied"] = entry(true);
   await writeLock(loaded);
+  expect((await syncExcludes()).patterns).toEqual([".claude/skills/demo"]);
+});
+
+test("a leftover hides the link niksi made, and not one the user made beside it", async () => {
+  const root = await repo();
+  await applySkill(
+    {
+      name: "demo",
+      source: "https://github.com/o/r",
+      path: "",
+      revision: { track: "auto" },
+      files: () => Promise.resolve(files),
+    },
+    { kind: "link", scope: "project", agents: ["claude"] },
+  );
+  await mkdir(join(root, ".agents", "skills"), { recursive: true });
+  await symlink("../../.niksi/skills/demo", join(root, ".agents", "skills", "demo"));
+
   expect((await syncExcludes()).patterns).toEqual([".claude/skills/demo"]);
 });
 

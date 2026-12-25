@@ -5,8 +5,8 @@ import { skillsDir, SKILLS_DIRS, type AgentId } from "./agents.ts";
 import type { SkillFile } from "../skill/files.ts";
 import { integrityOfDir } from "../skill/integrity.ts";
 import { canonicalDir, childPath, dataDir, storeDir, tildify, type Scope } from "../paths.ts";
-import { replaceDir } from "./replace.ts";
-import { isInside, present, realpathOrNearest, unmanagedError } from "./target.ts";
+import { checkOf, replaceDir, type PreviousCheck, type Written } from "./replace.ts";
+import { identityOf, isInside, present, realpathOrNearest, unmanagedError } from "./target.ts";
 
 const isSymlinkPath = async (path: string): Promise<boolean> => {
   try {
@@ -183,7 +183,7 @@ export const occupiedAgents = (name: string, scope: Scope): AgentId[] =>
 export const resolvedAgents = (name: string, scope: Scope): AgentId[] =>
   SKILLS_DIRS.filter((dir) => existsSync(skillPath(name, scope, dir.id))).map((dir) => dir.id);
 
-export const linkSkill = async (name: string, scope: Scope, agent: AgentId): Promise<void> => {
+export const linkSkill = async (name: string, scope: Scope, agent: AgentId): Promise<Written> => {
   const path = skillPath(name, scope, agent);
   const dir = dirname(path);
   await mkdir(dir, { recursive: true });
@@ -193,6 +193,7 @@ export const linkSkill = async (name: string, scope: Scope, agent: AgentId): Pro
   const from = await realpathOrNearest(dir);
   const to = await realpathOrNearest(canonicalPath(name, scope));
   await symlink(relative(from, to), path);
+  return { identity: await identityOf(path) };
 };
 
 export const copySkill = async (
@@ -200,10 +201,10 @@ export const copySkill = async (
   files: SkillFile[],
   scope: Scope,
   agent: AgentId,
-  managed: boolean,
-): Promise<string | undefined> => {
-  if (!managed) await refuseUnmanaged(name, scope, agent);
-  return replaceDir(skillPath(name, scope, agent), files);
+  managed: boolean | PreviousCheck,
+): Promise<Written> => {
+  if (managed === false) await refuseUnmanaged(name, scope, agent);
+  return replaceDir(skillPath(name, scope, agent), files, checkOf(managed));
 };
 
 export const removeCopy = (name: string, scope: Scope, agent: AgentId): Promise<void> =>
@@ -221,9 +222,10 @@ export const writeCanonical = async (
   name: string,
   files: SkillFile[],
   scope: Scope,
-): Promise<string | undefined> => {
+  check?: PreviousCheck,
+): Promise<Written> => {
   await prepareOwnDir(scope);
-  return replaceDir(canonicalPath(name, scope), files);
+  return replaceDir(canonicalPath(name, scope), files, check);
 };
 
 export const removeCanonical = (name: string, scope: Scope): Promise<void> =>

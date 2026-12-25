@@ -47,11 +47,6 @@ export const adoptSkill = async (plan: AdoptPlan, scope: Scope, lock: Lockfile):
     ...(plan.acceptedRules.length > 0 ? { review: { acceptedRules: plan.acceptedRules } } : {}),
   };
   lock.skills[plan.name] = entry;
-  const { integrity, revision } = plan;
-  await recordSkill(
-    scope,
-    plan.name,
-    { integrity, label: revisionLabel(revision), placement: placementOf(entry) },
-    [],
-  );
+  const label = revisionLabel(plan.revision);
+  await recordSkill(scope, plan.name, { label, placement: placementOf(entry) }, null);
 };

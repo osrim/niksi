@@ -65,11 +65,13 @@ In project scope, `.niksi/.gitignore` keeps the skill directories and the [insta
 
 ## Install record
 
-`niksi` keeps a record of what it last wrote: `.niksi/installed.json` in a project, and `installed.json` in the [data directory](#paths) for the global scope. It holds the integrity, the revision, and the place of each skill. [`nik install`](commands.md#install) reads it to tell an old copy from one you edited.
+`niksi` keeps a record of what it last wrote, one file per skill: `.niksi/installed/<skill>.json` in a project, and `installed/<skill>.json` in the [data directory](#paths) for the global scope. It holds the revision and the placement of the skill, and the path, integrity, inode number, and creation time of each directory and link that `niksi` wrote. [`nik install`](commands.md#install) reads it to tell an old copy from one you edited.
 
 - Each checkout has its own record, so two worktrees never share one. Don't commit it: `.niksi/.gitignore` already hides it.
 - The record is not the lockfile. `niksi-lock.json` says what your team wants, and the record says what is on this machine.
-- `niksi` does not trust the record. It also holds the inode number of each directory `niksi` created, so a record that came with a repository can't make `install` delete anything. `niksi` ignores the record when `.niksi`, `.niksi/skills`, or the record itself is a symlink.
+- `niksi` does not trust the record. A directory or link counts as written by `niksi` only when its inode number and creation time match, so a record that came with a repository can't make `install` replace or delete anything. `niksi` ignores the record when `.niksi`, `.niksi/skills`, `.niksi/installed`, or the file itself is a symlink.
+- A copied checkout, a restored backup, and some network drives change those numbers. `install` then asks before it replaces files, as it does without a record.
+- `niksi` leaves a record file in a format it does not know as it is, and treats the skill as one without a record.
 - You can delete it. `install` then asks before it replaces files that differ from the lockfile, until it has restored each skill once.
 
 ## Path copies

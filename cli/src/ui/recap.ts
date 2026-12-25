@@ -171,7 +171,7 @@ const KEPT_LEFTOVER = {
   edited: { noun: "edited skill", why: "Delete it yourself if you do not need the edits" },
   "not-created": {
     noun: "skill",
-    why: "niksi has no record of creating these files. Delete them yourself if you do not need them",
+    why: "niksi has no record of creating all of these. Delete them yourself if you do not need them",
   },
 } as const;
 

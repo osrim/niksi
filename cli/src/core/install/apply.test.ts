@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
+import * as fsp from "node:fs/promises";
 import {
   chmod,
   lstat,
@@ -713,3 +714,51 @@ test("applySkill records a skill named after an Object property", async () => {
   expect(Object.keys(lock.skills)).toEqual(["__proto__"]);
   expect(lock.skills["__proto__"]?.integrity).toBe(integrity);
 });
+
+const UNASKED = [
+  ["a canonical copy", ".niksi/skills", { kind: "link", agents: ["claude"] }],
+  ["an agent copy", ".claude/skills", { kind: "agent-copy", agents: ["claude"], managed: [] }],
+  ["a path copy", "vendor", { kind: "path-copy", root: "vendor", managed: false }],
+] as const;
+
+test.each(UNASKED)(
+  "an unasked write keeps an edit that is saved to %s just before the replacement",
+  async (_, dir, placement) => {
+    const project = join(tmp, `unasked-${placement.kind}`);
+    await mkdir(join(project, ".git"), { recursive: true });
+    const previous = process.cwd();
+    process.chdir(project);
+    try {
+      const plan = { name: "demo", source: "https://github.com/o/r", path: "", revision };
+      const destination = { scope: "project", ...placement } as Destination;
+      await applySkill({ ...plan, files: lazy }, destination);
+      const next: SkillFile[] = [
+        { path: "SKILL.md", content: Buffer.from("v2\n"), mode: "100644" },
+      ];
+      const unasked = {
+        ...destination,
+        managed: placement.kind === "agent-copy" ? ["claude"] : true,
+        keepEdits: true,
+      } as Destination;
+      const file = join(await realpath(project), dir, "demo", "SKILL.md");
+      const realRename = fsp.rename;
+      spyOn(fsp, "rename").mockImplementation(async (from, to) => {
+        if (String(from) === dirname(file)) await writeFile(file, "saved late\n");
+        return realRename(from, to);
+      });
+
+      const written = applySkill({ ...plan, files: () => Promise.resolve(next) }, unasked);
+
+      await expect(written).rejects.toThrow("changed after niksi checked it");
+      mock.restore();
+      expect(await readFile(file, "utf8")).toBe("saved late\n");
+
+      await writeFile(file, "hello\n");
+      await applySkill({ ...plan, files: () => Promise.resolve(next) }, unasked);
+      expect(await readFile(file, "utf8")).toBe("v2\n");
+    } finally {
+      mock.restore();
+      process.chdir(previous);
+    }
+  },
+);

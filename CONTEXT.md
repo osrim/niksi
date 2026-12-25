@@ -34,7 +34,7 @@ Use these terms in code, docs, and output.
 | rewritten | A pinned symbolic ref now resolves to a different commit. | retagged |
 | gone | The source no longer has the skill at its recorded path. | missing, deleted |
 | modified | Installed files differ from the locked integrity: someone edited them, or the lockfile moved. | dirty, drift, tampered |
-| edited | Modified, and the files also differ from what the install record says niksi last wrote. Only edited files need a question before they are replaced. | changed by hand, customized |
+| edited | Modified, and at least one directory has no proof that niksi wrote it as it is now. Only edited files need a question before they are replaced. | changed by hand, customized |
 | restored | Modified files replaced with locked content. | reset, repaired, reverted |
 
 ## Skills
@@ -58,8 +58,9 @@ Use these terms in code, docs, and output.
 | scope | `global` for one machine or `project` for one project root. | workspace, environment, context |
 | project root | Nearest parent with `niksi-lock.json`, a skills directory's root (`.agents`, `.claude`, `.opencode`, `.kiro`, `.cline`, `.qwen`), or `.git`. | workspace root, repo root, cwd |
 | lockfile entry | One skill's record in `niksi-lock.json`. | row, record |
-| install record | `installed.json` beside the canonical copies: the integrity, revision, and placement niksi last wrote for each skill in this checkout. Not the lockfile, and never committed. | state file, manifest, receipt |
-| leftover | Skill in the install record that the lockfile dropped or disabled since. `install` removes it unless it was edited or niksi did not create its files. | orphan, stale skill |
+| install record | `installed/<skill>.json` beside the canonical copies: the revision and placement niksi last wrote for one skill in this checkout, with a proof for each directory and link. Not the lockfile, and never committed. | state file, manifest, receipt |
+| proof | What the install record holds for one directory or link that niksi wrote: its path, inode number, and creation time, and the integrity of a directory. An adopted skill and a skill that is its own source have none. | evidence, ownership, claim |
+| leftover | Skill in the install record that the lockfile dropped or disabled since. `install` removes it when every directory and link of it has a proof and nobody changed them. | orphan, stale skill |
 | store | Download cache in `~/.local/share/niksi/store`. Installed skills do not depend on it. | cache, vault |
 | store entry | Cached directory in the store holding one skill at one integrity. Never a link target. | package dir, cache entry, snapshot |
 | materialize | Write skill files into a store entry and check the integrity. | download, cache, populate |

@@ -14,7 +14,7 @@ import {
   skillPath,
   unlinkSkill,
 } from "./link.ts";
-import { forgetSkill, placementDirs, readRecord } from "./install-record.ts";
+import { forgetSkill, placeState, recordOf } from "./install-record.ts";
 import { placementOf, type LockEntry, type Lockfile } from "./lockfile.ts";
 import type { Scope } from "../paths.ts";
 import { pathCopyDisplay, pathCopyState, pathCopyTarget, removePathCopy } from "./path-copy.ts";
@@ -128,16 +128,13 @@ export const lackingAgents = async (
   chosen: AgentId[],
 ): Promise<AgentId[]> => (await shortfallOf(skill, scope, chosen)).agents;
 
-const differs = async (
-  skill: InstalledSkill,
-  scope: Scope,
-  known: (string | undefined)[],
-): Promise<boolean> => {
-  if (skill.disabled === true) return false;
+const differingPaths = async (skill: InstalledSkill, scope: Scope): Promise<string[]> => {
+  if (skill.disabled === true) return [];
+  const paths: string[] = [];
   for (const path of await recordedPaths(skill, scope)) {
-    if (existsSync(path) && !known.includes(await integrityOfDir(path))) return true;
+    if (existsSync(path) && (await integrityOfDir(path)) !== skill.integrity) paths.push(path);
   }
-  return false;
+  return paths;
 };
 
 const namesWhere = async (
@@ -149,18 +146,18 @@ const namesWhere = async (
 };
 
 export const modifiedSkills = (skills: InstalledSkill[], scope: Scope): Promise<Set<string>> =>
-  namesWhere(skills, (skill) => differs(skill, scope, [skill.integrity]));
+  namesWhere(skills, async (skill) => (await differingPaths(skill, scope)).length > 0);
 
-// Modified skills whose files niksi did not write either, so replacing them loses edits.
-export const editedSkills = async (
-  skills: InstalledSkill[],
-  scope: Scope,
-): Promise<Set<string>> => {
-  const record = await readRecord(scope);
-  return namesWhere(skills, (skill) =>
-    differs(skill, scope, [skill.integrity, record[skill.name]?.integrity]),
-  );
-};
+// Modified skills with a directory that niksi can't prove it wrote as it is, so replacing it can
+// lose edits.
+export const editedSkills = (skills: InstalledSkill[], scope: Scope): Promise<Set<string>> =>
+  namesWhere(skills, async (skill) => {
+    const recorded = await recordOf(scope, skill.name);
+    for (const path of await differingPaths(skill, scope)) {
+      if ((await placeState(scope, recorded, path)) !== "unchanged") return true;
+    }
+    return false;
+  });
 
 // True when every place `install` would write already holds the recorded content.
 export const skillInPlace = async (
@@ -205,8 +202,13 @@ export const installedPaths = async (skill: InstalledSkill, scope: Scope): Promi
   );
 };
 
-const recordedPaths = (skill: InstalledSkill, scope: Scope): Promise<string[]> =>
-  placementDirs(skill.name, scope, placementOf(skill));
+// Every directory a skill's placement writes. A link's one directory is its canonical copy.
+const recordedPaths = async (skill: InstalledSkill, scope: Scope): Promise<string[]> => {
+  const placement = placementOf(skill);
+  if (placement.kind === "link") return [canonicalPath(skill.name, scope)];
+  if (placement.kind === "path-copy") return [await pathCopyTarget(skill.name, placement.copyPath)];
+  return placement.agents.map((agent) => skillPath(skill.name, scope, agent));
+};
 
 // `nik adopt` records a skill with no known source as its own source. Deleting it deletes both.
 export const holdsOwnSource = async (skill: InstalledSkill, scope: Scope): Promise<boolean> => {
@@ -269,7 +271,7 @@ export const updateDestination = async (
   };
 };
 
-const targetPaths = async (name: string, destination: Destination): Promise<string[]> => {
+export const targetPaths = async (name: string, destination: Destination): Promise<string[]> => {
   if (destination.kind === "path-copy") return [await pathCopyTarget(name, destination.root)];
   const paths = destination.agents.map((agent) => skillPath(name, destination.scope, agent));
   return destination.kind === "link" ? [canonicalPath(name, destination.scope), ...paths] : paths;

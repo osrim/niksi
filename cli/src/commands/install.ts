@@ -1,7 +1,7 @@
 import type { AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
 import { readRecord, type RecordedSkill } from "../core/install/install-record.ts";
-import { removeLeftovers, type Leftover } from "../core/install/leftovers.ts";
+import { leftoverAgents, removeLeftovers, type Leftover } from "../core/install/leftovers.ts";
 import {
   loadLock,
   splitDisabled,
@@ -29,6 +29,7 @@ import { safe, skillName, tildify, type SafeText } from "../ui/style.ts";
 import {
   checkAgentFlag,
   hideLinksFromGit,
+  refuseUnsafeSkillsDirs,
   restoreAgents,
   warnLinkCollisions,
 } from "../ui/destination.ts";
@@ -65,23 +66,18 @@ export const run = async (options: InstallOptions): Promise<void> => {
   reportDisabled(disabledNames, scope);
   if (skills.length === 0 && disabledNames.length === 0) log.info(emptyLockMessage(loaded, scope));
   const agents = skills.length === 0 ? [] : await restoreAgents(skills, options, scope);
+  // Without a lockfile there is nothing to compare with, so nothing counts as dropped.
+  if (loaded.exists) await refuseUnsafeSkillsDirs(scope, await leftoverAgents(scope, loaded.lock));
   warnLinkCollisions(skills, scope, agents);
 
-  const kept = await keptSkills(skills, scope, options.yes);
-  // Without a lockfile there is nothing to compare with, so nothing counts as dropped.
+  const edited = await editedSkills(skills, scope);
+  const discardEdits = edited.size > 0 && (await askToDiscard(edited, options.yes));
   const leftovers = loaded.exists ? await cleanUp(scope, loaded.lock) : [];
-  const outcomes: SkillOutcome[] = [
-    ...failedLeftovers(leftovers),
-    ...[...kept].map((name): SkillOutcome => ({ kind: "kept", name })),
-  ];
+  const outcomes: SkillOutcome[] = failedLeftovers(leftovers);
+  if (!discardEdits) outcomes.push(...[...edited].map((name) => ({ kind: "kept" as const, name })));
   if (skills.length > 0) {
-    outcomes.push(
-      ...(await installSkills(
-        skills.filter(({ name }) => !kept.has(name)),
-        scope,
-        agents,
-      )),
-    );
+    const landing = discardEdits ? skills : skills.filter(({ name }) => !edited.has(name));
+    outcomes.push(...(await installSkills(landing, scope, agents, edited)));
   }
   finishRun(
     {
@@ -96,19 +92,9 @@ export const run = async (options: InstallOptions): Promise<void> => {
   );
 };
 
-const keptSkills = async (
-  skills: InstalledSkill[],
-  scope: Scope,
-  yes: boolean | undefined,
-): Promise<Set<string>> => {
-  const edited = await editedSkills(skills, scope);
-  if (edited.size === 0) return edited;
+const askToDiscard = (edited: Set<string>, yes: boolean | undefined): Promise<boolean> => {
   reportModified([...edited], "Restoring discards those edits and cannot be undone.");
-  const restore = await confirmOptional(
-    `Restore ${plural(edited.size, "modified skill")} from the source?`,
-    yes,
-  );
-  return restore ? new Set() : edited;
+  return confirmOptional(`Restore ${plural(edited.size, "modified skill")} from the source?`, yes);
 };
 
 // The recap names each removed skill, so the exclude line does not count its links again.
@@ -129,6 +115,8 @@ const installSkills = async (
   skills: InstalledSkill[],
   scope: Scope,
   agents: AgentId[],
+  // The user agreed to lose the edits of these skills, and of no other.
+  edited: Set<string>,
 ): Promise<SkillOutcome[]> => {
   const outcomes: SkillOutcome[] = [];
   const record = await readRecord(scope);
@@ -137,7 +125,8 @@ const installSkills = async (
     name: ({ name }) => name,
     apply: async (entry) => {
       const alreadyPresent = await skillInPlace(entry, scope, agents);
-      const applied = await restoreSkill(entry, scope, agents);
+      const discardEdits = edited.has(entry.name);
+      const applied = await restoreSkill(entry, scope, agents, { discardEdits });
       outcomes.push({
         kind: "landed",
         name: entry.name,
@@ -168,8 +157,7 @@ const movedRange = (
   entry: InstalledSkill,
 ): { range?: string } => {
   const to = revisionLabel(entry);
-  if (!before?.label || !to || before.label === to || before.integrity === entry.integrity)
-    return {};
+  if (!before?.label || !to || before.label === to) return {};
   return { range: `${before.label} → ${to}` };
 };
 

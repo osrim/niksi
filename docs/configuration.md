@@ -96,9 +96,12 @@ When you pick a scope or agents in a prompt, or pass `-g`, `-p`, or `--agent`, `
 ```json
 {
   "scope": "project",
-  "agents": ["claude", "universal"]
+  "agents": ["claude", "universal"],
+  "addHintShown": true
 }
 ```
+
+`addHintShown` notes that `add` has shown [how to use a skill](commands.md#add). Remove it to see the line again. When `niksi` can't save the note, because the file is read-only or fails to parse, `add` leaves the line out and works as usual.
 
 ## Project configuration
 

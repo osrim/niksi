@@ -71,6 +71,9 @@ test.each([
     args: ["add", "-p", "--agent", "claude", "-y", `${CRITICAL}=false`, "--", "./risky"],
     says: `${CRITICAL} takes no value.`,
   },
+  { args: ["add", "./risky", "-p", "--list=x"], says: "--list takes no value." },
+  { args: ["add", "./risky", "-p", "-y", "--list=false"], says: "--list takes no value." },
+  { args: ["add", "./risky", "-p", "-y", "--no-list"], says: "Unknown option `--no-list`" },
   { args: ["install", "-p", "--frozen-lockfile=false"], says: "--frozen-lockfile takes no value." },
 ])("$args exits 2 and changes nothing in either scope", async ({ args, says }) => {
   const before = await installed();

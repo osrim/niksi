@@ -653,6 +653,17 @@ describe("paths that Git or niksi can't read", () => {
     await write("one");
   });
 
+  test("add --list shows every skill of a source that holds a broken one", async () => {
+    const project = await makeProject("list-invalid");
+    const run = cliRunner(join(tmp, "list-invalid-home"));
+    const listed = await run(project, "add", pathToFileURL(repo).href, "--list");
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stderr).toBe("");
+    for (const skill of Object.keys(RECORDED)) {
+      expect(listed.stdout).toMatch(new RegExp(`^│    ${skill} +test$`, "mu"));
+    }
+  });
+
   test("add lands the healthy skills and fails the broken one", async () => {
     const project = await makeProject("paths-project");
     const result = await counting("paths-home", (run) =>

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -65,11 +66,19 @@ const freshProject = async (name: string): Promise<string> => {
   return dir;
 };
 
-// Every file below the project and the saved choices, so a run that wrote anything shows.
+// Everything in the project, and what the home holds besides the clone cache, so any write shows.
 const written = async (project: string): Promise<string[]> => [
   ...(await readdir(project, { recursive: true })),
-  ...(existsSync(join(tmp, "niksi-home", "config.json")) ? ["config.json"] : []),
+  ...(await readdir(tmp)).filter(
+    (name) => (name.startsWith(".") && name !== ".cache") || name === "niksi-home",
+  ),
 ];
+
+const snapshot = async (dir: string): Promise<string[]> => {
+  const names = (await readdir(dir, { recursive: true })).toSorted();
+  const kept = names.filter((name) => !name.startsWith(".cache"));
+  return Promise.all(kept.map(async (name) => `${name} ${(await lstat(join(dir, name))).mtimeMs}`));
+};
 
 test("add --list prints every skill with its description, writes nothing, and exits 0", async () => {
   const project = await freshProject("piped");
@@ -265,6 +274,25 @@ test("add without a terminal prints the skills on stdout before the error that a
     "nik add needs to know which skills, and there is no terminal to ask.\n│  Pass skill names, owner/repo/skill, or --all.",
   );
   expect(existsSync(join(project, "niksi-lock.json"))).toBe(false);
+});
+
+test("add --list leaves an installed skill, its record, and the lockfile as they are", async () => {
+  const home = join(tmp, "installed-home");
+  const project = await freshProject("installed");
+  const run = cliRunner(home);
+  for (const scope of ["-p", "-g"]) {
+    const added = await run(project, "add", url, "early", scope, "--agent", "claude", "-y");
+    expect(added.exitCode).toBe(0);
+  }
+  const before = [await snapshot(project), await snapshot(home)];
+
+  for (const scope of [[], ["-p"], ["-g"]]) {
+    const listed = await run(project, "add", url, "--list", ...scope);
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout).toContain("│    early        test\n");
+  }
+
+  expect([await snapshot(project), await snapshot(home)]).toEqual(before);
 });
 
 test("add without a terminal says which skills are installed already", async () => {

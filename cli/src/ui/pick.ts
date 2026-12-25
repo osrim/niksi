@@ -111,7 +111,7 @@ export const skillRows = (
   rows: PickerRow[],
   width = process.stdout.isTTY ? frameWidth() : undefined,
 ): SafeText[] => {
-  const options = rows.map(skillOption);
+  const options = rows.map((row) => skillOption(row));
   const nameWidth = Math.max(...options.map(({ value }) => widthOf(value)));
   const shown = (hint: Printable): Printable => {
     if (width === undefined) return hint;

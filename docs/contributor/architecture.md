@@ -36,6 +36,7 @@ cli/src/
     paths.ts         XDG roots, project root, lockfile path
     policy.ts        lockfile entries and sources checked against the project policy
     project-config.ts niksi.json: project cooldown and project policy, read in project scope only
+    command-word.ts  the command word, found behind leading flags
     suggest.ts       command and option typo suggestions
     update-check.ts  latest release version check
     update-report.ts Markdown report of an update run

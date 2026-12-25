@@ -88,6 +88,7 @@ test.each([
   { typed: ["help"], same: ["--help"] },
   { typed: ["help", "add"], same: ["add", "--help"] },
   { typed: ["help", "rm"], same: ["remove", "--help"] },
+  { typed: ["-p", "remove", "help", "--help"], same: ["remove", "--help"] },
   { typed: ["help", "help"], same: ["help", "--help"] },
   { typed: ["uninstall", "--help"], same: ["remove", "--help"] },
   { typed: ["upgrade", "--help"], same: ["update", "--help"] },
@@ -107,6 +108,30 @@ test("nik help --help describes help, not the whole CLI", async () => {
   expect(result.stdout).toContain("$ nik help [command]");
   expect(result.stdout).toContain("Examples:");
   expect(result.stdout).not.toContain("Exit codes:");
+});
+
+test("a skill named like a command does not replace the command typed after a flag", async () => {
+  const project = await freshProject("command-names");
+  for (const name of ["help", "uninstall", "list"]) {
+    await makeSkill(join(project, "skills"), name);
+    const added = await runCli(project, "add", `./skills/${name}`, "--agent", "claude", "-p", "-y");
+    expect(added.exitCode).toBe(0);
+  }
+  const recorded = async (): Promise<string[]> =>
+    Object.keys(JSON.parse(await readFile(join(project, "niksi-lock.json"), "utf8")).skills);
+
+  for (const args of [
+    ["-p", "update", "help", "-y"],
+    ["--verbose", "update", "uninstall", "-p", "-y"],
+  ]) {
+    expect((await runCli(project, ...args)).exitCode).toBe(0);
+    expect(await recorded()).toEqual(["help", "list", "uninstall"]);
+  }
+
+  expect((await runCli(project, "-p", "remove", "help", "-y")).exitCode).toBe(0);
+  expect(await recorded()).toEqual(["list", "uninstall"]);
+  expect((await runCli(project, "-y", "uninstall", "list", "-p")).exitCode).toBe(0);
+  expect(await recorded()).toEqual(["uninstall"]);
 });
 
 test.each([["rm"], ["uninstall"]])("%s removes the skill as remove does", async (alias) => {
@@ -172,6 +197,7 @@ test.each([
   { args: ["nuinstall", "demo"], message: "Did you mean `nik uninstall`?" },
   { args: ["ninstall", "demo"], message: "Did you mean `nik uninstall`?" },
   { args: ["unstall", "demo"], message: "Did you mean `nik install` or `nik uninstall`?" },
+  { args: ["-p", "uninstal", "demo"], message: "Did you mean `nik uninstall`?" },
   { args: ["upgrad"], message: "Did you mean `nik upgrade`?" },
   {
     args: ["search", "foo"],

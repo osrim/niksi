@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { cac, type CAC, type Command } from "cac";
+import { commandFirst } from "./core/command-word.ts";
 import { completeSkills, SKILLS_HELPER } from "./core/completion/skills.ts";
 import { checkReleaseAgeArgs } from "./core/source/release-age.ts";
 import { suggestCommands } from "./core/suggest.ts";
@@ -47,6 +48,17 @@ const suggestionFor = (cli: CAC, typo: string, prefix: string): string => {
   if (guesses.length === 0) return "Run `nik --help` for the command list.";
   return `Did you mean ${guesses.map((guess) => `\`${prefix} ${guess}\``).join(" or ")}?`;
 };
+
+const takesValue =
+  (cli: CAC) =>
+  (flag: string): boolean => {
+    const name = flag
+      .replace(/^-+/u, "")
+      .replaceAll(/-(?<letter>[a-z])/gu, (_, letter: string) => letter.toUpperCase());
+    return cli.commands.some((command) =>
+      command.options.some((option) => option.required && option.names.includes(name)),
+    );
+  };
 
 const refuseUnknownCommand: (cli: CAC, name: string, prefix: string) => never = (
   cli,
@@ -231,7 +243,7 @@ const printNotice = async (notice: Promise<string | null>): Promise<void> => {
 
 let cli: CAC | undefined;
 try {
-  const argv = process.argv;
+  let argv = process.argv;
   if (argv[2] === SKILLS_HELPER) {
     const [command = "", ...words] = argv.slice(3);
     for (const name of await completeSkills(command, words)) console.log(name);
@@ -243,6 +255,7 @@ try {
   }
   checkReleaseAgeArgs(argv);
   cli = buildCli();
+  argv = [...argv.slice(0, 2), ...commandFirst(argv.slice(2), takesValue(cli))];
   cli.parse(argv, { run: false });
   const notice = startUpdateCheck(
     pkg.version,

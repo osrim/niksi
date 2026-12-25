@@ -67,10 +67,46 @@ test("a flag that needs a value takes the next word, and no other flag does", ()
   expect(read("--json", "true", "list")).toMatchObject({ typed: "true", command: undefined });
 });
 
-test("a boolean flag takes true or false after an equals sign, and refuses the rest", () => {
-  expect(read("--json=true", "list").options.json).toBe(true);
-  expect(read("remove", "-g=false", "x").options.global).toBe(false);
-  expect(() => read("remove", "--global=maybe", "x")).toThrow("Unexpected flag value: maybe");
+test("a flag that takes no value refuses every value", () => {
+  for (const command of ["remove", "rm", "add"]) {
+    for (const flag of ["-g", "--global", "-y", "--yes", "-gy", "-h", "--help"]) {
+      for (const value of ["", "false", "true", "0", "maybe", ...COMMANDS]) {
+        const typed = `${flag}=${value}`;
+        for (const words of [[typed], [typed, command, "x"], [command, typed, "x", typed]])
+          expect(() => read(...words)).toThrow(`${flag} takes no value.`);
+      }
+    }
+  }
+  expect(() => read("remove", "--yes.now", "x")).toThrow("--yes takes no value.");
+});
+
+test("a negated flag is an unknown option", () => {
+  for (const flag of ["--no-yes", "--no-global", "--no-yes=true", "--no-agent"])
+    expect(() => read("remove", flag, "x")).toThrow("Unknown option `--no-");
+});
+
+test("a repeated flag counts once", () => {
+  expect(read("remove", "-g", "-gy", "--global", "x").options).toMatchObject({
+    global: true,
+    yes: true,
+  });
+});
+
+test("a flag that takes a value takes it after a space or an equals sign", () => {
+  expect(read("add", "x", "--agent", "claude").options.agent).toBe("claude");
+  expect(read("add", "x", "--agent=claude").options.agent).toBe("claude");
+});
+
+test("a command that was not typed never runs", () => {
+  const cli = fixtureCli();
+  cli.parse = () => {
+    cli.matchedCommand = cli.commands[0]!;
+    return { args: [], options: {} };
+  };
+
+  expect(() => parseWords(cli, ["-g"])).toThrow("No command to run.");
+  expect(() => parseWords(cli, ["list"])).toThrow("No command to run.");
+  expect(parseWords(cli, ["rm"])).toBe("rm");
 });
 
 test("words after the terminator are names, never flags or the command", () => {

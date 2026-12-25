@@ -285,15 +285,11 @@ test.each([
   { args: ["list", "--json", "true"], message: "Unused args: `true`\nSee `nik list --help`." },
   {
     args: ["--json", "true", "list"],
-    message: "Unknown command: true\nTo set a flag, join the value with =, as in `--json=true`.",
+    message: "Unknown command: true\nFlags such as `--json` take no value.",
   },
   {
     args: ["-g", "false", "remove", "demo", "-y"],
-    message: "Unknown command: false\nTo set a flag, join the value with =, as in `--json=false`.",
-  },
-  {
-    args: ["remove", "demo", "--global=maybe", "-y"],
-    message: "Unexpected flag value: maybe\nSee `nik remove --help`.",
+    message: "Unknown command: false\nFlags such as `--json` take no value.",
   },
   { args: ["prune", "-g"], message: "Unknown option `-g`\nSee `nik prune --help`." },
   { args: ["--bogus"], message: "Unknown option `--bogus`\nSee `nik --help`." },

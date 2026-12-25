@@ -19,7 +19,7 @@ Commands, flags, aliases, and exit codes are compatibility contracts. Paths, env
 
 `nik --help` and `nik <command> --help` print usage. `nik help` and `nik help <command>` print the same text. `nik --version` prints the version, platform, and Bun version.
 
-Flags mean the same before the command, after it, and after the skill names. A flag that takes no value never reads the next word as one, so `nik remove -g false` removes the global skill named `false`. To turn such a flag off, write `--json=false`.
+Flags mean the same before the command, after it, and after the skill names. A flag that takes no value never reads the next word as one, so `nik remove -g false` removes the global skill named `false`. `--json=true` and `--json=false` exit `2`: to leave a flag off, leave it out.
 
 Words after `--` are skill names, so a name that starts with a dash reads as a name, as in `nik update -p -- --sample`. A command that `nik` prints for you to paste puts such a name after `--`.
 

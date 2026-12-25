@@ -45,8 +45,7 @@ const suggestionFor = (cli: CAC, typo: string, prefix: string): string => {
     ...cli.commands.map((command) => command.name),
     ...cli.commands.flatMap((command) => command.aliasNames),
   ]);
-  if (typo === "true" || typo === "false")
-    return `To set a flag, join the value with =, as in \`--json=${typo}\`.`;
+  if (typo === "true" || typo === "false") return "Flags such as `--json` take no value.";
   if (guesses.length === 0) return "Run `nik --help` for the command list.";
   return `Did you mean ${guesses.map((guess) => `\`${prefix} ${guess}\``).join(" or ")}?`;
 };

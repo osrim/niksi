@@ -56,6 +56,7 @@ import {
   scopeCollisions,
   type Mode,
 } from "../ui/destination.ts";
+import { friendlySource } from "../ui/status.ts";
 import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
@@ -451,7 +452,7 @@ const openSource = async (
   const dir = local ? "" : listing.root;
   const label = shownLabel(ref, listing.rev);
   spinner.stop(
-    safe`${source.display}${dir ? ` ${dir}/` : ""}${label ? ` @ ${label}` : ""}: ${plural(listing.offered.length, "skill")}`,
+    safe`${friendlySource(source.display)}${dir ? ` ${dir}/` : ""}${label ? ` @ ${label}` : ""}: ${plural(listing.offered.length, "skill")}`,
   );
   if (listing.offered.length === 0) {
     outro(dir ? safe`No SKILL.md found under ${dir}/.` : "No SKILL.md found.");

@@ -68,12 +68,14 @@ cli/src/
 
 ## Clone cache
 
-`core/source/clone-cache.ts` owns the folders under `~/.cache/niksi/repos`, and `cloneOrFetch` in `core/source/git.ts` fills them. Runs share the cache without a lock:
+`core/source/clone-cache.ts` owns the folders under `~/.cache/niksi/repos`, and `cloneOrFetch` in `core/source/git.ts` fills them. Runs never wait for each other to clone or fetch:
 
 - A clone is written into a work directory of its own (`<key>.new-*`), then renamed into place. A run that loses the rename deletes its own copy and fetches into the winner's clone.
 - When a fetch into a clone fails, the new clone gets the next free name (`<key>.1`, `<key>.2`). The clone it replaces stays, because another run can still read it. The highest number is the current clone.
 - Git exits `1` when another run moved a ref during the fetch. `fetchClone` then fetches again, and doesn't count the source as unreachable.
-- `sweepClones` deletes a work directory 2 weeks after it was made, and a replaced clone 2 weeks after its replacement was made. `git gc` waits as long before it deletes an object that a running process may need.
+- `joinCache` runs once per process, before the first use of the cache. It sweeps, then holds a shared lock on `~/.cache/niksi/repos.lock` until the process ends. `core/source/file-lock.ts` takes the lock through `bun:sqlite`, and the system releases it when a process dies.
+- `sweepClones` deletes only under the exclusive lock, so never while another run uses the cache. When it can't have the lock, it leaves the cleanup to a later run. Cargo guards the cleanup of its cache the same way.
+- It deletes a work directory 2 weeks after it was made, and a replaced clone 2 weeks after its replacement was made. The age protects a run that holds no lock: `niksi` 0.5 and older, or a network drive without locks.
 
 ## Scan
 

@@ -10,10 +10,12 @@ import {
   rename,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { cacheSlot, createWorkDir, placeClone, sweepClones } from "./clone-cache.ts";
 import { MODE_EXEC, MODE_FILE, MODE_SYMLINK } from "../skill/files.ts";
 import {
   cloneOrFetch,
@@ -204,6 +206,89 @@ test("a half-written clone is never read, even inside another repository", async
 
   expect(replacement).not.toBe(clone);
   expect(await headCommit(replacement, "main")).toBe(firstSha);
+});
+
+const age15Days = async (dir: string): Promise<void> => {
+  const then = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+  await utimes(dir, then, then);
+};
+
+// Another nik run: it opens the source, says so, and reads the clone when told to go on.
+const otherRun = (repo: string, env: Record<string, string> = {}) => {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `const { cloneOrFetch, headCommit } = await import(${JSON.stringify(join(import.meta.dir, "git.ts"))});
+      const clone = await cloneOrFetch(${JSON.stringify(repo)});
+      console.log("opened");
+      for await (const _ of console) break;
+      console.log(await headCommit(clone, "main"));
+      process.exit(0);`,
+    ],
+    { env: { ...process.env, ...env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" },
+  );
+  const output = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
+  return {
+    child,
+    line: async (): Promise<string | undefined> => (await output.read()).value?.trim(),
+    goOn: (): void => {
+      child.stdin.write("\n");
+      child.stdin.flush();
+    },
+  };
+};
+
+test("a sweep keeps a replaced clone that another run still reads, however old it looks", async () => {
+  const reader = otherRun(remote);
+  try {
+    expect(await reader.line()).toBe("opened");
+    const { current, next } = await cacheSlot(remote);
+    const replacement = await createWorkDir(remote);
+    await age15Days(replacement);
+    await placeClone(replacement, next);
+
+    await sweepClones();
+    reader.goOn();
+    expect(await reader.line()).toBe(firstSha);
+
+    await reader.child.exited;
+    await sweepClones();
+    expect(await readdir(dirname(next))).toEqual([basename(next)]);
+    expect(current).not.toBe(next);
+  } finally {
+    reader.child.kill();
+  }
+});
+
+test("a sweep keeps a clone that another run is still writing, however old it looks", async () => {
+  const started = join(tmp, "started");
+  const released = join(tmp, "released");
+  const ssh = join(tmp, "slow-ssh");
+  await writeFile(
+    ssh,
+    `#!/bin/sh\ntouch '${started}'\nwhile [ ! -f '${released}' ]; do sleep 0.05; done\nfor last; do :; done\nexec sh -c "$last"\n`,
+  );
+  await chmod(ssh, 0o755);
+  const repo = `ssh://niksi-test.invalid${remote}`;
+  const writer = otherRun(repo, { GIT_SSH_COMMAND: ssh });
+  try {
+    while (!(await Bun.file(started).exists())) await Bun.sleep(20);
+    const repos = join(process.env.XDG_CACHE_HOME!, "niksi", "repos");
+    const [unfinished] = await readdir(repos);
+    await age15Days(join(repos, unfinished!));
+
+    await sweepClones();
+    expect(await readdir(repos)).toEqual([unfinished!]);
+
+    await writeFile(released, "");
+    expect(await writer.line()).toBe("opened");
+    writer.goOn();
+    expect(await writer.line()).toBe(firstSha);
+  } finally {
+    await writeFile(released, "");
+    writer.child.kill();
+  }
 });
 
 const lookalikeSources = async (): Promise<{

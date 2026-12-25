@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { cacheDir } from "../paths.ts";
+import { sharedLock, tryExclusiveLock, type FileLock } from "./file-lock.ts";
 
 // `<key>` holds the first clone of a source, `<key>.1` its replacement, and so on. A replacement
 // takes a new name because another run can still read the clone it replaces.
@@ -9,10 +10,12 @@ const CLONE = /^([0-9a-f]{64})(?:\.(\d+))?$/u;
 // The random part is what `mkdtemp` adds. niksi 0.5 and older use `<key>.new` alone.
 const WORK = /^[0-9a-f]{64}\.new(?:-[A-Za-z0-9]{6})?$/u;
 
-// The grace period after which `git gc` also takes it that no running process needs an object.
+// The lock cannot show every run: niksi 0.5 and older take none, and some network drives have no
+// locks. `git gc` waits as long before it deletes an object that a running process may need.
 const UNUSED_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 
 const reposDir = (): string => join(cacheDir(), "repos");
+const lockFile = (): string => join(cacheDir(), "repos.lock");
 
 // A readable name can stand for two sources, as `acme_tools_skills` does for `acme/tools-skills`
 // and `acme-tools/skills`. The second source would then fetch from the first one's remote.
@@ -86,9 +89,19 @@ const deleteUnused = async (name: string, unusedSince: string): Promise<void> =>
   } catch {}
 };
 
-// Deletes interrupted and replaced clones once no run can still use them. Best effort: the next
+const lockCache = (): FileLock | null => {
+  try {
+    return tryExclusiveLock(lockFile());
+  } catch {
+    return null;
+  }
+};
+
+// Deletes interrupted and replaced clones while no other run uses the cache. Best effort: a later
 // run tries again.
 export const sweepClones = async (): Promise<void> => {
+  using lock = lockCache();
+  if (!lock) return;
   const names = await listRepos();
   for (const name of names) if (WORK.test(name)) await deleteUnused(name, name);
   for (const [key, generations] of generationsIn(names)) {
@@ -97,4 +110,26 @@ export const sweepClones = async (): Promise<void> => {
       await deleteUnused(cloneName(key, generation), cloneName(key, generations[index + 1]!));
     }
   }
+};
+
+// Held until the process ends, because a run reads its clones until then.
+const joined = new Map<string, Promise<FileLock | null>>();
+
+const sweepAndLock = async (): Promise<FileLock | null> => {
+  await mkdir(reposDir(), { recursive: true });
+  await sweepClones();
+  // Without locks, as on some network drives, the run goes on and only the age protects its clones.
+  return sharedLock(lockFile()).catch(() => null);
+};
+
+// Call it before any other use of the cache. No sweep deletes a clone while this run lasts.
+export const joinCache = async (): Promise<void> => {
+  const path = lockFile();
+  let lock = joined.get(path);
+  if (!lock) {
+    lock = sweepAndLock();
+    joined.set(path, lock);
+    lock.catch(() => joined.delete(path));
+  }
+  await lock;
 };

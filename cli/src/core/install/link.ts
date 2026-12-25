@@ -14,6 +14,7 @@ import { skillsDir, SKILLS_DIRS, type AgentId } from "./agents.ts";
 import type { SkillFile } from "../skill/files.ts";
 import { integrityOfDir } from "../skill/integrity.ts";
 import { canonicalDir, childPath, dataDir, storeDir, tildify, type Scope } from "../paths.ts";
+import { shellWord } from "../shell-word.ts";
 import { checkOf, replaceDir, type PreviousCheck, type Written } from "./replace.ts";
 import { identityOf, isInside, present, realpathOrNearest, unmanagedError } from "./target.ts";
 
@@ -135,7 +136,7 @@ const isUnmanaged = async (path: string, scope: Scope): Promise<boolean> =>
 
 export const displayPath = (path: string): string => {
   const rel = relative(process.cwd(), path);
-  return rel.startsWith("..") ? tildify(path) : rel;
+  return rel === "" || rel.startsWith("..") ? tildify(path) : rel;
 };
 
 export const refuseUnmanaged = async (
@@ -149,6 +150,20 @@ export const refuseUnmanaged = async (
 
 export const refusePresent = (path: string): void => {
   if (present(path)) throw unmanagedError(displayPath(path));
+};
+
+// `displayPath` for a command to paste, where a quoted `~` would not expand.
+const typedPath = (path: string): string => {
+  const rel = relative(process.cwd(), path);
+  return shellWord(/^(?:$|-|\.\.)/u.test(rel) ? path : rel);
+};
+
+// The way out for a folder that niksi does not replace. It can be a hidden one, so this is a command
+// to paste.
+export const asideRemedy = (path: string): string => {
+  let free = `${path}.old`;
+  for (let n = 2; present(free); n++) free = `${path}.old-${n}`;
+  return `Run \`mv ${typedPath(path)} ${typedPath(free)}\` to keep its files, or delete it. Then run the command again.`;
 };
 
 export const linkedAgents = async (name: string, scope: Scope): Promise<AgentId[]> => {

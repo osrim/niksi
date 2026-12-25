@@ -147,13 +147,27 @@ Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFi
 
 `core/install/destination.ts` gives commands the installed location, filesystem path, state, apply destination, and removal operation. Commands do not read `agents` or `copyPath` to decide placement.
 
+`canGo` in `core/install/can-go.ts` answers whether folders of a skill may be deleted or replaced. `remove`, `disable`, the cleanup of `install`, and `applySkill` ask it right before they do so. It looks only at those folders and at the source of their content, so it needs no knowledge of other skills.
+
+What wrote a folder decides, not what the lockfile says now: a pulled lockfile can name another source or version. `originOf` gives the source, path, and integrity from the proof of the folder. The lockfile entry decides only for a folder without a proof.
+
+- `only-copy`: the local source has no `SKILL.md` file, is in one of the folders, or has a link, under any name, that leads into one. The skills directories below a source are not part of it. A local source elsewhere may have changed since: it is where its author works, and the folder is a copy of it. A Git source always has the content.
+- `holds-skill`: a `SKILL.md` lies below the folder that was not shipped with it. `node_modules` and `.git` count. The shipped paths come from the folder itself when it is unedited, else from the store, whose files count only when they have the recorded integrity.
+- `goes`: everything else.
+
+`next` names what replaces a folder. It skips the first question only when it is the source and path of the proof.
+
+What a run told the user is binding. `inspectAll` looks at a batch before the question, the innermost folder first. A skill in the batch that can go is neither a reason to keep the folder around it nor an edit of that folder. `lookAgain` asks `canGo` once more when the turn of a skill comes. It can keep more, but it answers `changed` when a folder could go that the user was not told about, or has edits that no warning named. An error while looking keeps that one skill and does not stop the batch.
+
+A link from another skill protects nothing: where the content that goes is what a source still has, no file is lost.
+
 `adopt` does not use `applySkill`. `core/install/unmanaged.ts` finds skill directories in agent skills directories that the lockfile does not record. `core/source/provenance.ts` reads where `gh skill` and `npx skills` say a skill came from, and `core/source/match.ts` compares the files with the past contents of that source from `Source.history`. `adoptSkill` in `core/install/adopt.ts` records an agent copy entry for the directories on disk. It writes a file only to replace the `SKILL.md` of a `gh skill` copy.
 
-`core/install/install-record.ts` owns `installed/<skill>.json`, the record of what niksi last wrote in this checkout. `applySkill` and `adoptSkill` record a skill, and `removeInstalledSkill` forgets it, so every command that writes keeps the record true. Each skill has its own file, so parallel runs need no lock.
+`core/install/install-record.ts` owns `installed/<skill>.json`, the record of what niksi last wrote in this checkout. `applySkill` and `adoptSkill` record a skill, and `removeInstalledSkill` forgets it, or `retireProofs` when `remove` keeps the files, so every command that writes keeps the record true. Each skill has its own file, so parallel runs need no lock.
 
-The record holds one proof for each directory and link that niksi wrote: its real path, its inode number and birth time, and the integrity of a directory. `replaceDir` and `linkSkill` return the identity of what they made. A place keeps its proof until niksi writes it again. A link that already works is left as it is and gets no proof.
+The record holds one proof for each directory and link that niksi wrote: its real path, its inode number and birth time, and for a directory its integrity and the source and path it came from. `replaceDir` and `linkSkill` return the identity of what they made. A place keeps its proof until niksi writes it again. A link that already works is left as it is and gets no proof.
 
-A new proof that can't be written never fails the skill, because it only costs a question. An old proof that can't be deleted does: `endProofs` runs before the lockfile entry of an adopted skill, or of a skill that is its own source, and throws when the record stays. Those files are the only copy.
+A new proof that can't be written never fails the skill, because it only costs a question. An old proof that can't be deleted does: `endProofs` runs before the lockfile entry of an adopted skill, or of a skill that is its own source, and throws when the record stays. `retireProofs` does the same before `remove` drops the entry of a skill whose files it keeps, and also throws for a record that a symlink hides or that it can't read, because a later run could. Those files are the only copy.
 
 `directoryState` answers whether niksi wrote exactly the directory at one path, and whether it is unchanged. `wroteLink` answers whether niksi made a link. Both look at what is on disk now, never at what the record says it is. They are the only answers that let niksi replace or remove something without a question:
 
@@ -161,13 +175,13 @@ A new proof that can't be written never fails the skill, because it only costs a
 - `install` sets `keepEdits` on the destination of each skill it did not ask about. `replaceDir` then checks the old directory again after it moved it aside, and puts it back when it changed.
 - `removeLeftovers` in `leftovers.ts` cleans up what the lockfile dropped or disabled, for `install`. It runs after the restore question, so cancelling leaves everything in place, and before the restore.
 
-`removeLeftovers` removes two kinds of thing: a canonical copy, and the links that niksi made to it. It keeps the whole skill and says why when there is a copy, when the record or a disabled lockfile entry says it is one (`--path .niksi/skills` puts a copy in the canonical directory), an edit, a link without a proof, or a skill whose local source is in the canonical copy. `linksInto` finds the links in the skills directories of both scopes, also through another link. The canonical copy moves aside first and is checked there. Then each link goes, after its own check. A mismatch or an error puts the canonical copy back, so the links that are left still work. The record goes last. A later run that finds a moved item (`.<skill>.niksi-*/old`) names it and touches nothing.
+`removeLeftovers` removes two kinds of thing: a canonical copy, and the links that niksi made to it. It keeps the whole skill and says why when there is a copy, when the record or a disabled lockfile entry says it is one (`--path .niksi/skills` puts a copy in the canonical directory), an edit, a link without a proof, a skill whose local source is in the canonical copy, or an only copy (`canGo`). The entry of a dropped skill is gone by then, but its proof holds the source. `linksInto` finds the links in the skills directories of both scopes, also through another link. The canonical copy moves aside first and is checked there. Then each link goes, after its own check. A mismatch or an error puts the canonical copy back, so the links that are left still work. The record goes last. A later run that finds a moved item (`.<skill>.niksi-*/old`) names it and touches nothing.
 
 The device number is not part of a proof, because it changes with the order in which disks mount. Git leaves it out of its index check for a similar reason (`USE_STDEV` in `statinfo.c`). Without a birth time there is no proof.
 
 The record is untrusted input, because a repository can commit one. It never names a path to delete: each path comes from the skill name, and the recorded path is only compared with it. A symlinked `.niksi`, `.niksi/skills`, `.niksi/installed`, or record file counts as no record. A file in an unknown format is never written or deleted. Neither is a record of the other scope, because `NIKSI_HOME` can make both scopes use one folder.
 
-`refuseForeignLinks` in `apply.ts` refuses to replace a broken link into niksi's folder that niksi did not make.
+`refuseForeignLinks` in `apply.ts` refuses to replace a broken link into niksi's folder that niksi did not make. `refuseUntrackedCanonical` refuses to replace a canonical copy that no lockfile entry tracks (`managed` on the link destination), unless it has the same integrity, or it is `unchanged` and `canGo` lets it go. `replaceDir` checks the old directory again after it moved it aside.
 
 `core/install/apply.ts` refuses unmanaged targets and ensures that a store entry exists. It then applies the destination's placement.
 

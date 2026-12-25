@@ -56,6 +56,9 @@ export const sourceGone = (path: string): string => `source no longer has ${path
 export const removeCommand = (name: string, scope: Scope): string =>
   nikCommand("remove", [name], [scope === "global" ? "-g" : "-p"]);
 
+export const changedError = (command: string): Error =>
+  new Error(`kept, because it changed after this run looked at it.\nRun \`${command}\` again.`);
+
 export const removeHint = (name: string, scope: Scope): SafeText =>
   safe`Run ${dim(removeCommand(name, scope))} to remove it.`;
 

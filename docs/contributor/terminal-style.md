@@ -21,6 +21,7 @@ Every prompt has a flag replacement, and the replacements do not overlap:
 
 - `--all` selects skills. It never confirms a write.
 - `--yes` accepts ordinary confirmations and defaults. It never approves a critical finding, or a warn finding when the project policy sets `denyWarn`.
+- `--purge` deletes the only copy of a skill in `remove`. `--yes` alone keeps it.
 - `--dangerous-skip-critical-approval` skips critical approval for the current invocation. It keeps findings visible and does not accept warn findings or confirm a write. Under `denyWarn`, it skips the approval of warn findings too, since they gate as critical.
 - In `add`, `adopt`, and `update`, a critical finding needs a terminal unless `--dangerous-skip-critical-approval` is provided. Without either, the skill is skipped with exit `3`. Under `denyWarn`, a warn finding gets the same critical question and the same exit.
 - An ordinary prompt with no terminal and no replacement flag exits `2` with a message that names the flag, except in `install`. When the run already blocked a skill, it exits `3` instead.
@@ -81,6 +82,7 @@ Use `name: result` for one skill. Name the skill once. Put a remedy on the next 
 ```text
 grilling: enabled @ v1.2.0
 grilling: removed from custom-directory/grilling
+my-notes: no longer tracked, files kept in .claude/skills/my-notes
 grilling: source no longer has skills/grilling
 grilling: v2.0.0 available, 1 day old, waits for cooldown
 ```
@@ -115,9 +117,9 @@ Added @ v1.3.2: alpha, bravo, charlie, delta, echo, foxtrot, golf, hotel
 
 The last line is `<Verb> N of M skills (<scope>). <other outcomes, worst last>. Commit niksi-lock.json.`, where the verb is `Added`, `Adopted`, `Installed`, or `Updated`. `of M` appears only when a skill was left out. The other outcomes are counts such as `1 declined, 2 kept your edits, 1 failed, 1 blocked`. When `update` cannot write its `--report` file, `Could not write the report.` follows the counts, or the message of a run that did nothing. The commit hint appears only when the project lockfile changed. Skills that `update` did not try to write (up to date, pinned, disabled, or not selected) are not counted. When no skill landed, the last line starts with `Nothing added.` (or `Nothing adopted.`, `Nothing installed.`, `Nothing updated.`) instead, for example `Nothing added. 1 declined.`
 
-`remove`, `disable`, and `enable` print a result line per skill and no recap. Their last line has the same form with their own verb and a `failed` count, as in `Removed 1 of 2 skills (project). 1 failed. Commit niksi-lock.json.`
+`remove`, `disable`, and `enable` print a result line per skill and no recap. Their last line has the same form with their own verb, a `failed` count, and in `remove` a `declined` count, as in `Removed 1 of 2 skills (project). 1 failed. Commit niksi-lock.json.`
 
-The exclude line reports what this run changed in the exclude block, as in `Hid 2 new links from Git (.git/info/exclude).` or `Stopped hiding 1 removed link from Git (.git/info/exclude).` It does not print when the block stayed the same.
+The exclude line reports what this run changed in the exclude block, as in `Hid 2 new links from Git (.git/info/exclude).` or `Stopped hiding 1 removed link from Git (.git/info/exclude).` A link that is still on disk is a `kept link`, as in `Stopped hiding 1 kept link from Git (.git/info/exclude).` It does not print when the block stayed the same.
 
 A run that does nothing ends with one message for its cause:
 

@@ -474,6 +474,7 @@ test("an install recap names the skills it moved, removed, and kept", () => {
           { name: "golf", kind: "not-created", ...kept },
           { name: "hotel", kind: "copied", ...kept },
           { name: "india", disabled: false, kind: "source", paths: ["alpha"] },
+          { name: "juliett", kind: "only-copy", ...kept },
         ],
       },
     ),
@@ -492,6 +493,8 @@ test("an install recap names the skills it moved, removed, and kept", () => {
     "Kept 1 skill that niksi-lock.json no longer has: golf",
     "Kept 1 skill that niksi-lock.json no longer has: india",
     "These skills are read from its folder: alpha",
+    "Kept 1 skill that niksi-lock.json no longer has: juliett",
+    "There is no other source for it, so this is the only copy. Delete it yourself if you do not need it: .claude/skills/x",
     "Removed 1 skill that niksi-lock.json disables: echo",
     "Installed 3 skills",
   ].map((line) => text.indexOf(line));

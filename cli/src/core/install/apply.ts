@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { lstat, rm } from "node:fs/promises";
 import { AGENT_IDS, type AgentId } from "./agents.ts";
 import type { SkillFile } from "../skill/files.ts";
+import { nikCommand } from "../shell-word.ts";
 import { holdsOwnSource, targetPaths } from "./destination.ts";
 import {
   directoryState,
@@ -24,12 +25,14 @@ import {
   linkReachesCanonical,
   linkSkill,
   skillPath,
+  asideRemedy,
   writeCanonical,
 } from "./link.ts";
 import type { Scope } from "../paths.ts";
 import { revisionLabel, type Revision } from "../source/revision.ts";
 import { readDirFiles } from "../skill/files.ts";
 import { holdsOnly, integrityOf, integrityOfDir } from "../skill/integrity.ts";
+import { canGo } from "./can-go.ts";
 import type { PreviousCheck, Written } from "./replace.ts";
 import { present, unmanagedError } from "./target.ts";
 import { materialize, storeEntryPath, type Materialized } from "./store.ts";
@@ -60,11 +63,13 @@ export type Destination = {
   lock?: Lockfile;
   createOnly?: boolean;
   keepEdits?: boolean;
-} & (
-  | { kind: "link"; agents: AgentId[] }
-  | { kind: "agent-copy"; agents: AgentId[]; managed: AgentId[] }
-  | { kind: "path-copy"; root: string; managed: boolean }
-);
+} &
+  // `managed` when the lockfile entry owns the canonical copy, so a write may replace it.
+  (
+    | { kind: "link"; agents: AgentId[]; managed?: boolean }
+    | { kind: "agent-copy"; agents: AgentId[]; managed: AgentId[] }
+    | { kind: "path-copy"; root: string; managed: boolean }
+  );
 
 const ensureStoreEntry = async (
   plan: ApplyPlan,
@@ -102,6 +107,28 @@ const refuseForeignLinks = async (name: string, scope: Scope, agents: AgentId[])
     if (!present(path) || (await leadsToCanonical(name, scope, agent))) continue;
     if (!(await wroteLink(scope, recorded, path))) throw unmanagedError(displayPath(path));
   }
+};
+
+// The lockfile does not track this canonical copy, so it is the user's, unless nothing is lost when
+// niksi writes there.
+const refuseUntrackedCanonical = async (
+  { name, source, path }: ApplyPlan,
+  scope: Scope,
+  integrity: string,
+): Promise<void> => {
+  const folder = canonicalPath(name, scope);
+  if (!present(folder)) return;
+  const now = await integrityOfDir(folder).catch(() => undefined);
+  if (now === integrity) return;
+  const recorded = await recordOf(scope, name);
+  if (now !== undefined && (await directoryState(scope, recorded, folder)) === "unchanged") {
+    const skill = { name, source, path, integrity: now };
+    const next = { source, path };
+    if ((await canGo(skill, { scope, folders: [folder], next })).kind === "goes") return;
+  }
+  throw new Error(
+    `niksi skipped this skill because ${displayPath(folder)} exists but is unmanaged.\n${asideRemedy(folder)}`,
+  );
 };
 
 // A review holds only for the integrity it was given for.
@@ -193,7 +220,8 @@ const checksFor = async (
   destination: Destination,
   integrity: string,
 ): Promise<(path: string) => PreviousCheck | undefined> => {
-  if (destination.keepEdits !== true) return () => undefined;
+  const untracked = destination.kind === "link" && !destination.managed;
+  if (destination.keepEdits !== true && !untracked) return () => undefined;
   const { scope } = destination;
   const recorded = await recordOf(scope, name);
   // A dangling link holds no files. One write can restore what the link of another agent leads to,
@@ -212,6 +240,35 @@ const holdsMore = async (path: string, integrity: string): Promise<boolean> =>
   (await integrityOfDir(path)) === integrity &&
   !(await holdsOnly(path, integrity));
 
+const isRealDirectory = async (path: string): Promise<boolean> =>
+  (await lstat(path).catch(() => undefined))?.isDirectory() === true;
+
+// A write replaces a whole folder: with it goes a skill that someone put inside, or the only copy of
+// a skill that came from another source.
+const refuseLoss = async (
+  { name, source, path }: ApplyPlan,
+  integrity: string,
+  destination: Destination,
+): Promise<void> => {
+  const { scope } = destination;
+  const next = { source, path };
+  const recorded = destination.lock?.skills[name] ?? { ...next, integrity };
+  for (const folder of await targetPaths(name, destination)) {
+    if (!(await isRealDirectory(folder)) || (await integrityOfDir(folder)) === integrity) continue;
+    const verdict = await canGo({ name, ...recorded }, { scope, folders: [folder], next });
+    if (verdict.kind === "goes") continue;
+    if (verdict.kind === "only-copy") {
+      throw new Error(
+        `not written, because ${displayPath(folder)} is the only copy of a skill from another source.\n${asideRemedy(folder)}`,
+      );
+    }
+    const command = nikCommand("remove", [name], [scope === "global" ? "-g" : "-p"]);
+    throw new Error(
+      `not written, because another skill lies in ${displayPath(verdict.inside)}.\nRun \`${command}\` to stop tracking it and keep the files.`,
+    );
+  }
+};
+
 const place = async (
   name: string,
   files: SkillFile[],
@@ -222,6 +279,9 @@ const place = async (
   const { scope } = destination;
   const { integrity } = entry;
   const checkFor = await checksFor(name, destination, integrity);
+  // A real folder with the right files and more, such as the `.git` of a skill you wrote.
+  const isUpToDate = async (path: string): Promise<boolean> =>
+    !destination.createOnly && (await isRealDirectory(path)) && (await holdsMore(path, integrity));
   if (destination.kind === "link") {
     const canonical = canonicalPath(name, scope);
     if (destination.createOnly || !(await holdsMore(canonical, integrity))) {
@@ -242,6 +302,7 @@ const place = async (
     const { agents, managed } = destination;
     for (const agent of agents) {
       const path = skillPath(name, scope, agent);
+      if (await isUpToDate(path)) continue;
       const replaces = managed.includes(agent) && (checkFor(path) ?? true);
       await placed.write(path, integrity, () => copySkill(name, files, scope, agent, replaces));
     }
@@ -250,7 +311,9 @@ const place = async (
     const { root, managed } = destination;
     const path = await pathCopyTarget(name, root);
     const replaces = managed && (checkFor(path) ?? true);
-    await placed.write(path, integrity, () => writePathCopy(name, files, root, replaces));
+    if (!(await isUpToDate(path))) {
+      await placed.write(path, integrity, () => writePathCopy(name, files, root, replaces));
+    }
     Object.assign(entry, { copy: true, copyPath: root });
   }
 };
@@ -304,6 +367,10 @@ export const applySkill = async (plan: ApplyPlan, destination: Destination): Pro
   }
 
   const { integrity, restored, files } = await ensureStoreEntry(plan);
+  if (destination.kind === "link" && !destination.managed) {
+    await refuseUntrackedCanonical(plan, destination.scope, integrity);
+  }
+  await refuseLoss(plan, integrity, destination);
   const previous = destination.lock?.skills[plan.name];
   const entry = entryOf(plan, integrity);
 

@@ -16,6 +16,8 @@ const ProofSchema = z.object({
   inode: z.string(),
   born: z.string(),
   integrity: z.string().regex(INTEGRITY).optional(),
+  // The source and path of the skill, as in the lockfile entry that this directory was written for.
+  from: z.object({ source: z.string(), path: z.string() }).optional(),
 });
 
 const RecordSchema = z.object({
@@ -108,18 +110,24 @@ export const recordSkill = async (
   scope: Scope,
   name: string,
   label: string,
-  { copy, copyPath }: Pick<LockEntry, "copy" | "copyPath">,
+  entry: Partial<Pick<LockEntry, "source" | "path" | "integrity" | "copy" | "copyPath">>,
   written: WrittenPlace[],
 ): Promise<void> => {
   try {
     const before = await readFileOf(scope, name);
     if (before === null) return;
     const proofs = new Map<string, Proof>();
-    if (before?.name === name) for (const proof of before.written) proofs.set(proof.path, proof);
+    const { source, path: skillPath, copy, copyPath } = entry;
+    const from = source === undefined ? {} : { from: { source, path: skillPath ?? "" } };
+    for (const proof of before?.name === name ? before.written : []) {
+      // The entry has this content too, so its source is as good, and the old one may be gone.
+      const isSame = proof.integrity !== undefined && proof.integrity === entry.integrity;
+      proofs.set(proof.path, isSame ? { ...proof, ...from } : proof);
+    }
     for (const { path, identity, integrity } of written) {
       if (identity === undefined) continue;
       const place = await provenPath(scope, path);
-      proofs.set(place, { path: place, ...identity, ...(integrity ? { integrity } : {}) });
+      proofs.set(place, { path: place, ...identity, ...(integrity ? { integrity, ...from } : {}) });
     }
     const skill = { version: 1, scope, name, label, copy, copyPath };
     const record = { ...skill, written: [...proofs.values()] };
@@ -140,6 +148,23 @@ export const endProofs = async (scope: Scope, name: string): Promise<void> => {
   }
 };
 
+// For files that stay when their entry goes. A record that this version can't see or read may still
+// hold their proof, and a later run that can would delete them, so this throws for one too.
+export const retireProofs = async (scope: Scope, name: string): Promise<void> => {
+  const path = recordPath(scope, name);
+  if (!(await isReachable(scope))) {
+    throw new Error(
+      `cannot delete ${tildify(path)}: a folder on the way is a symlink\nPut the real folder there, or delete the symlink. Then run the command again.`,
+    );
+  }
+  await endProofs(scope, name);
+  const stats = await statsOf(path);
+  if (stats === undefined || (stats.isFile() && parsed(await readFile(path, "utf8")))) return;
+  throw new Error(
+    `cannot delete ${tildify(path)}: this version of nik cannot read it\nDelete it yourself. Then run the command again.`,
+  );
+};
+
 export const forgetSkill = async (scope: Scope, name: string): Promise<void> => {
   if ((await recordOf(scope, name)) === undefined) return;
   await rm(recordPath(scope, name), { force: true }).catch(() => undefined);
@@ -154,6 +179,23 @@ const proofAt = async (
   const place = await provenPath(scope, path);
   const proof = record?.written.find((written) => written.path === place);
   return proof && sameIdentity(proof, await identityOf(at)) ? proof : undefined;
+};
+
+export interface Origin {
+  source: string;
+  path: string;
+  integrity: string;
+}
+
+// What niksi wrote at `path`, when that directory is still there, edited or not. The lockfile can
+// name another version or another source by now.
+export const originOf = async (
+  scope: Scope,
+  name: string,
+  path: string,
+): Promise<Origin | undefined> => {
+  const proof = await proofAt(scope, await recordOf(scope, name), path, path);
+  return proof?.integrity && proof.from ? { ...proof.from, integrity: proof.integrity } : undefined;
 };
 
 // `unchanged` is the only state in which niksi replaces or removes files without a question.

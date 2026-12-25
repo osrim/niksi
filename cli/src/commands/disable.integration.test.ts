@@ -738,3 +738,32 @@ test("enable restores nothing from a source that niksi.json does not allow", asy
     links: [join(project, ".claude", "skills", "alpha")],
   });
 });
+
+test("disable refuses to delete the only copy, and disables the rest of the batch", async () => {
+  const { project, source } = await setup("only-copy");
+  await makeSkill(source, "alpha");
+  await makeSkill(`${source}-gone`, "bravo");
+  await makeSkill(join(project, ".claude", "skills"), "notes");
+  expect((await runCli(project, "adopt", "--all", "-p", "-y")).exitCode).toBe(0);
+  await addLink(project, source, "alpha");
+  await addLink(project, `${source}-gone`, "bravo");
+  await rm(`${source}-gone`, { recursive: true });
+  await writeFile(join(project, ".claude", "skills", "notes", "todo.txt"), "edited since\n");
+
+  const result = await runCli(project, "disable", "--all", "-y");
+
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).not.toContain("Disabling discards those edits");
+  expect(existsSync(join(project, ".claude", "skills", "notes", "todo.txt"))).toBe(true);
+  expect(existsSync(join(project, ".claude", "skills", "bravo", "SKILL.md"))).toBe(true);
+  expect(existsSync(join(project, ".claude", "skills", "alpha"))).toBe(false);
+  const lock = await readLockJson(project);
+  expect(Object.keys(lock).toSorted()).toEqual(["alpha", "bravo", "notes"]);
+  expect(Object.keys(lock).filter((name) => lock[name]!.disabled === true)).toEqual(["alpha"]);
+  const listed = JSON.parse((await runCli(project, "list", "--json")).stdout).skills;
+  expect(listed).toMatchObject([
+    { name: "alpha", state: "disabled" },
+    { name: "bravo", state: "installed" },
+    { name: "notes", state: "modified" },
+  ]);
+});

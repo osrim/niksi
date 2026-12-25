@@ -20,6 +20,8 @@ import { integrityOf } from "../skill/integrity.ts";
 import {
   directoryState,
   endProofs,
+  originOf,
+  retireProofs,
   forgetSkill,
   readRecord,
   recordOf,
@@ -32,6 +34,8 @@ import { identityOf } from "./target.ts";
 
 const FILES: SkillFile[] = [{ path: "SKILL.md", content: Buffer.from("hello\n"), mode: "100644" }];
 const COPY = { copy: true as const };
+
+const OTHER = `sha256-${"A".repeat(43)}=`;
 
 let tmp: string;
 let root: string;
@@ -157,6 +161,31 @@ test("a place keeps its proof until niksi writes it again or it becomes the user
   expect([await stateOf(dir), await stateOf(other)]).toEqual(["not-created", "not-created"]);
 });
 
+const from = (source: string, integrity: string): object => ({ source, path: "demo", integrity });
+
+test("each directory keeps the source that wrote it, until another source has its content", async () => {
+  const dir = join(root, ".claude", "skills", "demo");
+  const other = join(root, ".agents", "skills", "demo");
+  const first = await write(dir);
+  const second = { ...(await write(other)), integrity: OTHER };
+  const recordFrom = (source: string, integrity: string, written: WrittenPlace[]): Promise<void> =>
+    recordSkill("project", "demo", "", from(source, integrity), written);
+  const origins = (): Promise<unknown[]> =>
+    Promise.all([dir, other].map((path) => originOf("project", "demo", path)));
+
+  await recordFrom("local:/a", first.integrity!, [first]);
+  await recordFrom("local:/b", OTHER, [second]);
+  expect(await origins()).toEqual([from("local:/a", first.integrity!), from("local:/b", OTHER)]);
+
+  await writeFile(join(dir, "SKILL.md"), "edited\n");
+  await recordFrom("local:/c", first.integrity!, []);
+  expect(await origins()).toEqual([from("local:/c", first.integrity!), from("local:/b", OTHER)]);
+
+  await rename(dir, join(root, "aside"));
+  await write(dir);
+  expect((await origins())[0]).toBeUndefined();
+});
+
 test("two agent directories that are one place share the last proof", async () => {
   await mkdir(join(root, ".claude", "skills"), { recursive: true });
   await mkdir(join(root, ".agents"));
@@ -206,6 +235,24 @@ test.skipIf(process.getuid?.() === 0).each([
 
   expect((ended as Error).message).toContain("installed/demo.json");
   expect(await stateOf(dir)).toBe("unchanged");
+});
+
+test("retireProofs deletes a record, and throws for one that it can't see or read", async () => {
+  const dir = join(root, ".claude", "skills", "demo");
+  await record([await write(dir)]);
+  await retireProofs("project", "demo");
+  await retireProofs("project", "demo");
+  expect(await names()).toEqual([]);
+
+  await plant("demo.json", JSON.stringify({ version: 2 }));
+  await expect(retireProofs("project", "demo")).rejects.toThrow("cannot read it");
+  await rm(join(folder, "demo.json"));
+
+  await record([await write(dir)]);
+  await rename(folder, `${folder}-real`);
+  await symlink(`${folder}-real`, folder);
+  await expect(retireProofs("project", "demo")).rejects.toThrow("is a symlink");
+  expect(existsSync(join(`${folder}-real`, "demo.json"))).toBe(true);
 });
 
 test("a scope neither reads, writes, nor forgets the record of the other scope", async () => {

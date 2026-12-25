@@ -191,6 +191,49 @@ test("removeLeftovers names every copy when the last write covered fewer agents"
   ]);
 });
 
+const localSkill = async (name: string, lock?: Lockfile): Promise<string> => {
+  const dir = at("..", `sources-${count}`, name);
+  await writeSkill(dir);
+  await applySkill(
+    {
+      name,
+      source: "local:/",
+      path: dir.slice(1),
+      revision: { track: "auto" },
+      files: () => Promise.resolve(FILES),
+    },
+    lock ? { ...LINK, lock } : LINK,
+  );
+  return dir;
+};
+
+test("removeLeftovers keeps a dropped skill that has no local source elsewhere", async () => {
+  await localSkill("plain");
+  await rename(await localSkill("gone"), at("moved"));
+  await writeFile(join(await localSkill("changed"), "SKILL.md"), "newer\n");
+  const linked = await localSkill("linked");
+  await rm(join(linked, "SKILL.md"));
+  await symlink(at(".niksi", "skills", "linked", "SKILL.md"), join(linked, "SKILL.md"));
+
+  expect(await kinds()).toEqual([
+    ["changed", "removed"],
+    ["gone", "only-copy"],
+    ["linked", "only-copy"],
+    ["plain", "removed"],
+  ]);
+
+  expect(await readFile(join(linked, "SKILL.md"), "utf8")).toBe("hello\n");
+  expect(await read(".claude", "skills", "gone", "SKILL.md")).toBe("hello\n");
+});
+
+test("removeLeftovers keeps a disabled skill whose local source is gone", async () => {
+  const lock = emptyLock();
+  await rename(await localSkill("demo", lock), at("moved"));
+  lock.skills["demo"]!.disabled = true;
+
+  expect(await kinds(lock)).toEqual([["demo", "only-copy"]]);
+});
+
 test("removeLeftovers names the old link of a skill that became a path copy", async () => {
   await apply({ ...LINK, agents: ["claude"] });
   await apply(PATH_COPY);

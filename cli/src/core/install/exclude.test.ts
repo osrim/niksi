@@ -150,7 +150,12 @@ test("a leftover hides the link niksi made, and not one the user made beside it"
 
 test("outside a git repo nothing is written", async () => {
   await repo(false);
-  expect(await syncExcludes()).toEqual({ previous: [], patterns: [], changed: false });
+  expect(await syncExcludes()).toEqual({
+    previous: [],
+    patterns: [],
+    kept: [],
+    changed: false,
+  });
 });
 
 test("a sibling worktree's entries survive a sync from this one", async () => {

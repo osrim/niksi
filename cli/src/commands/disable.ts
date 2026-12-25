@@ -1,14 +1,14 @@
-import { loadLock, recordLinkAgents, splitDisabled } from "../core/install/lockfile.ts";
 import { nikCommand } from "../core/shell-word.ts";
+import { loadLock, recordLinkAgents, splitDisabled } from "../core/install/lockfile.ts";
+import { innermostFirst, inspectAll, lookAgain, type Verdict } from "../core/install/can-go.ts";
 import {
-  editedSkills,
-  holdsOwnSource,
   installedSkills,
   occupiedLocationAgents,
   locationsOf,
   removeInstalledSkill,
 } from "../core/install/destination.ts";
-import { resolveScope, scopeFlag, type ScopeOptions } from "../core/install/scope.ts";
+import { displayPath } from "../core/install/link.ts";
+import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { noteReferrers } from "../ui/deps.ts";
 import { confirm, landAndClose } from "../ui/flow.ts";
 import { countLine } from "../ui/recap.ts";
@@ -16,7 +16,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { selectRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { intro, outro, noteInFrame } from "../ui/prompt.ts";
-import { emptyScopeMessage, reportModified } from "../ui/status.ts";
+import { changedError, emptyScopeMessage, removeCommand, reportModified } from "../ui/status.ts";
 import { joinText, safe, skillName } from "../ui/style.ts";
 
 export const help: CommandHelp = {
@@ -34,6 +34,13 @@ interface DisableOptions extends ScopeOptions {
   all?: boolean;
   yes?: boolean;
 }
+
+const whyNot = (verdict: Exclude<Verdict, { kind: "goes" }>): string => {
+  if (verdict.kind === "holds-skill") {
+    return `another skill lies in ${displayPath(verdict.inside)}, so disabling would delete it.`;
+  }
+  return "no other source, so disabling would delete the only copy.";
+};
 
 export const run = async (args: string[], options: DisableOptions): Promise<void> => {
   const scope = resolveScope(options, noteInFrame) ?? "project";
@@ -59,12 +66,13 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
 
   const agents = new Set(names.flatMap((name) => occupiedLocationAgents(locations.get(name)!)));
   await refuseUnsafeSkillsDirs(scope, agents);
-  const edited = await editedSkills(
-    skills.filter((skill) => names.includes(skill.name)),
-    scope,
+  const chosen = skills.filter(({ name }) => names.includes(name));
+  const seen = await inspectAll(chosen, scope, []);
+  const edited = [...seen].flatMap(([name, look]) =>
+    "verdict" in look && look.verdict.kind === "goes" && look.edited ? [name] : [],
   );
-  if (edited.size > 0) {
-    reportModified([...edited], "Disabling discards those edits and cannot be undone.");
+  if (edited.length > 0) {
+    reportModified(edited, "Disabling discards those edits and cannot be undone.");
   }
   await noteReferrers(skills, names);
 
@@ -79,14 +87,20 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
   }
 
   await landAndClose({
-    items: names,
-    name: (name) => name,
-    apply: async (name) => {
+    items: await innermostFirst(chosen, scope),
+    name: ({ name }) => name,
+    apply: async (skill) => {
+      const { name } = skill;
       const location = locations.get(name)!;
       const entry = loaded.lock.skills[name]!;
-      if (await holdsOwnSource({ name, ...entry }, scope)) {
+      const verdict = await lookAgain(skill, scope, { seen: seen.get(name)! });
+      if (verdict.kind === "changed") {
+        const flag = scope === "global" ? "-g" : "-p";
+        throw changedError(nikCommand("disable", [name], [flag]));
+      }
+      if (verdict.kind !== "goes") {
         throw new Error(
-          `its files are its own source, so disabling would delete them.\nRun \`${nikCommand("remove", [name], [scopeFlag(scope).trim()])}\` to delete it, or keep it enabled.`,
+          `${whyNot(verdict)}\nRun \`${removeCommand(name, scope)}\` to stop tracking it and keep the files, or keep it enabled.`,
         );
       }
       await removeInstalledSkill(name, scope, location);

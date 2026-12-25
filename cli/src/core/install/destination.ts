@@ -150,14 +150,18 @@ export const modifiedSkills = (skills: InstalledSkill[], scope: Scope): Promise<
 
 // Modified skills with a directory that niksi can't prove it wrote as it is, so replacing it can
 // lose edits.
-export const editedSkills = (skills: InstalledSkill[], scope: Scope): Promise<Set<string>> =>
-  namesWhere(skills, async (skill) => {
+export const editedSkills = (skills: InstalledSkill[], scope: Scope): Promise<Set<string>> => {
+  const isEdited = async (skill: InstalledSkill): Promise<boolean> => {
     const recorded = await recordOf(scope, skill.name);
     for (const path of await differingPaths(skill, scope)) {
       if ((await directoryState(scope, recorded, path)) !== "unchanged") return true;
     }
     return false;
-  });
+  };
+  // One folder that can't be read must not stop the batch. Each write reads the folder again first,
+  // so it fails for this skill alone.
+  return namesWhere(skills, (skill) => isEdited(skill).catch(() => false));
+};
 
 // True when every place `install` would write already holds the recorded content.
 export const skillInPlace = async (
@@ -210,10 +214,15 @@ export const recordedPaths = async (skill: InstalledSkill, scope: Scope): Promis
   return placement.agents.map((agent) => skillPath(skill.name, scope, agent));
 };
 
-export const localSourceDir = async (skill: InstalledSkill): Promise<string | undefined> =>
-  skill.source.startsWith(LOCAL_PREFIX)
-    ? await realpathOrNearest(join(coordinateFor(skill.source), skill.path))
-    : undefined;
+export const localSourcePath = (
+  skill: Pick<InstalledSkill, "source" | "path">,
+): string | undefined =>
+  skill.source.startsWith(LOCAL_PREFIX) ? join(coordinateFor(skill.source), skill.path) : undefined;
+
+export const localSourceDir = async (skill: InstalledSkill): Promise<string | undefined> => {
+  const path = localSourcePath(skill);
+  return path === undefined ? undefined : await realpathOrNearest(path);
+};
 
 // `nik adopt` records a skill with no known source as its own source. Deleting it deletes both.
 export const holdsOwnSource = async (skill: InstalledSkill, scope: Scope): Promise<boolean> => {
@@ -245,7 +254,9 @@ export const addDestination = (
   }
   const copy = entry ? placementOf(entry).kind === "agent-copy" : dest.copy;
   if (copy) return { kind: "agent-copy", scope, agents, lock, managed: entry?.agents ?? [] };
-  return { kind: "link", scope, agents, lock };
+  const managed =
+    entry !== undefined && entry.disabled !== true && placementOf(entry).kind === "link";
+  return { kind: "link", scope, agents, lock, managed };
 };
 
 export const updateDestination = async (
@@ -259,7 +270,7 @@ export const updateDestination = async (
     const agents =
       held.size > 0 ? AGENT_IDS.filter((agent) => held.has(agent)) : defaultAgents(scope);
     return {
-      destination: { kind: "link", scope, lock, agents },
+      destination: { kind: "link", scope, lock, agents, managed: true },
       defaulted: held.size === 0,
     };
   }
@@ -314,7 +325,8 @@ export const installDestination = async (
   if (skill.disabled === true) return releasedDestination(skill, scope, chosen);
   const placement = placementOf(skill);
   if (placement.kind === "link") {
-    return { kind: "link", scope, agents: placement.agents.length > 0 ? placement.agents : chosen };
+    const agents = placement.agents.length > 0 ? placement.agents : chosen;
+    return { kind: "link", scope, agents, managed: true };
   }
   if (placement.kind === "agent-copy") {
     const state = await copyState(skill.name, skill.integrity, scope, placement.agents);

@@ -1,6 +1,7 @@
 import { lstat } from "node:fs/promises";
 import type { Scope } from "../paths.ts";
 import { AGENT_IDS } from "./agents.ts";
+import { canGo } from "./can-go.ts";
 import { installedSkills, localSourceDir, recordedPaths } from "./destination.ts";
 import {
   directoriesOf,
@@ -19,7 +20,7 @@ import { isInside, present, realpathOrNearest } from "./target.ts";
 
 // Why niksi left a skill on disk, with the paths to look at. For `source`, the skills that need it.
 type Kept = {
-  kind: "edited" | "not-created" | "copied" | "linked" | "source" | "interrupted";
+  kind: "edited" | "not-created" | "copied" | "linked" | "source" | "only-copy" | "interrupted";
   paths: string[];
 };
 
@@ -159,6 +160,12 @@ const settle = async (
   if (foreign.length > 0) return { kind: "linked", paths: foreign };
   const readers = await skillsReadFrom(canonical, scope, lock);
   if (readers.length > 0) return { kind: "source", paths: readers };
+  if (present(canonical)) {
+    // The state is unchanged, so the proof says what this folder is.
+    const skill = { name, source: "", path: "", integrity: "" };
+    const { kind } = await canGo(skill, { scope, folders: [canonical] });
+    if (kind !== "goes") return { kind: "only-copy", paths: linked };
+  }
   return remove(scope, record, links);
 };
 

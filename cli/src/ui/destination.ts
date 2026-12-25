@@ -300,12 +300,20 @@ export const warnLinkCollisions = (
   }
 };
 
-export const excludeChange = (previous: string[], patterns: string[]): string | null => {
+export const excludeChange = (
+  previous: string[],
+  patterns: string[],
+  kept: string[] = [],
+): string | null => {
   const hid = patterns.filter((pattern) => !previous.includes(pattern)).length;
   const unhid = previous.filter((pattern) => !patterns.includes(pattern)).length;
+  const stopped = [
+    ...(unhid > kept.length ? [plural(unhid - kept.length, "removed link")] : []),
+    ...(kept.length > 0 ? [plural(kept.length, "kept link")] : []),
+  ];
   const parts = [
     ...(hid > 0 ? [`hid ${plural(hid, "new link")}`] : []),
-    ...(unhid > 0 ? [`stopped hiding ${plural(unhid, "removed link")}`] : []),
+    ...(unhid > 0 ? [`stopped hiding ${stopped.join(" and ")}`] : []),
   ];
   if (parts.length === 0) return null;
   const sentence = parts.join(" and ");
@@ -319,6 +327,6 @@ export const hideLinksFromGit = async (scope: Scope, { announce = true } = {}): 
     return null;
   });
   if (!sync?.changed || !announce) return;
-  const change = excludeChange(sync.previous, sync.patterns);
+  const change = excludeChange(sync.previous, sync.patterns, sync.kept);
   if (change !== null) log.info(change);
 };

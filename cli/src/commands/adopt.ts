@@ -169,7 +169,7 @@ const landAdopted = async (
     name: ({ item }) => item.skill.name,
     apply: async (review) => {
       const { item, findings } = review;
-      await adoptSkill(planOf(review), loaded.lock);
+      await adoptSkill(planOf(review), report.scope, loaded.lock);
       report.skills.push({
         kind: "landed",
         name: item.skill.name,

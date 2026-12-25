@@ -68,7 +68,7 @@ export const recordLinkAgents = (entry: LockEntry, agents: AgentId[]): void => {
 };
 
 // Skill names such as `__proto__` and `constructor` are valid, so tables keyed by them have no prototype.
-const skillTable = <T>(): Record<string, T> => Object.create(null) as Record<string, T>;
+export const skillTable = <T>(): Record<string, T> => Object.create(null) as Record<string, T>;
 
 export const emptyLock = (): Lockfile => ({ lockfileVersion: 2, skills: skillTable() });
 
@@ -170,6 +170,8 @@ const SOURCE_SHAPES = [
 const hasNormalizedSegments = (path: string): boolean =>
   path.split("/").every((segment) => !["", ".", ".."].includes(segment));
 
+export const INTEGRITY = /^sha256-[A-Za-z0-9+/]{43}=$/u;
+
 const RULE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
 const ReviewSchema = z
@@ -205,7 +207,7 @@ const ENTRY_FIELDS = {
   }),
   integrity: z
     .string({ error: "missing integrity" })
-    .regex(/^sha256-[A-Za-z0-9+/]{43}=$/u, { error: "integrity must be sha256-<base64>" }),
+    .regex(INTEGRITY, { error: "integrity must be sha256-<base64>" }),
   source: z.string().refine((source) => SOURCE_SHAPES.some((shape) => shape.test(source)), {
     error: "source must be local:<path>, an https, ssh, or file URL, or user@host:path",
   }),

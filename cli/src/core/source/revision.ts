@@ -37,6 +37,10 @@ export interface Labelled {
 export const displayLabel = (entry: Labelled): string =>
   entry.pinnedAs ?? entry.tag ?? shortId(entry);
 
+// Empty for a local source: its integrity is no revision.
+export const revisionLabel = ({ pinnedAs, tag, commit = "" }: Labelled): string =>
+  pinnedAs ?? tag ?? commit.slice(0, 8);
+
 // A source that keeps committing to its branch long after its latest stable tag no longer releases.
 const ABANDONED_TAG_SECONDS = 365 * 86_400;
 

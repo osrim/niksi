@@ -42,7 +42,7 @@ cli/src/
     source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match
     skill/           files, frontmatter, integrity, dependency mentions, Markdown map
     scan/            the skill file reader, scan rules, findings, and per-rule fixtures
-    install/         scope, agents, store, target checks, links, path copies, replacement, destination, lockfile, unmanaged skills, adoption
+    install/         scope, agents, store, target checks, links, path copies, replacement, destination, lockfile, install record, leftovers, unmanaged skills, adoption
 ```
 
 `core/source/` and `core/install/` are siblings. Runtime imports point from `install/` to `source/` only. Source adapters may type-import installed skill data. Commands and UI combine the two.
@@ -124,6 +124,13 @@ Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFi
 `core/install/destination.ts` gives commands the installed location, filesystem path, state, apply destination, and removal operation. Commands do not read `agents` or `copyPath` to decide placement.
 
 `adopt` does not use `applySkill`. `core/install/unmanaged.ts` finds skill directories in agent skills directories that the lockfile does not record. `core/source/provenance.ts` reads where `gh skill` and `npx skills` say a skill came from, and `core/source/match.ts` compares the files with the past contents of that source from `Source.history`. `adoptSkill` in `core/install/adopt.ts` records an agent copy entry for the directories on disk. It writes a file only to replace the `SKILL.md` of a `gh skill` copy.
+
+`core/install/install-record.ts` owns `installed.json`, the record of what niksi last wrote in this checkout. `applySkill` and `adoptSkill` record a skill, and `removeInstalledSkill` forgets it, so every command that writes keeps the record true. A failed record write never fails the skill: a stale record only costs a question.
+
+- `editedSkills` in `destination.ts` counts a skill as edited when its files match neither the lockfile nor the record. `install`, `update`, `remove`, and `disable` use it before they discard files. `modifiedSkills` compares with the lockfile alone, for `list`.
+- `removeLeftovers` in `leftovers.ts` removes what the lockfile dropped or disabled, for `install`. It runs after the restore question, so cancelling leaves everything in place, and before the restore.
+
+The record is untrusted input, because a repository can commit one. It never names a path to delete: `placementDirs` works out each path from the skill name and the placement, with the checks of the lockfile. A directory goes only when its inode number is in the record, its files match the recorded integrity, and it holds nothing that integrity skips. A link goes only when it leads to the skill's own canonical copy. A symlinked `.niksi`, `.niksi/skills`, or `installed.json` counts as no record.
 
 `core/install/apply.ts` refuses unmanaged targets and ensures that a store entry exists. It then applies the destination's placement.
 

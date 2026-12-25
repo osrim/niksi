@@ -308,13 +308,13 @@ export const excludeChange = (previous: string[], patterns: string[]): string | 
   return `${sentence[0]!.toUpperCase()}${sentence.slice(1)} from Git (.git/info/exclude).`;
 };
 
-export const hideLinksFromGit = async (scope: Scope): Promise<void> => {
+export const hideLinksFromGit = async (scope: Scope, { announce = true } = {}): Promise<void> => {
   if (scope !== "project") return;
   const sync = await syncExcludes().catch((e: Error) => {
     logWarn(safe`could not update .git/info/exclude: ${block(e.message)}`);
     return null;
   });
-  if (!sync?.changed) return;
+  if (!sync?.changed || !announce) return;
   const change = excludeChange(sync.previous, sync.patterns);
   if (change !== null) log.info(change);
 };

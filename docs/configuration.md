@@ -61,7 +61,16 @@ Editing a linked skill changes it for every linked agent.
 
 `niksi` won't write to a skills directory that lands inside its data directory (`NIKSI_HOME`, or `~/.local/share/niksi` by default, see [Paths](#paths)). In project scope, it also won't write to one that lands inside a global skills directory from the table above. This covers a project `.claude` that links to `~/.claude`, a project inside a global skills directory, and `-p` run from your home directory, where `.claude/skills` is `~/.claude/skills`. `add`, `install`, `enable`, `remove`, and `disable` check every skills directory they will touch first, and exit `1` before they change any skill, so one refused directory stops the whole selection. When a symlink causes the overlap, the error names it so you can remove it. Otherwise, run project installs from a project outside that directory, and point global agent directories outside the data directory.
 
-In project scope, `.niksi/.gitignore` keeps the skill directories out of Git. Links in the agents' skills directories are hidden with `.git/info/exclude`, in a block that `niksi` rebuilds after every write. Commit `niksi-lock.json`. Copies made with `--copy` can be committed.
+In project scope, `.niksi/.gitignore` keeps the skill directories and the [install record](#install-record) out of Git. Links in the agents' skills directories are hidden with `.git/info/exclude`, in a block that `niksi` rebuilds after every write. Commit `niksi-lock.json`. Copies made with `--copy` can be committed.
+
+## Install record
+
+`niksi` keeps a record of what it last wrote: `.niksi/installed.json` in a project, and `installed.json` in the [data directory](#paths) for the global scope. It holds the integrity, the revision, and the place of each skill. [`nik install`](commands.md#install) reads it to tell an old copy from one you edited.
+
+- Each checkout has its own record, so two worktrees never share one. Don't commit it: `.niksi/.gitignore` already hides it.
+- The record is not the lockfile. `niksi-lock.json` says what your team wants, and the record says what is on this machine.
+- `niksi` does not trust the record. It also holds the inode number of each directory `niksi` created, so a record that came with a repository can't make `install` delete anything. `niksi` ignores the record when `.niksi`, `.niksi/skills`, or the record itself is a symlink.
+- You can delete it. `install` then asks before it replaces files that differ from the lockfile, until it has restored each skill once.
 
 ## Path copies
 

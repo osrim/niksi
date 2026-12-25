@@ -11,7 +11,12 @@ import {
   type ProjectConfig,
 } from "../core/project-config.ts";
 import type { RunReport, SkillOutcome } from "../core/run-report.ts";
-import { COMMIT_HASH, displayLabel, type Labelled } from "../core/source/revision.ts";
+import {
+  COMMIT_HASH,
+  displayLabel,
+  revisionLabel,
+  type Labelled,
+} from "../core/source/revision.ts";
 import { checkScopeFlags, type ScopeOptions } from "../core/install/scope.ts";
 import {
   describeAge,
@@ -507,7 +512,5 @@ const extendSkill = async (
     },
     addDestination(entry, { ...context, agents, restore: context.restore.has(skill.name) }),
   );
-  // The recap groups skills by revision, so a local entry's integrity is no label here.
-  const label = entry.pinnedAs ?? entry.tag ?? (entry.commit ?? "").slice(0, 8);
-  return { ...applied, integrity: entry.integrity, label };
+  return { ...applied, integrity: entry.integrity, label: revisionLabel(entry) };
 };

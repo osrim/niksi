@@ -14,10 +14,12 @@ import {
   skillPath,
   unlinkSkill,
 } from "./link.ts";
+import { forgetSkill, placementDirs, readRecord } from "./install-record.ts";
 import { placementOf, type LockEntry, type Lockfile } from "./lockfile.ts";
 import type { Scope } from "../paths.ts";
 import { pathCopyDisplay, pathCopyState, pathCopyTarget, removePathCopy } from "./path-copy.ts";
 import { realpathOrNearest } from "./target.ts";
+import { integrityOfDir } from "../skill/integrity.ts";
 import { coordinateFor, LOCAL_PREFIX } from "../source/index.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -126,28 +128,38 @@ export const lackingAgents = async (
   chosen: AgentId[],
 ): Promise<AgentId[]> => (await shortfallOf(skill, scope, chosen)).agents;
 
-export const modifiedSkills = async (
+const differs = async (
+  skill: InstalledSkill,
+  scope: Scope,
+  known: (string | undefined)[],
+): Promise<boolean> => {
+  if (skill.disabled === true) return false;
+  for (const path of await recordedPaths(skill, scope)) {
+    if (existsSync(path) && !known.includes(await integrityOfDir(path))) return true;
+  }
+  return false;
+};
+
+const namesWhere = async (
+  skills: InstalledSkill[],
+  test: (skill: InstalledSkill) => Promise<boolean>,
+): Promise<Set<string>> => {
+  const hits = await Promise.all(skills.map(test));
+  return new Set(skills.filter((_, index) => hits[index]).map(({ name }) => name));
+};
+
+export const modifiedSkills = (skills: InstalledSkill[], scope: Scope): Promise<Set<string>> =>
+  namesWhere(skills, (skill) => differs(skill, scope, [skill.integrity]));
+
+// Modified skills whose files niksi did not write either, so replacing them loses edits.
+export const editedSkills = async (
   skills: InstalledSkill[],
   scope: Scope,
 ): Promise<Set<string>> => {
-  const hits = await Promise.all(
-    skills.map(async (skill) => {
-      if (skill.disabled === true) return null;
-      const placement = placementOf(skill);
-      if (placement.kind === "link") {
-        return (await dirModified(canonicalPath(skill.name, scope), skill.integrity))
-          ? skill.name
-          : null;
-      }
-      if (placement.kind === "agent-copy") {
-        const state = await copyState(skill.name, skill.integrity, scope, placement.agents);
-        return state.modified.length > 0 ? skill.name : null;
-      }
-      const state = await pathCopyState(skill.name, skill.integrity, placement.copyPath);
-      return state.modified ? skill.name : null;
-    }),
+  const record = await readRecord(scope);
+  return namesWhere(skills, (skill) =>
+    differs(skill, scope, [skill.integrity, record[skill.name]?.integrity]),
   );
-  return new Set(hits.filter((name): name is string => name !== null));
 };
 
 // True when every place `install` would write already holds the recorded content.
@@ -193,12 +205,8 @@ export const installedPaths = async (skill: InstalledSkill, scope: Scope): Promi
   );
 };
 
-const recordedPaths = async (skill: InstalledSkill, scope: Scope): Promise<string[]> => {
-  const placement = placementOf(skill);
-  if (placement.kind === "link") return [canonicalPath(skill.name, scope)];
-  if (placement.kind === "path-copy") return [await pathCopyTarget(skill.name, placement.copyPath)];
-  return placement.agents.map((agent) => skillPath(skill.name, scope, agent));
-};
+const recordedPaths = (skill: InstalledSkill, scope: Scope): Promise<string[]> =>
+  placementDirs(skill.name, scope, placementOf(skill));
 
 // `nik adopt` records a skill with no known source as its own source. Deleting it deletes both.
 export const holdsOwnSource = async (skill: InstalledSkill, scope: Scope): Promise<boolean> => {
@@ -320,12 +328,11 @@ export const removeInstalledSkill = async (
 ): Promise<void> => {
   if (location.kind === "path-copy") {
     await removePathCopy(name, location.copyPath);
-    return;
-  }
-  if (location.kind === "agent-copy") {
+  } else if (location.kind === "agent-copy") {
     for (const agent of location.occupied) await removeCopy(name, scope, agent);
-    return;
+  } else {
+    for (const agent of location.occupied) await unlinkSkill(name, scope, agent);
+    await removeCanonical(name, scope);
   }
-  for (const agent of location.occupied) await unlinkSkill(name, scope, agent);
-  await removeCanonical(name, scope);
+  await forgetSkill(scope, name);
 };

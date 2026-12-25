@@ -33,7 +33,8 @@ Use these terms in code, docs, and output.
 | moved | Upstream revision changed but the skill files did not. | retagged, shifted |
 | rewritten | A pinned symbolic ref now resolves to a different commit. | retagged |
 | gone | The source no longer has the skill at its recorded path. | missing, deleted |
-| modified | Installed files differ from the locked integrity. | dirty, drift, tampered |
+| modified | Installed files differ from the locked integrity: someone edited them, or the lockfile moved. | dirty, drift, tampered |
+| edited | Modified, and the files also differ from what the install record says niksi last wrote. Only edited files need a question before they are replaced. | changed by hand, customized |
 | restored | Modified files replaced with locked content. | reset, repaired, reverted |
 
 ## Skills
@@ -57,6 +58,8 @@ Use these terms in code, docs, and output.
 | scope | `global` for one machine or `project` for one project root. | workspace, environment, context |
 | project root | Nearest parent with `niksi-lock.json`, a skills directory's root (`.agents`, `.claude`, `.opencode`, `.kiro`, `.cline`, `.qwen`), or `.git`. | workspace root, repo root, cwd |
 | lockfile entry | One skill's record in `niksi-lock.json`. | row, record |
+| install record | `installed.json` beside the canonical copies: the integrity, revision, and placement niksi last wrote for each skill in this checkout. Not the lockfile, and never committed. | state file, manifest, receipt |
+| leftover | Skill in the install record that the lockfile dropped or disabled since. `install` removes it unless it was edited or niksi did not create its files. | orphan, stale skill |
 | store | Download cache in `~/.local/share/niksi/store`. Installed skills do not depend on it. | cache, vault |
 | store entry | Cached directory in the store holding one skill at one integrity. Never a link target. | package dir, cache entry, snapshot |
 | materialize | Write skill files into a store entry and check the integrity. | download, cache, populate |
@@ -110,8 +113,8 @@ Use these terms in code, docs, and output.
 | accepted | Critical finding whose rule id the lockfile entry records in `review.acceptedRules`, because `add` or `update` approved it for that integrity. `audit` reports it, and it does not change the exit code. | ignored, waived, suppressed |
 | declined | The user answered no at the gate. The skill is skipped. | rejected, refused |
 | blocked | Critical findings, or warn findings under `denyWarn`, with no terminal to approve them and no flag to skip approval. In `update`, also a skill whose source the project policy doesn't allow. The skill is skipped and the command exits `3`. | refused, rejected |
-| kept your edits | Outcome of a modified skill that `install` did not restore, because the user answered no or there was no terminal to ask. The edits stay on disk, and the command exits `1`. | skipped, preserved |
-| skipped | Skill the command did not write: declined, blocked, modified without consent, or failed. Output names the reason, never a bare `skipped`. | ignored, omitted |
+| kept your edits | Outcome of an edited skill that `install` did not restore, because the user answered no or there was no terminal to ask. The edits stay on disk, and the command exits `1`. | skipped, preserved |
+| skipped | Skill the command did not write: declined, blocked, edited and kept, or failed. Output names the reason, never a bare `skipped`. | ignored, omitted |
 | run report | Each skill's outcome in one batch, with its findings: landed (added, adopted, updated, or installed), declined, waiting, kept your edits, failed, or blocked. It gives the exit code of the run. For `update`, it also holds the skills the run left alone, and `update --report` renders from it. | summary, result set |
 | recap | The last lines of a batch command, rendered from the run report: the skills that need attention under one heading per outcome, the skills that landed as names (as counts in `install`), and one line of counts that agrees with the exit code. | summary, footer, outro |
 | project configuration | Committed `niksi.json` at the project root: the project's cooldown and project policy. Only project scope reads it. Code abbreviates it to project config. | project settings, workspace config |

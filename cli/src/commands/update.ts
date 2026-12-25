@@ -9,9 +9,9 @@ import {
   type Lockfile,
 } from "../core/install/lockfile.ts";
 import {
+  editedSkills,
   installedPath,
   installedSkills,
-  modifiedSkills,
   updateDestination,
   type InstalledSkill,
 } from "../core/install/destination.ts";
@@ -195,10 +195,10 @@ const updateScope = async (
   const skills = checkedSkills(scoped, selection, report);
   if (skills.length === 0) return "Nothing to update.";
 
-  const modified = await modifiedSkills(skills, scope);
-  if (modified.size > 0) {
+  const edited = await editedSkills(skills, scope);
+  if (edited.size > 0) {
     reportModified(
-      [...modified],
+      [...edited],
       safe`Updating one discards its edits. Run ${dim(`nik install${scopeFlag(scope)}`)} to restore it instead.`,
     );
   }

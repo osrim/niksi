@@ -52,7 +52,7 @@ test("adoptSkill records an agent copy and leaves matching files alone", async (
   const dir = join(tmp, "keep", "pdf");
   await writeCopy(dir, LOCAL);
   const lock = emptyLock();
-  await adoptSkill(plan([dir]), lock);
+  await adoptSkill(plan([dir]), "global", lock);
   expect(lock.skills["pdf"]).toEqual({
     source: "https://github.com/acme/skills",
     path: "skills/pdf",
@@ -77,7 +77,7 @@ test("adoptSkill writes the upstream SKILL.md into every copy and keeps every ot
     await writeFile(join(dir, "node_modules", "dep", "index.js"), "module.exports = 1;\n");
   }
   const lock = emptyLock();
-  await adoptSkill({ ...plan(dirs, UPSTREAM), root: "skills" }, lock);
+  await adoptSkill({ ...plan(dirs, UPSTREAM), root: "skills" }, "global", lock);
   for (const dir of dirs) {
     expect(await readFile(join(dir, "SKILL.md"), "utf8")).toBe("---\nname: pdf\n---\n\n# PDF\n");
     expect(await readFile(join(dir, ".git", "HEAD"), "utf8")).toBe("ref: refs/heads/main\n");
@@ -90,7 +90,7 @@ test("adoptSkill refuses a copy that changed since the scan, and a recorded name
   const dir = join(tmp, "changed", "pdf");
   await writeCopy(dir, skill("edited after the scan\n"));
   const lock = emptyLock();
-  await expect(adoptSkill(plan([dir], UPSTREAM), lock)).rejects.toThrow(
+  await expect(adoptSkill(plan([dir], UPSTREAM), "global", lock)).rejects.toThrow(
     "changed since the scan.\nRun nik adopt again.",
   );
   expect(lock.skills["pdf"]).toBeUndefined();
@@ -102,14 +102,14 @@ test("adoptSkill refuses a copy that changed since the scan, and a recorded name
     integrity: integrityOf(LOCAL),
     track: "auto",
   };
-  await expect(adoptSkill(plan([dir]), lock)).rejects.toThrow("already recorded");
+  await expect(adoptSkill(plan([dir]), "global", lock)).rejects.toThrow("already recorded");
 });
 
 test("adoptSkill records a skill named after an Object property", async () => {
   const dir = join(tmp, "object-property", "constructor");
   await writeCopy(dir, LOCAL);
   const lock = emptyLock();
-  await adoptSkill({ ...plan([dir]), name: "constructor" }, lock);
+  await adoptSkill({ ...plan([dir]), name: "constructor" }, "global", lock);
   expect(Object.keys(lock.skills)).toEqual(["constructor"]);
   expect(lock.skills["constructor"]?.integrity).toBe(integrityOf(LOCAL));
 });

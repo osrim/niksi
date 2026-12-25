@@ -94,7 +94,7 @@ nik install
 | ------------------------------- | ---------------------------------------------------------------------- |
 | `nik add <coordinate> [skills]` | Fetch a source, pick skills, review and scan them, write the lockfile. |
 | `nik adopt [skills]`            | Record skills that `gh skill`, `npx skills`, or you put on disk.       |
-| `nik install`                   | Restore every enabled skill in `niksi-lock.json`.                      |
+| `nik install`                   | Match `niksi-lock.json`: restore, update, and remove skills.           |
 | `nik update [skills]`           | Compare installed skills with upstream and review the diff.            |
 | `nik update --check`            | Show which skills have upstream updates. `--json` for scripts.         |
 | `nik remove [skills]`           | Remove installed skills and their lockfile entries.                    |

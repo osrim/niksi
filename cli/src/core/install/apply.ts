@@ -2,7 +2,15 @@ import { existsSync } from "node:fs";
 import { lstat, rm } from "node:fs/promises";
 import { AGENT_IDS, type AgentId } from "./agents.ts";
 import type { SkillFile } from "../skill/files.ts";
-import { placementOf, type LockEntry, type Lockfile, type Review } from "./lockfile.ts";
+import { holdsOwnSource } from "./destination.ts";
+import { recordSkill } from "./install-record.ts";
+import {
+  placementOf,
+  type LockEntry,
+  type Lockfile,
+  type Placement,
+  type Review,
+} from "./lockfile.ts";
 import {
   refuseUnmanaged,
   refusePresent,
@@ -15,7 +23,7 @@ import {
   writeCanonical,
 } from "./link.ts";
 import type { Scope } from "../paths.ts";
-import type { Revision } from "../source/revision.ts";
+import { revisionLabel, type Revision } from "../source/revision.ts";
 import { readDirFiles } from "../skill/files.ts";
 import { integrityOf } from "../skill/integrity.ts";
 import { materialize, storeEntryPath, type Materialized } from "./store.ts";
@@ -125,9 +133,10 @@ interface Created {
   ino: number;
 }
 
-// What one attempt wrote: work directories it could not remove, and the targets it created.
-class Placement {
+// What one attempt wrote: its targets, the ones it created, and work directories it could not remove.
+class PlacementAttempt {
   readonly leftovers: string[] = [];
+  readonly written: string[] = [];
   private readonly created: Created[] = [];
 
   constructor(private readonly createOnly: boolean) {}
@@ -135,6 +144,7 @@ class Placement {
   async write(path: string, write: () => Promise<string | undefined | void>): Promise<void> {
     if (this.createOnly) refusePresent(path);
     const leftover = await write();
+    this.written.push(path);
     if (leftover) this.leftovers.push(leftover);
     if (this.createOnly) {
       const { dev, ino } = await lstat(path);
@@ -156,7 +166,7 @@ const place = async (
   files: SkillFile[],
   destination: Destination,
   entry: LockEntry,
-  placed: Placement,
+  placed: PlacementAttempt,
 ): Promise<void> => {
   const { scope } = destination;
   if (destination.kind === "link") {
@@ -188,9 +198,13 @@ export const applySkill = async (plan: ApplyPlan, destination: Destination): Pro
     if (destination.scope !== "project") throw new Error("Path copies require project scope.");
     if (!destination.managed) await refuseUnmanagedPathCopy(plan.name, destination.root);
     if (destination.managed && plan.integrity !== undefined) {
-      const state = await pathCopyState(plan.name, plan.integrity, destination.root);
+      const { integrity } = plan;
+      const state = await pathCopyState(plan.name, integrity, destination.root);
       if (!state.missing && !state.modified) {
-        return { integrity: plan.integrity, restored: false, leftovers: [] };
+        const placement: Placement = { kind: "path-copy", copyPath: destination.root };
+        const label = revisionLabel(plan.revision);
+        await recordSkill(destination.scope, plan.name, { integrity, label, placement }, []);
+        return { integrity, restored: false, leftovers: [] };
       }
     }
   } else {
@@ -215,7 +229,7 @@ export const applySkill = async (plan: ApplyPlan, destination: Destination): Pro
     integrity,
   };
 
-  const placed = new Placement(destination.createOnly === true);
+  const placed = new PlacementAttempt(destination.createOnly === true);
   try {
     await place(plan.name, files, destination, entry, placed);
   } catch (e) {
@@ -227,5 +241,13 @@ export const applySkill = async (plan: ApplyPlan, destination: Destination): Pro
   const review = reviewOf(plan, previous, integrity);
   if (review) entry.review = review;
   if (destination.lock) destination.lock.skills[plan.name] = entry;
+  // A skill that is its own source has no other copy, so `install` must never delete it.
+  const own = await holdsOwnSource({ name: plan.name, ...entry }, destination.scope);
+  await recordSkill(
+    destination.scope,
+    plan.name,
+    { integrity, label: revisionLabel(plan.revision), placement: placementOf(entry) },
+    own ? [] : placed.written,
+  );
   return { integrity, restored, leftovers };
 };

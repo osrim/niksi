@@ -124,7 +124,7 @@ export const isManagedLink = async (path: string, scope: Scope): Promise<boolean
 const isUnmanaged = async (path: string, scope: Scope): Promise<boolean> =>
   present(path) && !(await isManagedLink(path, scope));
 
-const displayPath = (path: string): string => {
+export const displayPath = (path: string): string => {
   const rel = relative(process.cwd(), path);
   return rel.startsWith("..") ? tildify(path) : rel;
 };
@@ -149,6 +149,16 @@ export const linkedAgents = async (name: string, scope: Scope): Promise<AgentId[
     ),
   );
   return hits.filter((id): id is AgentId => id !== null);
+};
+
+// Links niksi makes name their own canonical copy, whether or not it still exists.
+export const ownLinkAgents = async (name: string, scope: Scope): Promise<AgentId[]> => {
+  const canonical = join(await realpathOrNearest(canonicalDir(scope)), name);
+  const agents: AgentId[] = [];
+  for (const agent of await linkedAgents(name, scope)) {
+    if ((await linkTarget(skillPath(name, scope, agent))) === canonical) agents.push(agent);
+  }
+  return agents;
 };
 
 export const linkReachesCanonical = async (
@@ -199,18 +209,21 @@ export const copySkill = async (
 export const removeCopy = (name: string, scope: Scope, agent: AgentId): Promise<void> =>
   rm(skillPath(name, scope, agent), { recursive: true, force: true });
 
+// The directory that holds the canonical copies and the install record.
+export const prepareOwnDir = async (scope: Scope): Promise<void> => {
+  const dir = dirname(canonicalDir(scope));
+  await mkdir(dir, { recursive: true });
+  const ignore = join(dir, ".gitignore");
+  if (scope === "project" && !present(ignore)) await writeFile(ignore, "*\n");
+};
+
 export const writeCanonical = async (
   name: string,
   files: SkillFile[],
   scope: Scope,
 ): Promise<string | undefined> => {
-  const path = canonicalPath(name, scope);
-  await mkdir(dirname(path), { recursive: true });
-  if (scope === "project") {
-    const ignore = join(canonicalDir(scope), "..", ".gitignore");
-    if (!existsSync(ignore)) await writeFile(ignore, "*\n");
-  }
-  return replaceDir(path, files);
+  await prepareOwnDir(scope);
+  return replaceDir(canonicalPath(name, scope), files);
 };
 
 export const removeCanonical = (name: string, scope: Scope): Promise<void> =>

@@ -135,6 +135,47 @@ test("a skill named like a command does not replace the command typed after a fl
   expect(await recorded()).toEqual(["uninstall"]);
 });
 
+test.each([
+  { args: ["-g", "remove", "false", "deploy", "-y"], left: "project" },
+  { args: ["remove", "-g", "false", "deploy", "-y"], left: "project" },
+  { args: ["remove", "false", "deploy", "-y", "-g"], left: "project" },
+  { args: ["-y", "-p", "uninstall", "false", "deploy"], left: "global" },
+  { args: ["rm", "-y", "-p", "false", "deploy"], left: "global" },
+])("$args removes only what it names, only in its scope", async ({ args, left }) => {
+  const home = await realpath(await mkdtemp(join(tmp, "scopes-")));
+  const run = cliRunner(home);
+  const project = join(home, "project");
+  await mkdir(join(project, ".git"), { recursive: true });
+  const names = ["123", "deploy", "false"];
+  for (const name of names) await makeSkill(join(project, "skills"), name);
+  for (const scope of ["-g", "-p"]) {
+    const added = await run(project, "add", "./skills", "--all", "--agent", "claude", "-y", scope);
+    expect(added.exitCode).toBe(0);
+  }
+
+  expect((await run(project, ...args)).exitCode).toBe(0);
+
+  for (const [scope, lock, base] of [
+    ["global", join(home, "niksi-home", "niksi-lock.json"), home],
+    ["project", join(project, "niksi-lock.json"), project],
+  ] as const) {
+    const kept = scope === left ? names : ["123"];
+    expect(Object.keys(JSON.parse(await readFile(lock, "utf8")).skills).toSorted()).toEqual(kept);
+    const onDisk = names.filter((name) => existsSync(join(base, ".claude", "skills", name)));
+    expect(onDisk).toEqual(kept);
+  }
+});
+
+test("a numeric skill name after a flag stays a name", async () => {
+  const project = await freshProject("numeric");
+  await makeSkill(join(project, "skills"), "007");
+  const added = await runCli(project, "add", "./skills/007", "-p", "--agent", "claude", "-y");
+  expect(added.exitCode).toBe(0);
+
+  expect((await runCli(project, "remove", "-p", "007", "-y")).exitCode).toBe(0);
+  expect(existsSync(join(project, ".claude", "skills", "007"))).toBe(false);
+});
+
 test.each([["rm"], ["uninstall"]])("%s removes the skill as remove does", async (alias) => {
   const project = await freshProject(`alias-${alias}`);
   await makeSkill(join(project, "skills"), "demo");
@@ -239,6 +280,21 @@ test.each([
   { args: ["install", "--agent", ",", "-y"], message: "--agent needs at least one agent." },
   { args: ["enable", "demo", "--agent", ",", "-y"], message: "--agent needs at least one agent." },
   { args: ["install", "demo"], message: "nik install takes no arguments." },
+  { args: ["install", "--", "demo"], message: "nik install takes no arguments." },
+  { args: ["install", "--bogus", "demo"], message: "Unknown option `--bogus`" },
+  { args: ["list", "--json", "true"], message: "Unused args: `true`\nSee `nik list --help`." },
+  {
+    args: ["--json", "true", "list"],
+    message: "Unknown command: true\nTo set a flag, join the value with =, as in `--json=true`.",
+  },
+  {
+    args: ["-g", "false", "remove", "demo", "-y"],
+    message: "Unknown command: false\nTo set a flag, join the value with =, as in `--json=false`.",
+  },
+  {
+    args: ["remove", "demo", "--global=maybe", "-y"],
+    message: "Unexpected flag value: maybe\nSee `nik remove --help`.",
+  },
   { args: ["prune", "-g"], message: "Unknown option `-g`\nSee `nik prune --help`." },
   { args: ["--bogus"], message: "Unknown option `--bogus`\nSee `nik --help`." },
   {

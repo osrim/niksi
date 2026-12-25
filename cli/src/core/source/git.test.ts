@@ -13,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { MODE_EXEC, MODE_FILE, MODE_SYMLINK } from "../skill/files.ts";
 import {
   cloneOrFetch,
@@ -142,26 +142,68 @@ test("cloneOrFetch brings later changes into the cached clone", async () => {
   expect(await headCommit(clone, "main")).toBe(secondSha);
 });
 
-test("a failed fetch replaces the cached clone from the source repository", async () => {
-  const clone = await cloneOrFetch(remote);
-  await git(["remote", "set-url", "origin", join(tmp, "missing.git")], clone);
+const pointAtMissingRemote = (clone: string): Promise<unknown> =>
+  git(["remote", "set-url", "origin", join(tmp, "missing.git")], clone);
 
-  expect(await cloneOrFetch(remote)).toBe(clone);
+test("parallel runs on an empty cache share one clone", async () => {
+  const clones = await Promise.all(Array.from({ length: 4 }, () => cloneOrFetch(remote)));
+
+  expect(new Set(clones).size).toBe(1);
+  expect(await headCommit(clones[0]!, "main")).toBe(firstSha);
+  expect(await readdir(dirname(clones[0]!))).toEqual([basename(clones[0]!)]);
+});
+
+test("parallel runs all fetch into the cached clone after upstream moved", async () => {
+  const branches = Array.from({ length: 40 }, (_, index) => `side-${index}`);
+  for (const name of branches) await $`git -C ${remote} branch ${name} main`.quiet();
+  const clone = await cloneOrFetch(remote);
+  const secondSha = await addSecondCommit();
+  for (const name of branches) await $`git -C ${remote} branch -f ${name} main`.quiet();
+
+  const clones = await Promise.all(Array.from({ length: 4 }, () => cloneOrFetch(remote)));
+
+  expect(clones).toEqual([clone, clone, clone, clone]);
+  expect(await headCommit(clone, "side-39")).toBe(secondSha);
+});
+
+test("a clone that cannot fetch is replaced and stays readable for the runs that use it", async () => {
+  const clone = await cloneOrFetch(remote);
+  await pointAtMissingRemote(clone);
+
+  const replacements = await Promise.all(Array.from({ length: 3 }, () => cloneOrFetch(remote)));
+
+  const replacement = replacements[0]!;
+  expect(replacement).not.toBe(clone);
+  expect(replacements).toEqual([replacement, replacement, replacement]);
+  expect((await git(["remote", "get-url", "origin"], replacement)).out).toBe(remote);
   expect(await headCommit(clone, "main")).toBe(firstSha);
-  expect((await git(["remote", "get-url", "origin"], clone)).out).toBe(remote);
+  expect(await cloneOrFetch(remote)).toBe(replacement);
 });
 
 test("a failed replacement preserves the last cached clone and permits a retry", async () => {
   const clone = await cloneOrFetch(remote);
-  await git(["remote", "set-url", "origin", join(tmp, "missing.git")], clone);
+  await pointAtMissingRemote(clone);
   const unavailable = `${remote}.unavailable`;
   await rename(remote, unavailable);
 
   await expect(cloneOrFetch(remote)).rejects.toThrow(`cannot reach ${remote}`);
   expect(await headCommit(clone, "main")).toBe(firstSha);
+  expect(await readdir(dirname(clone))).toEqual([basename(clone)]);
 
   await rename(unavailable, remote);
-  expect(await cloneOrFetch(remote)).toBe(clone);
+  expect(await headCommit(await cloneOrFetch(remote), "main")).toBe(firstSha);
+});
+
+test("a half-written clone is never read, even inside another repository", async () => {
+  const clone = await cloneOrFetch(remote);
+  await rm(join(clone, ".git", "HEAD"));
+  await $`git init -q ${process.env.XDG_CACHE_HOME!}`.quiet();
+  await $`git -C ${process.env.XDG_CACHE_HOME!} remote add origin ${remote}`.quiet();
+
+  const replacement = await cloneOrFetch(remote);
+
+  expect(replacement).not.toBe(clone);
+  expect(await headCommit(replacement, "main")).toBe(firstSha);
 });
 
 const lookalikeSources = async (): Promise<{

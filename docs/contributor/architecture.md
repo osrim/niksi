@@ -39,7 +39,7 @@ cli/src/
     update-report.ts Markdown report of an update run
     usage.ts         usage error type and its remedy
     verdicts.ts      JSON entry of each verdict and the exit code of update --check
-    source/          coordinates, Git and local sources, discovery, listings, revisions, upstream, release age, provenance hints, content match
+    source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match
     skill/           files, frontmatter, integrity, dependency mentions, Markdown map
     scan/            the skill file reader, scan rules, findings, and per-rule fixtures
     install/         scope, agents, store, target checks, links, path copies, replacement, destination, lockfile, unmanaged skills, adoption
@@ -65,6 +65,15 @@ cli/src/
 - `ui/refusal.ts` prints a `Refusal` and exits `1`.
 
 `core/skill/deps.ts` finds the mentions in skill files. It takes names, and paths where they are known, so `remove` and `disable` can use it without a listing.
+
+## Clone cache
+
+`core/source/clone-cache.ts` owns the folders under `~/.cache/niksi/repos`, and `cloneOrFetch` in `core/source/git.ts` fills them. Runs share the cache without a lock:
+
+- A clone is written into a work directory of its own (`<key>.new-*`), then renamed into place. A run that loses the rename deletes its own copy and fetches into the winner's clone.
+- When a fetch into a clone fails, the new clone gets the next free name (`<key>.1`, `<key>.2`). The clone it replaces stays, because another run can still read it. The highest number is the current clone.
+- Git exits `1` when another run moved a ref during the fetch. `fetchClone` then fetches again, and doesn't count the source as unreachable.
+- `sweepClones` deletes a work directory 2 weeks after it was made, and a replaced clone 2 weeks after its replacement was made. `git gc` waits as long before it deletes an object that a running process may need.
 
 ## Scan
 

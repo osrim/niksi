@@ -1,0 +1,97 @@
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { cacheDir } from "../paths.ts";
+
+// `<key>` holds the first clone of a source, `<key>.1` its replacement, and so on. A replacement
+// takes a new name because another run can still read the clone it replaces.
+const CLONE = /^([0-9a-f]{64})(?:\.(\d+))?$/u;
+const WORK = /^[0-9a-f]{64}\.new/u;
+
+// The grace period after which `git gc` also takes it that no running process needs an object.
+const UNUSED_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
+
+const reposDir = (): string => join(cacheDir(), "repos");
+
+// A readable name can stand for two sources, as `acme_tools_skills` does for `acme/tools-skills`
+// and `acme-tools/skills`. The second source would then fetch from the first one's remote.
+const keyOf = (repo: string): string => createHash("sha256").update(repo).digest("hex");
+
+const cloneName = (key: string, generation: number): string =>
+  generation === 0 ? key : `${key}.${generation}`;
+
+const listRepos = (): Promise<string[]> =>
+  readdir(reposDir()).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== "ENOENT") throw e;
+    return [];
+  });
+
+// The generations of each source in the cache, oldest first.
+const generationsIn = (names: string[]): Map<string, number[]> => {
+  const generations = new Map<string, number[]>();
+  for (const name of names) {
+    const match = CLONE.exec(name);
+    if (!match) continue;
+    const key = match[1]!;
+    generations.set(key, [...(generations.get(key) ?? []), Number(match[2] ?? 0)]);
+  }
+  for (const list of generations.values()) list.sort((a, b) => a - b);
+  return generations;
+};
+
+export interface CacheSlot {
+  // The clone to fetch into, absent on the first use of a source.
+  current?: string;
+  // Where a new clone goes.
+  next: string;
+}
+
+export const cacheSlot = async (repo: string): Promise<CacheSlot> => {
+  const key = keyOf(repo);
+  const generation = generationsIn(await listRepos())
+    .get(key)
+    ?.at(-1);
+  if (generation === undefined) return { next: join(reposDir(), key) };
+  return {
+    current: join(reposDir(), cloneName(key, generation)),
+    next: join(reposDir(), cloneName(key, generation + 1)),
+  };
+};
+
+export const createWorkDir = async (repo: string): Promise<string> => {
+  await mkdir(reposDir(), { recursive: true });
+  return mkdtemp(join(reposDir(), `${keyOf(repo)}.new-`));
+};
+
+// false when another run placed its clone there first.
+export const placeClone = async (work: string, next: string): Promise<boolean> => {
+  try {
+    await rename(work, next);
+    return true;
+  } catch (e) {
+    const code = e instanceof Error && "code" in e ? e.code : undefined;
+    if (code !== "ENOTEMPTY" && code !== "EEXIST") throw e;
+    return false;
+  }
+};
+
+const deleteUnused = async (name: string, unusedSince: string): Promise<void> => {
+  try {
+    const { mtimeMs } = await stat(join(reposDir(), unusedSince));
+    if (Date.now() - mtimeMs <= UNUSED_AFTER_MS) return;
+    await rm(join(reposDir(), name), { recursive: true, force: true });
+  } catch {}
+};
+
+// Deletes interrupted and replaced clones once no run can still use them. Best effort: the next
+// run tries again.
+export const sweepClones = async (): Promise<void> => {
+  const names = await listRepos();
+  for (const name of names) if (WORK.test(name)) await deleteUnused(name, name);
+  for (const [key, generations] of generationsIn(names)) {
+    for (const [index, generation] of generations.slice(0, -1).entries()) {
+      // Runs used a replaced clone until its replacement appeared.
+      await deleteUnused(cloneName(key, generation), cloneName(key, generations[index + 1]!));
+    }
+  }
+};

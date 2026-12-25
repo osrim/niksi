@@ -6,7 +6,7 @@ import {
   skillInPlace,
   type InstalledSkill,
 } from "../core/install/destination.ts";
-import type { FetchProgress } from "../core/source/git.ts";
+import { UnreachableError, type FetchProgress } from "../core/source/git.ts";
 import { sourceFor, type SkillContent, type SkillRead, type Source } from "../core/source/index.ts";
 import type { ListedSkill, Listing } from "../core/source/listing.ts";
 import type { SkillFile } from "../core/skill/files.ts";
@@ -38,6 +38,9 @@ export const withFileCount =
   (done, total) =>
     show(safe`${message} (${done} of ${plural(total, "file")})`);
 
+const countFetched = (fetched: number, wanted: number): string =>
+  `Fetched ${fetched === wanted ? "" : `${fetched} of `}${plural(wanted, "skill")}`;
+
 export interface WantedSkill extends SkillContent {
   source: Source;
 }
@@ -59,15 +62,21 @@ export const readBySource = async (
   return wanted.map((content) => read.get(content)!);
 };
 
-export const filesOf = (read: SkillRead): SkillFile[] => {
-  if (read instanceof Error) throw read;
-  return read;
-};
+export interface BrokenSkill {
+  skill: ListedSkill;
+  error: Error;
+}
 
+interface FetchedSkills {
+  fetched: SkillFiles[];
+  broken: BrokenSkill[];
+}
+
+// Throws when the source can't be reached. Any other error belongs to one skill.
 export const fetchSkillFiles = (
   { source, rev }: Pick<Listing, "source" | "rev">,
   skills: ListedSkill[],
-): Promise<SkillFiles[]> => {
+): Promise<FetchedSkills> => {
   const message = safe`Fetching ${plural(skills.length, "skill")} from ${source.display}`;
   return withSpinner(
     message,
@@ -76,9 +85,19 @@ export const fetchSkillFiles = (
         skills.map(({ path }) => ({ commit: rev.commit, path })),
         withFileCount(message, show),
       );
-      return skills.map((skill, index) => ({ skill, files: filesOf(read[index]!) }));
+      const result: FetchedSkills = { fetched: [], broken: [] };
+      for (const [index, skill] of skills.entries()) {
+        const files = read[index]!;
+        if (files instanceof UnreachableError) throw files;
+        if (files instanceof Error) result.broken.push({ skill, error: files });
+        else result.fetched.push({ skill, files });
+      }
+      return result;
     },
-    (fetched) => safe`Fetched ${plural(fetched.length, "skill")} from ${source.display}`,
+    ({ fetched, broken }) => {
+      if (fetched.length === 0) return null;
+      return safe`${countFetched(fetched.length, fetched.length + broken.length)} from ${source.display}`;
+    },
   );
 };
 
@@ -136,9 +155,8 @@ export const fetchForRestore = async (
   const needed = await Promise.all(entries.map((entry) => needsFetch(entry, scope, agents)));
   const wanted = entries.filter((_, index) => needed[index]);
   if (wanted.length === 0) return new Map();
-  const all = plural(wanted.length, "skill");
   const read = await withSpinner(
-    `Fetching ${all}`,
+    `Fetching ${plural(wanted.length, "skill")}`,
     (show) =>
       readBySource(
         wanted.map(({ source, commit, path }) => ({ source: sourceFor(source), commit, path })),
@@ -146,10 +164,7 @@ export const fetchForRestore = async (
       ),
     (results) => {
       const fetched = results.filter((files) => !(files instanceof Error) && files.length > 0);
-      if (fetched.length === 0) return null;
-      return fetched.length === wanted.length
-        ? `Fetched ${all}`
-        : `Fetched ${fetched.length} of ${all}`;
+      return fetched.length === 0 ? null : countFetched(fetched.length, wanted.length);
     },
   );
   return new Map(wanted.map(({ name }, index) => [name, read[index]!]));

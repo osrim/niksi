@@ -108,3 +108,26 @@ test("a source that is gone still gives the skills that the clone holds", async 
   expect(absent).toBeInstanceOf(UnreachableError);
   expect(bodies([held!])).toEqual([["SKILL.md: # held"]]);
 });
+
+test("one path that Git refuses or could read as a pattern leaves the other skills alone", async () => {
+  const repo = await makeRemote("odd-paths");
+  await makeSkill(repo, "good");
+  await makeSkill(repo, ":(foo)bad", "odd\n");
+  await makeSkill(repo, "[ab]", "brackets\n");
+  await makeSkill(repo, "a", "not asked for\n");
+  const commit = await commitAll(repo, "one");
+  const clone = await ensureClone(`file://${repo}`);
+
+  const read = await readSkills(
+    clone,
+    ["good", "../stale", ":(foo)bad", "/etc", "[ab]"].map((path) => ({ commit, path })),
+  );
+
+  expect(bodies(read)).toEqual([
+    ["SKILL.md: # good"],
+    [],
+    ["SKILL.md: odd"],
+    [],
+    ["SKILL.md: brackets"],
+  ]);
+});

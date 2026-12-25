@@ -37,6 +37,18 @@ const readText = async (
   return text + decoder.decode();
 };
 
+// The clones that `ensureClone` opened in this run, and the failure of each one whose source can't be
+// reached any more. Every Git call goes through `git`, so nothing asks a lost source again.
+const openClones = new Set<string>();
+const lostClones = new Map<string, GitResult>();
+const ASKS_SOURCE = new Set(["fetch", "ls-remote"]);
+
+const commandOf = (args: string[]): string => {
+  let index = 0;
+  while (args[index] === "-c") index += 2;
+  return args[index] ?? "";
+};
+
 // Each process takes several file descriptors, and macOS allows a shell 256 by default.
 const oneOfFew = createLimit(8);
 
@@ -46,7 +58,23 @@ export const git = (
   env?: Record<string, string>,
   input?: string | Buffer,
   onErr?: (text: string) => void,
-): Promise<GitResult> => oneOfFew(() => runGit(args, cwd, env, input, onErr));
+): Promise<GitResult> =>
+  oneOfFew(async () => {
+    const lost = cwd === undefined ? undefined : lostClones.get(cwd);
+    if (lost && ASKS_SOURCE.has(commandOf(args))) return lost;
+    // Git also fetches on its own when it reads an object that the clone lacks.
+    const offline = lost ? { GIT_NO_LAZY_FETCH: "1" } : {};
+    const result = await runGit(args, cwd, { ...offline, ...env }, input, onErr);
+    if (
+      cwd !== undefined &&
+      openClones.has(cwd) &&
+      result.code !== 0 &&
+      isUnreachable(result.err)
+    ) {
+      lostClones.set(cwd, result);
+    }
+    return result;
+  });
 
 const runGit = async (
   args: string[],
@@ -62,17 +90,27 @@ const runGit = async (
   const child = Bun.spawn(full, {
     // Git must not wait for credentials in a non-interactive run. niksi reads Git's messages, so
     // they stay in English: `LC_ALL=C` also overrides `LANGUAGE`, and Git passes file names as bytes.
-    env: { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", ...batch, ...env },
+    // A path is a name from a source, never a pattern.
+    env: {
+      ...process.env,
+      LC_ALL: "C",
+      GIT_LITERAL_PATHSPECS: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      ...batch,
+      ...env,
+    },
     stdin: input === undefined ? "inherit" : new Blob([input]),
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [stdout, err, code] = await Promise.all([
+  const [stdout, messages, code] = await Promise.all([
     new Response(child.stdout).arrayBuffer(),
     readText(child.stderr, onErr),
     child.exited,
   ]);
   const buf = Buffer.from(stdout);
+  // Git ends each progress step with a carriage return, so an error can follow on the same line.
+  const err = messages.replace(/[^\r\n]*\r(?!\n)/gu, "");
   return { code, out: buf.toString("utf8").trim(), buf, err };
 };
 
@@ -158,12 +196,15 @@ export interface CloneOptions {
   sshBatch?: boolean;
 }
 
+// A failure stays for the run too, so a source that can't be reached is asked once.
 export const ensureClone = (repo: string, options: CloneOptions = {}): Promise<string> => {
   let clone = clones.get(repo);
   if (!clone) {
-    clone = cloneOrFetch(repo, options);
+    clone = cloneOrFetch(repo, options).then((path) => {
+      openClones.add(path);
+      return path;
+    });
     clones.set(repo, clone);
-    clone.catch(() => clones.delete(repo));
   }
   return clone;
 };
@@ -298,6 +339,13 @@ export const isBlob = async (clone: string, rev: string, path: string): Promise<
   return result.code === 0 && /^\d+ blob /u.test(result.out);
 };
 
+export const hasTree = async (clone: string, commit: string): Promise<boolean> =>
+  (
+    await git(["cat-file", "-e", "--end-of-options", `${commit}^{tree}`], clone, {
+      GIT_NO_LAZY_FETCH: "1",
+    })
+  ).code === 0;
+
 export interface PathContent {
   commit: string;
   tree: string;
@@ -341,16 +389,18 @@ export interface TreeEntry {
   mode: string;
   oid: string;
   path: string;
+  // Set when the name is not UTF-8. `path` then only shows about where the file is.
+  invalid?: true;
 }
 
-// Lossy decoding maps distinct invalid bytes to U+FFFD, so two Git paths could name one file.
-const utf8 = new TextDecoder("utf-8", { fatal: true });
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-const decodeTree = (buf: Buffer, rev: string): string => {
+// Lossy decoding maps distinct invalid bytes to U+FFFD, so two Git paths could name one file.
+const decodePath = (bytes: Buffer): Pick<TreeEntry, "path" | "invalid"> => {
   try {
-    return utf8.decode(buf);
+    return { path: utf8.decode(bytes) };
   } catch {
-    throw new Error(`a path at ${rev} is not valid UTF-8`);
+    return { path: bytes.toString("utf8"), invalid: true };
   }
 };
 
@@ -364,14 +414,14 @@ export const lsTreeEntries = async (
   const args = ["ls-tree", "-r", "-z", "--end-of-options", rev, ...pathspec];
   const result = await git(args, clone);
   if (result.code !== 0) return [];
-  return decodeTree(result.buf, rev)
-    .split("\0")
-    .filter(Boolean)
-    .map((record) => {
-      const tab = record.indexOf("\t");
-      const [mode, , oid] = record.slice(0, tab).split(" ");
-      return { mode: mode!, oid: oid!, path: record.slice(tab + 1) };
-    });
+  const entries: TreeEntry[] = [];
+  let start = 0;
+  for (let end; (end = result.buf.indexOf(0, start)) >= 0; start = end + 1) {
+    const tab = result.buf.indexOf("\t", start);
+    const [mode, , oid] = result.buf.toString("latin1", start, tab).split(" ");
+    entries.push({ mode: mode!, oid: oid!, ...decodePath(result.buf.subarray(tab + 1, end)) });
+  }
+  return entries;
 };
 
 export interface TagRef {
@@ -529,10 +579,8 @@ const fetchBlobs = async (
     onProgress && progressReader(oids.length, onProgress),
   );
   if (fetched.code === 0) return;
-  // Git ends each progress step with a carriage return, so an error can follow on the same line.
-  const err = fetched.err.replace(/[^\r\n]*\r(?!\n)/gu, "");
-  const message = `cannot fetch blobs${gitReason({ err })}`;
-  throw isUnreachable(err) ? new UnreachableError(message) : new Error(message);
+  const message = `cannot fetch blobs${gitReason(fetched)}`;
+  throw isUnreachable(fetched.err) ? new UnreachableError(message) : new Error(message);
 };
 
 // Fetches the blobs that the clone lacks in one request.

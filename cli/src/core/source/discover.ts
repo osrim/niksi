@@ -106,8 +106,11 @@ export const discoverIn = async (
   return skills.toSorted((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
 };
 
+// A name that is not UTF-8 is left out here: `readSkills` refuses the skill that holds it.
 const listFiles = async (clone: string, rev: string, root = ""): Promise<TreeEntry[]> =>
-  (await lsTreeEntries(clone, rev, root)).filter((entry) => entry.mode !== MODE_GITLINK);
+  (await lsTreeEntries(clone, rev, root)).filter(
+    (entry) => entry.mode !== MODE_GITLINK && !entry.invalid,
+  );
 
 // Where discovery finds skills, from the tree alone: no manifest is read.
 export const discoverPaths = async (clone: string, rev: string): Promise<string[]> =>

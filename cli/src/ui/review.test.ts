@@ -140,7 +140,8 @@ const review = async (
   return { ...summary(result), asked, offered };
 };
 
-const summary = ({ approved, declined, blocked }: ReviewResult) => ({
+const summary = ({ approved, declined, blocked, broken }: ReviewResult) => ({
+  ...(broken.length > 0 ? { broken: broken.map(({ skill }) => skill.name) } : {}),
   approved: approved.map(({ skill }) => skill.selector),
   declined: declined.map(({ skill }) => skill.name),
   blocked: blocked.map(({ skill }) => skill.name),
@@ -497,8 +498,14 @@ describe("reviewNewSkills", () => {
     expect(result.asked).toEqual([]);
   });
 
-  test("a fetch failure rejects the review", async () => {
-    await expect(review(["gone"])).rejects.toThrow();
-    await expect(review(["needs-gone"], { script: { pick: ["gone"] } })).rejects.toThrow();
+  test("a skill that can't be read is left out, and the others are reviewed", async () => {
+    expect(await review(["gone", "needs-gone"])).toMatchObject({
+      broken: ["gone"],
+      approved: ["needs-gone"],
+    });
+    expect(await review(["needs-gone"], { script: { pick: ["gone"] } })).toMatchObject({
+      broken: ["gone"],
+      approved: ["needs-gone"],
+    });
   });
 });

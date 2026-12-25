@@ -10,10 +10,11 @@ import {
   noteMentions,
   type OtherScopeLock,
 } from "./deps.ts";
-import { fetchSkillFiles, type SkillFiles } from "./flow.ts";
+import { fetchSkillFiles, type BrokenSkill, type SkillFiles } from "./flow.ts";
 import { reviewSkills, type ReviewOptions } from "./gate.ts";
 import { isInteractive } from "./prompt.ts";
 import { requireDistinct } from "./refusal.ts";
+import { logSkillError } from "./report.ts";
 import { oneLine } from "./style.ts";
 
 export interface ReviewRequest {
@@ -44,6 +45,7 @@ export interface ReviewResult {
   approved: ReviewedSkill[];
   declined: StoppedSkill[];
   blocked: StoppedSkill[];
+  broken: BrokenSkill[];
 }
 
 const reviewBatch = async (
@@ -52,7 +54,9 @@ const reviewBatch = async (
   decisions: Decisions,
   result: ReviewResult,
 ): Promise<number> => {
-  const fetched = await fetchSkillFiles(request.listing, batch);
+  const { fetched, broken } = await fetchSkillFiles(request.listing, batch);
+  for (const { skill, error } of broken) logSkillError(skill.name, error);
+  result.broken.push(...broken);
   const reviews = await reviewSkills(
     fetched.map(({ skill, files }) => ({
       name: skill.name,
@@ -123,7 +127,7 @@ export const reviewNewSkills = async (
   request: ReviewRequest,
   decisions: Decisions = reviewDecisions("Install"),
 ): Promise<ReviewResult> => {
-  const result: ReviewResult = { approved: [], declined: [], blocked: [] };
+  const result: ReviewResult = { approved: [], declined: [], blocked: [], broken: [] };
   const approved = await reviewBatch(request, request.selected, decisions, result);
   if (approved > 0) await expandDependencies(request, decisions, result);
   return result;

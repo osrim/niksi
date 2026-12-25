@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import {
   chmod,
@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { $ } from "bun";
 import {
+  FIXTURE_COMMIT_TIME,
   cli,
   cliEnv,
   cliRunner,
@@ -26,6 +27,8 @@ import {
   type RunCli,
   type RunResult,
 } from "../test-cli.ts";
+import { readDirFiles } from "../core/skill/files.ts";
+import { integrityOf } from "../core/skill/integrity.ts";
 
 const SKILLS = ["alpha", "beta", "gamma"];
 const ADD = ["--all", "-p", "--agent", "claude", "-y"];
@@ -583,4 +586,197 @@ test.each([
   expect(result.exitCode).toBe(1);
   expect(await attempts()).toBe(1);
   expect(result.stdout + result.stderr).toContain("alpha: cannot fetch blobs (connection failed)");
+});
+
+// macOS can't write a name that is not UTF-8 to disk, so these files exist in Git alone.
+const commitInvalidNames = async (repo: string, dirs: string[]): Promise<void> => {
+  const blob = (await $`git -C ${repo} rev-parse HEAD:good/notes.md`.text()).trim();
+  const records = dirs.flatMap((dir) => [
+    Buffer.from(`100644 ${blob}\t${dir}/`),
+    Buffer.from([0xff, 0]),
+  ]);
+  await $`git -C ${repo} update-index -z --index-info < ${Buffer.concat(records)}`.quiet();
+  await $`git -C ${repo} -c commit.gpgsign=false -c user.email=t@example.com -c user.name=t commit -q -m names`
+    .env({ ...process.env, GIT_COMMITTER_DATE: `@${FIXTURE_COMMIT_TIME} +0000` })
+    .quiet();
+};
+
+describe("paths that Git or niksi can't read", () => {
+  const HEALTHY = ["good", "magic", "fine"];
+  const RECORDED = { good: "good", magic: ":(foo)bad", fine: "fine", broken: "broken" };
+  let repo: string;
+
+  const write = async (version: string): Promise<void> => {
+    // Git reads `:(foo)bad` as a pattern unless it is told not to.
+    for (const [skill, dir] of Object.entries(RECORDED)) {
+      await mkdir(join(repo, dir), { recursive: true });
+      const manifest = `---\nname: ${skill}\ndescription: test\n---\n${version}\n`;
+      await writeFile(join(repo, dir, "SKILL.md"), manifest);
+      await writeFile(join(repo, dir, "notes.md"), `${skill} notes ${version}\n`);
+    }
+    await commitAll(repo, version);
+    await commitInvalidNames(repo, ["docs", "broken"]);
+  };
+
+  const expectHealthy = async (root: string, version: string): Promise<void> => {
+    for (const skill of HEALTHY) {
+      expect(await installed(root, skill)).toBe(`${skill} notes ${version}\n`);
+    }
+  };
+
+  // Each command gets its own copy, so none depends on what another one did.
+  const recorded = async (name: string, dirs: Record<string, string>): Promise<string> => {
+    const commit = (await $`git -C ${repo} rev-parse HEAD`.text()).trim();
+    const skills: Record<string, unknown> = {};
+    for (const [skill, path] of Object.entries(dirs)) {
+      const files = await readDirFiles(join(repo, path)).catch(() => []);
+      skills[skill] = {
+        source: pathToFileURL(repo).href,
+        path,
+        commit,
+        branch: "main",
+        track: "auto",
+        integrity: integrityOf(files),
+        agents: ["claude"],
+      };
+    }
+    const root = await makeProject(name);
+    await writeFile(join(root, "niksi-lock.json"), JSON.stringify({ lockfileVersion: 2, skills }));
+    return root;
+  };
+
+  beforeAll(async () => {
+    repo = join(tmp, "paths-source");
+    await mkdir(repo);
+    await initRepo(repo);
+    await $`git -C ${repo} config uploadpack.allowFilter true`.quiet();
+    await write("one");
+  });
+
+  test("add lands the healthy skills and fails the broken one", async () => {
+    const project = await makeProject("paths-project");
+    const result = await counting("paths-home", (run) =>
+      run(project, "add", pathToFileURL(repo).href, ...ADD),
+    );
+
+    expect(result.exitCode).toBe(1);
+    expect(result.fetches).toBe(2);
+    expect(result.stdout).toContain("Fetched 3 of 4 skills");
+    expect(result.stdout + result.stderr).toMatch(
+      /broken: a path at [0-9a-f]+ is not valid UTF-8/u,
+    );
+    await expectHealthy(project, "one");
+    expect(existsSync(join(project, ".claude", "skills", "broken"))).toBeFalse();
+  });
+
+  test("install restores the healthy skills beside a broken and an impossible path", async () => {
+    const fresh = await recorded("paths-fresh", { ...RECORDED, stale: "../stale" });
+
+    const result = await counting("paths-fresh-home", (run) => run(fresh, ...INSTALL));
+
+    expect(result.exitCode).toBe(1);
+    expect(result.fetches).toBe(1);
+    expect(result.stdout).toContain("Fetched 3 of 5 skills");
+    await expectHealthy(fresh, "one");
+    for (const skill of ["broken", "stale"]) {
+      expect(existsSync(join(fresh, ".claude", "skills", skill))).toBeFalse();
+    }
+  });
+
+  test("update finds the unchanged skill, then updates the healthy ones", async () => {
+    const project = await recorded("paths-update", RECORDED);
+    const run = cliRunner(join(tmp, "paths-update-home"));
+    const check = JSON.parse((await run(project, "update", "--check", "--json")).stdout);
+    expect(check.skills.find(({ name }: { name: string }) => name === "magic").verdict).toBe(
+      "up-to-date",
+    );
+    await write("two");
+
+    const result = await counting("paths-update-home", (cliRun) =>
+      cliRun(project, "update", "--all", "-y"),
+    );
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout + result.stderr).toMatch(
+      /broken: a path at [0-9a-f]+ is not valid UTF-8/u,
+    );
+    await expectHealthy(project, "two");
+    expect(existsSync(join(project, ".claude", "skills", "broken"))).toBeFalse();
+  });
+});
+
+const losingLater = async (name: string, cached = ["alpha"]) => {
+  const repo = await makeSource(`${name}-source`);
+  const project = await makeProject(`${name}-project`);
+  const url = pathToFileURL(repo).href;
+  const home = join(tmp, `${name}-home`);
+  const first = ["add", url, ...cached, "-p", "--agent", "claude", "-y"];
+  expect((await cliRunner(home)(project, ...first)).exitCode).toBe(0);
+  return { repo, project, url, home, ...(await losingNetwork(name, repo)) };
+};
+
+describe("a source that is lost after its first skill is cached", () => {
+  test.each([
+    ["all", ["--all"]],
+    ["names", SKILLS],
+  ])("add asks it once with %s", async (selection, args) => {
+    const { project, url, home, env, attempts } = await losingLater(`lost-add-${selection}`);
+
+    const result = await cliRunner(home, env)(
+      project,
+      "add",
+      url,
+      ...args,
+      "-p",
+      "--agent",
+      "claude",
+      "-y",
+    );
+
+    expect(result.exitCode).toBe(1);
+    expect(await attempts()).toBe(1);
+    expect(result.stdout + result.stderr).toContain("cannot fetch blobs (host not found)");
+  });
+
+  test("install asks it once and restores the cached skill", async () => {
+    const { repo, project, home, env, attempts } = await losingLater("lost-install");
+    const origin = await makeProject("lost-install-origin");
+    await addAll(origin, "lost-install-origin-home", repo);
+    const fresh = await makeProject("lost-install-fresh", origin);
+    await rm(join(home, "niksi-home"), { recursive: true });
+
+    const result = await cliRunner(home, env)(fresh, ...INSTALL);
+
+    expect(result.exitCode).toBe(1);
+    expect(await attempts()).toBe(1);
+    expect(result.stdout).toContain("Fetched 1 of 3 skills");
+    expect(await installed(fresh, "alpha")).toBe("alpha notes one\n");
+    expect(await installed(project, "alpha")).toBe("alpha notes one\n");
+  });
+
+  test("update asks it once, also for the report on missing dependencies", async () => {
+    const { repo, project, home, env, attempts } = await losingLater("lost-update", [
+      "alpha",
+      "gamma",
+    ]);
+    await writeSkills(repo, ["alpha", "gamma"], "two");
+    await makeSkill(join(repo, "skills"), "alpha", "Run the `/beta` skill first.\n");
+    await commitAll(repo, "two");
+    // Holds the new files of alpha, but not the other manifests of that commit.
+    const clones = join(home, ".cache", "niksi", "repos");
+    const clone = join(clones, (await readdir(clones))[0]!);
+    await writeSkills(repo, ["beta"], "three");
+    await commitAll(repo, "three");
+    await $`git -C ${clone} fetch -q origin`.quiet();
+    for (const file of ["SKILL.md", "notes.md"]) {
+      await $`git -C ${clone} cat-file -p origin/main:skills/alpha/${file}`.quiet();
+    }
+
+    const result = await cliRunner(home, env)(project, "update", "--all", "-y");
+
+    expect(await attempts()).toBe(1);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout + result.stderr).toContain("gamma: cannot fetch blobs (host not found)");
+    expect(await installed(project, "alpha")).toBe("alpha notes two\n");
+  });
 });

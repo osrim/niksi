@@ -24,10 +24,11 @@ import {
   sourceMatches,
   type Source,
 } from "../core/source/index.ts";
+import { UnreachableError } from "../core/source/git.ts";
 import { displayLabel } from "../core/source/revision.ts";
 import type { UpdatableVerdict } from "../core/source/upstream.ts";
 import { USAGE_ERROR } from "../core/usage.ts";
-import { filesOf, withFileCount } from "./flow.ts";
+import { withFileCount } from "./flow.ts";
 import { askMultiselect, fail, requireTTY, unwrap, withSpinner } from "./prompt.ts";
 import { groupPicker, type PickerOption } from "./group-picker.ts";
 import type { Choice } from "./search-picker.ts";
@@ -158,7 +159,7 @@ const shortfallsByPath = async (
   });
   if (candidates.length === 0) return shortfalls;
   const message = safe`Checking ${plural(candidates.length, "installed skill")} against ${source.display}`;
-  const pairs = await withSpinner(
+  const integrities = await withSpinner(
     message,
     async (show) => {
       const wanted = [...new Set([...candidates, ...alsoRead])];
@@ -166,14 +167,18 @@ const shortfallsByPath = async (
         wanted.map(({ path }) => ({ commit: rev.commit, path })),
         withFileCount(message, show),
       );
-      return candidates.map((skill, index): [ListedSkill, string] => [
-        skill,
-        integrityOf(filesOf(read[index]!)),
-      ]);
+      const pairs: [ListedSkill, string][] = [];
+      for (const [index, skill] of candidates.entries()) {
+        const files = read[index]!;
+        if (files instanceof UnreachableError) throw files;
+        // The review reads a broken skill again when it is chosen, and reports it.
+        if (!(files instanceof Error)) pairs.push([skill, integrityOf(files)]);
+      }
+      return pairs;
     },
     (checked) => `Checked ${plural(checked.length, "installed skill")}`,
   );
-  for (const [skill, integrity] of pairs) {
+  for (const [skill, integrity] of integrities) {
     if (held(skill) !== undefined) continue;
     const entry = lock.skills[skill.name]!;
     const shortfall = await shortfallOf({ name: skill.name, ...entry }, scope, agents);

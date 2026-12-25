@@ -364,13 +364,33 @@ test("a clone at the punctuation-folded name of a source is never reused", async
   expect(await headCommit(clone, "main")).toBe(firstSha);
 });
 
-test("a rejected initial clone can be retried after the repository appears", async () => {
+test("a source that can't be cloned is asked once per run", async () => {
   const lateRemote = join(tmp, "late.git");
   await expect(ensureClone(lateRemote)).rejects.toThrow(`cannot reach ${lateRemote}`);
   await $`git init -q --bare --object-format=sha1 --initial-branch=main ${lateRemote}`.quiet();
-  expect(await ensureClone(lateRemote)).toStartWith(
-    join(process.env.XDG_CACHE_HOME!, "niksi", "repos"),
-  );
+  await expect(ensureClone(lateRemote)).rejects.toThrow(`cannot reach ${lateRemote}`);
+});
+
+test("a source that is lost during a run is asked once, also by Git itself", async () => {
+  const { clone, oids } = await partialClone(2);
+  await rename(remote, `${remote}-gone`);
+  const trace = join(tmp, "lost-trace");
+  await mkdir(trace);
+  const restore = captureEnv("GIT_TRACE2_EVENT");
+  process.env.GIT_TRACE2_EVENT = trace;
+  try {
+    // Git looks up a commit that the clone lacks with a fetch of its own.
+    expect(await lsTreeEntries(clone, "a".repeat(40))).toEqual([]);
+    const first = (await readdir(trace)).length;
+    expect(await lsTreeEntries(clone, "b".repeat(40))).toEqual([]);
+    await expect(readBlobs(clone, oids)).rejects.toThrow(UnreachableError);
+    // One ls-tree and one cat-file, neither with a fetch.
+    expect(first).toBeGreaterThan(1);
+    expect((await readdir(trace)).length).toBe(first + 2);
+  } finally {
+    restore();
+  }
+  expect(await headCommit(clone, "main")).toMatch(/^[0-9a-f]{40}$/u);
 });
 
 test("tree operations preserve paths, modes, contents, and subtree identity", async () => {
@@ -569,7 +589,7 @@ test("pathHistory lists each content of a path and reports a start that does not
   );
 });
 
-test("lsTreeEntries rejects a path that is not valid UTF-8", async () => {
+test("lsTreeEntries marks a path that is not valid UTF-8", async () => {
   const clone = await ensureClone(remote);
   const blob = (
     await $`git -C ${clone} hash-object -w --stdin < ${Buffer.from("x\n")}`.text()
@@ -582,9 +602,8 @@ test("lsTreeEntries rejects a path that is not valid UTF-8", async () => {
     ]),
   );
   const tree = (await $`git -C ${clone} mktree -z < ${Buffer.concat(records)}`.text()).trim();
-  await expect(lsTreeEntries(clone, tree, "")).rejects.toThrow(
-    `a path at ${tree} is not valid UTF-8`,
-  );
+  const marks = (await lsTreeEntries(clone, tree, "")).map(({ invalid }) => invalid);
+  expect(marks).toEqual([true, true]);
 });
 
 test("commitTime reads the committer date, and rejects a commit the clone lacks", async () => {

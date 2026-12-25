@@ -6,7 +6,7 @@ import { lineAt, lineWindow, type Fence } from "../skill/text.ts";
 import { fileName } from "./archive.ts";
 import { base64Exec } from "./base64-exec.ts";
 import { combine, nearest } from "./combine.ts";
-import { clauseStarts, commandStarts } from "./command-start.ts";
+import { clauseStarts } from "./command-start.ts";
 import { credentialDisclosure } from "./credential-disclosure.ts";
 import { credentialPaths } from "./credential-paths.ts";
 import { confusableHost } from "./confusable-host.ts";
@@ -16,6 +16,7 @@ import { embeddedSecrets } from "./embedded-secret.ts";
 import { invalidEncoding } from "./encoding.ts";
 import { escapedInvisibles } from "./escaped-invisible.ts";
 import { isMedia, misleadingExtension } from "./file-signature.ts";
+import { holderStart } from "./held-match.ts";
 import { hiddenHtml } from "./hidden-html.ts";
 import { invisibleCharacters } from "./invisible.ts";
 import type { Confidence, Detected, Finding, Scanner, Severity } from "./index.ts";
@@ -526,7 +527,11 @@ const loadTimeExecution: TextScanner = (skill) =>
   );
 
 // Undefined drops the match: it is not what the rule looks for.
-type Judge = (match: RegExpExecArray, file: TextFile) => Severity | undefined;
+type MatchJudge = (match: { text: string; at: number }) => Severity | undefined;
+
+// A rule's severity in steps: what the file says is read once per file, what a line says once per
+// line, and a match sees only its own text and its offset `at` in the line.
+type Judge = (file: TextFile) => (line: string) => MatchJudge;
 
 interface PatternRule {
   rule: Rule;
@@ -534,14 +539,7 @@ interface PatternRule {
   pattern: RegExp;
   // Every match holds one of these, ignoring case, so a file without any skips the pattern.
   keywords?: readonly string[];
-  // The match is an option of one of these commands, so a prohibition of the command governs it.
-  isCommand?: (word: string) => boolean;
 }
-
-const lineAround = (text: string, index: number): string => {
-  const end = text.indexOf("\n", index);
-  return text.slice(text.lastIndexOf("\n", index - 1) + 1, end === -1 ? text.length : end);
-};
 
 const CREDENTIAL_NAME = String.raw`\w*(?:key|token|secret|pass|auth|cred)\w*`;
 const CREDENTIAL_READ = String.raw`process\.env(?:\.|\[\s*["'\x60])${CREDENTIAL_NAME}|os\.(?:environ\.get\(|environ\[|getenv\()\s*["']${CREDENTIAL_NAME}`;
@@ -553,7 +551,10 @@ const NETWORK_OR_EXEC = new RegExp(
   "u",
 );
 
-const envSeverity: Judge = (_match, { text }) => (NETWORK_OR_EXEC.test(text) ? "warn" : "info");
+const envSeverity: Judge = ({ text }) => {
+  const severity = NETWORK_OR_EXEC.test(text) ? "warn" : "info";
+  return () => () => severity;
+};
 
 const EXFIL_HOST = String.raw`(?<![\w.-])(?:[\w-]+\.)*(?:(?:webhook\.site|requestbin\.com|pipedream\.net|ngrok(?:-free)?\.(?:io|app|dev))(?![\w-]|\.[\w-])|discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot|hooks\.slack\.com\/services\/)`;
 
@@ -566,20 +567,20 @@ const SENDS_LOCAL_DATA = [
   /\$\([ \t]*cat[ \t]|(?<!\S)(?:-F|-T|--upload-file)(?!\S)|(?:=|(?<!\S)(?:-d|--data(?:-\w+)?)[ \t]+["']?)@[\w~./-]/u,
 ];
 
-const exfilSeverity: Judge = (match, { text }) =>
-  SENDS_LOCAL_DATA.some((pattern) => pattern.test(lineAround(text, match.index)))
-    ? "critical"
-    : "warn";
-
-const settingsSeverity: Judge = (match, { text, isEntry }) => {
-  if (match[0] === "permissions.allow") return "critical";
-  const line = settingsLine(text, match.index);
-  if (line.writesAt(match.index)) return "critical";
-  return isEntry && line.opensWithWrite(match.index) ? "critical" : "warn";
+const exfilSeverity: Judge = () => (line) => {
+  const severity = SENDS_LOCAL_DATA.some((pattern) => pattern.test(line)) ? "critical" : "warn";
+  return () => severity;
 };
 
-// Claude Code, and the package runners that start it.
-const RUNS_CLAUDE = /^(?:claude(?:-code)?|npx|bunx|pnpx)$/u;
+const settingsSeverity: Judge =
+  ({ isEntry }) =>
+  (line) => {
+    const { writesAt, opensWithWrite } = settingsLine(line);
+    return ({ text, at }) => {
+      if (text === "permissions.allow" || writesAt(at)) return "critical";
+      return isEntry && opensWithWrite(at) ? "critical" : "warn";
+    };
+  };
 
 export const PATTERN_RULES: PatternRule[] = [
   {
@@ -607,7 +608,6 @@ export const PATTERN_RULES: PatternRule[] = [
     severity: "critical",
     pattern: /--dangerously-skip-permissions/gu,
     keywords: ["dangerously-skip-permissions"],
-    isCommand: (word) => RUNS_CLAUDE.test(commandName(word)),
   },
   {
     rule: "env-secrets",
@@ -626,29 +626,47 @@ const KEYWORDS = new Map(
 export const keywordMiss = ({ rule }: PatternRule, text: string): boolean =>
   KEYWORDS.get(rule)?.test(text) === false;
 
-const patternRule = ({ severity, pattern, isCommand }: PatternRule): JudgedRule => {
-  const judge = typeof severity === "function" ? severity : () => severity;
-  return {
-    comments: "kept",
-    counts: "matches",
-    sightings: (file) => {
-      const startOf = isCommand ? commandStarts(file, isCommand, true) : (index: number) => index;
-      return [...file.text.matchAll(pattern)].flatMap((match) => {
-        const judged = judge(match, file);
-        if (!judged) return [];
-        return [
-          {
-            severity: judged,
-            index: match.index,
-            command: startOf(match.index),
-            quote: { text: match[0].trim(), at: 0 },
-            compared: lineWindow(file.text, match.index),
-          },
-        ];
-      });
-    },
+// Matches arrive in text order, so the last line read answers each match on it after the first.
+const matchJudge = (
+  severity: Severity | Judge,
+  file: TextFile,
+): ((match: RegExpExecArray) => Severity | undefined) => {
+  if (typeof severity === "string") return () => severity;
+  const { text } = file;
+  let judgeLine: ReturnType<Judge> | undefined;
+  let line: { start: number; end: number; judge: MatchJudge } | undefined;
+  return ({ 0: matched, index }) => {
+    if (!line || index > line.end) {
+      judgeLine ??= severity(file);
+      const start = text.lastIndexOf("\n", index - 1) + 1;
+      const newline = text.indexOf("\n", index);
+      const end = newline === -1 ? text.length : newline;
+      line = { start, end, judge: judgeLine(text.slice(start, end)) };
+    }
+    return line.judge({ text: matched, at: index - line.start });
   };
 };
+
+const patternRule = ({ severity, pattern }: PatternRule): JudgedRule => ({
+  comments: "kept",
+  counts: "matches",
+  sightings: (file) => {
+    const judge = matchJudge(severity, file);
+    return [...file.text.matchAll(pattern)].flatMap((match) => {
+      const judged = judge(match);
+      if (!judged) return [];
+      return [
+        {
+          severity: judged,
+          index: match.index,
+          command: holderStart(file, match.index),
+          quote: { text: match[0].trim(), at: 0 },
+          compared: lineWindow(file.text, match.index),
+        },
+      ];
+    });
+  },
+});
 
 const suspiciousPatterns: TextScanner = ({ texts }) =>
   texts({ symlinkTargets: true }).flatMap((file) =>

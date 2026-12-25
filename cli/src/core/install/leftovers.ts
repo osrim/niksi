@@ -1,108 +1,172 @@
-import { readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat } from "node:fs/promises";
 import type { Scope } from "../paths.ts";
-import { isSkillContent } from "../skill/files.ts";
-import { integrityOfDir } from "../skill/integrity.ts";
-import { installedPaths, installedSkills } from "./destination.ts";
+import { AGENT_IDS } from "./agents.ts";
+import { installedSkills, localSourceDir, recordedPaths } from "./destination.ts";
 import {
+  directoriesOf,
+  directoryState,
   forgetSkill,
-  lstatOf,
-  placementDirs,
   readRecord,
+  wroteLink,
   type RecordedSkill,
 } from "./install-record.ts";
-import { ownLinkAgents, skillPath, unlinkSkill } from "./link.ts";
-import { splitDisabled, type Lockfile } from "./lockfile.ts";
+import { canonicalPath, displayPath, linksInto, skillPath } from "./link.ts";
+import { emptyLock, readLock, splitDisabled, type Lockfile } from "./lockfile.ts";
+import { pathCopyTarget } from "./path-copy.ts";
+import { setAside, strandedItems } from "./replace.ts";
+import { otherScope } from "./scope.ts";
+import { isInside, present, realpathOrNearest } from "./target.ts";
+
+// Why niksi left a skill on disk, with the paths to look at. For `source`, the skills that need it.
+type Kept = {
+  kind: "edited" | "not-created" | "copied" | "linked" | "source" | "interrupted";
+  paths: string[];
+};
 
 // A skill niksi wrote in this checkout that the lockfile dropped or disabled since.
 export type Leftover = { name: string; disabled: boolean } & (
   | { kind: "removed" }
-  // Edited since niksi wrote it, or in a directory that niksi has no proof it created.
-  | { kind: "edited" | "not-created"; paths: string[] }
+  | Kept
   | { kind: "failed"; error: unknown }
 );
 
-type DirState = "absent" | "unedited" | "edited" | "not-created";
-
-// Integrity does not cover these, so a match alone would delete them unseen.
-const holdsUncoveredContent = async (dir: string): Promise<boolean> => {
-  const entries = await readdir(dir, { withFileTypes: true });
-  if (entries.length === 0) return true;
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      if (!isSkillContent(entry.name)) return true;
-      if (await holdsUncoveredContent(join(dir, entry.name))) return true;
-    } else if (!entry.isFile() && !entry.isSymbolicLink()) return true;
-  }
-  return false;
+const onDisk = async (path: string): Promise<string | undefined> => {
+  const stats = await lstat(path, { bigint: true }).catch(() => undefined);
+  return stats && `${stats.dev}:${stats.ino}`;
 };
 
-const dirState = async (dir: string, { integrity, created }: RecordedSkill): Promise<DirState> => {
-  const stats = await lstatOf(dir);
-  if (stats === undefined) return "absent";
-  if (!stats.isDirectory() || !created.includes(String(stats.ino))) return "not-created";
-  if ((await integrityOfDir(dir)) !== integrity) return "edited";
-  return (await holdsUncoveredContent(dir)) ? "edited" : "unedited";
-};
-
-const enabledInodes = async (lock: Lockfile, scope: Scope): Promise<Set<string>> => {
-  const inodes = new Set<string>();
+// A skill renamed only in case shares its directories with the new name on a disk that ignores case.
+const enabledDirectories = async (
+  lock: Lockfile,
+  scope: Scope,
+): Promise<(path: string) => Promise<boolean>> => {
+  const taken = new Set<string>();
   for (const skill of installedSkills(splitDisabled(lock).enabled)) {
-    for (const path of await installedPaths(skill, scope)) {
-      const stats = await lstatOf(path);
-      if (stats) inodes.add(String(stats.ino));
+    for (const path of await recordedPaths(skill, scope).catch(() => [])) {
+      const id = await onDisk(path);
+      if (id !== undefined) taken.add(id);
     }
   }
-  return inodes;
+  return async (path) => taken.has((await onDisk(path)) ?? "");
 };
 
-const settle = async (
-  name: string,
+// Every copy of a skill added with `--copy`, and every directory niksi wrote for an earlier entry.
+// No path comes from the record alone: the skill name gives it, or the identity must match.
+const copiesOf = async (scope: Scope, record: RecordedSkill): Promise<string[]> => {
+  const { name, copy, copyPath } = record;
+  const paths = await directoriesOf(scope, record);
+  if (copyPath !== undefined) {
+    paths.push(
+      ...(await pathCopyTarget(name, copyPath).then(
+        (path) => [path],
+        () => [],
+      )),
+    );
+  } else if (copy) {
+    paths.push(...AGENT_IDS.map((agent) => skillPath(name, scope, agent)));
+  }
+  const canonical = canonicalPath(name, scope);
+  return [...new Set(paths)].filter((path) => path !== canonical && present(path)).toSorted();
+};
+
+const skillsReadFrom = async (dir: string, scope: Scope, lock: Lockfile): Promise<string[]> => {
+  const root = await realpathOrNearest(dir);
+  const other = await readLock(otherScope(scope)).catch(emptyLock);
+  const names: string[] = [];
+  for (const skill of [lock, other].flatMap(installedSkills)) {
+    const source = await localSourceDir(skill);
+    if (source !== undefined && isInside(source, root)) names.push(skill.name);
+  }
+  return names;
+};
+
+// Moves the canonical copy away first and judges it there, so an edit saved after the first look is
+// found before anything is deleted. Links go last, and only links that niksi made.
+const remove = async (
   scope: Scope,
-  skill: RecordedSkill,
-  inUse: Set<string>,
-): Promise<{ kind: "removed" } | { kind: "edited" | "not-created"; paths: string[] } | null> => {
-  const links = skill.placement.kind === "link" ? await ownLinkAgents(name, scope) : [];
-  const dirs: { path: string; state: DirState }[] = [];
-  // A path copy that now resolves outside the project is out of reach.
-  const paths = await placementDirs(name, scope, skill.placement).catch(() => []);
-  for (const path of paths) {
-    const state = await dirState(path, skill);
-    const shared = inUse.has(String((await lstatOf(path))?.ino));
-    if (state !== "absent" && !shared) dirs.push({ path, state });
+  record: RecordedSkill,
+  links: string[],
+): Promise<{ kind: "removed" } | Kept> => {
+  const canonical = canonicalPath(record.name, scope);
+  const aside = present(canonical) ? await setAside(canonical) : undefined;
+  const changed = async (): Promise<Kept | undefined> => {
+    const state = aside && (await directoryState(scope, record, canonical, aside.path));
+    if (state && state !== "unchanged") return { kind: state, paths: [canonical, ...links] };
+    for (const link of links) {
+      const taken = await setAside(link);
+      if (!(await wroteLink(scope, record, link, taken.path))) {
+        await taken.restore(`${displayPath(link)} changed while niksi removed it.`);
+        return { kind: "linked", paths: [link] };
+      }
+      await taken.discard();
+    }
+    return undefined;
+  };
+  let kept: Kept | undefined;
+  try {
+    kept = await changed();
+  } catch (e) {
+    await aside?.restore(e);
+    throw e;
   }
-  if (dirs.length === 0 && links.length === 0) {
-    await forgetSkill(scope, name);
-    return null;
+  if (kept) {
+    await aside?.restore(`${displayPath(canonical)} changed while niksi removed it.`);
+    return kept;
   }
-  const kept = (["edited", "not-created"] as const).find((kind) =>
-    dirs.some(({ state }) => state === kind),
-  );
-  if (kept !== undefined) {
-    // Without its record, a directory is unmanaged and `adopt` offers it. A link never is.
-    if (kept === "not-created" && skill.placement.kind !== "link") await forgetSkill(scope, name);
-    const linkPaths = links.map((agent) => skillPath(name, scope, agent));
-    return { kind: kept, paths: [...dirs.map(({ path }) => path), ...linkPaths] };
-  }
-  for (const agent of links) await unlinkSkill(name, scope, agent);
-  for (const { path } of dirs) await rm(path, { recursive: true, force: true });
-  await forgetSkill(scope, name);
+  const stuck = await aside?.discard();
+  if (stuck) throw new Error(`could not remove ${displayPath(stuck)}\nDelete it yourself.`);
+  await forgetSkill(scope, record.name);
   return { kind: "removed" };
 };
 
-// Deletes only what niksi created and nobody changed. The record is untrusted: it names skills,
-// and each path is worked out again and proven to be niksi's before it goes.
+// Only a linked skill is ever removed: its canonical copy, and the links that niksi made to it.
+// Everything else that is still there keeps the whole skill.
+const settle = async (
+  scope: Scope,
+  lock: Lockfile,
+  record: RecordedSkill,
+  isEnabled: (path: string) => Promise<boolean>,
+): Promise<{ kind: "removed" } | Kept | undefined> => {
+  const { name } = record;
+  const canonical = canonicalPath(name, scope);
+  const places = [canonical, ...AGENT_IDS.map((agent) => skillPath(name, scope, agent))];
+  const stranded = (await Promise.all(places.map(strandedItems))).flat();
+  if (stranded.length > 0) return { kind: "interrupted", paths: stranded };
+
+  const links = await linksInto(canonical);
+  const linked = present(canonical) ? [canonical, ...links] : links;
+  const copies: string[] = [];
+  for (const copy of await copiesOf(scope, record)) if (!(await isEnabled(copy))) copies.push(copy);
+  if (linked.length + copies.length === 0 || (await isEnabled(canonical))) {
+    await forgetSkill(scope, name);
+    return undefined;
+  }
+  if (copies.length > 0) return { kind: "copied", paths: [...new Set([...copies, ...linked])] };
+
+  if (present(canonical)) {
+    const state = await directoryState(scope, record, canonical);
+    if (state !== "unchanged") return { kind: state, paths: linked };
+  }
+  const foreign: string[] = [];
+  for (const link of links) if (!(await wroteLink(scope, record, link))) foreign.push(link);
+  if (foreign.length > 0) return { kind: "linked", paths: foreign };
+  const readers = await skillsReadFrom(canonical, scope, lock);
+  if (readers.length > 0) return { kind: "source", paths: readers };
+  return remove(scope, record, links);
+};
+
 export const removeLeftovers = async (scope: Scope, lock: Lockfile): Promise<Leftover[]> => {
   const leftovers: Leftover[] = [];
-  const dropped = Object.entries(await readRecord(scope)).filter(
-    ([name]) => lock.skills[name] === undefined || lock.skills[name].disabled === true,
+  const dropped = Object.values(await readRecord(scope)).filter(
+    ({ name }) => lock.skills[name] === undefined || lock.skills[name].disabled === true,
   );
   if (dropped.length === 0) return leftovers;
-  const inUse = await enabledInodes(lock, scope);
-  for (const [name, skill] of dropped) {
+  const isEnabled = await enabledDirectories(lock, scope);
+  for (const record of dropped) {
+    const { name } = record;
     const disabled = lock.skills[name] !== undefined;
     try {
-      const settled = await settle(name, scope, skill, inUse);
+      const settled = await settle(scope, lock, record, isEnabled);
       if (settled) leftovers.push({ name, disabled, ...settled });
     } catch (error) {
       leftovers.push({ name, disabled, kind: "failed", error });

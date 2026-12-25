@@ -1,5 +1,3 @@
-const ROUNDS = 3;
-
 const elapsed = (run: () => unknown): number => {
   const started = performance.now();
   run();
@@ -15,10 +13,11 @@ const milliseconds = (times: number[]): string => times.map((time) => time.toFix
 export const slowdown = (
   hostile: () => unknown,
   baseline: () => unknown,
+  count = 3,
 ): { ratio: number; rounds: string } => {
   const hostileTimes: number[] = [];
   const baselineTimes: number[] = [];
-  for (let round = 0; round < ROUNDS; round++) {
+  for (let round = 0; round < count; round++) {
     if (round % 2 === 0) {
       baselineTimes.push(elapsed(baseline));
       hostileTimes.push(elapsed(hostile));
@@ -51,6 +50,22 @@ export const quarterSlowdown = (
   run: (size: number) => unknown,
   size: number,
 ): { ratio: number; rounds: string } => partsSlowdown(run, size, 4);
+
+// Whether `run` takes longer at `size` than twice eight runs at an eighth of it. One round settles
+// a linear scan, so a check of many inputs stays short. A round over the limit is measured again.
+export const growsFaster = (run: (size: number) => unknown, size: number): string | undefined => {
+  const measure = (count?: number) =>
+    slowdown(
+      () => run(size),
+      () => {
+        for (let part = 0; part < 8; part++) run(size / 8);
+      },
+      count,
+    );
+  if (measure(1).ratio < 2) return undefined;
+  const { ratio, rounds } = measure();
+  return ratio < 2 ? undefined : `${ratio.toFixed(1)} times the baseline; ${rounds}`;
+};
 
 let calls = 0;
 

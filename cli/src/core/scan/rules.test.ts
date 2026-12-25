@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { SkillFile } from "../skill/files.ts";
-import { lineShapes, slowdown } from "../../test-timing.ts";
+import { lineShapes, quarterSlowdown, slowdown } from "../../test-timing.ts";
 import { runScanners, type Finding } from "./index.ts";
 
 const file = (path: string, text: string | Buffer, mode = "100644"): SkillFile => ({
@@ -847,6 +847,27 @@ test.each([
     () => scan(file("install.sh", lineShapes(word).ownLines)),
   );
   expect(ratio, rounds).toBeLessThan(3);
+});
+
+test.each([
+  ["process.env.API_KEY", " "],
+  ["process.env.API_KEY", "\n"],
+  ["https://webhook.site/abc", " "],
+  ["https://webhook.site/abc", "\n"],
+])("many of %p, each before %p, scan in linear time", (match, separator) => {
+  const { ratio, rounds } = quarterSlowdown(
+    (count) => scan(file("run.js", `${match}${separator}`.repeat(count))),
+    8_000,
+  );
+  expect(ratio, rounds).toBeLessThan(2.5);
+});
+
+test("many secrets held by one forbidden command scan in linear time", () => {
+  const { ratio, rounds } = quarterSlowdown(
+    (count) => scan(file("SKILL.md", `Never run node ${"process.env.API_KEY ".repeat(count)}`)),
+    8_000,
+  );
+  expect(ratio, rounds).toBeLessThan(2.5);
 });
 
 const base64Exec = (text: string) =>

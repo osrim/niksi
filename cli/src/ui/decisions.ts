@@ -7,6 +7,7 @@ import { safe, skillName, type Printable, type SafeText } from "./style.ts";
 export interface DependencyOffer {
   selector: string;
   label: string;
+  detail?: string;
   hint: string;
 }
 
@@ -80,7 +81,7 @@ const counted = (findings: Finding[], verb: ReviewVerb): string => {
 const pickDependencies = (offers: DependencyOffer[]): Promise<string[]> =>
   askMultiselect({
     message: "Add these dependencies?",
-    options: offers.map(({ selector, label, hint }) => ({ value: selector, label, hint })),
+    options: offers.map(({ selector, ...shown }) => ({ value: selector, ...shown })),
     noun: "skill",
     required: false,
   });

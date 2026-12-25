@@ -65,7 +65,7 @@ type Layout = Pick<
 // Clack's guide is "│  ". Group headers and the footer share it.
 export const GUIDE_WIDTH = 3;
 // The window never shrinks below Clack's own minimum.
-export const MIN_WINDOW = 5;
+const MIN_WINDOW = 5;
 const MIN_LABEL_WIDTH = 8;
 
 const flatten = ({ groups, heading = (group) => group }: Layout): Row[] => {

@@ -1,12 +1,21 @@
-import { mkdir, rm, symlink, lstat, readlink, realpath, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  rm,
+  symlink,
+  lstat,
+  readlink,
+  realpath,
+  writeFile,
+} from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { skillsDir, SKILLS_DIRS, type AgentId } from "./agents.ts";
 import type { SkillFile } from "../skill/files.ts";
 import { integrityOfDir } from "../skill/integrity.ts";
 import { canonicalDir, childPath, dataDir, storeDir, tildify, type Scope } from "../paths.ts";
-import { replaceDir } from "./replace.ts";
-import { isInside, present, realpathOrNearest, unmanagedError } from "./target.ts";
+import { checkOf, replaceDir, type PreviousCheck, type Written } from "./replace.ts";
+import { identityOf, isInside, present, realpathOrNearest, unmanagedError } from "./target.ts";
 
 const isSymlinkPath = async (path: string): Promise<boolean> => {
   try {
@@ -151,14 +160,36 @@ export const linkedAgents = async (name: string, scope: Scope): Promise<AgentId[
   return hits.filter((id): id is AgentId => id !== null);
 };
 
-// Links niksi makes name their own canonical copy, whether or not it still exists.
-export const ownLinkAgents = async (name: string, scope: Scope): Promise<AgentId[]> => {
-  const canonical = join(await realpathOrNearest(canonicalDir(scope)), name);
-  const agents: AgentId[] = [];
-  for (const agent of await linkedAgents(name, scope)) {
-    if ((await linkTarget(skillPath(name, scope, agent))) === canonical) agents.push(agent);
+// Every link in a skills directory of either scope that leads to `dir` or into it, also through
+// another link. A dangling link counts by the path it names.
+export const linksInto = async (dir: string): Promise<string[]> => {
+  const root = await realpathOrNearest(dir);
+  const links = new Set<string>();
+  const skillsDirs = SKILLS_DIRS.flatMap(({ id }) => [
+    skillsDir("project", id),
+    skillsDir("global", id),
+  ]);
+  for (const skills of await Promise.all(skillsDirs.map(realpathOrNearest))) {
+    for (const entry of existsSync(skills) ? await readdir(skills) : []) {
+      const path = join(skills, entry);
+      if (!(await isSymlinkPath(path))) continue;
+      const target = await realpath(path).catch(() => linkTarget(path));
+      if (isInside(target, root)) links.add(path);
+    }
   }
-  return agents;
+  return [...links];
+};
+
+// Whether an agent's link works, or will once the canonical copy is written.
+export const leadsToCanonical = async (
+  name: string,
+  scope: Scope,
+  agent: AgentId,
+): Promise<boolean> => {
+  if (await linkReachesCanonical(name, scope, agent)) return true;
+  const path = skillPath(name, scope, agent);
+  const canonical = join(await realpathOrNearest(canonicalDir(scope)), name);
+  return (await isSymlinkPath(path)) && (await linkTarget(path)) === canonical;
 };
 
 export const linkReachesCanonical = async (
@@ -183,7 +214,7 @@ export const occupiedAgents = (name: string, scope: Scope): AgentId[] =>
 export const resolvedAgents = (name: string, scope: Scope): AgentId[] =>
   SKILLS_DIRS.filter((dir) => existsSync(skillPath(name, scope, dir.id))).map((dir) => dir.id);
 
-export const linkSkill = async (name: string, scope: Scope, agent: AgentId): Promise<void> => {
+export const linkSkill = async (name: string, scope: Scope, agent: AgentId): Promise<Written> => {
   const path = skillPath(name, scope, agent);
   const dir = dirname(path);
   await mkdir(dir, { recursive: true });
@@ -193,6 +224,7 @@ export const linkSkill = async (name: string, scope: Scope, agent: AgentId): Pro
   const from = await realpathOrNearest(dir);
   const to = await realpathOrNearest(canonicalPath(name, scope));
   await symlink(relative(from, to), path);
+  return { identity: await identityOf(path) };
 };
 
 export const copySkill = async (
@@ -200,10 +232,10 @@ export const copySkill = async (
   files: SkillFile[],
   scope: Scope,
   agent: AgentId,
-  managed: boolean,
-): Promise<string | undefined> => {
-  if (!managed) await refuseUnmanaged(name, scope, agent);
-  return replaceDir(skillPath(name, scope, agent), files);
+  managed: boolean | PreviousCheck,
+): Promise<Written> => {
+  if (managed === false) await refuseUnmanaged(name, scope, agent);
+  return replaceDir(skillPath(name, scope, agent), files, checkOf(managed));
 };
 
 export const removeCopy = (name: string, scope: Scope, agent: AgentId): Promise<void> =>
@@ -221,9 +253,10 @@ export const writeCanonical = async (
   name: string,
   files: SkillFile[],
   scope: Scope,
-): Promise<string | undefined> => {
+  check?: PreviousCheck,
+): Promise<Written> => {
   await prepareOwnDir(scope);
-  return replaceDir(canonicalPath(name, scope), files);
+  return replaceDir(canonicalPath(name, scope), files, check);
 };
 
 export const removeCanonical = (name: string, scope: Scope): Promise<void> =>

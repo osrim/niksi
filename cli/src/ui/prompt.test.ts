@@ -39,7 +39,6 @@ const runSpinnerWithInput = (input: string, signal?: "SIGINT" | "SIGTERM") => {
       process.execPath,
       "-e",
       `import { withSpinner } from "./prompt.ts";
-import * as picker from "./search-picker.ts";
       await withSpinner("Loading fixture", () => new Promise((resolve) => {
         process.stdin.once("data", () => {
           const signal = ${JSON.stringify(signal ?? null)};

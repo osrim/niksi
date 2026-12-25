@@ -78,9 +78,10 @@ const isOffered = (listing: Listing, { skills }: Dependency): boolean =>
   skills.every((skill) => listing.offered.includes(skill));
 
 const offersFor = ({ name, skills, from }: Dependency): DependencyOffer[] =>
-  skills.map(({ selector, description }) => ({
+  skills.map(({ selector, path, description }) => ({
     selector,
-    label: skills.length === 1 ? name : `${name}  ${selector}`,
+    label: name,
+    ...(skills.length === 1 ? {} : { detail: path }),
     hint: oneLine(description) ?? `mentioned by ${from}`,
   }));
 

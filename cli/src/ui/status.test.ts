@@ -125,6 +125,8 @@ describe("friendlySource", () => {
     ["git@github.com:owner/repo.git", "owner/repo"],
     ["https://gitlab.com/group/repo.git", "gitlab.com/group/repo"],
     ["file:///tmp/repo", "/tmp/repo"],
+    ["/work/tools.git", "/work/tools.git"],
+    ["local:./tools.git", "local:./tools.git"],
   ])("%p reads as %p", (source, friendly) => {
     expect(friendlySource(source)).toBe(friendly);
   });

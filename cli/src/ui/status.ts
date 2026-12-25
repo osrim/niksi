@@ -1,8 +1,10 @@
+import { isAbsolute } from "node:path";
 import { readLock } from "../core/install/lockfile.ts";
 import { nikCommand } from "../core/shell-word.ts";
 import type { Scope } from "../core/paths.ts";
 import type { PolicyViolation } from "../core/policy.ts";
 import { PROJECT_CONFIG_NAME } from "../core/project-config.ts";
+import { LOCAL_PREFIX } from "../core/source/index.ts";
 import { describeAge, describeWaiting } from "../core/source/release-age.ts";
 import { displayLabel, shortId } from "../core/source/revision.ts";
 import { otherScope, scopeFlag } from "../core/install/scope.ts";
@@ -237,10 +239,12 @@ export const revisionRange = (verdict: UpdatableVerdict): string => {
 };
 
 export const friendlySource = (source: string): string =>
-  source
-    .replace(/^(https?:\/\/|ssh:\/\/|git@|file:\/\/)/u, "")
-    .replace(/^github\.com[:/]/u, "")
-    .replace(/\.git$/u, "");
+  isAbsolute(source) || source.startsWith(LOCAL_PREFIX)
+    ? source
+    : source
+        .replace(/^(https?:\/\/|ssh:\/\/|git@|file:\/\/)/u, "")
+        .replace(/^github\.com[:/]/u, "")
+        .replace(/\.git$/u, "");
 
 export const groupLabel = (source: string, items: UpdatableVerdict[]): SafeText => {
   const name = bold(friendlySource(source));

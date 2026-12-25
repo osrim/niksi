@@ -65,11 +65,14 @@ In project scope, `.niksi/.gitignore` keeps the skill directories and the [insta
 
 ## Install record
 
-`niksi` keeps a record of what it last wrote: `.niksi/installed.json` in a project, and `installed.json` in the [data directory](#paths) for the global scope. It holds the integrity, the revision, and the place of each skill. [`nik install`](commands.md#install) reads it to tell an old copy from one you edited.
+`niksi` keeps a record of what it last wrote, one file per skill: `.niksi/installed/<skill>.json` in a project, and `installed/<skill>.json` in the [data directory](#paths) for the global scope. It holds the scope and the revision of the skill, whether it is a copy, and the path, integrity, inode number, and creation time of each directory and link that `niksi` wrote. [`nik install`](commands.md#install) reads it to tell an old copy from one you edited.
 
 - Each checkout has its own record, so two worktrees never share one. Don't commit it: `.niksi/.gitignore` already hides it.
 - The record is not the lockfile. `niksi-lock.json` says what your team wants, and the record says what is on this machine.
-- `niksi` does not trust the record. It also holds the inode number of each directory `niksi` created, so a record that came with a repository can't make `install` delete anything. `niksi` ignores the record when `.niksi`, `.niksi/skills`, or the record itself is a symlink.
+- `niksi` does not trust the record. A directory or link counts as written by `niksi` only when its inode number and creation time match, so a record that came with a repository can't make `install` replace or delete anything. `niksi` ignores the record when `.niksi`, `.niksi/skills`, `.niksi/installed`, or the file itself is a symlink.
+- A copied checkout, a restored backup, and some network drives change those numbers. `install` then asks before it replaces files, as it does without a record.
+- `niksi` leaves a record file in a format it does not know, or from the other scope, as it is, and treats the skill as one without a record.
+- `nik adopt` first deletes the old record of the skill, because the files are now yours. When it can't, it records nothing and fails.
 - You can delete it. `install` then asks before it replaces files that differ from the lockfile, until it has restored each skill once.
 
 ## Path copies
@@ -156,7 +159,7 @@ Path variables take absolute paths, and `~` is not expanded. A relative `HOME`, 
 
 The store is a download cache. A lockfile entry installs without the network when the store holds its content, and installed skills do not depend on it. `nik prune` deletes unrecorded store entries. It keeps every entry that the global lockfile or the current project's lockfile records. See [commands.md](commands.md#prune).
 
-The clone cache holds a Git clone of each source, so a later run downloads only what changed. You can run `nik` in several worktrees at once: the runs share the cache. `niksi` deletes the leftovers of an interrupted run, and clones it has replaced, after 2 weeks, and never while another run uses the cache.
+The clone cache holds a Git clone of each source, so a later run downloads only what changed. You can run `nik` in several worktrees at once: the runs share the cache. `niksi` never cleans it up: a stopped run can leave a folder behind, and so can a clone that was replaced. To free the space, delete `~/.cache/niksi/repos` when no `nik` runs. The next run clones each source again.
 
 ## Lockfile
 

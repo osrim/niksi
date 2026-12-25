@@ -278,7 +278,7 @@ test("update detects edits and replaces the recorded path copy", async () => {
   const installed = join(project, "published", "demo", "SKILL.md");
   await writeFile(installed, "local edit\n");
   const listed = await runCli(project, "list");
-  expect(listed.stdout).toContain("1 modified");
+  expect(listed.stdout).toContain("1 differs from niksi-lock.json");
 
   await makeSkill(source, "demo", "version two\n");
   const updated = await runCli(project, "update", "demo", "--yes");

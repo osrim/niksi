@@ -229,6 +229,8 @@ For a local source, `install` reads the source directory even when the store hol
 
 `install` updates a skill you did not edit without asking, also when it goes back to an older revision. To undo `nik update`, run `git checkout niksi-lock.json` and then `nik install`.
 
+A skill also counts as edited when `install` would replace a directory that holds something `niksi` did not write, such as `.git` or `node_modules`, or when `niksi` can't tell that it wrote the directory.
+
 Restoring a skill you edited discards your edits, so `install` asks first. Without a terminal it keeps the edits and installs the other entries. `--yes` restores without asking. A skill whose edits `install` kept is listed under `Kept your edits`, and the command exits `1`, because that skill does not match its recorded integrity.
 
 `install` prints a line for a skill only when it needs attention: a warning, or an error on stderr. The rest is counts, such as `13 skills in place: 2 written, 11 already present`. Already present means the skill was on disk with its recorded content before the run. Then the recap lists the skills under `Kept your edits` and `Failed`, and the last line counts them:
@@ -246,18 +248,22 @@ A line below the counts names the skills that moved to another revision. A skill
 
 ### Skills your team removed
 
-When a skill is gone from `niksi-lock.json`, or your team disabled it, `install` removes it from your checkout without asking:
+When a linked skill is gone from `niksi-lock.json`, or your team disabled it, `install` removes it from your checkout without asking:
 
 ```text
 Removed 1 skill that niksi-lock.json no longer has: code-review
 ```
 
-- `install` removes only links that `niksi` made, and files that `niksi` wrote in this checkout and nobody changed since.
-- A skill you edited stays, also with `--yes`. So does one that holds something `niksi` did not write, such as `node_modules`. A note names the skill and its files, and the exit code stays `0`.
-- A skill that `niksi` did not write stays too, such as one you adopted. A note names it.
-- Without a lockfile, `install` removes nothing.
+`install` keeps the skill, also with `--yes`, and prints a note that says why and which paths to look at:
 
-To tell your edits from an old copy, `niksi` keeps a record of what it last wrote. See [Install record](configuration.md#install-record). Without a record, such as for a skill that an older `nik` installed, `install` asks before it replaces files that differ from the lockfile, and removes nothing. The next `install` that restores the skill starts the record.
+- It is a copy: you added it with `--copy`, or you adopted it. `install` never deletes a copy. Delete the folder yourself if you don't need it.
+- You edited it, or it holds something `niksi` did not write, such as `node_modules`.
+- Something else still uses it: a link that `niksi` did not make, in a skills directory of the project or your home, or another skill whose local source is in its folder.
+- An interrupted run left its files in a hidden folder. Move them back or delete them.
+
+The note comes back with each `install` until the files are gone. It does not change the exit code. Without a lockfile, `install` removes nothing.
+
+To tell your edits from an old copy, `niksi` keeps a record of what it last wrote. See [Install record](configuration.md#install-record). Without a record, such as for a skill that an older `nik` installed, `install` asks before it replaces files that differ from the lockfile, and removes nothing. The next `install` that restores the skill starts the record. It leaves links that already work as they are, so it can't tell the links of an older `nik` from your own. When such a skill is dropped, delete the links that the note names and run `nik install` again.
 
 Agent copies install to the agents recorded in the entry. Path copies install to their recorded destination roots.
 
@@ -696,8 +702,10 @@ An unknown shell exits `2`.
 └
 ```
 
-- Typing filters by name. When no name matches, it filters by the whole description, including the part the row cuts off.
-- Space selects the current row. Ctrl+A selects every row that matches the filter, and clears them when all of them are selected.
+- Typing filters by name. When no name matches, it filters by everything else the row shows, including the part the row cuts off: the path of a skill that shares its name, and the description, or in `adopt` the agents that have it.
+- Pasted text only searches when the terminal marks a paste (bracketed paste), as most terminals do. In a terminal that doesn't, pasted text works like typed keys: a space in it selects the current row, and a line break confirms.
+- Skills that share a name show their paths. When the current row cuts a path short, the whole path shows under it.
+- Space selects the current row, and does nothing when the terminal is too small to show that row. Ctrl+A selects every row that matches the filter, and clears them when all of them are selected.
 - A selection stays when you change the filter. The count includes selected rows that the filter hides.
 - Enter confirms. With nothing selected, `add`, `adopt`, and the agent prompt stay open and say what to do. The dependency prompt adds nothing.
 - Escape and Ctrl+C cancel the run with exit code `130`.

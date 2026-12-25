@@ -4,8 +4,8 @@ import { integrityOfDir } from "../skill/integrity.ts";
 import type { Scope } from "../paths.ts";
 import { revisionLabel, type Revision } from "../source/revision.ts";
 import { AGENT_IDS, type AgentId } from "./agents.ts";
-import { recordSkill } from "./install-record.ts";
-import { placementOf, type LockEntry, type Lockfile } from "./lockfile.ts";
+import { endProofs, recordSkill } from "./install-record.ts";
+import type { LockEntry, Lockfile } from "./lockfile.ts";
 
 export interface AdoptPlan {
   name: string;
@@ -33,6 +33,7 @@ const assertUnchanged = async (plan: AdoptPlan): Promise<void> => {
 export const adoptSkill = async (plan: AdoptPlan, scope: Scope, lock: Lockfile): Promise<void> => {
   if (lock.skills[plan.name] !== undefined) throw new Error("already recorded");
   await assertUnchanged(plan);
+  await endProofs(scope, plan.name);
   if (plan.skillMd !== undefined && plan.integrity !== plan.scannedIntegrity) {
     for (const dir of plan.dirs) await writeFileAtomic(join(dir, "SKILL.md"), plan.skillMd);
   }
@@ -47,11 +48,6 @@ export const adoptSkill = async (plan: AdoptPlan, scope: Scope, lock: Lockfile):
     ...(plan.acceptedRules.length > 0 ? { review: { acceptedRules: plan.acceptedRules } } : {}),
   };
   lock.skills[plan.name] = entry;
-  const { integrity, revision } = plan;
-  await recordSkill(
-    scope,
-    plan.name,
-    { integrity, label: revisionLabel(revision), placement: placementOf(entry) },
-    [],
-  );
+  const label = revisionLabel(plan.revision);
+  await recordSkill(scope, plan.name, label, entry, []);
 };

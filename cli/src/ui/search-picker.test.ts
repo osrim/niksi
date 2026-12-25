@@ -4,6 +4,7 @@ import { isCancel } from "@clack/core";
 import {
   renderSearchPicker,
   searchPicker,
+  type Choice,
   type SearchPickerConfig,
   type SearchView,
 } from "./search-picker.ts";
@@ -14,6 +15,8 @@ const ENTER = "\r";
 const CTRL_A = "\u0001";
 const CTRL_C = "\u0003";
 const BACKSPACE = "\u007F";
+
+const pasteOf = (text: string): string => `\u001B[200~${text}\u001B[201~`;
 
 const LONG =
   "Turns a rough idea into a plan, a design, and a list of small steps, then keeps a glossary.";
@@ -30,6 +33,120 @@ const config: SearchPickerConfig = {
     { value: "plan", label: "plan", hint: LONG },
     { value: "tdd", label: "tdd", hint: "Write the test first." },
   ],
+};
+
+// What a terminal shows, for the control codes that Clack and the picker write.
+class FakeScreen {
+  private lines = [""];
+  private row = 0;
+  private column = 0;
+
+  constructor(
+    private size: { columns: number; rows: number },
+    private readonly reflows: boolean,
+  ) {}
+
+  text(): string[] {
+    return this.lines.slice(-this.size.rows).map((line) => line.trimEnd());
+  }
+
+  resize(size: { columns: number; rows: number }): void {
+    const fit = (line: string): string[] =>
+      this.reflows
+        ? (line.trimEnd().match(new RegExp(`.{1,${size.columns}}`, "gu")) ?? [""])
+        : [line.slice(0, size.columns)];
+    const above = this.lines.slice(0, this.row).flatMap(fit);
+    this.lines = [...above, ...this.lines.slice(this.row).flatMap(fit)];
+    this.row = above.length;
+    this.size = size;
+  }
+
+  write(text: string): void {
+    // oxlint-disable-next-line no-control-regex -- it reads terminal control codes.
+    for (const [part, count, code] of text.matchAll(/\u001B\[([?\d;]*)([A-Za-z])|[^]/gu)) {
+      if (code === undefined) this.put(part);
+      else this.control(code, count === "" ? 1 : Number(count));
+    }
+  }
+
+  private control(code: string, count: number): void {
+    const top = Math.max(this.lines.length - this.size.rows, 0);
+    if (code === "A") this.row = Math.max(this.row - count, top);
+    if (code === "B") this.row = Math.min(this.row + count, this.lines.length - 1);
+    if (code === "C") this.column += count;
+    if (code === "D") this.column = Math.max(this.column - count, 0);
+    if (code === "G") this.column = 0;
+    if (code === "K") this.lines[this.row] = "";
+    if (code === "J") {
+      this.lines.length = this.row + 1;
+      this.lines[this.row] = this.lines[this.row]!.slice(0, this.column);
+    }
+  }
+
+  private put(char: string): void {
+    if (char === "\r") {
+      this.column = 0;
+      return;
+    }
+    if (char === "\n" || this.column === this.size.columns) {
+      this.row++;
+      this.column = 0;
+      this.lines[this.row] ??= "";
+      if (char === "\n") return;
+    }
+    const line = this.lines[this.row]!.padEnd(this.column);
+    this.lines[this.row] = line.slice(0, this.column) + char + line.slice(this.column + 1);
+    this.column++;
+  }
+}
+
+type Random = (min: number, max: number) => number;
+
+// Repeats the same numbers for a seed, so a failure repeats too.
+const randomFrom = (seed: number): Random => {
+  let state = seed;
+  return (min, max) => {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) & 0x7fffffff;
+    return min + ((state >>> 8) % (max - min + 1));
+  };
+};
+
+const word = (random: Random, length: number): string =>
+  Array.from({ length }, () => "abcdefghij-"[random(0, 10)]).join("");
+
+// Two choices with one name, whose paths differ in one part anywhere.
+const pathPair = (random: Random): Choice[] => {
+  const label = `z${word(random, random(1, 63))}`;
+  const parts = Array.from({ length: random(1, 8) }, () => word(random, random(1, 24)));
+  const at = random(0, parts.length - 1);
+  const hint = word(random, random(1, 90));
+  return ["1", "2"].map((mark) => {
+    const detail = parts.with(at, `${parts[at]}${mark}`).join("/");
+    return { value: detail, label, detail, hint };
+  });
+};
+
+const nameOf = ({ label, detail = "" }: Choice): string => `${label}${detail}`;
+
+// With their boxes, the names and paths fill the width exactly.
+const exactFit = (columns: number): Choice[] =>
+  ["a", "b"].map((end) => ({
+    value: end,
+    label: "x".repeat(columns - 20),
+    detail: `src/tools-${end}`,
+    hint: "Same.",
+  }));
+
+// The current row without spaces, or the whole name under it when the row cuts it.
+const currentName = (lines: string[]): string => {
+  const cells = lines.map((line) => line.replace(/^│ {2}/u, ""));
+  const current = cells.findIndex((line) => line.startsWith("❯"));
+  if (current === -1) return "";
+  const after = cells.slice(current + 1);
+  const end = after.findIndex((line) => !/^ {4}(?! *◻| *◼)\s*\S/u.test(line));
+  const under = after.slice(0, end === -1 ? after.length : end);
+  const shown = under.length === 0 ? [cells[current]!.slice(4)] : under;
+  return shown.join("").replaceAll(/\s/gu, "");
 };
 
 describe("keys", () => {
@@ -95,6 +212,22 @@ describe("keys", () => {
     expect(await answer).toEqual(["tdd"]);
   });
 
+  test("a path that matches does not hide the descriptions that match", async () => {
+    const options = [
+      { value: "glossary/foo", label: "twin", detail: "glossary/foo", hint: "One." },
+      { value: "other/foo", label: "twin", detail: "other/foo", hint: "Two." },
+      { value: "zebra", label: "zebra", hint: "Find our glossary." },
+    ];
+    const answer = open({ options });
+
+    const shown = await press(..."glossary");
+
+    expect(shown).toContain("2 of 3 match");
+    expect(shown).toContain("zebra");
+    await press(CTRL_C);
+    await answer;
+  });
+
   test("a selection survives a change of filter, and the count shows it", async () => {
     const answer = open();
 
@@ -151,6 +284,151 @@ describe("keys", () => {
     const answer = open({ required: false });
     await press(..."grilling", " ", CTRL_A, ENTER);
     expect(await answer).toEqual([]);
+  });
+
+  test("a paste is one piece of search text: its spaces select nothing, its line breaks submit nothing", async () => {
+    const answer = open({ initialValues: ["tdd"] });
+
+    const shown = await press(...pasteOf("  write the\r\n"));
+    expect(shown).toContain("Search: write the▏");
+    expect(shown).toContain("1 of 6 matches • 1 selected");
+    expect(await press(...pasteOf(" test\n"))).toContain("Search: write the test▏");
+    await press(ENTER);
+    expect(await answer).toEqual(["tdd"]);
+  });
+
+  test("a paste draws the picker once, however long it is", async () => {
+    let drawn = 0;
+    const counted = {
+      ...config,
+      get message() {
+        drawn++;
+        return config.message;
+      },
+    };
+    const answer = searchPicker(counted, { input, output });
+    drawn = 0;
+
+    await press(pasteOf("x".repeat(500)));
+    expect(drawn).toBe(1);
+
+    input.write("\u001B[200~abc");
+    output.emit("resize");
+    expect(drawn).toBe(2);
+    await press(CTRL_C);
+    expect(isCancel(await answer)).toBe(true);
+  });
+
+  test("a paste that spells a key name only searches", async () => {
+    const answer = open();
+    expect(await press(pasteOf("escape"))).toContain("Search: escape▏");
+    await press(CTRL_C);
+    expect(isCancel(await answer)).toBe(true);
+  });
+
+  test("the terminal marks pastes only while the prompt is open", async () => {
+    for (const key of [CTRL_C, ENTER]) {
+      written = "";
+      const answer = open({ initialValues: ["tdd"] });
+      expect(written.split("\u001B[?2004h")).toHaveLength(2);
+      expect(written).not.toContain("\u001B[?2004l");
+      input.write(key);
+      await answer;
+      expect(written.split("\u001B[?2004l")).toHaveLength(2);
+    }
+    expect(output.listenerCount("resize")).toBe(0);
+  });
+
+  test("Space changes the current row only when the screen shows all of its name", async () => {
+    const random = randomFrom(7);
+    let changed = 0;
+    let refused = 0;
+    for (let round = 0; round < 400; round++) {
+      const size = { columns: random(5, 90), rows: random(2, 12) };
+      const screen = new FakeScreen(size, false);
+      Object.assign(output, size);
+      const draw = (chunk: Buffer): void => screen.write(String(chunk));
+      output.on("data", draw);
+      const twins = pathPair(random);
+      const options = [...twins, ...config.options.filter(({ disabled }) => disabled !== true)];
+      const answer = open({ options });
+
+      const query = random(0, 1) === 0 ? String(twins[0]!.label).slice(0, 3) : "";
+      await press(...query, ...Array(random(0, 3)).fill(DOWN), ...(random(0, 1) ? [ENTER] : []));
+      const before = screen.text();
+      await press(" ", ENTER);
+      const isChanged = await Promise.race([answer, new Promise(setImmediate)]);
+
+      if (Array.isArray(isChanged)) {
+        changed++;
+        const picked = options.find(({ value }) => value === isChanged[0])!;
+        expect(before.some((line) => line.startsWith("│  Se"))).toBe(true);
+        expect(currentName(before)).toStartWith(nameOf(picked));
+      } else {
+        refused++;
+        await press(CTRL_C);
+        await answer;
+      }
+      output.off("data", draw);
+    }
+    expect(changed).toBeGreaterThan(50);
+    expect(refused).toBeGreaterThan(50);
+  });
+
+  test("on a screen too small for the whole error, Space still selects a row in view", async () => {
+    const size = { columns: 24, rows: 5 };
+    const screen = new FakeScreen(size, false);
+    Object.assign(output, size);
+    output.on("data", (chunk) => screen.write(String(chunk)));
+    const answer = open();
+
+    await press(..."grill", ENTER);
+
+    expect(screen.text()).toContain("│  Search: grill▏");
+    expect(screen.text().some((line) => line.includes("❯ ◻ grill-me"))).toBe(true);
+    expect(screen.text().join("\n")).toContain("└  Select at least one");
+    await press(" ", ENTER);
+    expect(await answer).toEqual(["grill-me"]);
+  });
+
+  test.each([
+    ["cuts", false],
+    ["wraps", true],
+  ])("after a resize, a terminal that %s long lines shows the whole picker", async (_, reflows) => {
+    const screen = new FakeScreen({ columns: 80, rows: 24 }, reflows);
+    output.on("data", (chunk) => screen.write(String(chunk)));
+    const resize = async (columns: number): Promise<void> => {
+      Object.assign(output, { columns });
+      screen.resize({ columns, rows: 24 });
+      output.emit("resize");
+      await new Promise(setImmediate);
+    };
+    screen.write(`${"above\n".repeat(6)}`);
+    const hint = LONG.slice(0, 60);
+    const names = ["grill-me", "grill-docs", "grilling"];
+    const options = names.map((name) => ({ value: name, label: name, hint }));
+    const answer = open({ options });
+    const shown = (focused: string): void => {
+      const text = screen.text();
+      expect(text.filter((line) => line.includes("Search:"))).toEqual(["│  Search: grill▏"]);
+      expect(text.filter((line) => line.includes("◻"))).toHaveLength(3);
+      expect(text.some((line) => line.includes(`❯ ◻ ${focused}`))).toBe(true);
+      expect(text.filter((line) => line.includes("3 of 3 match"))).toHaveLength(1);
+      if (reflows) expect(text.filter((line) => line === "above")).toHaveLength(6);
+    };
+
+    await press(..."grill");
+    await resize(55);
+    shown("grill-me");
+    await press(DOWN);
+    shown("grill-docs");
+    await resize(80);
+    shown("grill-docs");
+    await press(DOWN);
+    shown("grilling");
+
+    await press(CTRL_C);
+    await answer;
   });
 
   test("the initial values start selected", async () => {
@@ -242,6 +520,85 @@ describe("screen", () => {
       expect(row).toEndWith("…");
       expect(Bun.stringWidth(row)).toBeGreaterThan(screen.columns - 12);
     }
+  });
+
+  test.each([
+    [80, 7],
+    [40, 9],
+    [40, 7],
+    [24, 6],
+    [80, 4],
+  ])("at %ix%i, the search and the current row stay on the screen", (columns, rows) => {
+    for (const state of ["active", "error"] as const) {
+      const error = "Select at least one.";
+      const view = { state, error, query: "skill", focused: "skill-20", value: ["skill-20"] };
+      const lines = frame({ options: many }, view, { columns, rows });
+
+      expect(lines.length).toBeLessThanOrEqual(rows);
+      for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
+      expect(lines).toContain("│  Search: skill▏");
+      expect(lines.some((line) => line.includes("❯ ◼ skill-20"))).toBe(true);
+      if (state === "error") expect(lines.join("\n")).toContain("└  Select at least one.");
+    }
+  });
+
+  test("a narrow terminal lists the keys that fit on one line", () => {
+    expect(frame({}, {}, { columns: 60, rows: 24 }).at(-3)).toBe(
+      "│  ↑/↓ move • Space: select • Ctrl+A: all • Enter: confirm",
+    );
+    expect(frame({}, {}, { columns: 40, rows: 24 }).at(-3)).toBe(
+      "│  Space: select • Enter: confirm",
+    );
+  });
+
+  test.each([
+    ["at the end", (part: string) => `${"shared/".repeat(12)}${part}`],
+    ["in the middle", (part: string) => `${"shared/".repeat(12)}${part}${"/shared".repeat(12)}`],
+  ])("the current row shows all of a long path that differs %s", (_, pathOf) => {
+    const options = ["one", "two"].map((part) => ({
+      value: part,
+      label: "twin",
+      detail: pathOf(part),
+      hint: `Skill ${part}.`,
+    }));
+    for (const columns of [80, 40]) {
+      for (const focused of ["one", "two"]) {
+        const lines = frame({ options }, { focused }, { columns, rows: 24 });
+
+        for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
+        const text = lines.map((line) => line.replace(/^│\s*/u, "")).join("");
+        expect(text).toContain(pathOf(focused));
+        expect(text).toContain("Skill one.");
+        expect(text).toContain("Skill two.");
+      }
+    }
+    expect(frame({ options }, { state: "submit", value: ["one"] }).join("")).toContain("twin");
+  });
+
+  test("at every width, the current row tells two skills with one name apart", () => {
+    const random = randomFrom(3);
+    const cases = Array.from({ length: 100 }, () => pathPair(random)).concat([
+      exactFit(80),
+      exactFit(40),
+    ]);
+    for (const options of cases) {
+      for (const columns of [20, 40, 41, 55, 79, 80, 81, 100, 140, random(16, 200)]) {
+        for (const { value } of options) {
+          const lines = frame({ options }, { focused: value }, { columns, rows: 60 });
+
+          for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
+          const picked = options.find((option) => option.value === value)!;
+          expect(currentName(lines)).toStartWith(nameOf(picked));
+        }
+      }
+    }
+  });
+
+  test("a path that fits stays on its row", () => {
+    const options = [{ value: "a/twin", label: "twin", detail: "a/twin", hint: "Twin of a." }];
+    expect(frame({ options }).filter((line) => line.includes("twin"))).toEqual([
+      "│  ❯ ◻ twin  a/twin  Twin of a.",
+    ]);
   });
 
   test("one long name keeps its text and leaves the other descriptions in view", () => {

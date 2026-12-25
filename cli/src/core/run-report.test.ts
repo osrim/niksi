@@ -33,15 +33,23 @@ test.each<[SkillOutcome, ReturnType<typeof groupOf>]>([
   expect(groupOf(skill)).toBe(group);
 });
 
+const gone = (requested: boolean, name = "i"): SkillOutcome => ({
+  kind: "gone",
+  name,
+  path: `skills/${name}`,
+  namesakes: [],
+  removal: "delete",
+  remove: `nik remove ${name} -p`,
+  adds: [],
+  requested,
+});
+
 test.each<[SkillOutcome, SkillOutcome]>([
   [
     { kind: "unreachable", name: "a", error: "offline", requested: true },
     { kind: "unreachable", name: "a", error: "offline", requested: false },
   ],
-  [
-    { kind: "gone", name: "a", requested: true },
-    { kind: "gone", name: "a", requested: false },
-  ],
+  [gone(true, "a"), gone(false, "a")],
   [
     {
       kind: "rewritten",
@@ -68,8 +76,8 @@ test.each<[SkillOutcome, SkillOutcome]>([
 test("inGroup and outcomesOf keep report order, and only counted skills make a recap", () => {
   const skills: SkillOutcome[] = [
     { kind: "failed", name: "b", error: "nope" },
-    { kind: "gone", name: "c", requested: true },
-    { kind: "gone", name: "d", requested: false },
+    gone(true, "c"),
+    gone(false, "d"),
     { kind: "failed", name: "e", error: "nope" },
   ];
 
@@ -98,7 +106,6 @@ const unreachable = (requested: boolean): SkillOutcome => ({
   error: "offline",
   requested,
 });
-const gone = (requested: boolean): SkillOutcome => ({ kind: "gone", name: "i", requested });
 const rewritten = (requested: boolean): SkillOutcome => ({
   kind: "rewritten",
   name: "j",

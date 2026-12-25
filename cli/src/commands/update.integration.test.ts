@@ -1309,7 +1309,9 @@ test("update skips a skill whose source niksi.json does not allow, updates the r
   expect(report).toContain(
     `- \`denied\`: source \`${deniedSource}\` is not allowed by \`policy.sources\` in \`niksi.json\``,
   );
-  expect(report).toContain("- `dropped`: no longer in the source");
+  expect(report).toContain(
+    "- `dropped`: source no longer has `dropped`. Run `nik remove dropped -p` to remove it.",
+  );
   expect(report).not.toContain("no upstream");
   expect(result.stdout).toContain(
     "Remove it with nik remove denied -p, or allow its source in niksi.json.",

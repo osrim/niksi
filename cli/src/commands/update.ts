@@ -22,6 +22,7 @@ import { integrityOf } from "../core/skill/integrity.ts";
 import { IntegrityError } from "../core/install/store.ts";
 import { compareLink } from "../core/source/compare-link.ts";
 import type { Changes } from "../core/source/index.ts";
+import { goneSkills, removeCommand, type GoneSkill } from "../core/gone.ts";
 import { nikCommand } from "../core/shell-word.ts";
 import { minReleaseAge, unixNow, type Cooldown } from "../core/source/release-age.ts";
 import { policyViolations, type PolicyViolation } from "../core/policy.ts";
@@ -74,7 +75,6 @@ import {
   checkSummary,
   emptyScopeMessage,
   logSourceBlocked,
-  removeCommand,
   reportDisabled,
   reportModified,
   reportOutdated,
@@ -213,14 +213,12 @@ const updateScope = async (
     );
   }
 
-  const verdicts = await withSpinner(
-    `Checking upstream for ${plural(skills.length, "skill")}`,
-    () => computeVerdicts(skills, names, cooldown),
-    () => "Checked upstream sources",
+  const { verdicts, gone } = await checkUpstream(skills, loaded, () =>
+    computeVerdicts(skills, names, cooldown),
   );
   const requested = requestedNames(skills, names, all) ?? [];
-  recordVerdicts(report, requested, verdicts);
-  const { moved, outdated, upToDate } = reportVerdicts(verdicts, scope);
+  recordVerdicts(report, requested, verdicts, gone);
+  const { moved, outdated, upToDate } = reportVerdicts(verdicts, gone, scope);
   if (names.length > 0 && names.every((name) => upToDate.includes(name))) {
     return safe`${joinText(names.map(skillName))} ${names.length === 1 ? "is" : "are"} up to date.`;
   }
@@ -240,6 +238,25 @@ const updateScope = async (
   if (prepared.length === 0) return "Nothing updated.";
   return writeUpdates(prepared, loaded, options, report);
 };
+
+interface Checked {
+  verdicts: UpdateVerdict[];
+  gone: Map<string, GoneSkill>;
+}
+
+const checkUpstream = (
+  skills: InstalledSkill[],
+  { lock, scope }: LoadedLockfile,
+  check: () => Promise<UpdateVerdict[]>,
+): Promise<Checked> =>
+  withSpinner(
+    `Checking upstream for ${plural(skills.length, "skill")}`,
+    async () => {
+      const verdicts = await check();
+      return { verdicts, gone: await goneSkills(verdicts, installedSkills(lock), scope) };
+    },
+    () => "Checked upstream sources",
+  );
 
 const checkedSkills = (
   scoped: Lockfile,
@@ -728,21 +745,17 @@ const runCheck = async (names: string[], options: UpdateOptions): Promise<void> 
   }
   reportDisabled(target.disabled, scope);
   for (const violation of target.blocked) logSourceBlocked(violation, scope);
-  const verdicts =
+  const { verdicts, gone }: Checked =
     skills.length === 0
-      ? []
-      : await withSpinner(
-          `Checking upstream for ${plural(skills.length, "skill")}`,
-          () => checkVerdicts(skills, target.cooldown),
-          () => "Checked upstream sources",
-        );
+      ? { verdicts: [], gone: new Map() }
+      : await checkUpstream(skills, target.loaded, () => checkVerdicts(skills, target.cooldown));
   process.exitCode = checkExitCode(verdicts, target.blocked.length);
-  reportCheck(verdicts, scope);
+  reportCheck({ verdicts, gone }, scope);
   outro(checkSummary(verdicts, target.blocked.length, scope));
 };
 
-const reportCheck = (verdicts: UpdateVerdict[], scope: Scope): void => {
-  const { moved, outdated } = reportVerdicts(verdicts, scope);
+const reportCheck = ({ verdicts, gone }: Checked, scope: Scope): void => {
+  const { moved, outdated } = reportVerdicts(verdicts, gone, scope);
   reportOutdated([...outdated, ...moved]);
   if (moved.length + outdated.length > 0) {
     log.info(safe`Run ${dim(`nik update${scopeFlag(scope)}`)} to choose which updates to install.`);

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { GoneSkill } from "./gone.ts";
 import type { Change, RunReport, SkillOutcome } from "./run-report.ts";
 import type { Finding } from "./scan/index.ts";
 import {
@@ -412,7 +413,56 @@ test("blocked skills ask for a person, and skipped skills give their reason", ()
           actual: { commit: NEW },
           requested: true,
         },
-        { kind: "gone", name: "gone", requested: true },
+        {
+          kind: "gone",
+          name: "gone",
+          path: "skills/gone",
+          namesakes: [],
+          removal: "delete",
+          remove: "nik remove gone -g",
+          adds: [],
+          requested: true,
+        },
+        {
+          kind: "gone",
+          name: "relocated",
+          path: "",
+          namesakes: ["ops/it"],
+          removal: "delete",
+          remove: "nik remove relocated -g",
+          adds: ["nik add o/r ops/it -g"],
+          requested: true,
+        },
+        {
+          kind: "gone",
+          name: "copied",
+          path: "skills/copied",
+          namesakes: ["a/`b", ""],
+          removal: "delete",
+          remove: "nik remove copied -g",
+          adds: ["nik add o/r 'a/`b' -g", "nik add o/r -g"],
+          requested: true,
+        },
+        {
+          kind: "gone",
+          name: "local",
+          path: "team/local",
+          namesakes: ["team/ops/local"],
+          removal: "purge",
+          remove: "nik remove local -g --purge",
+          adds: ["nik add /team ops/local -g"],
+          requested: true,
+        },
+        {
+          kind: "gone",
+          name: "held",
+          path: "skills/held",
+          namesakes: ["ops/held"],
+          removal: "keep",
+          remove: "nik remove held -g",
+          adds: [],
+          requested: true,
+        },
         { kind: "unreachable", name: "offline", error: "could not resolve host", requested: false },
         { kind: "disabled", name: "off" },
         { kind: "up-to-date", name: "current" },
@@ -450,7 +500,11 @@ test("blocked skills ask for a person, and skipped skills give their reason", ()
       "- `broken`: write failed: `disk full`",
       "- `pinned`: pinned at `v1.0.0` (`aaaaaaaa`), latest `bbbbbbbb`",
       "- `moved-tag`: pinned ref `v2` was rewritten from `aaaaaaaa` to `bbbbbbbb`",
-      "- `gone`: no longer in the source",
+      "- `gone`: source no longer has `skills/gone`. Run `nik remove gone -g` to remove it.",
+      "- `relocated`: source no longer has this skill. It has a skill with the same name at `ops/it`. To switch, run `nik remove relocated -g`, then `nik add o/r ops/it -g`.",
+      "- `copied`: source no longer has `skills/copied`. It has 2 skills with the same name at `` a/`b ``, its root. To switch, run `nik remove copied -g`, then one of these: `` nik add o/r 'a/`b' -g ``, `nik add o/r -g`.",
+      "- `local`: source no longer has `team/local`. It has a skill with the same name at `team/ops/local`. To switch, run `nik remove local -g --purge` to delete the installed copy, then `nik add /team ops/local -g`.",
+      "- `held`: source no longer has `skills/held`. It has a skill with the same name at `ops/held`. Run `nik remove held -g` to stop tracking it and keep the files.",
       "- `offline`: no upstream: `could not resolve host`",
       "- `off`: disabled, not checked",
       "",
@@ -525,6 +579,15 @@ test("a moved revision shows no diff stat", () => {
   );
 });
 
+const GONE: GoneSkill = {
+  name: "gone",
+  path: "gone",
+  namesakes: [],
+  removal: "delete",
+  remove: "nik remove gone -p",
+  adds: [],
+};
+
 test("verdicts that stop before selection land in the report with their reason", () => {
   const verdict = (name: string, kind: string, extra: object = {}): UpdateVerdict =>
     ({
@@ -557,12 +620,13 @@ test("verdicts that stop before selection land in the report with their reason",
       verdict("moved", "moved"),
       verdict("outdated", "outdated"),
     ],
+    new Map([["gone", GONE]]),
   );
 
   expect(report.skills).toEqual([
     { kind: "up-to-date", name: "fresh" },
     { kind: "unreachable", name: "offline", error: "no route", requested: true },
-    { kind: "gone", name: "gone", requested: false },
+    { kind: "gone", requested: false, ...GONE },
     {
       kind: "rewritten",
       name: "tag",

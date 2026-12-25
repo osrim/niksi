@@ -1,3 +1,4 @@
+import { removeCommand } from "../core/gone.ts";
 import { loadLock } from "../core/install/lockfile.ts";
 import {
   editedSkills,
@@ -22,7 +23,7 @@ import { pickRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { askSelect, fail, intro, outro, noteInFrame, requireTTY } from "../ui/prompt.ts";
 import { logInfo, logWarn } from "../ui/report.ts";
-import { emptyScopeMessage, holderNames, removeCommand, reportModified } from "../ui/status.ts";
+import { emptyScopeMessage, holderNames, reportModified } from "../ui/status.ts";
 import { joinText, safe, skillName, type SafeText } from "../ui/style.ts";
 
 export const help: CommandHelp = {

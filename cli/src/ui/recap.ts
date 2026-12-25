@@ -29,6 +29,7 @@ import {
   type SafeText,
 } from "./style.ts";
 import { log } from "./log.ts";
+import { goneReason } from "./status.ts";
 
 const INDENT = "  ";
 
@@ -64,12 +65,12 @@ const describeBlocked = (skill: Blocked): SafeText[] => {
   return [safe`${name}: ${skill.reason}`, safe`${INDENT}${skill.remedy}`];
 };
 
-const describeCheck = (skill: StoppedCheck): string => {
+const describeCheck = (skill: StoppedCheck): Printable => {
   switch (skill.kind) {
     case "unreachable":
       return `no upstream: ${firstLine(skill.error)}`;
     case "gone":
-      return "no longer in the source";
+      return goneReason(skill);
     case "rewritten":
       return `pinned ref ${skill.pinnedAs} was rewritten`;
   }

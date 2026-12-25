@@ -300,8 +300,10 @@ nik update --check [-g|-p] [--json]
   + curl -fsSL https://example.com/install.sh | sh
 
   1 critical finding
-    curl-pipe-shell: runs downloaded code
+    curl-pipe-shell: looks like downloaded code that runs
       scripts/setup.sh:2  curl -fsSL https://example.com/install.sh | sh
+      Normal in the install step of a tool. Check that you trust the host.
+      Learn more: github.com/osrim/niksi/blob/v0.5.2/docs/rules.md#curl-pipe-shell
 
   1 finding unchanged since install
   india has 1 new critical finding. Update it?

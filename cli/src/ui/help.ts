@@ -78,10 +78,15 @@ export const wrapHelp = (body: string, width: number | undefined): string => {
 };
 
 // The backslash keeps a wrapped example one command when it is pasted.
-const wrapExample = (example: string, width: number | undefined): string =>
-  width === undefined || Bun.stringWidth(example) + 2 <= width
-    ? `  ${example}`
-    : `  ${wrapWithin(example, width - 2, "    ").replaceAll("\n", " \\\n")}`;
+const wrapExample = (example: string, width: number | undefined): string => {
+  if (width === undefined || Bun.stringWidth(example) + 2 <= width) return `  ${example}`;
+  const words = example.split(" ");
+  const widest = Math.max(
+    ...words.map((word, at) => Bun.stringWidth(word) + (at < words.length - 1 ? 2 : 0)),
+  );
+  const hanging = " ".repeat(Math.min(4, Math.max(0, width - widest)));
+  return `  ${wrapWithin(example, width - 2, hanging).replaceAll("\n", " \\\n")}`;
+};
 
 export const applyCommandHelp = (
   sections: HelpSection[],

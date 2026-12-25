@@ -99,6 +99,19 @@ test("a wrapped example stays one command when it is pasted", () => {
   expect(sections.at(-1)!.body).toBe("  $ nik update --all -y \\\n    --min-release-age 7");
 });
 
+test.each([
+  [36, " "],
+  [38, "   "],
+  [40, "    "],
+])("at %d columns, a long path in a wrapped example stays on one line", (columns, hanging) => {
+  const sections = commandSections();
+  const example = "$ nik completion fish > ~/.config/fish/completions/nik.fish";
+  applyCommandHelp(sections, { description: "Short.", examples: [example] }, columns);
+  expect(sections.at(-1)!.body).toBe(
+    `  $ nik completion fish > \\\n${hanging}~/.config/fish/completions/nik.fish`,
+  );
+});
+
 test("a narrow home page keeps every command and its text", () => {
   const page = String(homePage(40));
   expect(page).toContain("  nik add owner/repo\n    Pick skills from a repository\n");

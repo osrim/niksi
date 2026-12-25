@@ -911,15 +911,16 @@ nik update --source local --yes
 git diff --quiet niksi-lock.json || git commit -m "chore: record skill integrity" niksi-lock.json
 ```
 
-To open a pull request for updates on GitHub, use [update mode of the action](ci.md#get-pull-requests-for-skill-updates). On another CI system, write a report and use it as the body:
+To open a pull request for updates on GitHub, use [update mode of the action](ci.md#get-pull-requests-for-skill-updates), which picks the files to commit for you. On another CI system, write a report and use it as the body:
 
 ```sh
 nik update --all --yes --report ../skill-updates.md
 ```
 
-- The exit code is `1` when a skill failed, and `3` when a skill needs a person. The other skills are updated in both cases, so open the pull request first, then fail the job with that code.
-- Commit `niksi-lock.json` and the copies of the skills that the report lists under **Updated**. A write that failed can leave a changed copy behind, so don't commit everything with `git add -A`.
-- Open no pull request when the report has no **Updated** section, or when there is no report.
+- Remove the report before the run, or use a new path, and trust it only when `nik update` ended with `0`, `1`, or `3`.
+- `1` means that a skill failed, and `3` that a skill needs a person. The other skills are updated in both cases. `set -e` alone stops the job there, so save the exit code, open the pull request, then fail the job with that code.
+- Commit `niksi-lock.json` and the copies of the skills that updated: those whose `commit` or `integrity` in `nik list --json` differs from before the run. A failed write can leave a changed copy behind, so don't use `git add -A`.
+- Open no pull request when no skill updated, or when there is no report.
 
 ## Exit codes
 

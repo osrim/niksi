@@ -351,7 +351,7 @@ nik update --check [-g|-p] [--json]
 `update` checks every installed skill against its source, then shows and scans changed files before writing.
 
 - Without names, `--all`, or `--source`, it opens a picker of every skill with an available update. Nothing starts selected. Skills are grouped by source, and a group line shows the revision range its skills share. When the list is taller than the terminal, the picker says how many skills are above or below. After you confirm, it prints how many you selected, such as `12 of 13 selected`.
-- Pinned skills update only when named.
+- Pinned skills update only when named. A run without names lists the pinned skills that have an update on one line, as in `2 pinned skills have updates: alpha, bravo. Run nik update <skill> to update one.`
 - `--all` and `--source` leave out a changed skill whose upstream revision is younger than the [cooldown](#cooldown). The picker lists it unselected.
 - `--source <coordinate>` selects the skills from one source as `--all` selects them from the scope. It leaves out pinned skills. `update` checks only that source upstream. The coordinate is `owner/repo`, a Git URL, or a local path. A local path selects every recorded skill in that directory or below it. `--source local` selects every local source. To select a directory named `local`, pass `./local`. `--all` with `--source` selects the same skills as `--source` alone.
 - `--source` exits `2` when you pass it twice, pass it with skill names, or give it a coordinate with a skill segment, a forge URL path, or `@ref`. A source with no recorded skills exits `1`.
@@ -496,7 +496,7 @@ Checked 9 skills (project). 1 up to date, 5 moved, 3 outdated.
 - It checks the same upstream revision as `update`: the latest stable tag, or the head of the branch (see [Tag or branch](#tag-or-branch)). A pinned skill shows the revision that `nik update <skill>` would move it to.
 - It lists the skills whose files changed under their source, one row each, with the revision range and the age of the upstream revision. A local source has no revisions, so its row says `content changed`.
 - A skill whose upstream revision is younger than the [cooldown](#cooldown) says `waits for cooldown`, because `nik update --all` would leave it out. It still counts as outdated.
-- It names the skills whose revision moved without file changes on one line.
+- It names the skills whose revision moved without file changes on one line, and the pinned skills that have an update on another.
 - The last line counts each verdict, worst last. When the policy leaves skills out, it reads `Checked 8 of 9 skills (project).` and ends with `1 blocked`.
 - A skill that its source no longer has comes with the commands to switch to the skill that has its name now, or to remove it. See [Moved and deleted skills](#moved-and-deleted-skills).
 - It doesn't check disabled skills. It names them in one info line.

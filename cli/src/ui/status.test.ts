@@ -358,6 +358,28 @@ describe("reportVerdicts", () => {
     expect(output.text()).toBe("");
   });
 
+  test("pinned skills fold into one line above the errors", () => {
+    const verdicts: UpdateVerdict[] = [
+      { kind: "gone", ...base("dropped") },
+      { kind: "pinned", ...base("alpha", { pinnedAs: "v1" }, { tag: "v2" }) },
+      { kind: "pinned", ...base("bravo", { pinnedAs: "v1" }, { tag: "v2" }) },
+    ];
+
+    reportVerdicts(verdicts, new Map([["dropped", { ...GONE, name: "dropped" }]]), "global");
+
+    expect(
+      output
+        .text()
+        .trimEnd()
+        .split("\n")
+        .filter((line) => /[a-z]/u.test(line)),
+    ).toEqual([
+      "●  2 pinned skills have updates: alpha, bravo. Run nik update <skill> -g to update one.",
+      "■  dropped: source no longer has skills/tdd.",
+      "│  Run nik remove tdd -p to remove it.",
+    ]);
+  });
+
   test.each<[string, Partial<GoneSkill>, string[]]>([
     [
       "none has its name",
@@ -428,7 +450,7 @@ describe("reportVerdicts", () => {
     },
     {
       verdict: { kind: "pinned", ...base("tdd", { pinnedAs: "v1" }, { tag: "v2" }) },
-      message: "tdd: pinned at v1. Latest: v2.\n│  Run nik update tdd -g to update.",
+      message: "1 pinned skill has an update: tdd. Run nik update <skill> -g to update it.",
     },
   ])(
     "$verdict.kind prints its message and is not a candidate",

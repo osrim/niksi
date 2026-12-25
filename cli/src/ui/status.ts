@@ -123,6 +123,17 @@ const goneRemedy = ({ removal, remove, adds }: GoneSkill): SafeText[] => {
 const goneMessage = (gone: GoneSkill): SafeText =>
   joinText([safe`${skillName(gone.name)}: ${goneReason(gone)}`, ...goneRemedy(gone)], "\n");
 
+const reportPinned = (verdicts: UpdateVerdict[], scope: Scope): void => {
+  const names = verdicts.flatMap(({ kind, skill }) =>
+    kind === "pinned" ? [skillName(skill.name)] : [],
+  );
+  if (names.length === 0) return;
+  const [have, one] = names.length === 1 ? ["has an update", "it"] : ["have updates", "one"];
+  log.info(
+    safe`${plural(names.length, "pinned skill")} ${have}: ${joinText(names)}. Run ${dim(`nik update <skill>${scopeFlag(scope)}`)} to update ${one}.`,
+  );
+};
+
 export const reportVerdicts = (
   verdicts: UpdateVerdict[],
   gone: Map<string, GoneSkill>,
@@ -131,6 +142,7 @@ export const reportVerdicts = (
   const moved: MovedVerdict[] = [];
   const outdated: OutdatedVerdict[] = [];
   const upToDate: string[] = [];
+  reportPinned(verdicts, scope);
   for (const verdict of verdicts) {
     const { skill } = verdict;
     switch (verdict.kind) {
@@ -146,9 +158,6 @@ export const reportVerdicts = (
         );
         break;
       case "pinned":
-        log.info(
-          safe`${skillName(skill.name)}: pinned at ${displayLabel(skill)}. Latest: ${displayLabel(verdict.upstream)}.\nRun ${dim(nikCommand("update", [skill.name], [scopeFlag(scope).trim()]))} to update.`,
-        );
         break;
       case "moved":
         moved.push(verdict);

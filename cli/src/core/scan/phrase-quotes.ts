@@ -11,7 +11,9 @@ export interface Phrase {
 // The words to show for each phrase of a file. A secret can span lines, so they come from the masked
 // file, whose lines keep their numbers. When masking changed the phrase or left its place unsure, the
 // quote is the masked line, without a length, so nothing is marked.
-export const phraseQuotes = ({ text, maskedText }: TextFile, phrases: Phrase[]): Quote[] => {
+export const phraseQuotes = (file: TextFile, phrases: Phrase[]): Quote[] => {
+  if (phrases.length === 0) return [];
+  const { text, maskedText } = file;
   const placeOf = maskedPlaces(text, maskedText);
   // One text after the other, since `lineAt` keeps the lines of the last text only.
   const found = phrases.map(({ index, phrase }) => {

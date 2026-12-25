@@ -735,6 +735,37 @@ test.each(["remove", "disable"])(
   },
 );
 
+const UNREADABLE = {
+  update: ["update", "--all", "-y"],
+  "install -y": ["install", "-y"],
+  install: ["install"],
+};
+
+test.skipIf(process.getuid?.() === 0).each(Object.entries(UNREADABLE))(
+  "%s fails for a folder that it can't read, and writes the others",
+  async (command, args) => {
+    const { project, source } = await setup(`closed-${command.replace(" ", "")}`);
+    await succeed(project, "add", source, "--all", ...LINK);
+    const at = (name: string): string => join(project, ".niksi", "skills", name);
+    const closed = join(at("zparent"), "docs");
+    await mkdir(closed);
+    if (command === "update") {
+      for (const name of ["achild", "zparent"]) await makeSkill(source, name, "next version\n");
+    } else await rm(at("achild"), { recursive: true });
+    await chmod(closed, 0o000);
+
+    const result = await runCli(project, ...args);
+    await chmod(closed, 0o755);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toContain("Failed (1)");
+    expect(await text(at("achild"))).toEndWith(
+      command === "update" ? "next version\n" : "# achild\n",
+    );
+    expect(await text(at("zparent"))).toEndWith("# zparent\n");
+  },
+);
+
 test("a changed store entry does not pass a nested skill off as shipped", async () => {
   for (const [command, args] of Object.entries(HERE)) {
     if (command === "install -y") continue;

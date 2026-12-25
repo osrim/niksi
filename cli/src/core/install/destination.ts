@@ -262,7 +262,9 @@ export const addDestination = (
   }
   const copy = entry ? placementOf(entry).kind === "agent-copy" : dest.copy;
   if (copy) return { kind: "agent-copy", scope, agents, lock, managed: entry?.agents ?? [] };
-  return { kind: "link", scope, agents, lock };
+  const managed =
+    entry !== undefined && entry.disabled !== true && placementOf(entry).kind === "link";
+  return { kind: "link", scope, agents, lock, managed };
 };
 
 export const updateDestination = async (
@@ -276,7 +278,7 @@ export const updateDestination = async (
     const agents =
       held.size > 0 ? AGENT_IDS.filter((agent) => held.has(agent)) : defaultAgents(scope);
     return {
-      destination: { kind: "link", scope, lock, agents },
+      destination: { kind: "link", scope, lock, agents, managed: true },
       defaulted: held.size === 0,
     };
   }
@@ -331,7 +333,8 @@ export const installDestination = async (
   if (skill.disabled === true) return releasedDestination(skill, scope, chosen);
   const placement = placementOf(skill);
   if (placement.kind === "link") {
-    return { kind: "link", scope, agents: placement.agents.length > 0 ? placement.agents : chosen };
+    const agents = placement.agents.length > 0 ? placement.agents : chosen;
+    return { kind: "link", scope, agents, managed: true };
   }
   if (placement.kind === "agent-copy") {
     const state = await copyState(skill.name, skill.integrity, scope, placement.agents);

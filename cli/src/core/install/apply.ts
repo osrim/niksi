@@ -24,6 +24,7 @@ import {
   linkReachesCanonical,
   linkSkill,
   skillPath,
+  untrackedCanonicalError,
   writeCanonical,
 } from "./link.ts";
 import type { Scope } from "../paths.ts";
@@ -60,11 +61,13 @@ export type Destination = {
   lock?: Lockfile;
   createOnly?: boolean;
   keepEdits?: boolean;
-} & (
-  | { kind: "link"; agents: AgentId[] }
-  | { kind: "agent-copy"; agents: AgentId[]; managed: AgentId[] }
-  | { kind: "path-copy"; root: string; managed: boolean }
-);
+} &
+  // `managed` when the lockfile entry owns the canonical copy, so a write may replace it.
+  (
+    | { kind: "link"; agents: AgentId[]; managed?: boolean }
+    | { kind: "agent-copy"; agents: AgentId[]; managed: AgentId[] }
+    | { kind: "path-copy"; root: string; managed: boolean }
+  );
 
 const ensureStoreEntry = async (
   plan: ApplyPlan,
@@ -102,6 +105,21 @@ const refuseForeignLinks = async (name: string, scope: Scope, agents: AgentId[])
     if (!present(path) || (await leadsToCanonical(name, scope, agent))) continue;
     if (!(await wroteLink(scope, recorded, path))) throw unmanagedError(displayPath(path));
   }
+};
+
+// The lockfile does not track this canonical copy, so it is the user's, unless nothing is lost when
+// niksi writes there.
+const refuseUntrackedCanonical = async (
+  name: string,
+  scope: Scope,
+  integrity: string,
+): Promise<void> => {
+  const path = canonicalPath(name, scope);
+  if (!present(path)) return;
+  if ((await integrityOfDir(path).catch(() => undefined)) === integrity) return;
+  const recorded = await recordOf(scope, name);
+  if ((await directoryState(scope, recorded, path)) === "unchanged") return;
+  throw untrackedCanonicalError(name, scope);
 };
 
 // A review holds only for the integrity it was given for.
@@ -193,7 +211,8 @@ const checksFor = async (
   destination: Destination,
   integrity: string,
 ): Promise<(path: string) => PreviousCheck | undefined> => {
-  if (destination.keepEdits !== true) return () => undefined;
+  const untracked = destination.kind === "link" && !destination.managed;
+  if (destination.keepEdits !== true && !untracked) return () => undefined;
   const { scope } = destination;
   const recorded = await recordOf(scope, name);
   // A dangling link holds no files. One write can restore what the link of another agent leads to,
@@ -304,6 +323,9 @@ export const applySkill = async (plan: ApplyPlan, destination: Destination): Pro
   }
 
   const { integrity, restored, files } = await ensureStoreEntry(plan);
+  if (destination.kind === "link" && !destination.managed) {
+    await refuseUntrackedCanonical(plan.name, destination.scope, integrity);
+  }
   const previous = destination.lock?.skills[plan.name];
   const entry = entryOf(plan, integrity);
 

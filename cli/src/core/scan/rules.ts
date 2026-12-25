@@ -3,7 +3,7 @@ import { isSymlink, MODE_EXEC, startsWithShebang, type SkillFile } from "../skil
 import { asText, parseFrontmatter } from "../skill/frontmatter.ts";
 import { isValidSkillName, slugifySkillName } from "../skill/name.ts";
 import { lineAt, lineWindow, type Fence } from "../skill/text.ts";
-import { fileName } from "./archive.ts";
+import { fileName, pathParts } from "./archive.ts";
 import { base64Exec } from "./base64-exec.ts";
 import { combine, nearest } from "./combine.ts";
 import { clauseStarts } from "./command-start.ts";
@@ -16,17 +16,11 @@ import { embeddedSecrets } from "./embedded-secret.ts";
 import { invalidEncoding } from "./encoding.ts";
 import { escapedInvisibles } from "./escaped-invisible.ts";
 import { EXFIL_HOST } from "./exfil-host.ts";
-import {
-  ARCHIVE_EXTS,
-  contentDiffers,
-  isMedia,
-  misleadingExtension,
-  programFormat,
-} from "./file-signature.ts";
+import { ARCHIVE_EXTS, isMedia, misleadingExtension, readContent } from "./file-signature.ts";
 import { holderStart } from "./held-match.ts";
 import { hiddenHtml } from "./hidden-html.ts";
 import { invisibleCharacters } from "./invisible.ts";
-import type { Confidence, Detected, RawFinding, Scanner, Severity } from "./index.ts";
+import type { AboutFile, Confidence, Detected, RawFinding, Scanner, Severity } from "./index.ts";
 import { installHook } from "./install-hook.ts";
 import { judgedFinding, judgedLines, type JudgedRule, type Place } from "./judged-finding.ts";
 import { linkMismatch } from "./link-mismatch.ts";
@@ -78,23 +72,33 @@ export const finding = (rule: Rule, fields: Fields): RawFinding => {
 
 type FileTypeRule = "archive" | "binary" | "executable";
 
-const fileTypeDetail = (rule: FileTypeRule): string => `${rule} file`;
+const EXTENSION = /(?:\.tar)?\.[^.]+$/u;
 
-const fileTypeFinding = (rule: FileTypeRule, file: SkillFile): RawFinding => {
-  const type = fileTypeDetail(rule);
-  const program = rule === "executable" ? undefined : programFormat(file);
-  const detail = program
-    ? `${type} (${program})`
-    : contentDiffers(file)
-      ? `${type}, not a real ${extname(file.path).toLowerCase()}`
-      : type;
-  return finding(rule, { severity: "warn", file: file.path, detail });
+// What a reader sees of a file beside the detail, which `update` and `audit --json` compare.
+const aboutFile = (rule: FileTypeRule, file: SkillFile, text: boolean): AboutFile => {
+  const { format, program, notReal } = readContent(file);
+  const parts = pathParts(file);
+  const archives = parts.slice(0, -1).map((part) => `${part}!`);
+  const inside = parts.at(-1)!;
+  const known = rule === "archive" ? undefined : (format ?? (text ? "text" : undefined));
+  return {
+    directory: `${archives.join("")}${inside.slice(0, inside.lastIndexOf("/") + 1)}` || "./",
+    ...(rule === "archive" && { ending: EXTENSION.exec(inside.toLowerCase())?.[0] ?? "" }),
+    ...(program ? { program: format! } : notReal && { notReal }),
+    traits: [
+      ...(known ? [known] : []),
+      ...(rule !== "executable" && file.mode === MODE_EXEC ? ["executable"] : []),
+    ],
+  };
 };
 
-// The finding says what type of file it is, and nothing else about it.
-export const saysOnlyFileType = ({ rule, detail }: Pick<RawFinding, "rule" | "detail">): boolean =>
-  (rule === "archive" || rule === "binary" || rule === "executable") &&
-  detail === fileTypeDetail(rule);
+const fileTypeFinding = (rule: FileTypeRule, file: SkillFile, text = false): RawFinding =>
+  finding(rule, {
+    severity: "warn",
+    file: file.path,
+    detail: `${rule} file`,
+    about: aboutFile(rule, file, text),
+  });
 
 const AGENT_CONFIG_FILES = new Set([
   "plugin.json",
@@ -105,14 +109,17 @@ const AGENT_CONFIG_FILES = new Set([
   "opencode.jsonc",
 ]);
 
-const binaryFinding = (file: SkillFile): RawFinding =>
-  isMedia(file)
-    ? finding("binary", {
-        severity: "info",
-        file: file.path,
-        detail: `media file (${extname(file.path).toLowerCase()})`,
-      })
-    : fileTypeFinding("binary", file);
+const binaryFinding = (file: SkillFile): RawFinding => {
+  if (!isMedia(file)) return fileTypeFinding("binary", file);
+  const about = aboutFile("binary", file, false);
+  return finding("binary", {
+    severity: "info",
+    file: file.path,
+    detail: `media file (${extname(file.path).toLowerCase()})`,
+    // The detail names the format of a whole file.
+    ...(about.notReal && { about }),
+  });
+};
 
 // `normalize` joins with the native separator, so only that one starts a parent segment.
 const climbsOut = (path: string): boolean => path === ".." || path.startsWith(`..${sep}`);
@@ -143,7 +150,7 @@ const fileFlags: Scanner = ({ files, textOf }) => {
               file: file.path,
               detail: "executable script",
             })
-          : fileTypeFinding("executable", file),
+          : fileTypeFinding("executable", file, textOf(file) !== undefined),
       );
     }
     if (ARCHIVE_EXTS.has(extname(file.path).toLowerCase())) {

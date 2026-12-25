@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Change, RunReport, SkillOutcome } from "./run-report.ts";
-import type { Finding } from "./scan/index.ts";
+import type { AboutFile, Finding } from "./scan/index.ts";
 import {
   DB_PASSWORD,
   GITHUB_TOKEN,
@@ -606,4 +606,27 @@ test("the approval command quotes each skill name for the shell", () => {
   );
 
   expect(markdown).toContain("`nik update 'my skill' pdf`");
+});
+
+const binary = (path: string, known: Partial<AboutFile>): Finding => ({
+  severity: "warn",
+  confidence: "high",
+  rule: "binary",
+  help: "ships a file",
+  hint: "Check it.",
+  file: path,
+  detail: "binary file",
+  about: { directory: "./", traits: ["PNG image"], ...known },
+});
+
+test("the report names a program, and leaves the text of other files as it is", () => {
+  const findings = [
+    binary("a.bin", { program: "ELF executable" }),
+    binary("b.wav", { notReal: ".wav" }),
+  ];
+  const change: Change = { from: { commit: OLD }, to: { commit: NEW }, stat: "" };
+  const report = renderUpdateReport(empty({ skills: [updated("alpha", change, findings)] }));
+
+  expect(report).toContain("in `a.bin`: `binary file` (ELF executable)\n");
+  expect(report).toContain("in `b.wav`: `binary file`\n");
 });

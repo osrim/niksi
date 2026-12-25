@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { MODE_FILE, type SkillFile } from "../skill/files.ts";
+import { MODE_EXEC, MODE_FILE, type SkillFile } from "../skill/files.ts";
 import type { Finding } from "./index.ts";
 import { newFindings } from "./new-findings.ts";
 import { AWS_KEY } from "./test-secrets.ts";
@@ -63,13 +63,37 @@ test("a matching line that only moved is not new", () => {
   expect(shown(unchanged)).toEqual(["warn destructive run.sh:4 git reset --hard origin/main"]);
 });
 
-test("a binary file that becomes a program is new", () => {
-  const { findings } = compare(
-    skill({ "data.bin": "\0", "other.bin": "\0" }),
-    skill({ "data.bin": "\u007fELF\0", "other.bin": "\0\0" }),
+const bytes = (texts: Record<string, string>): SkillFile[] =>
+  Object.entries(texts).map(([path, text]) => ({
+    path,
+    content: Buffer.from(text, "latin1"),
+    mode: MODE_FILE,
+  }));
+
+test("only the detail of a file-type finding decides what is new, not what the content says", () => {
+  const png = "\u0089PNG\r\n\u001a\n\0";
+  const files = { "sound.wav": png, "data.bin": "\0", "pack.7z": png };
+  const { findings, unchanged } = compare(
+    bytes(files),
+    bytes({ "sound.wav": "RIFF\0\0\0\0WAVE", "data.bin": "\u007fELF\0", "pack.7z": "7z\0" }),
   );
 
-  expect(shown(findings)).toEqual(["warn binary data.bin: binary file (ELF executable)"]);
+  expect(shown(findings)).toEqual([]);
+  expect(shown(unchanged)).toEqual([
+    "warn binary sound.wav: binary file",
+    "warn binary data.bin: binary file",
+    "warn archive pack.7z: archive file",
+  ]);
+});
+
+test("an executable bit set on a program is one new finding, which names the program", () => {
+  const elf = { path: "a.bin", content: Buffer.from("\u007fELF\0"), mode: MODE_FILE };
+  const { findings, unchanged } = compare([elf], [{ ...elf, mode: MODE_EXEC }]);
+
+  expect(findings.map(({ rule, about }) => [rule, about?.program])).toEqual([
+    ["executable", "ELF executable"],
+  ]);
+  expect(shown(unchanged)).toEqual(["warn binary a.bin: binary file"]);
 });
 
 test("a match in a renamed file is new", () => {

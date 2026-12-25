@@ -1,5 +1,7 @@
 import { extname } from "node:path";
 import { hasTextExtension, type SkillFile } from "../skill/files.ts";
+import { startsTar } from "./archive.ts";
+import { isOpenType, isWoff, isWoff2 } from "./font.ts";
 import type { Finding } from "./index.ts";
 
 type Format =
@@ -10,7 +12,6 @@ type Format =
   | "PDF document"
   | "WOFF font"
   | "WOFF2 font"
-  | "OpenType font"
   | "ICO icon"
   | "ZIP archive"
   | "ELF executable"
@@ -25,8 +26,7 @@ const THIN_MACH_O = [
   "\xfe\xed\xfa\xce",
 ];
 
-// "?" matches any byte: a WebP stores its size at bytes 4 to 7. An OpenType font names its outlines,
-// then counts its tables in two bytes. The first one is always 0, so text never matches.
+// "?" matches any byte: a WebP stores its size at bytes 4 to 7.
 const MAGIC: [Format, string[]][] = [
   ["PNG image", ["\x89PNG\r\n\x1a\n"]],
   ["JPEG image", ["\xff\xd8\xff"]],
@@ -35,7 +35,6 @@ const MAGIC: [Format, string[]][] = [
   ["PDF document", ["%PDF-"]],
   ["WOFF font", ["wOFF"]],
   ["WOFF2 font", ["wOF2"]],
-  ["OpenType font", ["\0\x01\0\0\0", "true\0", "OTTO\0"]],
   ["ICO icon", ["\0\0\x01\0"]],
   ["ZIP archive", ["PK\x03\x04"]],
   ["ELF executable", ["\x7fELF"]],
@@ -52,10 +51,10 @@ const MEDIA: Record<string, Format> = {
   ".pdf": "PDF document",
   ".woff": "WOFF font",
   ".woff2": "WOFF2 font",
-  ".ttf": "OpenType font",
-  ".otf": "OpenType font",
   ".ico": "ICO icon",
 };
+
+const OPENTYPE_EXTS = new Set([".ttf", ".otf", ".ttc"]);
 
 const EXPECTED: Record<string, Format> = {
   ...MEDIA,
@@ -74,7 +73,7 @@ const DISGUISES = new Set([...TYPED_EXTS, ".md"]);
 
 export const ARCHIVE_EXTS = new Set([".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"]);
 
-const NAMES_A_FORMAT = new Set([...TYPED_EXTS, ...ARCHIVE_EXTS]);
+const NAMES_A_FORMAT = new Set([...TYPED_EXTS, ...ARCHIVE_EXTS, ...OPENTYPE_EXTS]);
 const ZIP_INSIDE = new Set([".epub", ".odt"]);
 
 const BINARY_EXECUTABLES = new Set<Format>([
@@ -120,7 +119,9 @@ const sniff = (content: Buffer): Format | undefined => {
 const extension = (file: SkillFile): string => extname(file.path).toLowerCase();
 
 export const isMedia = (file: SkillFile): boolean => {
-  const expected = MEDIA[extension(file)];
+  const ext = extension(file);
+  if (OPENTYPE_EXTS.has(ext)) return isOpenType(file.content);
+  const expected = MEDIA[ext];
   return expected !== undefined && sniff(file.content) === expected;
 };
 
@@ -141,17 +142,39 @@ export const misleadingExtension = (
   return undefined;
 };
 
-export const programFormat = (file: SkillFile): Format | undefined => {
-  const format = sniff(file.content);
-  return format && BINARY_EXECUTABLES.has(format) ? format : undefined;
+// What the content of a file says beside its finding, for a reader only.
+export interface FileContent {
+  // The format, when the first bytes tell it.
+  format?: string;
+  program?: true;
+  // The extension, when the content does not match it.
+  notReal?: string;
+}
+
+const isWholeFont = (ext: string, content: Buffer): boolean => {
+  if (ext === ".woff") return isWoff(content);
+  if (ext === ".woff2") return isWoff2(content);
+  return !OPENTYPE_EXTS.has(ext) || isOpenType(content);
 };
 
 // Wider than `misleadingExtension`: also a `.png` with unknown bytes, or a PNG named `.mp3`.
-export const contentDiffers = (file: SkillFile): boolean => {
-  if (misleadingExtension(file)) return true;
+const breaksExtension = (file: SkillFile, format: string | undefined): boolean => {
   const ext = extension(file);
-  const format = sniff(file.content);
+  if (!isWholeFont(ext, file.content) || misleadingExtension(file)) return true;
   if (!format) return ext in MEDIA;
-  if (ext in EXPECTED || (format === "ZIP archive" && ZIP_INSIDE.has(ext))) return false;
+  if (OPENTYPE_EXTS.has(ext) || ext in EXPECTED) return false;
+  // A tar starts with the name of its first member, which can look like a format.
+  if (ext === ".tar" && startsTar(file.content)) return false;
+  if (format === "ZIP archive" && ZIP_INSIDE.has(ext)) return false;
   return NAMES_A_FORMAT.has(ext);
+};
+
+export const readContent = (file: SkillFile): FileContent => {
+  const known = sniff(file.content);
+  const format = known ?? (isOpenType(file.content) ? "OpenType font" : undefined);
+  return {
+    ...(format && { format }),
+    ...(known && BINARY_EXECUTABLES.has(known) && { program: true }),
+    ...(breaksExtension(file, format) && { notReal: extension(file) }),
+  };
 };

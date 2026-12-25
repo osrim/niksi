@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { finish, type Finding } from "../core/scan/index.ts";
+import { finish, mergeCopies, type AboutFile, type Finding } from "../core/scan/index.ts";
 import { finding as rawFinding } from "../core/scan/rules.ts";
 import { GITHUB_TOKEN } from "../core/scan/test-secrets.ts";
 import { captureOutput } from "../test-output.ts";
@@ -238,8 +238,19 @@ test("renderFindings hides only a repeated location, not one that escapes to the
   ]);
 });
 
-const fileType = (rule: "binary" | "archive" | "executable", file: string): Finding =>
-  finish(rawFinding(rule, { severity: "warn", file, detail: `${rule} file` }));
+const fileType = (
+  rule: "binary" | "archive" | "executable",
+  file: string,
+  known: Partial<AboutFile> = {},
+): Finding =>
+  finish(
+    rawFinding(rule, {
+      severity: "warn",
+      file,
+      detail: `${rule} file`,
+      about: { directory: /^.*[/!]/su.exec(file)?.[0] ?? "./", traits: [], ...known },
+    }),
+  );
 
 const binaries = (count: number, dir: string): Finding[] =>
   Array.from({ length: count }, (_, i) => fileType("binary", `${dir}${i}.bin`));
@@ -307,15 +318,66 @@ describe("folding equal file-type findings", () => {
 
   test("a finding that says something else stays on its own", () => {
     const [first, second] = binaries(2, "data/");
-    const odd = { ...first!, file: "data/odd.ttf", detail: "binary file, not a real .ttf" };
-    const unsure: Finding = { ...first!, file: "data/unsure.bin", confidence: "low" };
-    const marked: Finding = { ...first!, file: "data/marked.bin", accepted: true };
+    const others = [
+      fileType("binary", "data/odd.ttf", { notReal: ".ttf" }),
+      fileType("binary", "data/tool.bin", { program: "ELF executable", traits: ["executable"] }),
+      { ...first!, file: "data/unsure.bin", confidence: "low" as const },
+      { ...first!, file: "data/medium.bin", confidence: "medium" as const },
+      { ...first!, file: "data/marked.bin", accepted: true as const },
+    ];
 
-    expect(listed([first!, odd, unsure, marked, second!])).toEqual([
+    expect(listed([first!, ...others, second!])).toEqual([
       "    2 binary files in data/ (list them with --verbose)",
       "    data/odd.ttf     binary file, not a real .ttf",
+      "    data/tool.bin    binary file (ELF executable)",
       "    data/unsure.bin  binary file (low confidence)",
+      "    data/medium.bin  binary file",
       "    data/marked.bin  binary file (accepted)",
+    ]);
+  });
+
+  test("another format, the executable bit, and the kind of archive each have their own line", () => {
+    const two = (...args: Parameters<typeof fileType>): Finding[] => {
+      const [rule, file, known] = args;
+      return ["1", "2"].map((n) => fileType(rule, `${file}${n}`, known));
+    };
+    expect(
+      listed([
+        ...two("binary", "a/plain"),
+        ...two("binary", "a/font", { traits: ["OpenType font"] }),
+        ...two("binary", "a/marked", { traits: ["executable"] }),
+      ]),
+    ).toEqual([
+      "    2 binary files in a/ (list them with --verbose)",
+      "    2 binary files (OpenType font) in a/ (list them with --verbose)",
+      "    2 binary files (executable) in a/ (list them with --verbose)",
+    ]);
+    expect(
+      listed([
+        ...two("archive", "a/zip", { ending: ".zip" }),
+        ...two("archive", "a/7z", { ending: ".7z" }),
+        fileType("archive", "a/b.rar", { ending: ".rar" }),
+      ]),
+    ).toEqual([
+      "    2 archive files (.zip) in a/ (list them with --verbose)",
+      "    2 archive files (.7z) in a/ (list them with --verbose)",
+      "    a/b.rar  archive file",
+    ]);
+  });
+
+  test("a file that two copies hold with other content is not in the fold", () => {
+    const [one, two, both] = [...binaries(2, "data/"), fileType("binary", "data/both.wav")];
+    const fake = fileType("binary", "data/both.wav", { notReal: ".wav" });
+    const merged = mergeCopies([
+      [one!, two!, both!],
+      [one!, two!, fake],
+    ]);
+
+    expect(merged).toHaveLength(3);
+    expect(listed(merged)).toEqual([
+      "    2 binary files in data/ (list them with --verbose)",
+      "    data/both.wav  binary file",
+      "                   binary file, not a real .wav",
     ]);
   });
 
@@ -344,10 +406,12 @@ describe("folding equal file-type findings", () => {
     expect(line).not.toContain(GITHUB_TOKEN);
   });
 
-  test("a directory name shows its control characters", () => {
-    expect(listed(binaries(2, `a${ESC}\nb/`))).toEqual([
-      "    2 binary files in a^[^Jb/ (list them with --verbose)",
-    ]);
+  test("a path with a control character or a line break keeps its own line", () => {
+    const odd = ["b\nbreak.bin", `esc${ESC}.bin`, "rtl\u202e.bin", "line\u2028.bin", "x\ny/c.bin"];
+    const lines = listed([...binaries(2, ""), ...odd.map((path) => fileType("binary", path))]);
+    expect(lines).toHaveLength(1 + odd.length);
+    expect(lines[0]).toBe("    2 binary files in ./ (list them with --verbose)");
+    expect(lines[1]).toStartWith("    b^Jbreak.bin ");
   });
 });
 

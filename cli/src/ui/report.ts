@@ -1,9 +1,8 @@
 import prettyBytes from "pretty-bytes";
 import { isSymlink, type SkillFile } from "../core/skill/files.ts";
-import { byExplanation, type Finding, type Severity } from "../core/scan/index.ts";
+import { byExplanation, type AboutFile, type Finding, type Severity } from "../core/scan/index.ts";
 import { maskPath, shownPlace } from "../core/scan/redact.ts";
 import { rulePage } from "../core/scan/rule-list.ts";
-import { saysOnlyFileType } from "../core/scan/rules.ts";
 import { plural } from "../core/plural.ts";
 import {
   block,
@@ -11,6 +10,7 @@ import {
   bold,
   dim,
   headline,
+  holdsControl,
   joinText,
   orange,
   pad,
@@ -63,25 +63,45 @@ const sentenceOf = ({ detail, phrase }: Finding): SafeText => {
   return safe`${block(detail.slice(0, start))}${bold(block(detail.slice(start, end)))}${block(detail.slice(end))}`;
 };
 
+// What the scan knows of the file beside the detail.
+const contentOf = (
+  { program, notReal, traits }: AboutFile = { directory: "", traits: [] },
+): string => {
+  if (!program && notReal) return `, not a real ${notReal}`;
+  const known = program ? [program] : traits;
+  return known.length > 0 ? ` (${known.join(", ")})` : "";
+};
+
 const detailOf = (finding: Finding, section: Severity): SafeText => {
   const marks = [
     ...(finding.severity === section ? [] : [finding.severity]),
     ...(finding.confidence === "low" ? ["low confidence"] : []),
     ...(finding.accepted ? ["accepted"] : []),
   ];
-  const detail = sentenceOf(finding);
+  const detail = safe`${sentenceOf(finding)}${contentOf(finding.about)}`;
   return marks.length > 0 ? safe`${detail}${dim(` (${marks.join(", ")})`)}` : detail;
 };
 
-// Up to the last "/" of a path, or the "!" between an archive and its member.
-const directoryOf = (file: string): string => /^.*[/!]/su.exec(file)?.[0] ?? "./";
+const LINE_BREAK = /[\u2028\u2029]/u;
 
-// File-type findings with the same key say the same about the files of one directory. Any other
-// finding is its own key.
+// A folded line hides the names of its files, so a name must not be able to hold a surprise.
+const isOrdinary = (path: string): boolean => !holdsControl(path) && !LINE_BREAK.test(path);
+
+// Findings with the same key are equal in all that the scan knows, but for the name of the file.
+// Any other finding is its own key.
 const foldKey = (finding: Finding): string | Finding => {
-  const { severity, confidence, accepted, file } = finding;
-  const plain = severity === "warn" && confidence !== "low" && !accepted;
-  return plain && file && saysOnlyFileType(finding) ? directoryOf(file) : finding;
+  const { severity, confidence, accepted, detail, file, about } = finding;
+  const equal = severity === "warn" && confidence === "high" && !accepted;
+  if (!equal || !file || !isOrdinary(file)) return finding;
+  if (!about || about.program || about.notReal) return finding;
+  return JSON.stringify([detail, about.directory, about.ending, about.traits]);
+};
+
+const foldedLine = ({ detail, about }: Finding, count: number): SafeText => {
+  const { directory, ending, traits } = about!;
+  const known = [...(ending ? [ending] : []), ...traits];
+  const files = `${plural(count, detail)}${known.length > 0 ? ` (${known.join(", ")})` : ""}`;
+  return safe`    ${files} in ${maskPath(directory)} ${dim("(list them with --verbose)")}`;
 };
 
 export interface RenderOptions {
@@ -92,7 +112,10 @@ export interface RenderOptions {
 const renderRuleGroup = (group: Finding[], section: Severity, fold: boolean): SafeText[] => {
   const { rule, help, hint } = group[0]!;
   const lines = [safe`  ${bold(rule)}: ${help}`];
-  const rows = [...Map.groupBy(group, (finding) => (fold ? foldKey(finding) : finding)).values()];
+  const named = Map.groupBy(group, ({ file }) => file);
+  const keyOf = (finding: Finding): string | Finding =>
+    fold && named.get(finding.file)!.length === 1 ? foldKey(finding) : finding;
+  const rows = [...Map.groupBy(group, keyOf).values()];
   const width = rows.reduce(
     (widest, [finding, ...more]) =>
       more.length > 0 ? widest : Math.max(widest, widthOf(shownPlace(finding!))),
@@ -102,9 +125,7 @@ const renderRuleGroup = (group: Finding[], section: Severity, fold: boolean): Sa
   for (const [first, ...more] of rows) {
     const finding = first!;
     if (more.length > 0) {
-      const files = `${plural(more.length + 1, finding.detail)} in`;
-      const how = dim("(list them with --verbose)");
-      lines.push(safe`    ${files} ${directoryOf(maskPath(finding.file!))} ${how}`);
+      lines.push(foldedLine(finding, more.length + 1));
       previous = undefined;
       continue;
     }

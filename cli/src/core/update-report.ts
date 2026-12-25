@@ -59,8 +59,9 @@ const revision = (entry: Labelled): string => {
 const location = (finding: Finding): string =>
   finding.file ? ` in ${code(shownPlace(finding))}` : "";
 
-const notes = ({ severity, confidence }: Finding, section: Severity): string => {
+const notes = ({ severity, confidence, about }: Finding, section: Severity): string => {
   const parts = [
+    ...(about?.program ? [about.program] : []),
     ...(severity === section ? [] : [severity]),
     ...(confidence === "low" ? ["low confidence"] : []),
   ];

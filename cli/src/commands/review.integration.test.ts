@@ -47,7 +47,9 @@ test("54 equal binaries stay one line in the review, and every one is in --json 
   await mkdir(join(source, "demo", "data"));
   const names = Array.from({ length: 54 }, (_, i) => `data/${i}.bin`);
   await Promise.all(names.map((name) => writeFile(join(source, "demo", name), "\0")));
-  await writeFile(join(source, "demo", "data", "font.ttf"), "\0\u0001\0\0\0\u0012");
+  // One empty table in a whole table directory.
+  const font = `\0\u0001\0\0\0\u0001\0\0\0\0\0\0glyf\0\0\0\0\0\0\0\u001c\0\0\0\0`;
+  await writeFile(join(source, "demo", "data", "font.ttf"), font);
   const folded = "54 binary files in data/ (list them with --verbose)";
 
   const asked = await runTerminal(

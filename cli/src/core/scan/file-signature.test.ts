@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { MODE_FILE } from "../skill/files.ts";
-import { contentDiffers, isMedia, misleadingExtension } from "./file-signature.ts";
+import { isMedia, misleadingExtension, readContent } from "./file-signature.ts";
 
 const file = (path: string, bytes: number[] | string) => ({
   path,
@@ -86,35 +86,65 @@ test("isMedia needs the signature of its own extension", () => {
   expect(isMedia(file("archive.zip", [0x50, 0x4b, 0x03, 0x04]))).toBe(false);
 });
 
-test("contentDiffers names a file whose bytes are not what its extension says", () => {
-  const TTF = [0x00, 0x01, 0x00, 0x00, 0x00, 0x12];
-  const ZIP = [0x50, 0x4b, 0x03, 0x04];
-  for (const [path, bytes] of [
-    ["fonts/a.ttf", [0x01, 0x02]],
-    ["fonts/a.woff", TTF],
-    ["logo.png", JPEG],
-    ["logo.png", ELF],
-    ["song.mp3", PNG],
-    ["old.eot", ELF],
-    ["pack.7z", ELF],
-    ["pack.zip", PNG],
-    ["pack.7z", ZIP],
-    ["data.json", ELF],
-  ] as const) {
-    expect([path, contentDiffers(file(path, [...bytes]))]).toEqual([path, true]);
+const TTF = [0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0].concat([
+  0x67, 0x6c, 0x79, 0x66, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0,
+]);
+const ZIP = [0x50, 0x4b, 0x03, 0x04];
+
+test("a whole font is media under each OpenType extension, and a cut one is not", () => {
+  for (const path of ["a.ttf", "a.OTF", "a.ttc"]) {
+    expect(isMedia(file(path, TTF))).toBe(true);
+    expect(isMedia(file(path, TTF.slice(0, -1)))).toBe(false);
   }
-  for (const [path, bytes] of [
-    ["fonts/a.ttf", TTF],
-    ["fonts/a.otf", TTF],
-    ["data.bin", ELF],
-    ["bin/tool", ELF],
-    ["data.bin", [0x01, 0x02]],
-    ["song.mp3", [0x01, 0x02]],
-    ["book.epub", ZIP],
-    ["report.docx", ZIP],
-    ["pack.7z", [0x37, 0x7a]],
-  ] as const) {
-    expect([path, contentDiffers(file(path, [...bytes]))]).toEqual([path, false]);
-  }
-  expect(contentDiffers(file("run.sh", "#!/bin/sh\n"))).toBe(false);
+  expect(isMedia(file("a.woff", TTF))).toBe(false);
+});
+
+const notReal = (path: string, bytes: number[] | string): string | undefined =>
+  readContent(file(path, bytes)).notReal;
+
+test.each([
+  ["fonts/a.ttf", [0x01, 0x02], ".ttf"],
+  ["fonts/a.woff", TTF, ".woff"],
+  ["fonts/a.woff2", [0x77, 0x4f, 0x46, 0x32, 0x00], ".woff2"],
+  ["fonts/a.ttf", ZIP, ".ttf"],
+  ["logo.PNG", JPEG, ".png"],
+  ["song.mp3", PNG, ".mp3"],
+  ["old.eot", ELF, ".eot"],
+  ["pack.7z", ELF, ".7z"],
+  ["pack.zip", PNG, ".zip"],
+  ["pack.7z", ZIP, ".7z"],
+  ["data.json", ELF, ".json"],
+] as const)("%s with other content is not real", (path, bytes, ext) => {
+  expect(notReal(path, [...bytes])).toBe(ext);
+});
+
+test.each([
+  ["fonts/a.ttf", TTF],
+  ["data.bin", ELF],
+  ["bin/tool", ELF],
+  ["data.bin", [0x01, 0x02]],
+  ["song.mp3", [0x01, 0x02]],
+  ["book.epub", ZIP],
+  ["report.docx", ZIP],
+  ["pack.7z", [0x37, 0x7a]],
+] as const)("%s with fitting or unknown content is not called fake", (path, bytes) => {
+  expect(notReal(path, [...bytes])).toBeUndefined();
+});
+
+test("a tar whose first member has the name of a format is a real tar", () => {
+  const tar = Buffer.alloc(1536);
+  tar.write("GIF89a", 0);
+  tar.write("ustar", 257);
+  tar.fill(" ", 148, 156);
+  const sum = tar.subarray(0, 512).reduce((total, byte) => total + byte, 0);
+  tar.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+
+  expect(notReal("contents.tar", [...tar])).toBeUndefined();
+  expect(notReal("contents.tar", "GIF89a\0")).toBe(".tar");
+});
+
+test("readContent names the format, and tells a program from the rest", () => {
+  expect(readContent(file("data.bin", ELF))).toEqual({ format: "ELF executable", program: true });
+  expect(readContent(file("data.bin", TTF))).toEqual({ format: "OpenType font" });
+  expect(readContent(file("data.bin", [1, 2]))).toEqual({});
 });

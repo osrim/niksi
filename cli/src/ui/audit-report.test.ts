@@ -121,7 +121,12 @@ test("a flagged skill with no info findings ends with its last rule, accepted on
 test("equal file-type findings of a directory are one line", () => {
   const bins = ["a", "b", "c"].map((name) =>
     finish(
-      finding("binary", { severity: "warn", file: `data/${name}.bin`, detail: "binary file" }),
+      finding("binary", {
+        severity: "warn",
+        file: `data/${name}.bin`,
+        detail: "binary file",
+        about: { directory: "data/", traits: [] },
+      }),
     ),
   );
 

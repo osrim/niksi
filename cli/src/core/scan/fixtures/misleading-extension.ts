@@ -84,13 +84,13 @@ export default [
     name: "a TrueType font named as a WOFF font",
     path: "fonts/inter.woff",
     content: new Uint8Array(TTF),
-    fire: [{ severity: "warn", detail: "OpenType font with a .woff extension" }],
+    silent: "none",
   },
   {
     name: "a WOFF font named as a TTF font",
     path: "fonts/inter.ttf",
     content: new Uint8Array([0x77, 0x4f, 0x46, 0x46, 0x00, 0x01, 0x00, 0x00]),
-    fire: [{ severity: "warn", detail: "WOFF font with a .ttf extension" }],
+    silent: "none",
   },
   {
     name: "an ELF binary named as JSON",
@@ -100,12 +100,6 @@ export default [
   },
   { name: "L03 a real PNG", path: "assets/logo.png", content: new Uint8Array(PNG), silent: "none" },
   { name: "a real TTF font", path: "a.ttf", content: new Uint8Array(TTF), silent: "none" },
-  {
-    name: "text that starts like an Apple TrueType font",
-    path: "assets/logo.png",
-    content: "true, this is text\n",
-    silent: "none",
-  },
   { name: "a DOCX is a ZIP", path: "report.docx", content: new Uint8Array(ZIP), silent: "none" },
   {
     name: "a binary without an extension",

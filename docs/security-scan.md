@@ -77,7 +77,7 @@ A skill with a warn or critical finding is a block, in this order:
 4. Its notable files, each with its size. A notable file is a script, an executable, a binary, an archive, or a symlink that no warn or critical finding names. Other text files, such as Markdown, JSON, YAML, or SVG, are left out.
 5. `and 58 more files (list them with --verbose)`, when files were left out. Files that a finding names or counts are not part of this number.
 
-When two or more files in one directory get the same `binary`, `archive`, or `executable` warn finding, the review shows one line for them, with their number and directory. The count of findings, in the heading and in the question, stays the same.
+When two or more files in one directory get the same `binary`, `archive`, or `executable` warn finding, the review shows one line for them, with their number and directory. The line also names what the files share: a format that the scan knows from the content, the executable bit, or the ending of an archive, as in `3 archive files (.zip) in assets/`. Files that differ in one of these get separate lines. The count of findings, in the heading and in the question, stays the same.
 
 ```text
 54 warn findings
@@ -85,7 +85,14 @@ When two or more files in one directory get the same `binary`, `archive`, or `ex
     54 binary files in data/ (list them with --verbose)
 ```
 
-A critical finding never folds. A file that also has another finding keeps that finding on its own line. A program stays on its own, also without the executable bit, as in `data/tool.bin  binary file (ELF executable)`. So does a file whose content does not match its extension, as in `data/logo.ttf  binary file, not a real .ttf`. `nik audit` folds the same lines. `--verbose`, `Read files…`, `nik audit --json`, and `nik update --report` list every file.
+These always stay on their own line:
+
+- A critical finding, and a finding of any other rule.
+- A program, also without the executable bit, as in `data/tool.bin  binary file (ELF executable)`.
+- A file whose content does not match its extension, as in `data/logo.ttf  binary file, not a real .ttf`.
+- A file with a line break or another control character in its path.
+
+`nik audit` folds the same lines. `--verbose`, `Read files…`, `nik audit --json`, and `nik update --report` list every file. What the scan reads from the content is for a reader only: it does not make a finding new in an update, and `--json` leaves it out. The report of `nik update` names the format of a program.
 
 `update` shows the change in place of the files. A changed skill's line or block starts with its name and revision range, then its changed lines under each file name. A change of more than 10 lines, or of more than 4,000 characters, shows its diff stat instead, each changed file with its line counts, and says how to read the diff. A file that is new, deleted, renamed, or binary, or whose executable bit changed, says so after its name. Secrets in these lines and in file names are [masked](#masked-secrets). A space at the end of a changed line shows as `·`. When only files that `niksi` does not install changed, the change reads `No file changes.` A skill with no new warn or critical finding adds its `info` line to the range, as in `alpha: v1.0.0 → v1.1.0, no findings` or `bravo: v1.0.0 → v1.1.0, no new findings, 2 findings unchanged since install`, and gets no question. A flagged skill's block then lists every new warn and critical finding in the form above, its `info` line, and the count of unchanged findings, with no frontmatter values and no file list. Skills whose revision moved without file changes fold into one line, as in `No file changes: bravo, charlie`.
 
@@ -114,14 +121,15 @@ A file is text when its extension is `.md`, `.txt`, `.sh`, `.bash`, `.zsh`, `.py
 | Symlink that points outside the skill directory | `critical` |
 | Symlink inside the skill directory | `warn` |
 | Text file that contains a NUL byte | `critical` |
-| Executable that does not start with `#!`, binary, or archive file. For a binary or an archive, the finding names an ELF, Mach-O, or PE executable by its content, and says when the content does not match the extension. | `warn` |
+| Executable that does not start with `#!`, binary, or archive file. | `warn` |
 | Executable that starts with `#!`. The scan reads its text. | `info` |
-| Binary PNG, JPEG, GIF, WebP, PDF, WOFF, WOFF2, TTF, OTF, or ICO file whose first bytes match its extension | `info` |
+| Binary PNG, JPEG, GIF, WebP, PDF, WOFF, WOFF2, or ICO file whose first bytes match its extension | `info` |
+| Whole TTF, OTF, or TTC font: its table directory is complete, and each table is inside the file. A font that is cut short is a binary file like any other. | `info` |
 | `SKILL.md` that is not UTF-8. The finding names the byte offset of the first invalid sequence. | `critical` |
 | Other Markdown file or script (`.sh`, `.bash`, `.zsh`, `.py`, `.js`, `.mjs`, `.cjs`, `.ts`, or a file that starts with `#!`) that is not UTF-8 | `warn` |
 | Other text file that is not UTF-8 | `info` |
 | ELF, Mach-O, or PE executable, or a file that starts with `#!`, under an image, audio, video, font, document, or `.md` extension, such as an ELF binary named `logo.png` | `critical` |
-| PNG, JPEG, GIF, WebP, PDF, WOFF, WOFF2, TTF, OTF, ICO, or ZIP file under the extension of another of these formats, such as a PNG named `photo.jpg` or a TrueType font named `a.woff`. Also an ELF, Mach-O, or PE executable under a text extension. | `warn` |
+| PNG, JPEG, GIF, WebP, PDF, WOFF, WOFF2, ICO, or ZIP file under the extension of another of these formats, such as a PNG named `photo.jpg`. Also an ELF, Mach-O, or PE executable under a text extension. | `warn` |
 | Bundled agent configuration: `plugin.json`, `.mcp.json`, `settings.json`, `hooks.json`, `opencode.json`, `opencode.jsonc` | `critical` |
 | Invisible characters | See [Invisible characters](#invisible-characters) |
 | Escaped invisible characters, such as `&#8203;` | See [Escaped invisible characters](#escaped-invisible-characters) |
@@ -130,7 +138,7 @@ A file is text when its extension is `.md`, `.txt`, `.sh`, `.bash`, `.zsh`, `.py
 | Bundled `package.json`, `setup.py`, or `pyproject.toml` with a script that runs on install | See [Install hooks](#install-hooks) |
 | Bundled `package.json` dependency from a URL or a Git host | See [Dependency sources](#dependency-sources) |
 
-The image, audio, video, font, and document extensions are `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico`, `.bmp`, `.svg`, `.tif`, `.tiff`, `.avif`, `.heic`, `.mp3`, `.mp4`, `.m4a`, `.wav`, `.ogg`, `.flac`, `.webm`, `.mov`, `.avi`, `.mkv`, `.woff`, `.woff2`, `.ttf`, `.otf`, `.eot`, `.pdf`, `.doc`, `.docx`, `.xls`, `.xlsx`, `.ppt`, `.pptx`, `.odt`, `.rtf`, and `.epub`. A PE executable starts with `MZ` and has a `PE` header where its DOS header points. A universal Mach-O executable counts when every slice its header lists starts with a Mach-O header, so a Java class, which starts with the same bytes, does not. `.ttf` and `.otf` count as one format, because both extensions can hold the same kinds of outlines. The ZIP extensions are `.zip`, `.docx`, `.xlsx`, and `.pptx`.
+The image, audio, video, font, and document extensions are `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico`, `.bmp`, `.svg`, `.tif`, `.tiff`, `.avif`, `.heic`, `.mp3`, `.mp4`, `.m4a`, `.wav`, `.ogg`, `.flac`, `.webm`, `.mov`, `.avi`, `.mkv`, `.woff`, `.woff2`, `.ttf`, `.otf`, `.eot`, `.pdf`, `.doc`, `.docx`, `.xls`, `.xlsx`, `.ppt`, `.pptx`, `.odt`, `.rtf`, and `.epub`. A PE executable starts with `MZ` and has a `PE` header where its DOS header points. A universal Mach-O executable counts when every slice its header lists starts with a Mach-O header, so a Java class, which starts with the same bytes, does not. The ZIP extensions are `.zip`, `.docx`, `.xlsx`, and `.pptx`.
 
 #### Archive members
 

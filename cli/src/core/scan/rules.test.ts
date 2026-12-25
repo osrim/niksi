@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { SkillFile } from "../skill/files.ts";
 import { lineShapes, quarterSlowdown, slowdown } from "../../test-timing.ts";
-import { runScanners, type Finding } from "./index.ts";
+import { factsOf, runScanners, type Finding } from "./index.ts";
 
 const file = (path: string, text: string | Buffer, mode = "100644"): SkillFile => ({
   path,
@@ -59,25 +59,46 @@ test("executable, symlink, binary, and archive files are flagged", () => {
   ).toBe(true);
 });
 
-test("a file that is not what its extension says does not share its detail with other files", () => {
+test("the content of a file stays out of the detail, which update and audit compare", () => {
   const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x00]);
-  const details = scan(
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+  const found = scan(
     file("a/x.7z", elf),
     file("a/x.ttf", elf, "100755"),
-    file("a/y.7z", "7z\0"),
-    file("a/y.bin", elf, "100755"),
-  )
-    .filter(({ rule }) => rule !== "misleading-extension")
-    .map((f) => [f.file, f.detail]);
-  expect(details).toEqual([
-    ["a/x.7z", "archive file (ELF executable)"],
-    ["a/x.ttf", "executable file, not a real .ttf"],
-    ["a/x.ttf", "binary file (ELF executable)"],
-    ["a/y.7z", "archive file"],
-    ["a/y.bin", "executable file"],
-    ["a/y.bin", "binary file (ELF executable)"],
+    file("a/y.tar.gz", "\u001f\u008b\0"),
+    file("a/y.bin", png, "100755"),
+    file("notes.md", "echo hi\n", "100755"),
+  ).filter(({ rule }) => rule !== "misleading-extension" && rule !== "archive-contents");
+  expect(
+    found.map(({ file: path, detail, about }) => {
+      const { directory, ...known } = about!;
+      return [path, detail, directory, known];
+    }),
+  ).toEqual([
+    ["a/x.7z", "archive file", "a/", { ending: ".7z", program: "ELF executable", traits: [] }],
+    ["a/x.ttf", "executable file", "a/", { program: "ELF executable", traits: ["ELF executable"] }],
+    [
+      "a/x.ttf",
+      "binary file",
+      "a/",
+      { program: "ELF executable", traits: ["ELF executable", "executable"] },
+    ],
+    ["a/y.tar.gz", "archive file", "a/", { ending: ".tar.gz", traits: [] }],
+    ["a/y.bin", "executable file", "a/", { traits: ["PNG image"] }],
+    ["a/y.bin", "binary file", "a/", { traits: ["PNG image", "executable"] }],
+    ["notes.md", "executable file", "./", { traits: ["text"] }],
   ]);
+  for (const each of found) expect(factsOf(each)).not.toHaveProperty("about");
 });
+
+test("a member's directory is inside its archive, and a name with ! is no archive", () => {
+  const member = Object.assign(file("t.zip!a.bin", "\0"), { chain: ["t.zip", "a.bin"] });
+  const directories = fileFlagsOf(member, file("a!one.bin", "\0"), file("x!y/z.bin", "\0"));
+  expect(directories).toEqual(["t.zip!", "./", "x!y/"]);
+});
+
+const fileFlagsOf = (...files: SkillFile[]) =>
+  scan(...files).flatMap(({ about }) => about?.directory ?? []);
 
 const skill = (...lines: string[]) => file("SKILL.md", `---\n${lines.join("\n")}\n---\nbody\n`);
 
@@ -633,7 +654,7 @@ test("a script named by its shebang is a text file", () => {
 test("a media name on bytes without its magic keeps binary at warn", () => {
   expect(
     scan(file("assets/logo.png", "\x89PNG\0\0")).map((f) => [f.rule, f.severity, f.detail]),
-  ).toEqual([["binary", "warn", "binary file, not a real .png"]]);
+  ).toEqual([["binary", "warn", "binary file"]]);
 });
 
 test("a UTF-16 or UTF-32 file with a byte-order mark is scanned as text", () => {

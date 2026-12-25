@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { runScanners } from "../core/scan/index.ts";
+import { newFindings } from "../core/scan/new-findings.ts";
 import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
 import { GITHUB_TOKEN, KEY_BODY, keyBlock } from "../core/scan/test-secrets.ts";
 import { diffFiles } from "../core/source/files-diff.ts";
@@ -337,6 +338,22 @@ test("a flagged changed skill shows its range, its diff stat, then its findings,
   for (const left of ["scripts/a.sh", "note-1.md", "more files", "description:"]) {
     expect(lines.join("\n")).not.toContain(left);
   }
+});
+
+test("an update that only sets the executable bit names each program", () => {
+  const bytes = { "elf.bin": [0x7f, 0x45, 0x4c, 0x46, 0], "mach.bin": [0xcf, 0xfa, 0xed, 0xfe, 0] };
+  const files = (mode: string): SkillFile[] =>
+    Object.entries(bytes).map(([path, content]) => ({ path, content: Buffer.from(content), mode }));
+  const { findings, unchanged } = newFindings(files(MODE_FILE), {
+    name: "india",
+    files: files(MODE_EXEC),
+  });
+  const change = { range: RANGE, stat: STAT, patch: [] };
+  const text = String(renderSkillChange("india", change, findings, { unchanged }));
+
+  expect(text).toContain("\n    elf.bin   executable file (ELF executable)\n");
+  expect(text).toContain("\n    mach.bin  executable file (Mach-O executable)\n");
+  expect(text).toContain("2 findings unchanged since install");
 });
 
 test("an update folds equal file-type findings, and --verbose lists every one", () => {

@@ -7,6 +7,7 @@ import { runScanners, type Finding, type Severity } from "./index.ts";
 import { keywordMiss, PATTERN_RULES, RULES } from "./rules.ts";
 import type { Case, Expected } from "./test-fixture.ts";
 import { SYNTHETIC } from "./test-secrets.ts";
+import { growsFaster } from "../../test-timing.ts";
 
 const UNCLAIMED = "unclaimed";
 const RANK: Record<Severity | "none", number> = { none: 0, info: 1, warn: 2, critical: 3 };
@@ -90,6 +91,32 @@ test("every rule fixture fires and stays silent as stated", () => {
   console.table(rows);
   expect(failures).toEqual([]);
 });
+
+const REPEATED_SIZE = 60_000;
+
+// Latin-1 keeps every byte, so a binary case repeats too.
+const repeatedCases = fixtures
+  .filter(({ rule }) => rule !== UNCLAIMED)
+  .flatMap(({ rule, cases }) => {
+    const found = cases.find((c) => "fire" in c);
+    if (!found) return [];
+    const text = Buffer.from(found.content).toString("latin1");
+    return [
+      { rule, shape: "on one line", found, unit: `${text.replaceAll("\n", " ")} ` },
+      { rule, shape: "on separate lines", found, unit: `${text}\n` },
+    ];
+  });
+
+test.each(repeatedCases)(
+  "$rule: its first fire case repeated $shape scans in linear time",
+  ({ rule, found, unit }) => {
+    const run = (size: number) => {
+      const content = Buffer.from(unit.repeat(Math.ceil(size / unit.length)), "latin1");
+      return scanCase(rule, { ...found, content });
+    };
+    expect(growsFaster(run, REPEATED_SIZE)).toBeUndefined();
+  },
+);
 
 test("no finding detail holds a synthetic secret", () => {
   const leaks = fixtures.flatMap(({ cases }) =>

@@ -3,7 +3,7 @@ import { MODE_FILE, type SkillFile } from "../skill/files.ts";
 import type { Finding } from "./index.ts";
 import { newFindings } from "./new-findings.ts";
 import { AWS_KEY } from "./test-secrets.ts";
-import { lineShapes, slowdown } from "../../test-timing.ts";
+import { lineShapes, quarterSlowdown, slowdown } from "../../test-timing.ts";
 
 const ENTRY = "---\nname: demo\ndescription: demo\n---\nbody\n";
 
@@ -306,6 +306,19 @@ test("many matches on one long line compare in linear time", () => {
   const { oneLine, ownLines } = lineShapes("claude --dangerously-skip-permissions", 3_000);
   const { ratio, rounds } = slowdown(compareText(oneLine), compareText(ownLines));
   expect(ratio, rounds).toBeLessThan(3);
+});
+
+test.each([
+  ["process.env.API_KEY", " "],
+  ["process.env.API_KEY", "\n"],
+  ["https://webhook.site/abc", " "],
+  ["https://webhook.site/abc", "\n"],
+])("many of %p, each before %p, compare in linear time", (match, separator) => {
+  const { ratio, rounds } = quarterSlowdown(
+    (count) => compareText(`${match}${separator}`.repeat(count))(),
+    4_000,
+  );
+  expect(ratio, rounds).toBeLessThan(2.5);
 });
 
 test("a command inside shell syntax is one unchanged match in a skill whose files did not change", () => {

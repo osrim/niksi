@@ -8,6 +8,7 @@ import {
   recordedPaths,
   type InstalledSkill,
 } from "./destination.ts";
+import { SKILLS_DIRS, skillsDir } from "./agents.ts";
 import { linkedAgents, skillPath } from "./link.ts";
 import { emptyLock, placementOf, readLock } from "./lockfile.ts";
 import { otherScope } from "./scope.ts";
@@ -41,6 +42,8 @@ interface Need {
 interface Surveyed {
   skill: InstalledSkill;
   holder: Holder;
+  // False for a folder of the user, which can have the name of a selected skill.
+  tracked: boolean;
   // Real directories, as recorded.
   folders: string[];
   // What deleting the skill takes away: its folders, and links to them.
@@ -139,7 +142,7 @@ const takes = (doomed: Lineage[], need: Need): boolean =>
   );
 
 // The places a skill is read from: its folders, and the links of its agents to them.
-const placesOf = async (skill: InstalledSkill, scope: Scope): Promise<string[]> => {
+const recordedPlaces = async (skill: InstalledSkill, scope: Scope): Promise<string[]> => {
   if (skill.disabled === true) return [];
   const places = await recordedPaths(skill, scope);
   if (placementOf(skill).kind === "link") {
@@ -147,8 +150,7 @@ const placesOf = async (skill: InstalledSkill, scope: Scope): Promise<string[]> 
       places.push(skillPath(skill.name, scope, agent));
     }
   }
-  const taken = await Promise.all(places.map(identify));
-  return places.filter((_, index) => taken[index] !== undefined);
+  return places;
 };
 
 const realFolders = async (places: string[]): Promise<string[]> => {
@@ -161,25 +163,63 @@ const realFolders = async (places: string[]): Promise<string[]> => {
   return [...folders.values()];
 };
 
-const surveyAll = async (
-  skills: { skill: InstalledSkill; scope: Scope }[],
-): Promise<Surveyed[]> => {
-  const placed = await Promise.all(
-    skills.map(async ({ skill, scope }) => {
-      const places = await placesOf(skill, scope).catch(() => []);
-      const doomed = await Promise.all(
-        places.map(async (place) => lineageOf(await located(place))),
-      );
-      return { skill, scope, places, doomed };
-    }),
-  );
-  const ofSkills = new Set(placed.flatMap(({ doomed }) => doomed.map((lineage) => lineage[0]!)));
+interface Subject {
+  skill: InstalledSkill;
+  scope: Scope;
+  places?: string[] | undefined;
+}
+
+interface Placed extends Subject {
+  places: string[];
+  doomed: Lineage[];
+}
+
+const placed = async ({ skill, scope, places: given }: Subject): Promise<Placed> => {
+  const recorded = given ?? (await recordedPlaces(skill, scope).catch(() => []));
+  const taken = await Promise.all(recorded.map(identify));
+  const places = recorded.filter((_, index) => taken[index] !== undefined);
+  const doomed = await Promise.all(places.map(async (place) => lineageOf(await located(place))));
+  return { skill, scope, places, doomed };
+};
+
+const idsOf = (skills: Placed[]): Set<string> =>
+  new Set(skills.flatMap(({ doomed }) => doomed.map((lineage) => lineage[0]!)));
+
+const hasSkillFile = async (dir: string): Promise<boolean> =>
+  (await stat(join(dir, "SKILL.md")).catch(() => undefined))?.isFile() === true;
+
+// Skill folders of the user in an agent's directory, such as one that `remove` kept earlier.
+const untrackedSkills = async (tracked: ReadonlySet<string>): Promise<Subject[]> => {
+  const found = new Map<string, Subject>();
+  for (const scope of ["project", "global"] as const) {
+    for (const { id: agent } of SKILLS_DIRS) {
+      const dir = skillsDir(scope, agent);
+      for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+        const place = join(dir, entry.name);
+        const id = (await identify(place)) ?? "";
+        if (tracked.has(id) || found.has(id) || !(await hasSkillFile(place))) continue;
+        const skill = { name: entry.name, source: "", path: "", integrity: "" };
+        found.set(id, { skill: { ...skill, track: "auto" }, scope, places: [place] });
+      }
+    }
+  }
+  return [...found.values()];
+};
+
+const surveyAll = async (subjects: Subject[]): Promise<Surveyed[]> => {
+  const tracked = await Promise.all(subjects.map(placed));
+  const found = await untrackedSkills(idsOf(tracked));
+  const untracked = found.map(({ skill }) => skill);
+  const all = [...tracked, ...(await Promise.all(found.map(placed)))];
+  const ofSkills = idsOf(all);
   const surveyed: Surveyed[] = [];
-  for (const { skill, scope, places, doomed } of placed) {
+  for (const { skill, scope, places, doomed } of all) {
     const source = localSourcePath(skill);
     surveyed.push({
       skill,
       holder: { name: skill.name, scope },
+      tracked: !untracked.includes(skill),
       folders: await realFolders(places),
       doomed,
       files: (await Promise.all(places.map((place) => needsOf(place, ofSkills)))).flat(),
@@ -192,8 +232,7 @@ const surveyAll = async (
 const isOnlyCopy = async ({ skill, folders, doomed, source }: Surveyed): Promise<boolean> => {
   const path = localSourcePath(skill);
   if (path === undefined || folders.length === 0) return false;
-  const file = await stat(join(path, "SKILL.md")).catch(() => undefined);
-  return !file?.isFile() || source.some((need) => takes(doomed, need));
+  return !(await hasSkillFile(path)) || source.some((need) => takes(doomed, need));
 };
 
 interface Removal {
@@ -204,6 +243,8 @@ interface Removal {
   // Selected skills whose files the user chose to delete, and to keep.
   purged?: string[];
   spared?: string[];
+  // Where a skill is on disk, for one that the lockfile no longer describes.
+  placesOf?: ReadonlyMap<string, string[]>;
 }
 
 // Decides for the whole run before anything is deleted, because folders of skills can lie in each
@@ -216,25 +257,28 @@ export const planRemoval = async ({
   selected,
   purged = [],
   spared = [],
+  placesOf,
 }: Removal): Promise<Map<string, Outcome>> => {
   const other = otherScope(scope);
   const others = installedSkills(await readLock(other).catch(emptyLock));
   const surveyed = await surveyAll([
-    ...skills.map((skill) => ({ skill, scope })),
+    ...skills.map((skill) => ({ skill, scope, places: placesOf?.get(skill.name) })),
     ...others.map((skill) => ({ skill, scope: other })),
   ]);
   const plan = new Map<string, Outcome>();
+  const isSelected = ({ holder, tracked }: Surveyed): boolean =>
+    tracked && holder.scope === scope && selected.includes(holder.name);
   for (const one of surveyed) {
     const { name } = one.holder;
-    if (one.holder.scope !== scope || !selected.includes(name)) continue;
+    if (!isSelected(one)) continue;
     const onlyCopy = await isOnlyCopy(one);
     const keep = spared.includes(name) || (onlyCopy && !purged.includes(name));
     const { folders } = one;
     plan.set(name, { kind: keep ? "keep" : "delete", folders, onlyCopy, neededBy: [] });
   }
 
-  const outcomeOf = ({ holder }: Surveyed): Outcome | undefined =>
-    holder.scope === scope ? plan.get(holder.name) : undefined;
+  const outcomeOf = (one: Surveyed): Outcome | undefined =>
+    isSelected(one) ? plan.get(one.holder.name) : undefined;
   const surviving = async (one: Surveyed): Promise<Need[]> => {
     const kind = outcomeOf(one)?.kind;
     if (kind === "delete") return purged.includes(one.holder.name) ? [] : one.source;

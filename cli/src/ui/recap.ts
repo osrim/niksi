@@ -179,7 +179,11 @@ const KEPT_LEFTOVER = {
     noun: "skill",
     why: "niksi has no record of making these links to it. Delete them if you do not need the skill, and run `nik install` again",
   },
-  source: { noun: "skill", why: "These skills are read from its folder" },
+  "only-copy": {
+    noun: "skill",
+    why: "There is no other source for it, so this is the only copy. Delete it yourself if you do not need it",
+  },
+  needed: { noun: "skill", why: "These skills need files in its folder" },
   interrupted: {
     noun: "skill",
     why: "An interrupted run left its files here. Move them back or delete them",

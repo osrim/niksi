@@ -5,6 +5,7 @@ import writeFileAtomic from "write-file-atomic";
 import { z } from "zod";
 import { canonicalDir, projectRoot, tildify, userHome, type Scope } from "../paths.ts";
 import { holdsOnly } from "../skill/integrity.ts";
+import { LOCAL_PREFIX } from "../source/index.ts";
 import { prepareOwnDir } from "./link.ts";
 import { INTEGRITY, isLockfileName, skillTable, type LockEntry } from "./lockfile.ts";
 import { identityOf, realpathOrNearest, sameIdentity, type Identity } from "./target.ts";
@@ -24,7 +25,9 @@ const RecordSchema = z.object({
   name: z.string().refine(isLockfileName),
   // Empty for a local source, which has no revision.
   label: z.string(),
-  // As in the lockfile entry.
+  // As in the lockfile entry. Only a local source is kept, because only it can lead into the copy.
+  source: z.string().startsWith(LOCAL_PREFIX).optional(),
+  path: z.string().optional(),
   copy: z.literal(true).optional(),
   copyPath: z.string().optional(),
   written: z.array(ProofSchema),
@@ -108,7 +111,7 @@ export const recordSkill = async (
   scope: Scope,
   name: string,
   label: string,
-  { copy, copyPath }: Pick<LockEntry, "copy" | "copyPath">,
+  entry: Partial<Pick<LockEntry, "source" | "path" | "copy" | "copyPath">>,
   written: WrittenPlace[],
 ): Promise<void> => {
   try {
@@ -121,7 +124,9 @@ export const recordSkill = async (
       const place = await provenPath(scope, path);
       proofs.set(place, { path: place, ...identity, ...(integrity ? { integrity } : {}) });
     }
-    const skill = { version: 1, scope, name, label, copy, copyPath };
+    const { source, path, copy, copyPath } = entry;
+    const local = source?.startsWith(LOCAL_PREFIX) ? { source, path } : {};
+    const skill = { version: 1, scope, name, label, ...local, copy, copyPath };
     const record = { ...skill, written: [...proofs.values()] };
     await prepareOwnDir(scope);
     await mkdir(recordDir(scope), { recursive: true });

@@ -308,3 +308,20 @@ test("a skill stays when the user chose to keep it, even with another source", a
   });
   expect(plan.get("achild")!.kind).toBe("keep");
 });
+
+test("an untracked folder of the user counts, also under the name of a selected skill", async () => {
+  await skillsAt("project", "zparent");
+  await write(claude("project", "zparent", "extra.md"));
+  const mine = join(root, "project", ".agents", "skills", "zparent");
+  await write(join(mine, "SKILL.md"));
+  const removal = { skills: [copied("zparent", GIT)], scope: "project" as const };
+  expect((await planRemoval({ ...removal, selected: ["zparent"] })).get("zparent")!.kind).toBe(
+    "delete",
+  );
+
+  await link("../../../.claude/skills/zparent/extra.md", join(mine, "extra.md"));
+  expect((await planRemoval({ ...removal, selected: ["zparent"] })).get("zparent")).toMatchObject({
+    kind: "keep",
+    neededBy: [{ name: "zparent", scope: "project" }],
+  });
+});

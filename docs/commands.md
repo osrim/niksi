@@ -276,7 +276,8 @@ Removed 1 skill that niksi-lock.json no longer has: code-review
 
 - It is a copy: you added it with `--copy`, or you adopted it. `install` never deletes a copy. Delete the folder yourself if you don't need it.
 - You edited it, or it holds something `niksi` did not write, such as `node_modules`.
-- Something else still uses it: a link that `niksi` did not make, in a skills directory of the project or your home, or another skill whose local source is in its folder.
+- Something else still uses it: a link that `niksi` did not make, in a skills directory of the project or your home, or another skill that needs files in its folder. That skill can lie in the folder, link into it, or have its local source there. The folders in your agents' skills directories that are not in a lockfile count too.
+- It is the only copy: its local source is gone, or the files there are links into the installed copy.
 - An interrupted run left its files in a hidden folder. Move them back or delete them.
 
 The note comes back with each `install` until the files are gone. It does not change the exit code. Without a lockfile, `install` removes nothing.
@@ -531,7 +532,7 @@ In a terminal without `--yes`, `remove` shows the folders and asks:
 
 When you also selected skills with another source, `remove` asks about them in a second question. Each answer holds only for the skills that its question names.
 
-Skill folders can lie in each other, or link to each other. `remove` keeps the files of a selected skill when a skill that stays needs them, or when the local source of any skill in the lockfile lies in that folder. The skill leaves the lockfile, and the result line says who needs the files:
+Skill folders can lie in each other, or link to each other. `remove` keeps the files of a selected skill when a skill that stays needs them, or when the local source of any skill in the lockfile lies in that folder. A skill folder in your agents' skills directories that is not in a lockfile counts as one that stays. The skill leaves the lockfile, and the result line says who needs the files:
 
 ```text
 zparent: no longer tracked, files kept in .claude/skills/zparent, because achild needs them

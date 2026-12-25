@@ -146,7 +146,7 @@ Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFi
 
 `core/install/destination.ts` gives commands the installed location, filesystem path, state, apply destination, and removal operation. Commands do not read `agents` or `copyPath` to decide placement.
 
-`core/install/removal-plan.ts` decides for `remove` and `disable` what happens to each selected skill, for the whole run, before anything is deleted. `planRemoval` first surveys every skill of both lockfiles:
+`core/install/removal-plan.ts` decides for `remove`, `disable`, and the cleanup of `install` what happens to each selected skill, for the whole run, before anything is deleted. `planRemoval` first surveys every skill of both lockfiles, and every untracked skill folder in the agents' directories:
 
 - what deleting it takes away: its folders, and the links to them
 - what it needs while it stays: its folders, and the way to every file it links to, including each link on that way
@@ -168,7 +168,7 @@ A new proof that can't be written never fails the skill, because it only costs a
 - `install` sets `keepEdits` on the destination of each skill it did not ask about. `replaceDir` then checks the old directory again after it moved it aside, and puts it back when it changed.
 - `removeLeftovers` in `leftovers.ts` cleans up what the lockfile dropped or disabled, for `install`. It runs after the restore question, so cancelling leaves everything in place, and before the restore.
 
-`removeLeftovers` removes two kinds of thing: a canonical copy, and the links that niksi made to it. It keeps the whole skill and says why when there is a copy, when the record or a disabled lockfile entry says it is one (`--path .niksi/skills` puts a copy in the canonical directory), an edit, a link without a proof, or a skill whose local source is in the canonical copy. `linksInto` finds the links in the skills directories of both scopes, also through another link. The canonical copy moves aside first and is checked there. Then each link goes, after its own check. A mismatch or an error puts the canonical copy back, so the links that are left still work. The record goes last. A later run that finds a moved item (`.<skill>.niksi-*/old`) names it and touches nothing.
+`removeLeftovers` removes two kinds of thing: a canonical copy, and the links that niksi made to it. It keeps the whole skill and says why when there is a copy, when the record or a disabled lockfile entry says it is one (`--path .niksi/skills` puts a copy in the canonical directory), an edit, or a link without a proof. What passes these checks goes through `planRemoval` as one batch, which can only keep more. The skills that the first checks keep count as skills that stay. The entry is gone by then, so the record holds the local source. It counts only after the proof, because a repository can commit a record. `linksInto` finds the links in the skills directories of both scopes, also through another link. The canonical copy moves aside first and is checked there. Then each link goes, after its own check. A mismatch or an error puts the canonical copy back, so the links that are left still work. The record goes last. A later run that finds a moved item (`.<skill>.niksi-*/old`) names it and touches nothing.
 
 The device number is not part of a proof, because it changes with the order in which disks mount. Git leaves it out of its index check for a similar reason (`USE_STDEV` in `statinfo.c`). Without a birth time there is no proof.
 

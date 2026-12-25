@@ -10,6 +10,7 @@ import {
   rename,
   rm,
   symlink,
+  writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -213,6 +214,70 @@ test("a source is no other source when its SKILL.md is a directory", async () =>
   expect((await runCli(project, "disable", "zparent", "-y")).exitCode).toBe(1);
   expect(await succeed(project, "remove", "zparent", "-y")).toContain("files kept in");
   expect(existsSync(join(installed, "SKILL.md"))).toBe(true);
+});
+
+const dropEntry = async (project: string, name: string): Promise<void> => {
+  const file = join(project, "niksi-lock.json");
+  const lock = JSON.parse(await readFile(file, "utf8"));
+  delete lock.skills[name];
+  await writeFile(file, JSON.stringify(lock));
+};
+
+test("install removes an ordinary dropped skill, and keeps an only copy", async () => {
+  const { project, source } = await setup("dropped-source");
+  await succeed(project, "add", source, "--all", ...LINK);
+  const original = join(source, "zparent", "SKILL.md");
+  await rm(original);
+  await symlink(join(project, ".niksi", "skills", "zparent", "SKILL.md"), original);
+  const before = await readFile(original, "utf8");
+  for (const name of ["achild", "zparent"]) await dropEntry(project, name);
+
+  const stdout = await succeed(project, "install", "-y");
+
+  expect(stdout).toContain("Removed 1 skill that niksi-lock.json no longer has: achild");
+  expect(stdout).toContain("Kept 1 skill that niksi-lock.json no longer has: zparent");
+  expect(existsSync(join(project, ".niksi", "skills", "achild"))).toBe(false);
+  expect(existsSync(join(project, ".claude", "skills", "achild"))).toBe(false);
+  expect(await readFile(original, "utf8")).toBe(before);
+});
+
+test("install keeps a dropped skill whose folder holds the copy of another", async () => {
+  const { project, source } = await setup("dropped-parent");
+  await makeSkill(join(source, "zparent"), "achild");
+  await succeed(project, "add", source, "zparent", ...LINK);
+  await succeed(project, "add", join(source, "achild"), "-p", "--copy", "--path", "vendor", "-y");
+  const file = join(project, "niksi-lock.json");
+  const lock = JSON.parse(await readFile(file, "utf8"));
+  lock.skills.achild.copyPath = ".niksi/skills/zparent";
+  delete lock.skills.zparent;
+  await writeFile(file, JSON.stringify(lock));
+  await rename(join(source, "achild"), join(source, "..", "moved"));
+
+  const result = await runCli(project, "install");
+
+  expect(result.stdout).toContain("These skills need files in its folder: achild");
+  const child = join(project, ".niksi", "skills", "zparent", "achild");
+  expect(existsSync(join(child, "SKILL.md"))).toBe(true);
+});
+
+test("install and remove keep what an untracked skill folder links to", async () => {
+  const { project, source } = await setup("untracked-reader");
+  await succeed(project, "add", source, "--all", ...LINK);
+  const mine = join(project, ".claude", "skills", "my-notes");
+  await makeSkill(join(project, ".claude", "skills"), "my-notes");
+  for (const name of ["zparent", "achild"]) {
+    await symlink(join("..", "..", "..", ".niksi", "skills", name), join(mine, name));
+  }
+  await dropEntry(project, "zparent");
+
+  expect(await succeed(project, "install")).toContain(
+    "These skills need files in its folder: my-notes",
+  );
+  expect(await succeed(project, "remove", "achild", "-y")).toContain("because my-notes needs them");
+
+  for (const name of ["zparent", "achild"]) {
+    expect(existsSync(join(mine, name, "SKILL.md"))).toBe(true);
+  }
 });
 
 test("remove keeps the entry while a symlink hides the install record of a kept skill", async () => {

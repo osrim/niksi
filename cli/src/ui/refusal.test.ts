@@ -37,11 +37,11 @@ test("each refusal says what to type instead, and escapes the text that comes fr
     ],
     [
       ["twin"],
-      "twin has more than one match. Pass a path:\n  plugins/a/skills/twin\n  'plugins/t^Ix/skills/twin'",
+      "twin has more than one match. Pass a path:\n  plugins/a/skills/twin\n1 skill can't be added by name, because its path has a control character:\n  plugins/t^Ix/skills/twin",
     ],
     [
       ["skills/nope"],
-      "o/r has no skill called skills/nope.\nSkills: demo, plugins/a/skills/twin, ",
+      "o/r has no skill called skills/nope.\nSkills: demo, plugins/a/skills/twin\n1 skill can't be added by name",
     ],
     [["no\tpe", "nada"], "o/r has no skills called no^Ipe, nada."],
     [["dem"], "o/r has no skill called dem.\nDid you mean demo?"],

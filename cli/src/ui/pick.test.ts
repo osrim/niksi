@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { applySkill } from "../core/install/apply.ts";
 import { emptyLock, type Lockfile } from "../core/install/lockfile.ts";
 import { integrityOf } from "../core/skill/integrity.ts";
@@ -10,7 +10,15 @@ import { GitSource } from "../core/source/git-source.ts";
 import type { Source } from "../core/source/index.ts";
 import type { ListedSkill, Listing } from "../core/source/listing.ts";
 import { LocalSource } from "../core/source/local-source.ts";
-import { groupOptionsBySource, pickSkillsToAdd, skillOption, skillRows } from "./pick.ts";
+import {
+  groupOptionsBySource,
+  pickSkillsToAdd,
+  printSkills,
+  skillOption,
+  skillRows,
+} from "./pick.ts";
+import { parseWords } from "../core/command-line.ts";
+import { cac } from "cac";
 import * as picker from "./search-picker.ts";
 import { widthOf } from "./style.ts";
 import { listingWith } from "../test-cli.ts";
@@ -175,6 +183,21 @@ describe("skillRows", () => {
     ]);
   });
 
+  test("a row fits a terminal of 40 columns", () => {
+    const { isTTY, columns } = process.stdout;
+    Object.assign(process.stdout, { isTTY: true, columns: 40 });
+    try {
+      const rows = [
+        { skill: skill({ name: "a".repeat(30) }) },
+        { skill: skill({ name: "beta", description: "One. Twice. Three." }) },
+      ];
+      // The frame takes three columns.
+      expect(skillRows(rows).map(widthOf)).toEqual([32, 37]);
+    } finally {
+      Object.assign(process.stdout, { isTTY, columns });
+    }
+  });
+
   test("a name that needs quotes or starts with a dash shows as the word to paste", () => {
     const rows = [
       { skill: skill({ name: "pdf", path: "one group/pdf", selector: "one group/pdf" }) },
@@ -205,6 +228,84 @@ describe("skillRows", () => {
     ]);
     expect(String(row)).toBe("  'x/a^Ib'  One. ^[[2JTwo.<U+202E>");
   });
+});
+
+const ODD_NAMES =
+  `pdf|a b| lead|trail |it's|"q"|$(id)|$HOME|\`x\`|a;b|a&b|a<b|--all|-p|-|--|--list=x|-g false
+true|false|~|~root|=ls|a=b|*|?|[a]|{a,b}|#x|!x|!!|%1|@v1|+x|^x|a\\b|a\\tb|A^IB|A^JB|<U+202E>pdf|\u00E9|e\u0301|...`
+    .split(/[|\n]/u)
+    .concat("a|b", "A\tB", "A\nB", "\u001B[2J", "\u202Epdf", "\u{1F469}\u200D\u{1F4BB}");
+
+const ODD_PATHS = ODD_NAMES.flatMap((odd) => [
+  odd,
+  `${odd}/pdf`,
+  `skills/${odd}`,
+  `x/${odd}/${odd}`,
+  `${odd}/it's a pdf`,
+]);
+
+const parsedByShell = async (shell: string, words: string[]): Promise<string[]> => {
+  const command = `printf '%s\\0' ${words.join(" ")}`;
+  const child = Bun.spawn([shell, "-c", command], { stdout: "pipe" });
+  return (await new Response(child.stdout).text()).split("\0").slice(0, -1);
+};
+
+const parsedByNik = (word: string): string[] => {
+  const nik = cac("nik");
+  nik
+    .command("add <coordinate> [...skills]")
+    .option("-g, --global", "")
+    .option("-p, --project", "")
+    .option("-a, --all", "")
+    .option("--list", "")
+    .option("--agent <id>", "");
+  parseWords(nik, ["add", "owner/repo", word]);
+  expect(nik.options).toEqual({ "--": [] });
+  return nik.args.slice(1);
+};
+
+const printedLines = (listing: Listing): string[] => {
+  const restore = setInteractive(false);
+  const output = captureOutput();
+  try {
+    printSkills(listing.offered.map((item) => ({ skill: { ...item, description: "@@@" } })));
+    return output.stdout().split("\n");
+  } finally {
+    output.restore();
+    restore();
+  }
+};
+
+describe("printSkills", () => {
+  const shells = ["sh", "bash", "zsh"].filter((name) => Bun.which(name) !== null);
+
+  test.each(shells.flatMap((shell) => ["", "my kit"].map((root) => ({ shell, root }))))(
+    "every printed word selects exactly its own skill: $shell, root '$root'",
+    async ({ shell, root }) => {
+      const found = ODD_PATHS.map((path) => ({
+        name: basename(path),
+        path: root === "" ? path : `${root}/${path}`,
+      }));
+      const listing = await listingWith(found, root);
+      const lines = printedLines(listing);
+      const words = lines
+        .filter((line) => line.endsWith("  @@@"))
+        .map((line) => line.slice("│    ".length, -"  @@@".length).trimEnd());
+
+      const selected = (await parsedByShell(shell, words)).map((word) => {
+        const selection = listing.select(parsedByNik(word));
+        return selection.kind === "selected" ? selection.skills.map(({ path }) => path) : selection;
+      });
+
+      const typable = listing.offered.filter(({ selector }) => !/[\p{Cc}\p{Cf}]/u.test(selector));
+      expect(selected).toEqual(typable.map(({ path }) => [path]));
+      const left = listing.offered.length - typable.length;
+      expect(left).toBe(25);
+      expect(lines).toContain(
+        `●  ${left} skills can't be added by name, because their paths have control characters:`,
+      );
+    },
+  );
 });
 
 describe("pickSkillsToAdd", () => {

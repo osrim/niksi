@@ -37,7 +37,7 @@ import { readOtherScopeLock } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
 import { confirmWrite, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { pickSkillsToAdd, skillRows, type Extension } from "../ui/pick.ts";
+import { pickSkillsToAdd, printSkills, type Extension } from "../ui/pick.ts";
 import { createSpinner, fail, intro, outro } from "../ui/prompt.ts";
 import { finishRun, printRecap } from "../ui/recap.ts";
 import { selectTyped } from "../ui/refusal.ts";
@@ -56,7 +56,6 @@ import {
   scopeCollisions,
   type Mode,
 } from "../ui/destination.ts";
-import { log } from "../ui/log.ts";
 import { friendlySource } from "../ui/status.ts";
 import { plural } from "../core/plural.ts";
 
@@ -238,7 +237,7 @@ const listSkills = async (
   refuseSource(sourceViolation(policy, source.id));
   const opened = await openSource(source, parsed, scope);
   if (!opened) return;
-  log.message(skillRows(opened.listing.offered.map((skill) => ({ skill }))));
+  printSkills(opened.listing.offered.map((skill) => ({ skill })));
   const flag = options.global ? " -g" : options.project ? " -p" : "";
   outro(safe`Add skills with \`nik add ${shellWord(coordinate)} <skill>...${flag}\`.`);
 };

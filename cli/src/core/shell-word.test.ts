@@ -7,6 +7,8 @@ test.each([
   ["my skill", "'my skill'"],
   ["a;rm -rf ~", "'a;rm -rf ~'"],
   ["it's", `'it'\\''s'`],
+  ["=ls", "'=ls'"],
+  ["a=b", "a=b"],
   ["$(id)", "'$(id)'"],
 ])("shellWord(%p) is %p", (word, quoted) => {
   expect(shellWord(word)).toBe(quoted);

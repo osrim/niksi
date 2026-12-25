@@ -35,7 +35,6 @@ import type { Choice } from "./search-picker.ts";
 import { requireDistinct } from "./refusal.ts";
 import { describeCandidate, friendlySource, groupLabel } from "./status.ts";
 import {
-  frameWidth,
   joinText,
   oneLine,
   pad,
@@ -49,7 +48,8 @@ import {
 } from "./style.ts";
 import { plural } from "../core/plural.ts";
 import { skillWord } from "../core/shell-word.ts";
-import { log } from "./log.ts";
+import { frameWidth, log } from "./log.ts";
+import { isTypable, untypableLines } from "./skill-word.ts";
 
 const COORDINATE_REMEDY = "Pass skill names, owner/repo/skill, or --all.";
 const SELECTION_REMEDY = "Pass skill names or --all.";
@@ -104,12 +104,14 @@ export const skillOption = (row: PickerRow, isNameShared = false): Choice<string
 };
 
 const DESCRIPTION_WIDTH = 60;
+// For a terminal that does not report its size: 80 columns less the frame.
+const UNKNOWN_WIDTH = 77;
 
 // Each row starts with the word that selects its skill when pasted after the coordinate.
 // Without a width, the reader is a script or an agent, and gets the whole description.
 export const skillRows = (
   rows: PickerRow[],
-  width = process.stdout.isTTY ? frameWidth() : undefined,
+  width = process.stdout.isTTY ? (frameWidth() ?? UNKNOWN_WIDTH) : undefined,
 ): SafeText[] => {
   const options = rows.map((row) => ({ ...skillOption(row), word: skillWord(row.skill.selector) }));
   const nameWidth = Math.max(...options.map(({ word }) => widthOf(word)));
@@ -125,8 +127,16 @@ export const skillRows = (
   );
 };
 
+// A skill that no pasted word selects gets no row, so each row is safe to paste.
+export const printSkills = (rows: PickerRow[]): void => {
+  const typable = rows.filter((row) => isTypable(row.skill.selector));
+  if (typable.length > 0) log.message(skillRows(typable));
+  const untypable = untypableLines(rows.map((row) => row.skill.selector));
+  if (untypable.length > 0) log.info(untypable);
+};
+
 const pickFrom = async (source: string, offered: PickerRow[]): Promise<ListedSkill[]> => {
-  if (!isInteractive()) log.message(skillRows(offered));
+  if (!isInteractive()) printSkills(offered);
   requireTTY("nik add needs to know which skills", COORDINATE_REMEDY);
   const shared = sharedNames(offered.map((row) => row.skill));
   const picked = new Set(

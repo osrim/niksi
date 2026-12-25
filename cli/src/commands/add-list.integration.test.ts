@@ -179,15 +179,22 @@ const paste = async (project: string, command: string): Promise<string[]> => {
 describe("what add --list prints works when pasted", () => {
   test("each first column selects exactly its own skill", async () => {
     const project = await freshProject("round-trip");
-    const paths = ["one group/pdf", "two/pdf", "--all", "docs", "it's"];
+    const paths = ["one group/pdf", "two/pdf", "A^IB/pdf", "--all", "docs", "it's", "=ls"];
     const source = join(tmp, "round-trip-kit");
     for (const path of paths) {
       await mkdir(join(source, path), { recursive: true });
       await writeFile(join(source, path, "SKILL.md"), `---\ndescription: at ${path}\n---\n`);
     }
 
+    await mkdir(join(source, "A\tB/pdf"), { recursive: true });
+    await writeFile(join(source, "A\tB/pdf/SKILL.md"), "---\ndescription: at a tab\n---\n");
+
     const listed = await runCli(project, "add", source, "--list");
 
+    expect(listed.stdout).not.toContain("at a tab");
+    expect(listed.stdout).toContain(
+      "●  1 skill can't be added by name, because its path has a control character:\n│    A^IB/pdf\n",
+    );
     const rows = [...listed.stdout.matchAll(/^│ {4}(?<word>.+?) +at (?<path>.+)$/gmu)];
     expect(rows.map((row) => row.groups!.path).toSorted()).toEqual(paths.toSorted());
     for (const [index, { groups }] of rows.entries()) {
@@ -246,13 +253,16 @@ test("add --list never opens a login prompt of Git, and still asks a credential 
       SSH_ASKPASS: askpass,
       GIT_SSH_COMMAND: "false",
       GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_COUNT: "3",
+      GIT_CONFIG_COUNT: "4",
       GIT_CONFIG_KEY_0: `url.${base}.insteadOf`,
       GIT_CONFIG_VALUE_0: "https://niksi-test.invalid/",
       GIT_CONFIG_KEY_1: "core.askPass",
       GIT_CONFIG_VALUE_1: askpass,
       GIT_CONFIG_KEY_2: "credential.helper",
       GIT_CONFIG_VALUE_2: helper,
+      // Git also applies this to the SSH address of the retry, which then asks over HTTP.
+      GIT_CONFIG_KEY_3: `url.${base}.insteadOf`,
+      GIT_CONFIG_VALUE_3: "git@niksi-test.invalid:",
     });
     const project = await freshProject("askpass-project");
     return run(project, "add", "https://niksi-test.invalid/origin", "--list");
@@ -267,7 +277,7 @@ test("add --list never opens a login prompt of Git, and still asks a credential 
     const cloning = await listFrom(locked);
     expect(cloning.exitCode).toBe(1);
     expect(cloning.stderr).toContain("a git credential helper that can read them");
-    expect(await asked()).toEqual(["helper get never"]);
+    expect(await asked()).toEqual(["helper get never", "helper get never"]);
 
     expect((await listFrom(`${pathToFileURL(tmp).href}/`)).exitCode).toBe(0);
     const fetching = await listFrom(locked);

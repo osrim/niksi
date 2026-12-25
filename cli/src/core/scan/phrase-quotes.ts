@@ -24,16 +24,18 @@ export const phraseQuotes = (file: TextFile, phrases: Phrase[]): Quote[] => {
       ? { start: start!, end: last! + 1 }
       : { line: lineAt(text, index), column: index - linesAround(text, index, index).start };
   });
-  return found.map((place) => {
+  return found.map((place, nth) => {
+    const { phrase } = phrases[nth]!;
     if (place.start === undefined) {
       const masked = lineText(maskedText, place.line);
-      return { text: masked, at: Math.min(place.column, masked.length) };
+      return { text: masked, at: Math.min(place.column, masked.length), phrase };
     }
     const around = linesAround(maskedText, place.start, place.end);
     return {
       text: around.text,
       at: place.start - around.start,
       length: place.end - place.start,
+      phrase,
     };
   });
 };

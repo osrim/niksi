@@ -11,8 +11,10 @@ import type { Scope } from "../core/paths.ts";
 import { PROJECT_CONFIG_NAME, readProjectConfig } from "../core/project-config.ts";
 import {
   CRITICAL_EXIT,
+  factsOf,
   markAccepted,
   markDenyWarn,
+  mergeCopies,
   runScanners,
   type Finding,
 } from "../core/scan/index.ts";
@@ -63,12 +65,10 @@ const deniesWarn = (scanned: Scanned[]): boolean =>
   scanned.some(({ findings }) => findings.some(({ deniedBy }) => deniedBy !== undefined));
 
 // Copies with the same content give the same findings, so scan each distinct content once.
-const scanCopies = (name: string, contents: SkillFile[][]): Finding[] => {
-  const findings = contents.flatMap((files) => runScanners({ name, files }));
-  return [...new Map(findings.map((found) => [JSON.stringify(found), found])).values()].toSorted(
+const scanCopies = (name: string, contents: SkillFile[][]): Finding[] =>
+  mergeCopies(contents.map((files) => runScanners({ name, files }))).toSorted(
     (a, b) => rank(b.severity) - rank(a.severity),
   );
-};
 
 const scanSkill = (
   skill: InstalledSkill,
@@ -197,9 +197,7 @@ const runJson = async (options: AuditOptions): Promise<void> => {
           source: skill.source,
           path: skill.path,
           integrity: skill.integrity,
-          findings: findings.map(
-            ({ hint: _hint, phrase: _phrase, kinds: _kinds, ...found }) => found,
-          ),
+          findings: findings.map(factsOf),
         })),
         missing: audit.missing,
         disabled: audit.disabled,

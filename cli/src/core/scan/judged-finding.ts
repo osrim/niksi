@@ -115,7 +115,13 @@ const merged = (group: readonly Judged[]): Judged => {
   const wide = widest(group);
   const { text } = wide.quote;
   const at = Math.min(Math.max(best.index - quoteStart(wide), 0), text.length);
-  return { ...wide, severity: best.severity, quiet: best.quiet, quote: { text, at } };
+  return {
+    ...wide,
+    severity: best.severity,
+    quiet: best.quiet,
+    quote: { text, at },
+    ...(best.explanation && { explanation: best.explanation }),
+  };
 };
 
 // Matches that overlap in the text are one occurrence, as when a pattern and a command both read
@@ -165,13 +171,23 @@ const shown = ({ detail, text, quote = { text, at: 0 }, run }: Match): Excerpt =
 };
 
 // How a finding words a match, out of `count` matches.
-const describe = (match: Match, count: number): Pick<Detected, "detail" | "phrase"> => {
+const describe = (match: Match, count: number): Pick<Detected, "detail" | "phrase" | "matched"> => {
   const { text, phrase } = shown(match);
   const marks = [...(match.quiet ? ["(in a warning)"] : []), ...countMark(count)];
-  return { detail: [text, ...marks].join(" "), ...(phrase && { phrase }) };
+  const { phrase: matched } = match.quote ?? {};
+  return {
+    detail: [text, ...marks].join(" "),
+    ...(phrase && { phrase }),
+    ...(matched !== undefined && {
+      matched: [excerpt(matched, DETAIL_LENGTH), ...marks].join(" "),
+    }),
+  };
 };
 
 type Summary = Omit<Detected, "matches"> & Partial<Pick<Finding, "confidence" | keyof Explanation>>;
+
+const linesIn = (matches: readonly Match[]): number =>
+  new Set(matches.map(({ line }) => line)).size;
 
 const summaryOf = (matches: readonly Match[], count: number): Summary => {
   const best = strongest(matches)!;
@@ -186,13 +202,18 @@ const summaryOf = (matches: readonly Match[], count: number): Summary => {
 };
 
 // The finding that `matches` give together: their strongest, and each kind when there are several.
-export const summarize = (matches: readonly Match[], count = matches.length): Summary => {
+export const summarize = (
+  matches: readonly Match[],
+  counts: JudgedRule["counts"] = "matches",
+): Summary => {
+  const countOf = (own: readonly Match[]): number =>
+    counts === "lines" ? linesIn(own) : own.length;
   const kinds = [...Map.groupBy(matches, ({ explanation }) => explanation).entries()].flatMap(
     ([explanation, own]) =>
-      explanation ? [{ ...summaryOf(own, own.length), ...explanation }] : [],
+      explanation ? [{ ...summaryOf(own, countOf(own)), ...explanation }] : [],
   );
   return {
-    ...summaryOf(matches, count),
+    ...summaryOf(matches, countOf(matches)),
     ...(kinds.length > 1 && {
       kinds: kinds.toSorted((a, b) => rank(b.severity) - rank(a.severity)),
     }),
@@ -218,7 +239,7 @@ export const judgedFinding = (
   const matches = judged.map((match) => matchOf(file, match));
   if (rule.counts === "matches") return { ...summarize(matches), matches };
   return {
-    ...summarize(matches, new Set(judged.map(({ line }) => line)).size),
+    ...summarize(matches, "lines"),
     matches: occurrences(judged).map((match) => matchOf(file, match)),
   };
 };

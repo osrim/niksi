@@ -244,7 +244,10 @@ test("update --check without --json groups outdated skills by source, marks the 
     at(/^│ {4}changed {2}v1\.0\.0 → v1\.1\.0 {2}less than an hour old, waits for cooldown$/u),
   ).toBe(at(/source$/u) + 1);
   expect(result.stdout).toContain("1 moved without file changes: moved");
-  expect(result.stdout).toContain("pinned: pinned at v1.0.0. Latest: v1.1.0.");
+  expect(lines.filter((line) => /pinned/u.test(line))).toEqual([
+    "●  1 pinned skill has an update: pinned. Run nik update <skill> to update it.",
+    "└  Checked 4 skills (project). 1 up to date, 1 moved, 1 pinned, 1 outdated.",
+  ]);
   expect(at(/Run nik update to choose which updates to install\./u)).toBeGreaterThan(
     at(/moved without file changes/u),
   );

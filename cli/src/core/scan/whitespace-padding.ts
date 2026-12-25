@@ -1,5 +1,5 @@
-import type { Detected, Finding, Severity } from "./index.ts";
-import { excerpt } from "./redact.ts";
+import type { Detected, RawFinding, Severity } from "./index.ts";
+import { countMark, excerpt, worded, type Mask } from "./redact.ts";
 
 const GAP_LINES = 20;
 const PAD_WIDTH = 200;
@@ -68,7 +68,7 @@ const runs = (lines: string[]): Pad[] =>
       }),
   );
 
-const criticalRules = (found: Finding[]): string[] => [
+const criticalRules = (found: RawFinding[]): string[] => [
   ...new Set(found.flatMap((f) => (f.severity === "critical" ? [f.rule] : []))),
 ];
 
@@ -80,9 +80,9 @@ interface Judged {
 
 const firstLine = (pad: Pad): string => pad.pushed.split("\n", 1)[0]!;
 
-const shown = ({ pad, rules }: Judged): string =>
+const shown = ({ pad, rules }: Judged, mask?: Mask): string =>
   [
-    `${pad.what} before "${excerpt(firstLine(pad), SNIPPET_LENGTH)}"`,
+    `${pad.what} before "${excerpt(firstLine(pad), SNIPPET_LENGTH, 0, mask)}"`,
     ...(rules.length > 0 ? [`(${rules.join(", ")})`] : []),
   ].join(" ");
 
@@ -90,7 +90,7 @@ const shown = ({ pad, rules }: Judged): string =>
 // wins. An aligned pad counts only with a critical match.
 export const whitespacePadding = (
   text: string,
-  scan: (pushed: string) => Finding[],
+  scan: (pushed: string) => RawFinding[],
 ): Detected | undefined => {
   const lines = text.split("\n");
   const pads = [...gaps(text, lines), ...runs(lines)].toSorted((a, b) => a.line - b.line);
@@ -104,7 +104,7 @@ export const whitespacePadding = (
   return {
     severity: best.severity,
     line: best.pad.line,
-    detail: [shown(best), ...(judged.length > 1 ? [`(${judged.length} matches)`] : [])].join(" "),
+    ...worded((mask) => [shown(best, mask), ...countMark(judged.length)].join(" ")),
     matches: judged.map((each) => ({
       severity: each.severity,
       line: each.pad.line,

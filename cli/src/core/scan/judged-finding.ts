@@ -1,6 +1,15 @@
 import { lineAt } from "../skill/text.ts";
-import type { Confidence, Detected, Finding, Match, Quote, Severity } from "./index.ts";
-import { countMark, DETAIL_LENGTH, excerpt, excerptPhrase, type Excerpt } from "./redact.ts";
+import type { Confidence, Detected, Finding, Kind, Match, Quote, Severity } from "./index.ts";
+import {
+  countMark,
+  DETAIL_LENGTH,
+  excerpt,
+  excerptPhrase,
+  maskShown,
+  redact,
+  type Excerpt,
+  type Mask,
+} from "./redact.ts";
 import type { Explanation } from "./rule-list.ts";
 import { gated, lowerIf, rank, stronger, strongest } from "./severity.ts";
 import { statementAt, type Statement } from "./shell.ts";
@@ -148,39 +157,40 @@ const nearby = ({ text, at }: Quote, after: number): { text: string; at: number 
   return { text: text.slice(from, at + after), at: at - from };
 };
 
-const quoted = (quote: Quote, room: number): string => {
-  if (quote.verbatim && quote.text.length <= room) return quote.text;
+const quoted = (quote: Quote, room: number, mask: Mask): string => {
+  if (quote.verbatim && quote.text.length <= room) return mask(quote.text);
   const { text, at } = nearby(quote, QUOTE_REACH);
-  return excerpt(text, room, at);
+  return excerpt(text, room, at, mask);
 };
 
 // Each command of a pair gets half the room, plus what the other leaves unused.
 const roomBeside = ({ text }: Quote): number =>
   DETAIL_LENGTH - Math.min(text.length, DETAIL_LENGTH / 2);
 
-const shown = ({ detail, text, quote = { text, at: 0 }, run }: Match): Excerpt => {
-  if (detail !== undefined) return { text: detail };
-  if (quote.length !== undefined) {
-    const around = nearby(quote, quote.length + PHRASE_REACH);
-    return excerptPhrase(around.text, around.at, quote.length);
-  }
-  if (!run) return { text: quoted(quote, DETAIL_LENGTH) };
-  return {
-    text: `${quoted(quote, roomBeside(run.quote))} → ${quoted(run.quote, roomBeside(quote))} (line ${run.line})`,
-  };
+const wordsOf = ({ detail, text, quote = { text, at: 0 }, run }: Match, mask: Mask): string => {
+  if (detail !== undefined) return detail;
+  if (!run) return quoted(quote, DETAIL_LENGTH, mask);
+  return `${quoted(quote, roomBeside(run.quote), mask)} → ${quoted(run.quote, roomBeside(quote), mask)} (line ${run.line})`;
+};
+
+const shown = (match: Match): Excerpt => {
+  const { quote } = match;
+  if (quote?.length === undefined) return { text: wordsOf(match, maskShown) };
+  const around = nearby(quote, quote.length + PHRASE_REACH);
+  return excerptPhrase(around.text, around.at, quote.length);
 };
 
 // How a finding words a match, out of `count` matches.
-const describe = (match: Match, count: number): Pick<Detected, "detail" | "phrase" | "matched"> => {
+const describe = (match: Match, count: number): Pick<Detected, "detail" | "phrase" | "key"> => {
   const { text, phrase } = shown(match);
   const marks = [...(match.quiet ? ["(in a warning)"] : []), ...countMark(count)];
   const { phrase: matched } = match.quote ?? {};
+  // The words around a phrase tell nothing apart.
+  const own = matched === undefined ? match : { ...match, quote: { text: matched, at: 0 } };
   return {
     detail: [text, ...marks].join(" "),
     ...(phrase && { phrase }),
-    ...(matched !== undefined && {
-      matched: [excerpt(matched, DETAIL_LENGTH), ...marks].join(" "),
-    }),
+    key: () => [wordsOf(own, redact), ...marks].join(" "),
   };
 };
 
@@ -201,6 +211,11 @@ const summaryOf = (matches: readonly Match[], count: number): Summary => {
   };
 };
 
+const kindOf = (matches: readonly Match[], count: number, explanation: Explanation): Kind => {
+  const { key: _key, kinds: _kinds, ...kind } = summaryOf(matches, count);
+  return { ...kind, ...explanation };
+};
+
 // The finding that `matches` give together: their strongest, and each kind when there are several.
 export const summarize = (
   matches: readonly Match[],
@@ -209,8 +224,7 @@ export const summarize = (
   const countOf = (own: readonly Match[]): number =>
     counts === "lines" ? linesIn(own) : own.length;
   const kinds = [...Map.groupBy(matches, ({ explanation }) => explanation).entries()].flatMap(
-    ([explanation, own]) =>
-      explanation ? [{ ...summaryOf(own, countOf(own)), ...explanation }] : [],
+    ([explanation, own]) => (explanation ? [kindOf(own, countOf(own), explanation)] : []),
   );
   return {
     ...summaryOf(matches, countOf(matches)),

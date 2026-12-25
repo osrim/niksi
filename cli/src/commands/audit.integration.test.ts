@@ -558,3 +558,24 @@ test("copies that differ around or beside an equal phrase give one finding, whic
     expect(stdout.split(shown)).toHaveLength(2);
   }
 });
+
+test("a flag past the cut of a long command does not split a finding across copies", async () => {
+  const { project, source } = await setup("past-the-cut");
+  const install = `pip install ${Array.from({ length: 30 }, (_, i) => `package-${i}`).join(" ")}`;
+  await makeSkill(source, "alpha");
+  await writeFile(join(source, "alpha", "build.sh"), `${install} --trusted-host example.invalid\n`);
+  const args = ["alpha", "-p", "--copy", "--agent", "universal,claude", "-y"];
+  expect((await runCli(project, "add", source, ...args)).exitCode).toBe(0);
+  await writeFile(
+    join(project, ".claude", "skills", "alpha", "build.sh"),
+    `${install} --find-links ./vendor\n`,
+  );
+
+  const [shown, json] = [await runCli(project, "audit"), await runCli(project, "audit", "--json")];
+
+  expect([shown.exitCode, json.exitCode]).toEqual([1, 1]);
+  expect(JSON.parse(json.stdout).skills[0].findings).toHaveLength(1);
+  expect(shown.stdout).toContain("│  1 warn finding\n");
+  expect(shown.stdout).toContain("dependency-source: skips the check of a server's certificate");
+  expect(shown.stdout).toContain("dependency-source: names the source that packages come from");
+});

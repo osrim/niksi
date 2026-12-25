@@ -203,8 +203,8 @@ test.each([
 });
 
 test("a match detail is cut and counts matches", () => {
-  expect(matchDetail("crontab jobs.cron", 3)).toBe("crontab jobs.cron (3 matches)");
-  expect(matchDetail("a".repeat(170), 1)).toBe(`${"a".repeat(160)}…`);
+  expect(matchDetail("crontab jobs.cron", 3).detail).toBe("crontab jobs.cron (3 matches)");
+  expect(matchDetail("a".repeat(170), 1).detail).toBe(`${"a".repeat(160)}…`);
 });
 
 test("an excerpt never splits a character in two at either cut", () => {

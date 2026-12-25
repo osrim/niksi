@@ -20,7 +20,7 @@ import { isMedia, misleadingExtension } from "./file-signature.ts";
 import { holderStart } from "./held-match.ts";
 import { hiddenHtml } from "./hidden-html.ts";
 import { invisibleCharacters } from "./invisible.ts";
-import type { Confidence, Detected, Finding, Scanner, Severity } from "./index.ts";
+import type { Confidence, Detected, RawFinding, Scanner, Severity } from "./index.ts";
 import { installHook } from "./install-hook.ts";
 import { judgedFinding, judgedLines, type JudgedRule, type Place } from "./judged-finding.ts";
 import { linkMismatch } from "./link-mismatch.ts";
@@ -62,11 +62,11 @@ import { whitespacePadding } from "./whitespace-padding.ts";
 import { plural } from "../plural.ts";
 
 type Defaults = "help" | "hint" | "confidence";
-type Fields = Omit<Finding, "rule" | Defaults> & Partial<Pick<Finding, Defaults>>;
+type Fields = Omit<RawFinding, "rule" | "raw" | Defaults> & Partial<Pick<RawFinding, Defaults>>;
 
 // Without a confidence the finding takes its rule's: high for syntax, medium for prose intent.
-export const finding = (rule: Rule, fields: Fields): Finding => {
-  const found = { rule, ...RULES[rule], ...fields };
+export const finding = (rule: Rule, fields: Fields): RawFinding => {
+  const found = { raw: true as const, rule, ...RULES[rule], ...fields };
   return { ...found, severity: gated(found.severity, found.confidence) };
 };
 
@@ -81,7 +81,7 @@ const AGENT_CONFIG_FILES = new Set([
   "opencode.jsonc",
 ]);
 
-const binaryFinding = (file: SkillFile): Finding =>
+const binaryFinding = (file: SkillFile): RawFinding =>
   isMedia(file)
     ? finding("binary", {
         severity: "info",
@@ -94,7 +94,7 @@ const binaryFinding = (file: SkillFile): Finding =>
 const climbsOut = (path: string): boolean => path === ".." || path.startsWith(`..${sep}`);
 
 const fileFlags: Scanner = ({ files, textOf }) => {
-  const findings: Finding[] = [];
+  const findings: RawFinding[] = [];
   for (const file of files) {
     if (isSymlink(file.mode)) {
       const target = file.content.toString("utf8").trim();
@@ -164,8 +164,8 @@ const fileContent: Scanner = ({ files, textOf }) =>
     ];
   });
 
-type Located = Detected & Partial<Pick<Finding, Defaults>>;
-type TextScanner = (skill: Texts) => Finding[];
+type Located = Detected & Partial<Pick<RawFinding, Defaults>>;
+type TextScanner = (skill: Texts) => RawFinding[];
 
 const textRule =
   (rule: Rule, detect: (file: TextFile) => Located | undefined, reach?: Reach): TextScanner =>
@@ -257,11 +257,11 @@ const handlerSummary = (handler: unknown): string => {
   return type && type !== "command" ? `${type} ${what}` : what;
 };
 
-const hookFindings = (hooks: unknown, file: string): Finding[] => {
-  const found = (detail: string): Finding =>
+const hookFindings = (hooks: unknown, file: string): RawFinding[] => {
+  const found = (detail: string): RawFinding =>
     finding("hooks", { severity: "critical", file, detail });
   if (!isMap(hooks)) return [found(`hooks: ${asText(hooks)}`)];
-  const findings: Finding[] = [];
+  const findings: RawFinding[] = [];
   for (const [event, entries] of Object.entries(hooks)) {
     for (const entry of asList(entries)) {
       const matcher = isMap(entry) ? asText(entry["matcher"]).trim() : "";
@@ -278,8 +278,8 @@ const hookFindings = (hooks: unknown, file: string): Finding[] => {
   return findings.length > 0 ? findings : [found(`hooks: ${asText(hooks)}`)];
 };
 
-const skillPrivileges = (frontmatter: Record<string, unknown>, file: string): Finding[] => {
-  const findings: Finding[] = [];
+const skillPrivileges = (frontmatter: Record<string, unknown>, file: string): RawFinding[] => {
+  const findings: RawFinding[] = [];
   const claimed = new Set([
     ...BENIGN_FIELDS,
     "hooks",
@@ -364,7 +364,7 @@ const skillPrivileges = (frontmatter: Record<string, unknown>, file: string): Fi
   return findings;
 };
 
-const frontmatterInventory = (frontmatter: Record<string, unknown>, file: string): Finding[] =>
+const frontmatterInventory = (frontmatter: Record<string, unknown>, file: string): RawFinding[] =>
   Object.entries(frontmatter)
     .filter(([key]) => !BENIGN_FIELDS.has(key))
     .map(([key, value]) =>
@@ -379,21 +379,23 @@ const markdownFiles = ({ texts }: Texts): TextFile[] =>
   texts({ symlinkTargets: true }).filter(({ kind }) => kind === "markdown");
 
 const frontmatterPrivileges: TextScanner = (skill) => {
-  const findings: Finding[] = [];
+  const findings: RawFinding[] = [];
   for (const file of markdownFiles(skill)) {
     const entry = file.isEntry;
     let frontmatter: Record<string, unknown>;
     try {
       frontmatter = parseFrontmatter(file.text);
     } catch (e) {
+      const { message } = e as Error;
+      const problem = `invalid YAML.${entry ? " Permissions could not be checked." : ""}`;
+      // Below its first line, the message quotes the file, cut without regard to a secret.
       // Only SKILL.md grants permissions when an agent loads the skill.
       findings.push(
         finding(entry ? "frontmatter" : "frontmatter-inventory", {
           severity: entry ? "critical" : "info",
           file: file.path,
-          detail: entry
-            ? `invalid YAML. Permissions could not be checked. ${(e as Error).message}`
-            : `invalid YAML. ${(e as Error).message}`,
+          detail: `${problem} ${message.split("\n", 1)[0]!.replace(/:$/u, "")}`,
+          key: () => `${problem} ${message}`,
         }),
       );
       continue;
@@ -1291,7 +1293,7 @@ const TEXT_SCANNERS: TextScanner[] = [
   suppressionText,
 ];
 
-const concealment = (signals: Finding[]): ((path: string) => Confidence | undefined) => {
+const concealment = (signals: RawFinding[]): ((path: string) => Confidence | undefined) => {
   const paths = new Set(
     signals
       .filter((signal) => signal.severity !== "info" && CONCEALMENT_PARTNERS.includes(signal.rule))
@@ -1305,7 +1307,7 @@ const concealment = (signals: Finding[]): ((path: string) => Confidence | undefi
 };
 
 // `signals` are the other text findings of the skill, including those inside hidden text.
-const promptInjectionText = (skill: Texts, signals: Finding[]): Finding[] => {
+const promptInjectionText = (skill: Texts, signals: RawFinding[]): RawFinding[] => {
   const concealing = concealment(signals);
   return textRule("prompt-injection", (file) =>
     judgedFinding(
@@ -1319,12 +1321,12 @@ const promptInjectionText = (skill: Texts, signals: Finding[]): Finding[] => {
   )(skill);
 };
 
-const textFindings = (skill: Texts, hidden: Finding[]): Finding[] => {
+const textFindings = (skill: Texts, hidden: RawFinding[]): RawFinding[] => {
   const found = TEXT_SCANNERS.flatMap((scan) => scan(skill));
   return [...found, ...promptInjectionText(skill, [...found, ...hidden])];
 };
 
-const scanHiddenText = (hidden: Texts): Finding[] => textFindings(hidden, []);
+const scanHiddenText = (hidden: Texts): RawFinding[] => textFindings(hidden, []);
 
 const escapedInvisibleText = textRule("escaped-invisible", ({ text }) => escapedInvisibles(text), {
   media: false,
@@ -1342,7 +1344,7 @@ const linkMismatchText = textRule("link-mismatch", (file) =>
 const confusableHostText = textRule("confusable-host", confusableHost, { media: false });
 
 // Pushed text scans as plain text, as hidden text does, and also with the rules that read any text.
-const scanPushedText = (pushed: Texts): Finding[] => [
+const scanPushedText = (pushed: Texts): RawFinding[] => [
   ...scanHiddenText(pushed),
   ...[
     invisibleUnicode,
@@ -1362,7 +1364,7 @@ const whitespacePaddingText: TextScanner = (skill) =>
   )(skill);
 
 const textScan: TextScanner = (skill) => {
-  const insideHidden: Finding[] = [];
+  const insideHidden: RawFinding[] = [];
   const hidden = textRule("hidden-html", (file) =>
     hiddenHtml(file, (body) => {
       const found = scanHiddenText(skill.plainText(body));

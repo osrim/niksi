@@ -1,5 +1,5 @@
 import type { SkillFile } from "../skill/files.ts";
-import { scanMatches, finishDetail, type Finding, type Match, type ScannedSkill } from "./index.ts";
+import { finish, scanMatches, type Finding, type Match, type ScannedSkill } from "./index.ts";
 import { summarize } from "./judged-finding.ts";
 import { rank } from "./severity.ts";
 
@@ -68,7 +68,7 @@ const fromMatches = (found: Scanned, picked: Match[]): Finding => {
   const { matches, ...whole } = found;
   if (picked.length === matches.length) return whole;
   const { line: _line, phrase: _phrase, kinds: _kinds, ...rest } = whole;
-  return finishDetail({ ...rest, ...summarize(picked) });
+  return finish({ ...rest, ...summarize(picked), raw: true });
 };
 
 const bySeverity = (a: Finding, b: Finding): number => rank(b.severity) - rank(a.severity);

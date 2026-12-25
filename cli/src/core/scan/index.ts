@@ -1,8 +1,8 @@
 import type { SkillFile } from "../skill/files.ts";
 import { readArchives } from "./archive.ts";
-import { capDetail, redact, type Span } from "./redact.ts";
+import { capDetail, maskShown, redact, type Span } from "./redact.ts";
 import { defaultScanners, finding } from "./rules.ts";
-import type { Explanation, Rule } from "./rule-list.ts";
+import { KINDS, type Explanation, type Rule } from "./rule-list.ts";
 import { gated, rank } from "./severity.ts";
 import { readSkill, type SkillText } from "./skill-text.ts";
 
@@ -63,21 +63,28 @@ export interface Finding {
   detail: string;
   // Where the matched phrase is in `detail`.
   phrase?: Span;
-  // The match without the words around it, when `detail` shows some.
-  matched?: string;
   // Each kind of match, when the rule found several. The finding itself is their strongest, and it
   // alone decides, counts, and is accepted.
   kinds?: Kind[];
   accepted?: true;
   deniedBy?: "policy.denyWarn";
-  // Every match of the rule in the file. Only `scanMatches` keeps it.
+  raw?: never;
+}
+
+// A finding as a rule words it. It can hold a secret, so nothing that shows findings takes it.
+// `finish` makes the finding to show.
+export interface RawFinding extends Omit<Finding, "raw"> {
+  raw: true;
+  // What tells it from another finding, when that is not its detail.
+  key?: () => string;
+  // Every match of the rule in the file.
   matches?: Match[];
 }
 
 // What a rule reports for one file.
 export type Detected = Pick<
-  Finding,
-  "severity" | "line" | "detail" | "phrase" | "matched" | "kinds" | "matches"
+  RawFinding,
+  "severity" | "line" | "detail" | "key" | "phrase" | "kinds" | "matches"
 >;
 
 export interface ScannedSkill {
@@ -85,7 +92,7 @@ export interface ScannedSkill {
   files: SkillFile[];
 }
 
-export type Scanner = (skill: SkillText) => Finding[];
+export type Scanner = (skill: SkillText) => RawFinding[];
 
 export const CRITICAL_EXIT = 3;
 
@@ -121,13 +128,18 @@ const shownAs = (found: Finding): Finding[] => {
 export const factsOf = ({
   hint: _hint,
   phrase: _phrase,
-  matched: _matched,
   kinds: _kinds,
   ...facts
-}: Finding): Omit<Finding, "hint" | "phrase" | "matched" | "kinds"> => facts;
+}: Finding): Omit<Finding, "hint" | "phrase" | "kinds"> => facts;
 
-const identityOf = (found: Finding): string =>
-  JSON.stringify({ ...factsOf(found), detail: found.matched ?? found.detail });
+// Beside the findings and not in them, because a key can hold what a finding must not show.
+const keys = new WeakMap<Finding, () => string>();
+
+// The kind of a match words the help, so for a rule with kinds the help tells nothing apart.
+const identityOf = (found: Finding): string => {
+  const { help, detail, ...facts } = factsOf(found);
+  return JSON.stringify([facts, found.rule in KINDS ? "" : help, keys.get(found)?.() ?? detail]);
+};
 
 // One finding for each match, however many copies of a skill hold it. What the copies show of it
 // differently stays, as kinds.
@@ -156,7 +168,7 @@ export const byExplanation = (findings: Finding[]): Finding[][] => [
   ...Map.groupBy(findings.flatMap(shownAs), ({ rule, help }) => `${rule}\0${help}`).values(),
 ];
 
-const scan = (skill: ScannedSkill): Finding[] => {
+const scan = (skill: ScannedSkill): RawFinding[] => {
   const { members, unread } = readArchives(skill.files);
   const unscanned = unread.map(({ file, detail }) =>
     finding("archive-contents", { severity: "warn", file, detail }),
@@ -167,30 +179,47 @@ const scan = (skill: ScannedSkill): Finding[] => {
   );
 };
 
-// Masks and cuts the detail of a finding just made. When that changes the detail, the phrase is no
-// longer where it was, so it loses its mark.
-export const finishDetail = <T extends Pick<Finding, "detail" | "phrase" | "matched" | "kinds">>(
-  found: T,
-): T => {
-  for (const kind of found.kinds ?? []) finishDetail(kind);
-  if (found.matched !== undefined) found.matched = capDetail(redact(found.matched));
-  const detail = capDetail(redact(found.detail));
-  if (detail !== found.detail) delete found.phrase;
-  found.detail = detail;
+type Wording = Pick<Finding, "detail" | "phrase">;
+
+// The one way for the text of a rule to reach a reader. When masking changes the detail, the phrase
+// is no longer where it was, so it loses its mark.
+const show = ({ detail, phrase }: Wording, mask: typeof maskShown): Wording => {
+  const shown = capDetail(mask(detail));
+  return { detail: shown, ...(phrase && shown === detail && { phrase }) };
+};
+
+export const finish = ({
+  raw: _raw,
+  matches: _matches,
+  key,
+  detail,
+  phrase,
+  kinds,
+  ...facts
+}: RawFinding): Finding => {
+  // The list of links shows whole addresses.
+  const mask = facts.rule === "external-url" ? redact : maskShown;
+  const wording = (raw: Wording) => show(raw, mask);
+  const found: Finding = {
+    ...facts,
+    ...wording({ detail, ...(phrase && { phrase }) }),
+    ...(kinds && {
+      kinds: kinds.map(({ detail: own, phrase: at, ...kind }) =>
+        Object.assign(kind, wording({ detail: own, ...(at && { phrase: at }) })),
+      ),
+    }),
+  };
+  keys.set(found, () => capDetail(redact(key?.() ?? detail)));
   return found;
 };
 
 // A rule that keeps no match list has one match: its whole detail.
-const matchesOf = ({ matches, severity, line, detail, confidence }: Finding): Match[] =>
+const matchesOf = ({ matches, severity, line, detail, confidence }: RawFinding): Match[] =>
   matches?.map((match) => ({ ...match, severity: gated(match.severity, confidence) })) ?? [
     { severity, line, text: detail },
   ];
 
 export const scanMatches = (skill: ScannedSkill): (Finding & { matches: Match[] })[] =>
-  scan(skill).map((found) => {
-    const matches = matchesOf(found);
-    return Object.assign(finishDetail(found), { matches });
-  });
+  scan(skill).map((found) => Object.assign(finish(found), { matches: matchesOf(found) }));
 
-export const runScanners = (skill: ScannedSkill): Finding[] =>
-  scan(skill).map(({ matches: _matches, ...found }) => finishDetail(found));
+export const runScanners = (skill: ScannedSkill): Finding[] => scan(skill).map(finish);

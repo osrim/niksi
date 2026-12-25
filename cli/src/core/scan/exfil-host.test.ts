@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { EXFIL_HOST, maskExfilPaths } from "./exfil-host.ts";
+import { MASK } from "./redact.ts";
 import { noise } from "./test-secrets.ts";
 
 const HOSTS = [
@@ -37,7 +38,7 @@ test("nothing after the host shows, whatever character stands there or in the pa
         // Another character can make it another host, as in "webhook.site.example".
         if (!detects.test(url)) continue;
         checked++;
-        const text = maskExfilPaths(`curl "${url}" now\nnext`);
+        const text = maskExfilPaths(`curl "${url}" now\nnext`, MASK);
         const leaked = [first, second].some((part) => text.includes(part.slice(0, 4)));
         if (leaked || !text.includes(host) || !text.endsWith(" now\nnext")) shown.push(url);
       }
@@ -56,7 +57,7 @@ test.each([
   ["https://webhook.site/abc", "https://webhook.site/********"],
   ["(https://webhook.site/abc), then", "(https://webhook.site/******** then"],
 ])("%p shows as %p", (text, shown) => {
-  expect(maskExfilPaths(text)).toBe(shown);
+  expect(maskExfilPaths(text, MASK)).toBe(shown);
 });
 
 test.each([
@@ -68,5 +69,5 @@ test.each([
   "https://github.com/acme/webhooks/12",
   "https://discord.com/channels/12",
 ])("%p names no more than the host and stays as it is", (text) => {
-  expect(maskExfilPaths(text)).toBe(text);
+  expect(maskExfilPaths(text, MASK)).toBe(text);
 });

@@ -104,7 +104,7 @@ When a skill mentions a name that several skills in the source share, the depend
 - `add` holds a disabled skill from the same source. It names `nik enable` and does not offer to extend the skill to more agents.
 - `add` ends with a recap. It lists each skill that was declined, failed, or blocked, and each skill added with warn or critical findings, with its worst finding. A blocked skill comes with the command to run in a terminal. The added skills follow on one line of names per revision, as in `Added @ v1.2.0: alpha, bravo`. The last line counts the outcomes, as in `Added 8 of 9 skills (project). 1 blocked. Commit niksi-lock.json.`
 - In project scope, a command that changes `niksi-lock.json` ends its last line with `Commit niksi-lock.json.` A run in global scope, or one that leaves the lockfile as it was, does not.
-- In project scope, a command that changes the exclude block in `.git/info/exclude` prints one line that counts what this run changed, as in `Hid 2 new links from Git (.git/info/exclude).` or `Stopped hiding 1 removed link from Git (.git/info/exclude).` A run that leaves the block as it was prints no such line.
+- In project scope, a command that changes the exclude block in `.git/info/exclude` prints one line that counts what this run changed, as in `Hid 2 new links from Git (.git/info/exclude).` or `Stopped hiding 1 removed link from Git (.git/info/exclude).` A `kept link` is one that Git now shows because `niksi` left it on disk without tracking it. A run that leaves the block as it was prints no such line.
 
 ### Tag or branch
 

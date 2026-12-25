@@ -8,6 +8,7 @@ import { linkedAgents, skillPath } from "./link.ts";
 import { placementOf, readLock } from "./lockfile.ts";
 import { installedSkills } from "./destination.ts";
 import { projectRoot } from "../paths.ts";
+import { present } from "./target.ts";
 
 const BLOCK_BEGIN = "# >>> niksi: managed skill links (rebuilt by `nik install`)";
 const BLOCK_END = "# <<< niksi";
@@ -97,15 +98,19 @@ const siblingWorktreePatterns = async (
 interface ExcludeSync {
   previous: string[];
   patterns: string[];
+  // No longer hidden, but still on disk.
+  kept: string[];
   changed: boolean;
 }
+
+const NO_SYNC: ExcludeSync = { previous: [], patterns: [], kept: [], changed: false };
 
 export const syncExcludes = async (): Promise<ExcludeSync> => {
   const root = projectRoot();
   const file = await excludeFile(root);
-  if (!file) return { previous: [], patterns: [], changed: false };
+  if (!file) return NO_SYNC;
   const toplevel = await git(["rev-parse", "--show-toplevel"], root);
-  if (toplevel.code !== 0) return { previous: [], patterns: [], changed: false };
+  if (toplevel.code !== 0) return NO_SYNC;
 
   const current = await readFile(file, "utf8").catch(() => "");
   const previous = blockPatterns(current);
@@ -116,9 +121,12 @@ export const syncExcludes = async (): Promise<ExcludeSync> => {
     previous.filter((pattern) => !own.includes(pattern)),
   );
   const patterns = [...own, ...sibling].toSorted();
+  const kept = previous.filter(
+    (pattern) => !patterns.includes(pattern) && present(join(toplevel.out, pattern)),
+  );
   const next = replaceBlock(current, patterns);
-  if (next === current) return { previous, patterns, changed: false };
+  if (next === current) return { previous, patterns, kept, changed: false };
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, next);
-  return { previous, patterns, changed: true };
+  return { previous, patterns, kept, changed: true };
 };

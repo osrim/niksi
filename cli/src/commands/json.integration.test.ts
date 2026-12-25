@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:f
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
+import { $ } from "bun";
 import {
   cliRunner,
   commitAll,
@@ -455,6 +456,48 @@ test("add --all --json names the skills it leaves out as held", async () => {
         outcome: "up-to-date",
         from: revision,
         to: revision,
+        findings: [],
+        unchanged: 0,
+      },
+    ],
+  });
+});
+
+test("update --json reports a rewritten pin and a source that the policy blocks", async () => {
+  const dir = await project("rewritten");
+  const pinned = await gitSource("rewritten-source", { pinned: "version one\n" });
+  const refused = await gitSource("refused-source", { refused: "version one\n" });
+  for (const coordinate of [`${pinned.url}@v1.0.0`, refused.url]) {
+    expect((await runCli(dir, "add", coordinate, ...LINK, "-y")).exitCode).toBe(0);
+  }
+  await writeFile(
+    join(dir, "niksi.json"),
+    JSON.stringify({ policy: { sources: { git: [pinned.url] } } }),
+  );
+  await makeSkill(pinned.dir, "pinned", "version two\n");
+  const second = await commitAll(pinned.dir, "two");
+  await $`git -C ${pinned.dir} tag -d v1.0.0`.quiet();
+  await tagHead(pinned.dir, "v1.0.0");
+
+  const result = await runCli(dir, "update", "--all", "-p", "-y", "--json");
+
+  expect(result.exitCode).toBe(3);
+  expect(JSON.parse(result.stdout)).toEqual({
+    ...emptyRun(dir),
+    skills: [
+      {
+        name: "pinned",
+        outcome: "rewritten",
+        from: { commit: pinned.commit, pinnedAs: "v1.0.0" },
+        to: { commit: second, tag: "v1.0.0", pinnedAs: "v1.0.0" },
+        findings: [],
+        unchanged: 0,
+      },
+      {
+        name: "refused",
+        outcome: "blocked",
+        from: { commit: refused.commit, tag: "v1.0.0" },
+        to: {},
         findings: [],
         unchanged: 0,
       },

@@ -44,7 +44,7 @@ const code = (text: string): string => {
 };
 
 const fence = (text: string, language = "text"): string[] => {
-  const body = reveal(text.trimEnd());
+  const body = reveal(text);
   const ticks = "`".repeat(Math.max(3, longestRun(body) + 1));
   return [`${ticks}${language}`, ...body.split("\n"), ticks];
 };
@@ -138,7 +138,7 @@ const renderChange = ({ name, change, findings, unchanged = 0 }: Reported): stri
         ...(!change.stat
           ? ["No file changes.", ""]
           : [
-              ...fence(change.stat),
+              ...fence(change.stat.trimEnd()),
               "",
               ...(change.patch?.length ? renderDiff(change.patch) : []),
               ...renderCompare(change),

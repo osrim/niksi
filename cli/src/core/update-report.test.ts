@@ -323,6 +323,11 @@ test("a secret in a file name, a tag, an error, or a source is masked in every f
   expect(markdown).toContain(`rename to new-${ends(token)}.md`);
 });
 
+test("spaces at the end of the last changed line stay in the diff", async () => {
+  const markdown = await reportOf([file("a.md", "a\n")], [file("a.md", "a  \n")]);
+  expect(diffRows(markdown).slice(-2)).toEqual(["-a", "+a  "]);
+});
+
 test("a skill whose own files did not change says so", async () => {
   expect(await reportOf([file("a.md", "a\n")], [file("a.md", "a\n")])).toEndWith(
     "\n\nNo file changes.\n",

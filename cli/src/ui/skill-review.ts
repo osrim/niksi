@@ -147,8 +147,15 @@ const isShort = (patch: FilePatch[]): boolean => {
   return count <= SHORT_LINES && length <= SHORT_LENGTH;
 };
 
+// A changed line can differ only in the spaces at its end, so each of them shows as a dot. Two of
+// them break a line in Markdown.
+const markTrailing = (text: string): string => {
+  const kept = text.trimEnd();
+  return kept + text.slice(kept.length).replaceAll(/[^\p{Cc}\p{Cf}]/gu, "·");
+};
+
 const renderLine = ({ sign, text }: PatchLine): SafeText => {
-  const row = safe`${sign} ${text}`.trimEnd();
+  const row = text === "" ? safe`${sign}` : safe`${sign} ${markTrailing(text)}`;
   if (sign === "\\") return dim(row);
   return sign === "+" ? green(row) : red(row);
 };

@@ -195,6 +195,22 @@ test("a change shows no control characters and no secret", async () => {
   expect(lines.slice(1)).toEqual(["bad^[^Jname.md (new file)", "+ ^[[2J^M<U+202E> ghp_…4kVo"]);
 });
 
+test("spaces at the end of a changed line show as dots", async () => {
+  const before = file("a.md", "a\n\nend");
+  expect(await edited([before], [file("a.md", "a  \n \t \u00a0\nend\t")])).toEqual([
+    "alpha: v1.0.0 → v1.1.0, no findings",
+    "a.md",
+    "- a",
+    "-",
+    "- end",
+    "\\  No newline at end of file",
+    "+ a··",
+    "+ ·^I··",
+    "+ end^I",
+    "\\  No newline at end of file",
+  ]);
+});
+
 test("a skill whose own files did not change says so", async () => {
   expect(await edited([file("a.md")], [file("a.md")])).toEqual([
     "alpha: v1.0.0 → v1.1.0, no findings",

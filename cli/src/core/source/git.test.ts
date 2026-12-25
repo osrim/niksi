@@ -755,6 +755,9 @@ test("gitReason names auth and not-found failures and passes the rest through", 
   ).toBe(
     " (unable to access 'x': SSL certificate problem: unable to get local issuer certificate)",
   );
+  expect(
+    gitReason({ err: "error: unable to open loose object 1234: Permission denied\n" }),
+  ).toBe(" (unable to open loose object 1234: Permission denied)");
   expect(gitReason({ err: "" })).toBe("");
 });
 

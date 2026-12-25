@@ -81,8 +81,10 @@ const clones = new Map<string, Promise<string>>();
 const AUTH_REMEDY = "Private repos need an ssh key or a git credential helper that can read them.";
 const NOT_FOUND_REMEDY =
   "Check the name. A private repo also reads as not found when git has no credentials for it.";
+// ssh names the methods it tried after `Permission denied`. A file that can't be opened has the same
+// words without them.
 const AUTH_FAILURE =
-  /terminal prompts disabled|Authentication failed|Permission denied|Host key verification/u;
+  /terminal prompts disabled|Authentication failed|Permission denied(?: \(|, please try again)|Host key verification/u;
 // Git's hints and warnings, and ssh's `Warning:` and `** WARNING` banners.
 const NOTE_LINE = /^(?:hint:|warning:|\*\* )/iu;
 // A line with nothing after its prefix, or only a ruler, as in GitLab's ssh banners. Blank lines

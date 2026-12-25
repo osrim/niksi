@@ -159,7 +159,7 @@ Path variables take absolute paths, and `~` is not expanded. A relative `HOME`, 
 
 The store is a download cache. A lockfile entry installs without the network when the store holds its content, and installed skills do not depend on it. `nik prune` deletes unrecorded store entries. It keeps every entry that the global lockfile or the current project's lockfile records. See [commands.md](commands.md#prune).
 
-The clone cache holds a Git clone of each source, so a later run downloads only what changed. You can run `nik` in several worktrees at once: the runs share the cache. `niksi` deletes the leftovers of an interrupted run, and clones it has replaced, after 2 weeks, and never while another run uses the cache.
+The clone cache holds a Git clone of each source, so a later run downloads only what changed. You can run `nik` in several worktrees at once: the runs share the cache. `niksi` never cleans it up: a stopped run can leave a folder behind, and so can a clone that was replaced. To free the space, delete `~/.cache/niksi/repos` when no `nik` runs. The next run clones each source again.
 
 ## Lockfile
 

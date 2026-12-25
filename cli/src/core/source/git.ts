@@ -1,5 +1,5 @@
 import { rm } from "node:fs/promises";
-import { cacheSlot, createWorkDir, joinCache, placeClone } from "./clone-cache.ts";
+import { cacheSlot, createWorkDir, placeClone } from "./clone-cache.ts";
 
 interface GitResult {
   code: number;
@@ -160,11 +160,12 @@ const cloneTo = async (repo: string, dest: string, sshBatch: boolean): Promise<G
 // Git exits 1 when a ref moved or was locked while it fetched, as another run's fetch does, and 128
 // when it cannot read the remote or the clone.
 const REFS_REFUSED = 1;
-const FETCH_ATTEMPTS = 5;
+const FETCH_ATTEMPTS = 3;
 
-const fetchClone = async (clone: string): Promise<boolean> => {
-  for (let attempt = 0; attempt < FETCH_ATTEMPTS; attempt++) {
-    const { code } = await git(
+const fetchClone = async (clone: string): Promise<number> => {
+  let code = REFS_REFUSED;
+  for (let attempt = 0; attempt < FETCH_ATTEMPTS && code === REFS_REFUSED; attempt++) {
+    ({ code } = await git(
       [
         // Without it, a damaged clone makes Git fetch into a repository in a parent directory.
         "--git-dir=.git",
@@ -178,24 +179,28 @@ const fetchClone = async (clone: string): Promise<boolean> => {
         "origin",
       ],
       clone,
-    );
-    if (code !== REFS_REFUSED) return code === 0;
+    ));
   }
-  return false;
+  return code;
 };
 
 export const cloneOrFetch = async (repo: string, options: CloneOptions = {}): Promise<string> => {
   const sshBatch = options.sshBatch === true;
-  await joinCache();
   const { current, next } = await cacheSlot(repo);
+  let fetched: number | undefined;
   if (current !== undefined) {
     if (sshBatch) batchClones.add(current);
-    if (await fetchClone(current)) return current;
+    fetched = await fetchClone(current);
+    if (fetched === 0) return current;
   }
   const work = await createWorkDir(repo);
   try {
     const cloned = await cloneTo(repo, work, sshBatch);
     if (cloned.code !== 0) throw new Error(`cannot reach ${repo}${gitReason(cloned)}`);
+    // The network can fail for a moment, which leaves the cached clone as good as it was.
+    if (current !== undefined && fetched !== REFS_REFUSED && (await fetchClone(current)) === 0) {
+      return current;
+    }
     if (await placeClone(work, next)) {
       if (sshBatch) batchClones.add(next);
       return next;

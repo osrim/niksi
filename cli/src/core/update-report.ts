@@ -1,11 +1,11 @@
 import { scopeFlag } from "./install/scope.ts";
-import type { FilePatch } from "./patch.ts";
+import { masksChange, type FilePatch } from "./patch.ts";
 import { plural } from "./plural.ts";
 import { PROJECT_CONFIG_NAME } from "./project-config.ts";
 import { nikCommand } from "./shell-word.ts";
 import type { Blocked, Change, RunReport, SkillOutcome } from "./run-report.ts";
 import type { Finding, Severity } from "./scan/index.ts";
-import { redact, shownPlace } from "./scan/redact.ts";
+import { MASK, redact, shownPlace } from "./scan/redact.ts";
 import { describeWaiting } from "./source/release-age.ts";
 import { shortId, type Labelled } from "./source/revision.ts";
 import type { UpdateVerdict } from "./source/upstream.ts";
@@ -98,6 +98,8 @@ const patchRows = ({ header, hunks }: FilePatch): string[] =>
 const cutNote = (left: number): string =>
   `The diff is cut at ${DIFF_LIMIT.toLocaleString("en-US")} characters. ${left === 0 ? "The last line shown is longer." : `${plural(left, "more line")} not shown.`}`;
 
+const MASK_NOTE = `${code(MASK)} hides changed text. Read it in the source, or with ${code("nik update")} in a terminal.`;
+
 // The rows hold masked text, so a cut never shows part of a secret.
 const renderDiff = (patch: FilePatch[]): string[] => {
   const rows = patch.flatMap(patchRows);
@@ -119,6 +121,7 @@ const renderDiff = (patch: FilePatch[]): string[] => {
     ...fence(shown.join("\n"), "diff"),
     "",
     ...(cut ? [cutNote(left), ""] : []),
+    ...(masksChange(patch) ? [MASK_NOTE, ""] : []),
     "</details>",
     "",
   ];

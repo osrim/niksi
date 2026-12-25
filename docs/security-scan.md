@@ -507,6 +507,8 @@ Findings, the changed lines on the screen, and the report of `update` mask secre
 
 Between the first and the last line of a private key, every line is masked, because key data can be split so that it reads as words. This holds from 64 characters, the least that [embedded secrets](#embedded-secrets) reports as a key. Shorter text between these lines is no key and stays readable. In it, and after a first line without a last line, only runs of 16 or more characters with letters of both cases are masked.
 
+A mask can hide an instruction that only looks like a secret. When `********` is on a changed line, a line under the change says so and says where to read the text: under `Read the changes…`, or in the source.
+
 ## Limits
 
 The scan matches known patterns. It does not run the skill, follow URLs, or understand intent. The `prompt-injection`, `credential-disclosure`, and `money-movement` rules match wording, not intent: a paraphrase passes, and a safe sentence with the same words can match. A skill can be harmful and pass with no findings, and a safe skill can trigger a `warn`. Choose `Read files…` and read the files before you approve them.

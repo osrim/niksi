@@ -349,6 +349,22 @@ test("a finding shows in the report of a skill whose own files did not change", 
   );
 });
 
+test("a diff that masks a changed line says so, and one with only a shortened token does not", async () => {
+  const notice = "`********` hides changed text.";
+  const key = await reportOf(
+    [file("k", keyBlock([KEY_BODY]))],
+    [file("k", keyBlock([KEY_BODY.toLowerCase()]))],
+  );
+  expect(key).toContain(
+    `\n\`\`\`\n\n${notice} Read it in the source, or with \`nik update\` in a terminal.\n\n</details>\n`,
+  );
+  expect(await reportOf([], [file("a", `${GITHUB_TOKEN}\n`)])).not.toContain(notice);
+  const unchanged = `${keyBlock([KEY_BODY])}\n\n\n\n`;
+  expect(
+    await reportOf([file("a", `${unchanged}x\n`)], [file("a", `${unchanged}y\n`)]),
+  ).not.toContain(notice);
+});
+
 test("a skill whose own files did not change says so", async () => {
   expect(await reportOf([file("a.md", "a\n")], [file("a.md", "a\n")])).toEndWith(
     "\n\nNo file changes.\n\nNo findings.\n",

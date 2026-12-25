@@ -74,7 +74,7 @@ cli/src/
 
 - `diffFiles` in `core/source/files-diff.ts` writes both sets into a temporary bare repository and runs `git diff` there. `Changes.patch` is what Git printed, for the pager.
 - `readPatch` in `core/patch.ts` takes only the line numbers from that patch. It masks each whole file with `maskText` and picks the lines from the result, so a secret is never masked from a fragment. A line that it can't find in the files is masked.
-- `maskText` and `maskPath` in `core/scan/redact.ts` mask a file and a file name. `redact` masks a short text, such as a finding's detail. All three use the same patterns. `maskText` never judges a single line of a key block: the length of the whole block decides.
+- `maskText` and `maskPath` in `core/scan/redact.ts` mask a file and a file name. `redact` masks a short text, such as a finding's detail. All three use the same patterns. `maskText` never judges a single line of a key block: the length of the whole block decides. `masksChange` tells the review and the report that a mask is on a changed line.
 - `statOf` in `core/patch-stat.ts` counts from the masked patch. Git's own `--stat` cuts long names, and so could cut a token to a part that no pattern matches.
 
 Every cut runs on masked text.

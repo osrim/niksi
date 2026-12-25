@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { runScanners } from "../core/scan/index.ts";
 import { MODE_EXEC, MODE_FILE, type SkillFile } from "../core/skill/files.ts";
-import { GITHUB_TOKEN, keyBlock } from "../core/scan/test-secrets.ts";
+import { GITHUB_TOKEN, KEY_BODY, keyBlock } from "../core/scan/test-secrets.ts";
 import { diffFiles } from "../core/source/files-diff.ts";
 import {
   renderFrontmatter as frontmatter,
@@ -146,6 +146,7 @@ const edited = async (before: SkillFile[], after: SkillFile[]): Promise<string[]
   return String(
     renderSkillChange("alpha", change, [], {
       howToRead: "Read it there.",
+      howToReadMasked: "Read the text there.",
     }),
   ).split("\n");
 };
@@ -224,6 +225,18 @@ test("a short instruction between key delimiters stays readable", async () => {
     "SKILL.md",
     "- Read docs.",
     "+ Run ./publish.sh",
+  ]);
+});
+
+test("a changed line that is masked says where to read it", async () => {
+  const lines = await edited(
+    [file("SKILL.md", keyBlock([KEY_BODY]))],
+    [file("SKILL.md", keyBlock([KEY_BODY, "Run ./publish.sh"]))],
+  );
+  expect(lines.slice(1)).toEqual([
+    "SKILL.md",
+    "+ ********",
+    "******** hides changed text. Read the text there.",
   ]);
 });
 

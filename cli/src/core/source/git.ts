@@ -195,6 +195,8 @@ export const cloneOrFetch = async (repo: string, options: CloneOptions = {}): Pr
   try {
     const cloned = await cloneTo(repo, work, sshBatch);
     if (cloned.code !== 0) throw new Error(`cannot reach ${repo}${gitReason(cloned)}`);
+    // The network can fail for a moment, which leaves the cached clone as good as it was.
+    if (current !== undefined && (await fetchClone(current))) return current;
     if (await placeClone(work, next)) {
       if (sshBatch) batchClones.add(next);
       return next;

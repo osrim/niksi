@@ -288,6 +288,23 @@ test("a clone that another run is still writing survives a second run", async ()
   }
 });
 
+test("a short network failure does not replace the cached clone", async () => {
+  const offline = join(tmp, "offline");
+  process.env.GIT_SSH_COMMAND = await sshStub(
+    "ssh",
+    `if [ -f '${offline}' ]; then rm '${offline}'; exit 255; fi`,
+  );
+  const clone = await cloneOrFetch(sshUrl());
+  const secondSha = await addSecondCommit();
+  await writeFile(offline, "");
+
+  expect(await cloneOrFetch(sshUrl())).toBe(clone);
+
+  expect(await Bun.file(offline).exists()).toBe(false);
+  expect(await headCommit(clone, "main")).toBe(secondSha);
+  expect(await readdir(dirname(clone))).toEqual([basename(clone)]);
+});
+
 const lookalikeSources = async (): Promise<{
   trusted: string;
   lookalike: string;

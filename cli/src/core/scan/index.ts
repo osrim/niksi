@@ -214,9 +214,9 @@ export const finish = ({
 };
 
 // A rule that keeps no match list has one match: its whole detail.
-const matchesOf = ({ matches, severity, line, detail, confidence }: RawFinding): Match[] =>
+const matchesOf = ({ matches, severity, line, detail, key, confidence }: RawFinding): Match[] =>
   matches?.map((match) => ({ ...match, severity: gated(match.severity, confidence) })) ?? [
-    { severity, line, text: detail },
+    { severity, line, text: key?.() ?? detail },
   ];
 
 export const scanMatches = (skill: ScannedSkill): (Finding & { matches: Match[] })[] =>

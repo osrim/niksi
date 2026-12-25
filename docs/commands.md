@@ -838,7 +838,7 @@ Ctrl-C exits `130`. Files already written stay written.
 | `failed` | The skill couldn't be written. The message is on stderr. |
 | `declined` | A person said no at the review. `--json` never asks, so a run doesn't give this outcome today. |
 | `waiting` | The only newer revision is younger than the [cooldown](#cooldown). |
-| `not-selected` | The skill has an update that the run didn't select. |
+| `not-selected` | A person left the skill's update out in the picker. `--json` never asks, so a run doesn't give this outcome today. |
 | `up-to-date` | The installed files match upstream and the revision didn't move. |
 | `pinned` | The skill is pinned, and upstream has a newer revision. Only `nik update <skill>` takes it. |
 | `rewritten` | The pinned ref now resolves to a different commit. `to` is the latest upstream revision. |

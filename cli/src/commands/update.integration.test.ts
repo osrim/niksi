@@ -124,6 +124,87 @@ test("naming one skill leaves every other candidate unchanged and unmentioned", 
   expect(again.stdout).not.toContain("other");
 });
 
+test("naming a skill checks no other skill and mentions none, in the output or the report", async () => {
+  const fixture = await setupUpdate(
+    "named-only",
+    ["named", "edited", "off", "relocated"],
+    ["named", "edited"],
+  );
+  await writeFile(join(fixture.project, "published", "edited", "SKILL.md"), "my edits\n");
+  const lock = JSON.parse(await readFile(fixture.lockPath, "utf8"));
+  const missing = pathToFileURL(join(tmp, "named-only-missing")).href;
+  const { named } = lock.skills;
+  lock.skills.off.disabled = true;
+  lock.skills.held = { ...named, path: "edited", track: "pin", pinnedAs: "v1.0.0" };
+  lock.skills.rewritten = { ...lock.skills.held, pinnedAs: "v1.1.0" };
+  lock.skills.dropped = { ...named, path: "dropped" };
+  lock.skills.relocated.path = "old/relocated";
+  lock.skills.offline = { ...named, source: missing };
+  await writeFile(fixture.lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+  const others = ["edited", "off", "held", "rewritten", "dropped", "relocated", "offline"];
+
+  const args = ["update", "named", "--yes", "--report", "named.md"];
+  const result = await runCli(fixture.project, ...args);
+
+  expect(result.exitCode).toBe(0);
+  expect((await readSkills(fixture.lockPath)).named?.commit).toBe(fixture.upstreamCommit);
+  const report = await readFile(join(fixture.project, "named.md"), "utf8");
+  for (const text of [result.stdout, result.stderr, report]) {
+    for (const other of others) expect(text).not.toContain(other);
+  }
+});
+
+test("naming a skill fetches no source that only other skills use", async () => {
+  const fixture = await setupUpdate("named-fetch", ["named"], ["named"]);
+  const lock = JSON.parse(await readFile(fixture.lockPath, "utf8"));
+  const other = join(tmp, "named-fetch-other");
+  await makeSkill(other, "pinned", "version one\n");
+  await initRepo(other);
+  const commit = await commitAll(other, "version one");
+  const source = pathToFileURL(other).href;
+  lock.skills.pinned = { ...lock.skills.named, source, path: "pinned", commit, track: "pin" };
+  await writeFile(fixture.lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+  const trace = join(tmp, "named-fetch-trace");
+  const run = cliRunner(tmp, { GIT_TRACE2_EVENT: trace });
+
+  const result = await run(fixture.project, "update", "named", "--yes");
+
+  expect(result.exitCode).toBe(0);
+  const traced = await readFile(trace, "utf8");
+  expect(traced).toContain('"fetch"');
+  expect(traced).not.toContain(source);
+});
+
+test("an unknown name exits 1 when every installed skill is disabled", async () => {
+  const fixture = await setupUpdate("named-unknown", ["off"], []);
+  const lock = JSON.parse(await readFile(fixture.lockPath, "utf8"));
+  lock.skills.off.disabled = true;
+  await writeFile(fixture.lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+
+  const result = await runCli(fixture.project, "update", "typo", "--yes");
+
+  expect(result.exitCode).toBe(1);
+});
+
+test("naming a skill still names a skill that niksi.json does not allow, and exits 3", async () => {
+  const fixture = await setupUpdate("named-policy", ["named"], ["named"]);
+  const lock = JSON.parse(await readFile(fixture.lockPath, "utf8"));
+  lock.skills.denied = { ...lock.skills.named, source: "https://example.com/denied.git" };
+  await writeFile(fixture.lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+  await writeFile(
+    join(fixture.project, "niksi.json"),
+    JSON.stringify({ policy: { sources: { git: [pathToFileURL(fixture.repo).href] } } }),
+  );
+
+  const result = await runCli(fixture.project, "update", "named", "--yes");
+
+  expect(result.exitCode).toBe(3);
+  expect((await readSkills(fixture.lockPath)).named?.commit).toBe(fixture.upstreamCommit);
+  expect(lastLine(result.stdout)).toBe(
+    "└  Updated 1 of 2 skills (project). 1 blocked. Commit niksi-lock.json.",
+  );
+});
+
 test("a moved skill writes only the content its lockfile entry records", async () => {
   const fixture = await setupUpdate("moved-integrity", ["moved"], [], LINK);
   const lock = JSON.parse(await readFile(fixture.lockPath, "utf8"));
@@ -401,7 +482,7 @@ test("--report writes the updated, blocked, and skipped skills as Markdown", asy
   expect(report).toMatch(
     /#### `blocked`[^#]+New critical:\n\n- `agent-config` [^\n]+`hooks.json`/u,
   );
-  expect(report).toContain("### Not updated\n\n- `kept`: update available, not selected\n");
+  expect(report).not.toContain("kept");
 });
 
 test("Read the changes… opens only the diffs, Read all files… only the files, and both ask again", async () => {

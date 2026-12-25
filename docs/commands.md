@@ -135,7 +135,7 @@ When a skill mentions a name that several skills in the source share, the depend
 
 ### Commands copied from elsewhere
 
-Skill pages and `npx skills` name a skill in forms that `add` does not take. `add` never guesses: it adds nothing, and prints the command to type with your other names and flags.
+Skill pages and `npx skills` name a skill in forms that `add` does not take. `add` adds nothing, and prints the command to type with your other names and flags.
 
 | you type | `add` prints | exit |
 | --- | --- | --- |
@@ -144,6 +144,8 @@ Skill pages and `npx skills` name a skill in forms that `add` does not take. `ad
 | `nik add owner/repo@tdd`, when no tag, branch, or commit is called `tdd` and one skill is | `nik add owner/repo tdd` | `1` |
 | `nik add tdd` | `nik add owner/repo tdd` | `1` |
 | `nik add https://skills.sh/owner/repo/tdd` | `nik add owner/repo tdd` | `1` |
+
+It reads the words as `npx skills` does: `--skill` and `-a` or `--agent` take every word up to the next option, and `-a claude-code cursor` becomes `--agent claude --agent cursor`. When a word can be read in two ways, or nik has no command that does the same, `add` prints the form `nik add owner/repo <skill>` instead. Examples are a source after the skill name (`--skill tdd owner/repo`), `--all`, a glob such as `core-*`, and an agent that nik does not know. It never prints a URL that holds a password or a token.
 
 `@` always names a tag, a branch, or a commit. When the source has neither that ref nor a skill with that name, `add` says only that the ref does not exist. `nik add owner/repo --list` shows the names of its skills.
 

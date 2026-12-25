@@ -189,13 +189,20 @@ const parseWebUrl = (raw: string): WebUrl | null => {
   return rest.length > 0 ? { repo, tree: rest } : { repo };
 };
 
-const CREDENTIALS_ERROR =
-  "Remove the credentials from the URL.\nUse SSH or a git credential helper.";
+// The message never repeats the URL, which holds the secret.
+export class CredentialsError extends Error {
+  constructor(
+    message = "Remove the credentials from the URL.\nUse SSH or a git credential helper.",
+  ) {
+    super(message);
+  }
+}
+
 const AUTHORITY = /^https?:\/\/([^/?#\\]*)/iu;
 
 // `https://user:pw@host@ref` is no URL, but splitting off the ref leaves one that holds the secret.
 const assertNoUserinfo = (raw: string): void => {
-  if (AUTHORITY.exec(raw)?.[1]?.includes("@")) throw new Error(CREDENTIALS_ERROR);
+  if (AUTHORITY.exec(raw)?.[1]?.includes("@")) throw new CredentialsError();
 };
 
 const assertSafeUrl = (raw: string): void => {
@@ -209,12 +216,12 @@ const assertSafeUrl = (raw: string): void => {
   if (url.protocol === "http:") {
     throw new Error(`Plain HTTP is not supported.\nUse https://${url.host}${url.pathname}.`);
   }
-  // Neither message repeats the URL: it holds the secret being rejected.
   if (url.protocol === "ssh:") {
-    if (url.password) throw new Error("Remove the password from the URL.\nUse an SSH key.");
+    if (url.password)
+      throw new CredentialsError("Remove the password from the URL.\nUse an SSH key.");
     return;
   }
-  if (url.username || url.password) throw new Error(CREDENTIALS_ERROR);
+  if (url.username || url.password) throw new CredentialsError();
 };
 
 const localPath = (raw: string): string => {

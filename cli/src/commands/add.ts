@@ -18,7 +18,7 @@ import {
   UnknownRefError,
   type Labelled,
 } from "../core/source/revision.ts";
-import { checkScopeFlags, resolveScope, type ScopeOptions } from "../core/install/scope.ts";
+import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import {
   describeAge,
   minReleaseAge,
@@ -54,7 +54,7 @@ import { reviewNewSkills, type ReviewedSkill, type ReviewResult } from "../ui/re
 import { safe, tildify, type SafeText } from "../ui/style.ts";
 import { nikCommand, shellWord } from "../core/shell-word.ts";
 import {
-  checkAgentFlag,
+  checkAddFlags,
   chooseAgents,
   chooseScope,
   unaskedScope,
@@ -374,16 +374,6 @@ const parseCoordinateOrFail = (raw: string): Coordinate => {
     if ((e as Error).name === USAGE_ERROR) throw e;
     return fail((e as Error).message);
   }
-};
-
-const checkAddFlags = (options: AddOptions): void => {
-  if (options.path !== undefined) {
-    if (!options.copy) throw usageError("Pass --copy with --path.");
-    if (options.global) throw usageError("Do not combine --path with --global.");
-    if (options.agent !== undefined) throw usageError("Do not combine --path with --agent.");
-  }
-  checkScopeFlags(options);
-  checkAgentFlag(options.agent);
 };
 
 const knownScope = (options: AddOptions): Promise<Scope | undefined> =>

@@ -445,20 +445,15 @@ test.each([
     exitCode: 2,
   },
   {
-    args: ["-p", "-s", "a", "o/r", "b", "--agent", "claude", "-y"],
+    args: ["o/r", "--skill=a", "-s", "b", "-a", "claude-code", "cursor", "-gy"],
     stderr:
-      "nik has no `-s`. Name the skills after the repository:\n  nik add o/r a b -p -y --agent claude\n",
+      "nik has no `--skill`. Name the skills after the repository:\n  nik add o/r a b -g -y --agent claude --agent cursor\n",
     exitCode: 2,
   },
   {
-    args: ["o/r", "--skill=a", "--skill", "b", "-gy"],
+    args: ["--skill", "skills/tdd", "o/r"],
     stderr:
-      "nik has no `--skill`. Name the skills after the repository:\n  nik add o/r a b -g -y\n",
-    exitCode: 2,
-  },
-  {
-    args: ["--skill", "tdd", "o/r"],
-    stderr: "nik has no `--skill`. Name the skill after the repository:\n  nik add o/r tdd\n",
+      "nik has no `--skill`. Name the skill after the repository:\n  nik add owner/repo <skill>\nRun `nik add owner/repo --list` to see the skill names.\n",
     exitCode: 2,
   },
   {
@@ -514,4 +509,44 @@ test("add with a skill name after @ names the skill's command only when the sour
   expect(neither.stderr).toContain(`${repo} has no tag, branch, or commit called tddd.\n`);
   expect(neither.stderr).not.toContain("nik add");
   expect(neither.stderr).not.toContain("skill called");
+});
+
+test.each([
+  {
+    typed: ["--skill", "tdd", "--agent", "opencode", "codex", "-py"],
+    skills: { tdd: { agents: ["universal", "opencode"] } },
+  },
+  { typed: ["--skill=001", "-py", "-a", "claude-code"], skills: { "001": { agents: ["claude"] } } },
+  {
+    typed: ["--skill", "tdd", "-py", "--copy", "--path=-custom"],
+    skills: { tdd: { copyPath: "-custom" } },
+  },
+])("the command that add prints for $typed installs what was asked", async (asked) => {
+  const fresh = await freshProject(`pasted-${asked.typed.join("-").replaceAll(/[^\w-]/gu, "_")}`);
+  for (const name of ["tdd", "codex", "001", "1"]) await makeSkill(join(fresh, "source"), name);
+
+  const { stderr } = await runCli(fresh, "add", "./source", ...asked.typed);
+  const line = /^ {2}nik (add .*)$/mu.exec(stderr)![1]!;
+  const pasted = await runCli(fresh, ...line.split(" "));
+
+  expect(pasted.exitCode).toBe(0);
+  const lock = JSON.parse(await readFile(join(fresh, "niksi-lock.json"), "utf8"));
+  expect(Object.keys(lock.skills)).toEqual(Object.keys(asked.skills));
+  expect(lock.skills).toMatchObject(asked.skills);
+});
+
+test("add never repeats a secret from the URL of the source", async () => {
+  const fresh = await freshProject("secret-url");
+  for (const url of ["https://user:FAKE@github.com/o/r", "ssh://git:FAKE@github.com/o/r"]) {
+    for (const option of [
+      ["--skill", "tdd"],
+      ["-s", "tdd"],
+      ["--skill", "*"],
+    ]) {
+      const { exitCode, stdout, stderr } = await runCli(fresh, "add", url, ...option);
+      expect(exitCode).toBe(2);
+      expect(stdout + stderr).not.toContain("FAKE");
+      expect(stderr).toMatch(/Remove the (?:credentials|password) from the URL\.\n/u);
+    }
+  }
 });

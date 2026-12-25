@@ -21,7 +21,12 @@ import { syncExcludes } from "../core/install/exclude.ts";
 import { assertSkillsDirSafe } from "../core/install/link.ts";
 import { placementOf } from "../core/install/lockfile.ts";
 import { projectRoot, type Scope } from "../core/paths.ts";
-import { otherScope, resolveScope, type ScopeOptions } from "../core/install/scope.ts";
+import {
+  checkScopeFlags,
+  otherScope,
+  resolveScope,
+  type ScopeOptions,
+} from "../core/install/scope.ts";
 import { usageError } from "../core/usage.ts";
 import { askMultiselect, askSelect, fail, isInteractive, unwrap } from "./prompt.ts";
 import { logInfo, logWarn } from "./report.ts";
@@ -163,6 +168,21 @@ export const checkAgentFlag = (value: string | string[] | undefined): AgentId[] 
   } catch (e) {
     throw usageError((e as Error).message);
   }
+};
+
+interface AddFlags extends ScopeOptions, AgentSelection {
+  copy?: boolean;
+  path?: string;
+}
+
+export const checkAddFlags = (options: AddFlags): void => {
+  if (options.path !== undefined) {
+    if (!options.copy) throw usageError("Pass --copy with --path.");
+    if (options.global) throw usageError("Do not combine --path with --global.");
+    if (options.agent !== undefined) throw usageError("Do not combine --path with --agent.");
+  }
+  checkScopeFlags(options);
+  checkAgentFlag(options.agent);
 };
 
 const echo = (agents: AgentId[]): string => agents.map(agentDisplay).join(", ");

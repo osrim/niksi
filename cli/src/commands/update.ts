@@ -23,6 +23,7 @@ import { IntegrityError } from "../core/install/store.ts";
 import { compareLink } from "../core/source/compare-link.ts";
 import type { Changes } from "../core/source/index.ts";
 import { removeCommand } from "../core/gone.ts";
+import { toJson } from "../core/json.ts";
 import { nikCommand } from "../core/shell-word.ts";
 import { minReleaseAge, unixNow, type Cooldown } from "../core/source/release-age.ts";
 import { policyViolations, type PolicyViolation } from "../core/policy.ts";
@@ -703,16 +704,12 @@ const runCheckJson = async (options: UpdateOptions): Promise<void> => {
   const verdicts = await checkVerdicts(skills, target.cooldown);
   process.exitCode = checkExitCode(verdicts, target.blocked.length);
   console.log(
-    JSON.stringify(
-      {
-        scope,
-        lockfile: target.loaded.file,
-        skills: verdicts.map(checkedSkill),
-        disabled: target.disabled,
-        blocked: target.blocked.map(({ name }) => name),
-      },
-      null,
-      2,
-    ),
+    toJson({
+      scope,
+      lockfile: target.loaded.file,
+      skills: verdicts.map(checkedSkill),
+      disabled: target.disabled,
+      blocked: target.blocked.map(({ name }) => name),
+    }),
   );
 };

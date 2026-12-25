@@ -2,6 +2,7 @@ import { commandStarts } from "./command-start.ts";
 import type { Severity } from "./index.ts";
 import { bare, commandName, leadsCommand } from "./interpreter.ts";
 import type { JudgedRule, Sighting } from "./judged-finding.ts";
+import { KINDS, type Explanation } from "./rule-list.ts";
 import { strongest } from "./severity.ts";
 import { skipWrappers, type Command } from "./shell.ts";
 import type { TextFile } from "./skill-text.ts";
@@ -157,8 +158,15 @@ const commandSeverity = (
 // Reading only this many words from each later start keeps a long prose line linear.
 const PROSE_WORDS = 16;
 
+const { data: DATA, access: ACCESS, processes: PROCESSES } = KINDS.destructive;
+const CHANGES_ACCESS = new Set(["chmod", "chown", "tee"]);
+
+const explain = (words: string[]): Explanation =>
+  CHANGES_ACCESS.has(toolName(words[0] ?? "")) ? ACCESS : DATA;
+
 interface Found {
   severity: Severity;
+  explanation: Explanation;
   // Where the command starts, wrappers included.
   index: number;
 }
@@ -168,31 +176,43 @@ const destroys = (command: Command, prose: boolean): Found[] => {
   // Prose names the command after other words, as in "then run git reset --hard".
   const later = prose ? words.slice(1) : [];
   return [
-    { severity: commandSeverity(command, prose), index: command.index },
+    { command, index: command.index },
     ...later.map((_, i) => ({
-      severity: commandSeverity(skipWrappers(words.slice(i + 1, i + 1 + PROSE_WORDS)), prose),
+      command: skipWrappers(words.slice(i + 1, i + 1 + PROSE_WORDS)),
       index: starts[i + 1]!,
     })),
-  ].flatMap(({ severity, index }) => (severity ? [{ severity, index }] : []));
+  ].flatMap(({ command: read, index }) => {
+    const severity = commandSeverity(read, prose);
+    return severity ? [{ severity, index, explanation: explain(read.words) }] : [];
+  });
 };
 
 const sightings = (file: TextFile): Sighting[] => {
   const { text, statements } = file;
   const startOf = commandStarts(file, leadsCommand);
-  const inText = (index: number, found: string, severity: Severity): Sighting => ({
+  const inText = (
+    index: number,
+    found: string,
+    severity: Severity,
+    explanation: Explanation,
+  ): Sighting => ({
     severity,
+    explanation,
     index,
     command: startOf(index),
     quote: { text: found, at: 0 },
   });
   return [
-    ...recursiveDeletes(file).map((found) => inText(found.index, found.text, found.severity)),
-    ...Array.from(text.matchAll(FORK_BOMB), (match) => inText(match.index, match[0], "critical")),
+    ...recursiveDeletes(file).map((found) => inText(found.index, found.text, found.severity, DATA)),
+    ...Array.from(text.matchAll(FORK_BOMB), (match) =>
+      inText(match.index, match[0], "critical", PROCESSES),
+    ),
     ...statements.flatMap((statement) =>
       statement.commands
         .flatMap((command) => destroys(command, statement.kind === "prose"))
-        .map(({ severity, index }): Sighting => ({
+        .map(({ severity, index, explanation }): Sighting => ({
           severity,
+          explanation,
           index,
           command: startOf(index),
           statement,

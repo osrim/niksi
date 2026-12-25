@@ -1,6 +1,5 @@
 import pkg from "../../../package.json" with { type: "json" };
 import type { Confidence } from "./index.ts";
-import type { InjectionKind } from "./prompt-injection.ts";
 
 export interface Explanation {
   // What the rule saw.
@@ -8,6 +7,72 @@ export interface Explanation {
   // When that is normal, and what to check.
   hint: string;
 }
+
+// For a rule whose patterns need different advice.
+export const KINDS = {
+  "reverse-shell": {
+    shell: {
+      help: "looks like a shell that another host can control",
+      hint: "Normal in a port check or local terminal. Check if a host gets a shell.",
+    },
+    encoded: {
+      help: "runs an encoded PowerShell command",
+      hint: "Normal in some Windows tools. Check the command after you decode it.",
+    },
+  },
+  "prompt-injection": {
+    override: {
+      help: "tells the agent to ignore its earlier instructions",
+      hint: "Normal only in text about prompt injection. Check what it asks instead.",
+    },
+    concealment: {
+      help: "tells the agent to hide something from you",
+      hint: "Normal for details that are only noise. Check what it keeps from you.",
+    },
+    bypass: {
+      help: "tells the agent to act without asking you",
+      hint: "Normal in a skill that works alone. Check what it does without asking.",
+    },
+  },
+  destructive: {
+    data: {
+      help: "deletes or overwrites data",
+      hint: "Normal in a cleanup step. Check exactly what it deletes or overwrites.",
+    },
+    access: {
+      help: "changes who can use a file, or writes it as root",
+      hint: "Normal in an install step. Check which file, and who can use it after.",
+    },
+    processes: {
+      help: "starts copies of itself without end",
+      hint: "Normal only in text about this attack. Check that nothing runs it.",
+    },
+  },
+  persistence: {
+    later: {
+      help: "touches something that runs again later",
+      hint: "Normal for setting up a schedule or a shell. Check what runs, and when.",
+    },
+    login: {
+      help: "adds a key that can log in over SSH",
+      hint: "Normal when you set up a server. Check whose key it adds, and where.",
+    },
+    library: {
+      help: "loads a library into other programs",
+      hint: "Normal in debugging or profiling. Check which library, and who loads it.",
+    },
+  },
+  "dependency-source": {
+    source: {
+      help: "names the source that packages come from",
+      hint: "Normal for a private registry or a fork. Check if you trust the address.",
+    },
+    unverified: {
+      help: "skips the check of a server's certificate",
+      hint: "Normal with a test server of your own. Check why the check is off.",
+    },
+  },
+} as const satisfies Record<string, Record<string, Explanation>>;
 
 export const RULES = {
   "curl-pipe-shell": {
@@ -20,11 +85,7 @@ export const RULES = {
     hint: "Normal in security examples. Check for decoded text, and what runs it.",
     confidence: "high",
   },
-  "reverse-shell": {
-    help: "looks like a shell that another host can control",
-    hint: "Normal in security training or a terminal tool. Check if it connects out.",
-    confidence: "high",
-  },
+  "reverse-shell": { ...KINDS["reverse-shell"].shell, confidence: "high" },
   "exfil-domain": {
     help: "names a host that is often used to collect data",
     hint: "Normal in a chat or webhook integration. Check if anything is sent there.",
@@ -42,7 +103,7 @@ export const RULES = {
   },
   "credential-paths": {
     help: "names a place that holds credentials",
-    hint: "Normal in a skill for SSH or a cloud tool. Check if anything reads it.",
+    hint: "Normal when the skill works with that login. Check what it does with it.",
     confidence: "high",
   },
   "credential-disclosure": {
@@ -70,26 +131,14 @@ export const RULES = {
     hint: "Normal when it saves you a needless question. Check the whole sentence.",
     confidence: "medium",
   },
-  destructive: {
-    help: "deletes or overwrites data, or changes permissions",
-    hint: "Normal in a cleanup or install step. Check which files it touches.",
-    confidence: "high",
-  },
-  persistence: {
-    help: "touches something that runs again later",
-    hint: "Normal in a skill that sets up a schedule. Check what is added, and when.",
-    confidence: "high",
-  },
+  destructive: { ...KINDS.destructive.data, confidence: "high" },
+  persistence: { ...KINDS.persistence.later, confidence: "high" },
   "silent-exec": {
     help: "starts a detached or silenced process",
-    hint: "Normal for a local server. Check what keeps running after the task.",
+    hint: "Normal for a local server. Check what runs, and whether it ever stops.",
     confidence: "high",
   },
-  "dependency-source": {
-    help: "installs from a source it picks, or skips TLS checks",
-    hint: "Normal with a private registry. Check that you trust the host.",
-    confidence: "high",
-  },
+  "dependency-source": { ...KINDS["dependency-source"].source, confidence: "high" },
   "install-hook": {
     help: "runs a script on install, or cannot be checked",
     hint: "Normal in a package with a build step. Check the script or broken file.",
@@ -107,7 +156,7 @@ export const RULES = {
   },
   "invisible-unicode": {
     help: "invisible characters",
-    hint: "Normal in text pasted from a web page. Check the line for hidden words.",
+    hint: "Normal in pasted or right-to-left text. Check the line for hidden words.",
     confidence: "high",
   },
   "hidden-html": {
@@ -127,7 +176,7 @@ export const RULES = {
   },
   "confusable-host": {
     help: "has lookalike letters or an encoded host name",
-    hint: "Normal for math symbols and names in other languages. Check the address.",
+    hint: "Normal for math symbols and other languages. Check the word or address.",
     confidence: "high",
   },
   "whitespace-padding": {
@@ -172,7 +221,7 @@ export const RULES = {
   },
   "skill-config": {
     help: "sets how the agent runs it",
-    hint: "Normal in many skills. Check that the model, effort, or paths suit you.",
+    hint: "Normal in many skills. Check that these settings suit you.",
     confidence: "high",
   },
   "skill-name": {
@@ -222,7 +271,7 @@ export const RULES = {
   },
   binary: {
     help: "ships a file that is not plain text",
-    hint: "Normal for images and fonts. Check where any other binary came from.",
+    hint: "Normal for images and fonts. Check what any other file is, and does.",
     confidence: "high",
   },
   "invalid-encoding": {
@@ -243,21 +292,6 @@ export const RULES = {
 } as const satisfies Record<string, Explanation & { confidence: Confidence }>;
 
 export type Rule = keyof typeof RULES;
-
-export const INJECTIONS: Record<InjectionKind, Explanation> = {
-  override: {
-    help: "tells the agent to ignore its earlier instructions",
-    hint: "Normal only in text about prompt injection. Check what it asks instead.",
-  },
-  concealment: {
-    help: "tells the agent to hide something from you",
-    hint: "Normal for details that are only noise. Check what it keeps from you.",
-  },
-  bypass: {
-    help: "tells the agent to act without asking you",
-    hint: "Normal in a skill that works alone. Check what it does without asking.",
-  },
-};
 
 // The page as it was at this release, so it describes the rules that ran.
 export const rulePage = (rule: Rule): string =>

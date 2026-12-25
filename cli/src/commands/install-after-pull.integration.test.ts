@@ -1,6 +1,17 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -40,7 +51,8 @@ const succeed = async (root: string, ...args: string[]): Promise<string> => {
 };
 
 const lockfile = (root: string): string => join(root, "niksi-lock.json");
-const recordFile = (root: string): string => join(root, ".niksi", "installed.json");
+const recordDir = (root: string): string => join(root, ".niksi", "installed");
+const recordFile = (root: string, name: string): string => join(recordDir(root), `${name}.json`);
 
 beforeAll(async () => {
   tmp = await realpath(await mkdtemp(join(tmpdir(), "niksi-pull-cli-test-")));
@@ -138,56 +150,71 @@ test.each(NAMES)(
   },
 );
 
-test.each(NAMES)("install removes an unedited %s that a pull dropped", async (placement) => {
-  const root = await checkout(`drop ${placement}`, placement, "v2");
-  await pull(root, placement, "without");
+test.each(["without", "disabled"] as const)(
+  "install removes an unedited linked skill after a pull, lockfile: %s",
+  async (version) => {
+    const root = await checkout(`drop link ${version}`, "link", "v2");
+    await pull(root, "link", version);
 
-  const result = await runCli(root, "install");
+    const result = await runCli(root, "install");
 
-  expect(result.exitCode).toBe(0);
-  expect(await bodies(root, placement)).toEqual(["alpha v1.1.0", "absent"]);
-  expect(existsSync(join(root, ".claude", "skills", "bravo"))).toBe(false);
-  expect(await readFile(lockfile(root), "utf8")).toBe(lockfiles[placement].without);
-  expect(result.stdout).toContain("Removed 1 skill that niksi-lock.json no longer has: bravo");
-  expect(result.stdout.trimEnd().split("\n").at(-1)).toContain("Installed 1 skill (project).");
+    expect(result.exitCode).toBe(0);
+    expect(await bodies(root, "link")).toEqual(["alpha v1.1.0", "absent"]);
+    expect(await readdir(join(root, ".claude", "skills"))).toEqual(["alpha"]);
+    expect(await readFile(lockfile(root), "utf8")).toBe(lockfiles.link[version]);
+    const why = version === "without" ? "no longer has" : "disables";
+    expect(result.stdout).toContain(`Removed 1 skill that niksi-lock.json ${why}: bravo`);
+    expect(result.stdout.trimEnd().split("\n").at(-1)).toContain("Installed 1 skill (project).");
 
-  expect(await succeed(root, "install")).not.toContain("bravo");
-});
+    expect(await succeed(root, "install")).not.toContain("Removed");
+    await pull(root, "link", "disabled");
+    await succeed(root, "enable", "bravo", "-p", "-y");
+    expect(await bodies(root, "link")).toEqual(["alpha v1.1.0", "bravo v1.1.0"]);
+  },
+);
 
-test.each(NAMES)("install removes an unedited %s that a pull disabled", async (placement) => {
-  const root = await checkout(`disabled ${placement}`, placement, "v2");
-  await pull(root, placement, "disabled");
+test.each([
+  ["agent copy", "without", "no longer has"],
+  ["agent copy", "disabled", "disables"],
+  ["path copy", "without", "no longer has"],
+  ["path copy", "disabled", "disables"],
+] as const)(
+  "install keeps a dropped %s and names its folder: %s",
+  async (placement, version, why) => {
+    const root = await checkout(`drop ${placement} ${version}`, placement, "v2");
+    await pull(root, placement, version);
 
-  const result = await runCli(root, "install");
+    for (const flags of [[], ["--yes"]]) {
+      const result = await runCli(root, "install", ...flags);
 
-  expect(result.exitCode).toBe(0);
-  expect(await bodies(root, placement)).toEqual(["alpha v1.1.0", "absent"]);
-  expect(existsSync(join(root, ".claude", "skills", "bravo"))).toBe(false);
-  expect(result.stdout).toContain("Removed 1 skill that niksi-lock.json disables: bravo");
+      expect(result.exitCode).toBe(0);
+      expect(await bodies(root, placement)).toEqual(["alpha v1.1.0", "bravo v1.1.0"]);
+      expect(result.stdout).toContain(`Kept 1 copied skill that niksi-lock.json ${why}: bravo`);
+      expect(result.stdout).toContain(
+        `Delete it yourself if you do not need it: ${join(PLACEMENTS[placement].dir, "bravo")}\n`,
+      );
+      expect(result.stdout).not.toContain("Removed");
+    }
+  },
+);
 
-  await succeed(root, "enable", "bravo", "-p", "-y");
-  expect(await bodies(root, placement)).toEqual(["alpha v1.1.0", "bravo v1.1.0"]);
-});
-
-test.each(NAMES)("install keeps a dropped %s with edits and names it", async (placement) => {
-  const root = await checkout(`keep ${placement}`, placement, "v2");
-  await writeFile(skillMd(root, placement, "bravo"), "my edit\n");
-  await pull(root, placement, "without");
+test("install keeps a dropped linked skill with edits and names it", async () => {
+  const root = await checkout("keep link", "link", "v2");
+  await writeFile(skillMd(root, "link", "bravo"), "my edit\n");
+  await pull(root, "link", "without");
 
   for (const flags of [[], ["--yes"]]) {
     const result = await runCli(root, "install", ...flags);
 
     expect(result.exitCode).toBe(0);
-    expect(await bodies(root, placement)).toEqual(["alpha v1.1.0", "my edit"]);
+    expect(await bodies(root, "link")).toEqual(["alpha v1.1.0", "my edit"]);
     expect(result.stdout).toContain(
       "Kept 1 edited skill that niksi-lock.json no longer has: bravo",
     );
-    expect(result.stdout).toContain(join(PLACEMENTS[placement].dir, "bravo"));
+    expect(result.stdout).toContain(".niksi/skills/bravo, .claude/skills/bravo");
     expect(result.stdout).not.toContain("Removed");
   }
-  if (placement === "link") {
-    expect(existsSync(join(root, ".claude", "skills", "bravo", "SKILL.md"))).toBe(true);
-  }
+  expect(existsSync(join(root, ".claude", "skills", "bravo", "SKILL.md"))).toBe(true);
 });
 
 test("install removes the last skill when a pull empties the lockfile", async () => {
@@ -233,7 +260,7 @@ test.each(NAMES)("install asks about real edits in a %s after a pull", async (pl
 
 test.each(NAMES)("without a record, install treats an old %s as an edit", async (placement) => {
   const root = await checkout(`no record ${placement}`, placement);
-  await rm(recordFile(root));
+  await rm(recordDir(root), { recursive: true });
   await pull(root, placement, "v2");
 
   const kept = await runCli(root, "install");
@@ -245,10 +272,23 @@ test.each(NAMES)("without a record, install treats an old %s as an edit", async 
   await pull(root, placement, "without");
   expect(await succeed(root, "install", "--yes")).not.toContain("bravo");
   expect(await bodies(root, placement)).toEqual(["alpha v1.1.0", "bravo v1.0.0"]);
+});
 
-  await pull(root, placement, "none");
+test("a dropped skill with links that an older nik made goes once the user deletes the links", async () => {
+  const root = await checkout("older nik", "link", "v2");
+  await rm(recordDir(root), { recursive: true });
   await succeed(root, "install");
-  expect(await bodies(root, placement)).toEqual(["absent", "bravo v1.0.0"]);
+  await pull(root, "link", "without");
+
+  const kept = await succeed(root, "install");
+
+  expect(kept).toContain("Kept 1 skill that niksi-lock.json no longer has: bravo");
+  expect(kept).toContain("run `nik install` again: .claude/skills/bravo\n");
+  expect(await bodies(root, "link")).toEqual(["alpha v1.1.0", "bravo v1.1.0"]);
+
+  await rm(join(root, ".claude", "skills", "bravo"));
+  expect(await succeed(root, "install")).toContain("Removed 1 skill");
+  expect(await bodies(root, "link")).toEqual(["alpha v1.1.0", "absent"]);
 });
 
 test("a committed record deletes nothing that niksi did not write in this checkout", async () => {
@@ -257,20 +297,19 @@ test("a committed record deletes nothing that niksi did not write in this checko
   await mkdir(join(root, ".git"), { recursive: true });
   await makeSkill(join(root, ".claude", "skills"), "bravo", "bravo v1.1.0\n");
   await mkdir(join(root, ".niksi"));
-  await writeFile(recordFile(root), await readFile(recordFile(from)));
+  await cp(recordDir(from), recordDir(root), { recursive: true });
   await pull(root, "agent copy", "without");
 
   const result = await runCli(root, "install");
 
   expect(result.exitCode).toBe(0);
   expect(await bodies(root, "agent copy")).toEqual(["alpha v1.1.0", "bravo v1.1.0"]);
-  expect(result.stdout).toContain("Kept 1 skill that niksi-lock.json no longer has: bravo");
-  expect(await succeed(root, "install")).not.toContain("bravo");
+  expect(result.stdout).toContain("Kept 1 copied skill that niksi-lock.json no longer has: bravo");
 });
 
 test("a .niksi folder that links to another project costs that project nothing", async () => {
   const other = await checkout("neighbour", "link", "v2");
-  const before = await readFile(recordFile(other), "utf8");
+  const before = await readFile(recordFile(other, "bravo"), "utf8");
   const root = join(tmp, "linked-folder");
   await mkdir(join(root, ".git"), { recursive: true });
   await symlink("../neighbour/.niksi", join(root, ".niksi"));
@@ -279,7 +318,7 @@ test("a .niksi folder that links to another project costs that project nothing",
   expect((await runCli(root, "install")).exitCode).toBe(0);
 
   expect(await bodies(other, "link")).toEqual(["alpha v1.1.0", "bravo v1.1.0"]);
-  expect(await readFile(recordFile(other), "utf8")).toBe(before);
+  expect(await readFile(recordFile(other, "bravo"), "utf8")).toBe(before);
 });
 
 test("remove, disable, and update do not call an old copy an edit", async () => {
@@ -301,7 +340,7 @@ test("the record stays out of git status, and a kept link stays hidden", async (
   await succeed(root, "install");
   await commitAll(root, "copies");
   await succeed(root, "install");
-  expect(existsSync(recordFile(root))).toBe(true);
+  expect(existsSync(recordFile(root, "bravo"))).toBe(true);
   expect(await status()).toBe("");
 
   await succeed(root, "remove", "--all", "-p", "-y");
@@ -325,12 +364,176 @@ test("install keeps an adopted skill that a pull dropped", async () => {
   await mkdir(join(root, ".git"), { recursive: true });
   await makeSkill(join(root, ".claude", "skills"), "bravo", "by hand\n");
   await succeed(root, "adopt", "--all", "-p", "-y");
-  expect(existsSync(recordFile(root))).toBe(true);
+  expect(existsSync(recordFile(root, "bravo"))).toBe(true);
   await pull(root, "agent copy", "none");
 
   const result = await runCli(root, "install");
 
   expect(result.exitCode).toBe(0);
   expect(await bodies(root, "agent copy")).toEqual(["absent", "by hand"]);
-  expect(result.stdout).toContain("Kept 1 skill that niksi-lock.json no longer has: bravo");
+  expect(result.stdout).toContain("Kept 1 copied skill that niksi-lock.json no longer has: bravo");
+});
+
+test("a record from another checkout does not let install replace files it did not write", async () => {
+  const from = await checkout("copied-from", "agent copy");
+  const root = join(tmp, "copied-to");
+  await mkdir(join(root, ".git"), { recursive: true });
+  await cp(join(from, ".niksi"), join(root, ".niksi"), { recursive: true });
+  await cp(join(from, ".claude"), join(root, ".claude"), { recursive: true });
+  await pull(root, "agent copy", "v2");
+
+  const result = await runCli(root, "install");
+
+  expect(result.exitCode).toBe(1);
+  expect(await bodies(root, "agent copy")).toEqual(["alpha v1.0.0", "bravo v1.0.0"]);
+  expect(result.stdout).toContain("Kept your edits (2)");
+});
+
+test("a skill that a pull moves to another place gets no proof from the old place", async () => {
+  const root = await checkout("placement", "agent copy");
+  await cp(join(root, ".claude", "skills"), join(root, "vendor"), { recursive: true });
+  await pull(root, "path copy", "v2");
+
+  const result = await runCli(root, "install");
+
+  expect(result.exitCode).toBe(1);
+  expect(await bodies(root, "path copy")).toEqual(["alpha v1.0.0", "bravo v1.0.0"]);
+  expect(result.stdout).toContain("Kept your edits (2)");
+});
+
+test.each(NAMES)(
+  "install asks before it updates a %s that holds files integrity skips",
+  async (placement) => {
+    const root = await checkout(`uncovered ${placement}`, placement);
+    const dir = join(root, PLACEMENTS[placement].dir, "alpha");
+    for (const extra of ["node_modules/notes", ".git", "output"]) {
+      await mkdir(join(dir, extra), { recursive: true });
+      await pull(root, placement, "v2");
+
+      const result = await runCli(root, "install");
+
+      expect(result.exitCode).toBe(1);
+      expect(await bodies(root, placement)).toEqual(["alpha v1.0.0", "bravo v1.1.0"]);
+      expect(existsSync(join(dir, extra))).toBe(true);
+      expect(result.stdout).toContain("Kept your edits (1)");
+      await rm(join(dir, extra.split("/")[0]!), { recursive: true });
+    }
+  },
+);
+
+test.each(NAMES)("install leaves a current %s and the packages in it alone", async (placement) => {
+  const root = await checkout(`packages ${placement}`, placement);
+  const notes = join(root, PLACEMENTS[placement].dir, "alpha", "node_modules", "notes");
+  await mkdir(notes, { recursive: true });
+
+  const result = await runCli(root, "install");
+
+  expect(result.exitCode).toBe(0);
+  expect(existsSync(notes)).toBe(true);
+  expect(result.stdout).toContain("2 skills in place: 0 written, 2 already present");
+});
+
+test("install keeps an edited leftover that adopt recorded as its own source", async () => {
+  const root = await checkout("adopted-edit", "agent copy", "v2");
+  await writeFile(skillMd(root, "agent copy", "bravo"), "---\nname: bravo\n---\nmy edit\n");
+  await pull(root, "agent copy", "without");
+  await succeed(root, "install");
+  await succeed(root, "adopt", "--all", "-p", "-y");
+  await pull(root, "agent copy", "without");
+
+  const result = await runCli(root, "install");
+
+  expect(result.exitCode).toBe(0);
+  expect(await bodies(root, "agent copy")).toEqual(["alpha v1.1.0", "my edit"]);
+  expect(result.stdout).toContain("Kept 1 copied skill that niksi-lock.json no longer has: bravo");
+});
+
+test.each(["agent copy", "path copy"] as const)(
+  "a proof that claims to be of a link does not let install replace files in a %s",
+  async (placement) => {
+    const root = await checkout(`wrong proof ${placement}`, placement);
+    const notes = join(root, PLACEMENTS[placement].dir, "alpha", "node_modules", "notes");
+    await mkdir(notes, { recursive: true });
+    const proof = JSON.parse(await readFile(recordFile(root, "alpha"), "utf8"));
+    for (const place of proof.written) {
+      place.kind = "link";
+      delete place.integrity;
+    }
+    await writeFile(recordFile(root, "alpha"), JSON.stringify(proof));
+    await pull(root, placement, "v2");
+
+    const result = await runCli(root, "install");
+
+    expect(existsSync(notes)).toBe(true);
+    expect(result.exitCode).toBe(1);
+    expect(await bodies(root, placement)).toEqual(["alpha v1.0.0", "bravo v1.1.0"]);
+  },
+);
+
+test.skipIf(process.getuid?.() === 0)(
+  "adopt fails and records nothing while an old proof can't be deleted",
+  async () => {
+    const root = await checkout("adopt read-only", "agent copy", "v2");
+    await pull(root, "agent copy", "without");
+    await chmod(recordDir(root), 0o555);
+
+    const adopted = await runCli(root, "adopt", "--all", "-p", "-y");
+    await chmod(recordDir(root), 0o755);
+
+    expect(adopted.exitCode).toBe(1);
+    expect(adopted.stderr).toContain("bravo: cannot delete");
+    expect(await readFile(lockfile(root), "utf8")).toBe(lockfiles["agent copy"].without);
+  },
+);
+
+test("a folder that both scopes share keeps global install away from project skills", async () => {
+  const home = join(tmp, "shared-home");
+  await mkdir(join(home, ".git"), { recursive: true });
+  const run = cliRunner(home, { NIKSI_HOME: join(home, ".niksi") });
+  await pull(home, "path copy", "v2");
+  expect((await run(home, "install", "-p")).exitCode).toBe(0);
+  await writeFile(join(home, ".niksi", "niksi-lock.json"), lockfiles.link.none);
+
+  const result = await run(home, "install", "-g");
+
+  expect(result.exitCode).toBe(0);
+  expect(await bodies(home, "path copy")).toEqual(["alpha v1.1.0", "bravo v1.1.0"]);
+  expect(result.stdout).not.toContain("alpha");
+  expect(existsSync(recordFile(home, "alpha"))).toBe(true);
+});
+
+test("list says that an old copy differs from the lockfile, not that someone changed it", async () => {
+  const root = await checkout("list", "path copy");
+  await pull(root, "path copy", "v2");
+
+  const listed = await runCli(root, "list");
+
+  expect(listed.exitCode).toBe(0);
+  expect(listed.stderr).toContain("2 skills differ from niksi-lock.json: alpha, bravo");
+  expect(listed.stdout).toContain("2 skills installed (project); 2 differ from niksi-lock.json.");
+  expect(listed.stdout + listed.stderr).not.toContain("modified");
+  const { skills } = JSON.parse(await succeed(root, "list", "--json"));
+  expect(skills).toMatchObject([
+    { name: "alpha", state: "modified", modified: true },
+    { name: "bravo", state: "modified", modified: true },
+  ]);
+});
+
+test("install leaves a record in a format it does not know as it is", async () => {
+  const root = await checkout("newer-record", "path copy");
+  const files = await Array.fromAsync(
+    new Bun.Glob("**/*.json").scan({ cwd: join(root, ".niksi"), absolute: true }),
+  );
+  const newer = JSON.stringify({ version: 2, unrelated: ["data"] });
+  for (const file of files) await writeFile(file, newer);
+
+  expect(await succeed(root, "install")).toContain("2 already present");
+  await pull(root, "path copy", "v2");
+  const kept = await runCli(root, "install");
+  await succeed(root, "install", "--yes");
+
+  expect(kept.exitCode).toBe(1);
+  expect(await bodies(root, "path copy")).toEqual(["alpha v1.1.0", "bravo v1.1.0"]);
+  expect(files.length).toBeGreaterThan(0);
+  for (const file of files) expect(await readFile(file, "utf8")).toBe(newer);
 });

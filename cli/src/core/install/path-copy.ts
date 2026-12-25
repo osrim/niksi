@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import { childPath, projectRoot } from "../paths.ts";
 import type { SkillFile } from "../skill/files.ts";
 import { integrityOfDir } from "../skill/integrity.ts";
-import { replaceDir } from "./replace.ts";
+import { checkOf, replaceDir, type PreviousCheck, type Written } from "./replace.ts";
 import { present, realpathOrNearest, relativeInside, unmanagedError } from "./target.ts";
 
 const projectRelativePath = async (path: string): Promise<string> => {
@@ -48,11 +48,11 @@ export const writePathCopy = async (
   name: string,
   files: SkillFile[],
   copyPath: string,
-  managed: boolean,
-): Promise<string | undefined> => {
+  managed: boolean | PreviousCheck,
+): Promise<Written> => {
   const target = await pathCopyTarget(name, copyPath);
-  if (!managed) await refuseUnmanagedPathCopy(name, copyPath);
-  return replaceDir(target, files);
+  if (managed === false) await refuseUnmanagedPathCopy(name, copyPath);
+  return replaceDir(target, files, checkOf(managed));
 };
 
 export const removePathCopy = async (name: string, copyPath: string): Promise<void> =>

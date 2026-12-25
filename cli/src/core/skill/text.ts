@@ -24,6 +24,9 @@ let indexed: { text: string; starts: number[] } | undefined;
 
 export const lineAt = (text: string, index: number): number => {
   if (indexed?.text !== text) indexed = { text, starts: lineStarts(text) };
+  // Two scans of one file give equal copies of its text. Holding the current copy keeps the check
+  // above from comparing every character for each match.
+  indexed.text = text;
   return lineOf(indexed.starts, index) + 1;
 };
 

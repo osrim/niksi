@@ -10,12 +10,11 @@ import {
   rename,
   rm,
   symlink,
-  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { cacheSlot, createWorkDir, placeClone, sweepClones } from "./clone-cache.ts";
+import { cacheSlot } from "./clone-cache.ts";
 import { MODE_EXEC, MODE_FILE, MODE_SYMLINK } from "../skill/files.ts";
 import {
   cloneOrFetch,
@@ -49,6 +48,7 @@ const restoreEnv = captureEnv(
   "GIT_CONFIG_GLOBAL",
   "GIT_CONFIG_COUNT",
   "GIT_CONFIG_NOSYSTEM",
+  "GIT_SSH_COMMAND",
 );
 
 const commit = async (message: string): Promise<string> => {
@@ -112,6 +112,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  delete process.env.GIT_SSH_COMMAND;
   await rm(tmp, { recursive: true, force: true });
 }, 30_000);
 
@@ -208,11 +209,6 @@ test("a half-written clone is never read, even inside another repository", async
   expect(await headCommit(replacement, "main")).toBe(firstSha);
 });
 
-const age15Days = async (dir: string): Promise<void> => {
-  const then = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
-  await utimes(dir, then, then);
-};
-
 // Another nik run: it opens the source, says so, and reads the clone when told to go on.
 const otherRun = (repo: string, env: Record<string, string> = {}) => {
   const child = Bun.spawn(
@@ -239,56 +235,93 @@ const otherRun = (repo: string, env: Record<string, string> = {}) => {
   };
 };
 
-test("a sweep keeps a replaced clone that another run still reads, however old it looks", async () => {
+test("a clone that another run still reads survives its replacement", async () => {
   const reader = otherRun(remote);
   try {
     expect(await reader.line()).toBe("opened");
-    const { current, next } = await cacheSlot(remote);
-    const replacement = await createWorkDir(remote);
-    await age15Days(replacement);
-    await placeClone(replacement, next);
+    const { current } = await cacheSlot(remote);
+    await pointAtMissingRemote(current!);
 
-    await sweepClones();
+    expect(await cloneOrFetch(remote)).not.toBe(current!);
+
     reader.goOn();
     expect(await reader.line()).toBe(firstSha);
-
-    await reader.child.exited;
-    await sweepClones();
-    expect(await readdir(dirname(next))).toEqual([basename(next)]);
-    expect(current).not.toBe(next);
   } finally {
     reader.child.kill();
   }
 });
 
-test("a sweep keeps a clone that another run is still writing, however old it looks", async () => {
+// Stands in for ssh: runs `before`, then the remote command on this machine.
+const sshStub = async (name: string, before: string): Promise<string> => {
+  const path = join(tmp, "bin", name);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `#!/bin/sh\n${before}\nfor last; do :; done\nexec sh -c "$last"\n`);
+  await chmod(path, 0o755);
+  return path;
+};
+
+const sshUrl = (): string => `ssh://niksi-test.invalid${remote}`;
+
+test("a clone that another run is still writing survives a second run", async () => {
   const started = join(tmp, "started");
   const released = join(tmp, "released");
-  const ssh = join(tmp, "slow-ssh");
-  await writeFile(
-    ssh,
-    `#!/bin/sh\ntouch '${started}'\nwhile [ ! -f '${released}' ]; do sleep 0.05; done\nfor last; do :; done\nexec sh -c "$last"\n`,
+  const slow = await sshStub(
+    "slow-ssh",
+    `touch '${started}'\nwhile [ ! -f '${released}' ]; do sleep 0.05; done`,
   );
-  await chmod(ssh, 0o755);
-  const repo = `ssh://niksi-test.invalid${remote}`;
-  const writer = otherRun(repo, { GIT_SSH_COMMAND: ssh });
+  const writer = otherRun(sshUrl(), { GIT_SSH_COMMAND: slow });
   try {
     while (!(await Bun.file(started).exists())) await Bun.sleep(20);
-    const repos = join(process.env.XDG_CACHE_HOME!, "niksi", "repos");
-    const [unfinished] = await readdir(repos);
-    await age15Days(join(repos, unfinished!));
 
-    await sweepClones();
-    expect(await readdir(repos)).toEqual([unfinished!]);
+    process.env.GIT_SSH_COMMAND = await sshStub("ssh", "");
+    const clone = await cloneOrFetch(sshUrl());
+    expect(await readdir(dirname(clone))).toHaveLength(2);
 
     await writeFile(released, "");
     expect(await writer.line()).toBe("opened");
     writer.goOn();
     expect(await writer.line()).toBe(firstSha);
+    expect(await readdir(dirname(clone))).toEqual([basename(clone)]);
   } finally {
     await writeFile(released, "");
     writer.child.kill();
   }
+});
+
+test("a short network failure does not replace the cached clone", async () => {
+  const offline = join(tmp, "offline");
+  process.env.GIT_SSH_COMMAND = await sshStub(
+    "ssh",
+    `if [ -f '${offline}' ]; then rm '${offline}'; exit 255; fi`,
+  );
+  const clone = await cloneOrFetch(sshUrl());
+  const secondSha = await addSecondCommit();
+  await writeFile(offline, "");
+
+  expect(await cloneOrFetch(sshUrl())).toBe(clone);
+
+  expect(await Bun.file(offline).exists()).toBe(false);
+  expect(await headCommit(clone, "main")).toBe(secondSha);
+  expect(await readdir(dirname(clone))).toEqual([basename(clone)]);
+});
+
+test("a clone whose refs stay locked is replaced without another fetch", async () => {
+  const { log, ssh } = await fakeSsh();
+  process.env.GIT_SSH_COMMAND = ssh;
+  const clone = await cloneOrFetch(sshUrl());
+  const lock = join(clone, ".git", "refs", "remotes", "origin", "main.lock");
+  await mkdir(dirname(lock), { recursive: true });
+  await writeFile(lock, "");
+  const secondSha = await addSecondCommit();
+  await rm(log);
+
+  const replacement = await cloneOrFetch(sshUrl());
+
+  expect(replacement).not.toBe(clone);
+  expect(await headCommit(replacement, "main")).toBe(secondSha);
+  // 3 refused fetches and the new clone.
+  expect(await sshCalls(log)).toHaveLength(4);
+  expect(await Bun.file(lock).exists()).toBe(true);
 });
 
 const lookalikeSources = async (): Promise<{
@@ -613,13 +646,7 @@ test("an unreachable https clone falls back to the ssh address", async () => {
 // An ssh that records its arguments, then runs the remote command on this machine.
 const fakeSsh = async (): Promise<{ log: string; ssh: string }> => {
   const log = join(tmp, "ssh.log");
-  const ssh = join(tmp, "bin", "ssh");
-  await mkdir(join(tmp, "bin"));
-  await writeFile(
-    ssh,
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nfor last; do :; done\nexec sh -c "$last"\n`,
-  );
-  await chmod(ssh, 0o755);
+  const ssh = await sshStub("ssh", `printf '%s\\n' "$*" >> '${log}'`);
   await $`git -C ${remote} config uploadpack.allowFilter true`.quiet();
   return { log, ssh };
 };

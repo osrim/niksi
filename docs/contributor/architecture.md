@@ -71,11 +71,10 @@ cli/src/
 `core/source/clone-cache.ts` owns the folders under `~/.cache/niksi/repos`, and `cloneOrFetch` in `core/source/git.ts` fills them. Runs never wait for each other to clone or fetch:
 
 - A clone is written into a work directory of its own (`<key>.new-*`), then renamed into place. A run that loses the rename deletes its own copy and fetches into the winner's clone.
-- When a fetch into a clone fails, the new clone gets the next free name (`<key>.1`, `<key>.2`). The clone it replaces stays, because another run can still read it. The highest number is the current clone.
-- Git exits `1` when another run moved a ref during the fetch. `fetchClone` then fetches again, and doesn't count the source as unreachable.
-- `joinCache` runs once per process, before the first use of the cache. It sweeps, then holds a shared lock on `~/.cache/niksi/repos.lock` until the process ends. `core/source/file-lock.ts` takes the lock through `bun:sqlite`, and the system releases it when a process dies.
-- `sweepClones` deletes only under the exclusive lock, so never while another run uses the cache. When it can't have the lock, it leaves the cleanup to a later run. Cargo guards the cleanup of its cache the same way.
-- It deletes a work directory 2 weeks after it was made, and a replaced clone 2 weeks after its replacement was made. The age protects a run that holds no lock: `niksi` 0.5 and older, or a network drive without locks.
+- Git exits `1` when it can't update a ref, as when another run moves it during the fetch. `fetchClone` then fetches again, 3 times in all.
+- When a fetch into a clone fails, the run makes a new clone, which gets the next free name (`<key>.1`, `<key>.2`). The highest number is the current clone. When the failure was not about refs, the run first fetches into the old clone once more. If that works, the failure was a short one, and the run deletes its own copy.
+- A run deletes only the work directory it made itself. The replaced clones and the work directories of killed runs stay, because another run can still use them.
+- On a case-insensitive disk, branches that differ only in case share one ref file. When both move, Git refuses the fetch, and the source gets another clone.
 
 ## Scan
 
@@ -85,7 +84,7 @@ cli/src/
 
 `core/scan/judged-finding.ts` turns what a rule saw into its finding. A `JudgedRule` reports sightings: where each match and its command start, the severity before judgement, and the text to quote. The module puts them in text order, asks whether a prohibition governs the command, lowers a match in a comment or in demoted prose, picks the strongest, words the detail, and builds the match list that `update` compares. `newFindings` words its findings through the same module. The other rules, such as `embedded-secret`, judge no prose and word their own findings.
 
-In prose, `commandStarts` in `core/scan/command-start.ts` finds where the command around a match starts, for a rule that passes its command names.
+In prose, `commandStarts` in `core/scan/command-start.ts` finds where the command around a match starts, for a rule that passes its command names. `holderStart` in `core/scan/held-match.ts` does it for a rule that matches a path, a host, a variable, or a flag: it returns the command's start only when it can prove that all of the text up to the match is one command.
 
 A fence has two readings, and the scan needs both. `mapMarkdown` ends a fence at raw HTML, as a renderer does, so text after it isn't taken for code. `blockReadings` in `core/skill/text.ts` ignores raw HTML, because Claude Code runs a load-time block inside an HTML element. A line in the frontmatter can change how the body reads, so `blockReadings` reads the whole text and also the body alone, and a finding in either one counts.
 
@@ -125,12 +124,25 @@ Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFi
 
 `adopt` does not use `applySkill`. `core/install/unmanaged.ts` finds skill directories in agent skills directories that the lockfile does not record. `core/source/provenance.ts` reads where `gh skill` and `npx skills` say a skill came from, and `core/source/match.ts` compares the files with the past contents of that source from `Source.history`. `adoptSkill` in `core/install/adopt.ts` records an agent copy entry for the directories on disk. It writes a file only to replace the `SKILL.md` of a `gh skill` copy.
 
-`core/install/install-record.ts` owns `installed.json`, the record of what niksi last wrote in this checkout. `applySkill` and `adoptSkill` record a skill, and `removeInstalledSkill` forgets it, so every command that writes keeps the record true. A failed record write never fails the skill: a stale record only costs a question.
+`core/install/install-record.ts` owns `installed/<skill>.json`, the record of what niksi last wrote in this checkout. `applySkill` and `adoptSkill` record a skill, and `removeInstalledSkill` forgets it, so every command that writes keeps the record true. Each skill has its own file, so parallel runs need no lock.
 
-- `editedSkills` in `destination.ts` counts a skill as edited when its files match neither the lockfile nor the record. `install`, `update`, `remove`, and `disable` use it before they discard files. `modifiedSkills` compares with the lockfile alone, for `list`.
-- `removeLeftovers` in `leftovers.ts` removes what the lockfile dropped or disabled, for `install`. It runs after the restore question, so cancelling leaves everything in place, and before the restore.
+The record holds one proof for each directory and link that niksi wrote: its real path, its inode number and birth time, and the integrity of a directory. `replaceDir` and `linkSkill` return the identity of what they made. A place keeps its proof until niksi writes it again. A link that already works is left as it is and gets no proof.
 
-The record is untrusted input, because a repository can commit one. It never names a path to delete: `placementDirs` works out each path from the skill name and the placement, with the checks of the lockfile. A directory goes only when its inode number is in the record, its files match the recorded integrity, and it holds nothing that integrity skips. A link goes only when it leads to the skill's own canonical copy. A symlinked `.niksi`, `.niksi/skills`, or `installed.json` counts as no record.
+A new proof that can't be written never fails the skill, because it only costs a question. An old proof that can't be deleted does: `endProofs` runs before the lockfile entry of an adopted skill, or of a skill that is its own source, and throws when the record stays. Those files are the only copy.
+
+`directoryState` answers whether niksi wrote exactly the directory at one path, and whether it is unchanged. `wroteLink` answers whether niksi made a link. Both look at what is on disk now, never at what the record says it is. They are the only answers that let niksi replace or remove something without a question:
+
+- `editedSkills` in `destination.ts` counts a skill as edited when a directory differs from the lockfile and is not `unchanged`. `install`, `update`, `remove`, and `disable` use it before they discard files. `modifiedSkills` compares with the lockfile alone, for `list`.
+- `install` sets `keepEdits` on the destination of each skill it did not ask about. `replaceDir` then checks the old directory again after it moved it aside, and puts it back when it changed.
+- `removeLeftovers` in `leftovers.ts` cleans up what the lockfile dropped or disabled, for `install`. It runs after the restore question, so cancelling leaves everything in place, and before the restore.
+
+`removeLeftovers` removes two kinds of thing: a canonical copy, and the links that niksi made to it. It keeps the whole skill and says why when there is a copy, an edit, a link without a proof, or a skill whose local source is in the canonical copy. `linksInto` finds the links in the skills directories of both scopes, also through another link. The canonical copy moves aside first and is checked there. Then each link goes, after its own check. A mismatch or an error puts the canonical copy back, so the links that are left still work. The record goes last. A later run that finds a moved item (`.<skill>.niksi-*/old`) names it and touches nothing.
+
+The device number is not part of a proof, because it changes with the order in which disks mount. Git leaves it out of its index check for a similar reason (`USE_STDEV` in `statinfo.c`). Without a birth time there is no proof.
+
+The record is untrusted input, because a repository can commit one. It never names a path to delete: each path comes from the skill name, and the recorded path is only compared with it. A symlinked `.niksi`, `.niksi/skills`, `.niksi/installed`, or record file counts as no record. A file in an unknown format is never written or deleted. Neither is a record of the other scope, because `NIKSI_HOME` can make both scopes use one folder.
+
+`refuseForeignLinks` in `apply.ts` refuses to replace a broken link into niksi's folder that niksi did not make.
 
 `core/install/apply.ts` refuses unmanaged targets and ensures that a store entry exists. It then applies the destination's placement.
 
@@ -147,6 +159,7 @@ Canonical copies, agent copies, and path copies are written by `replaceDir` in `
 - A failure while the files are written leaves the old directory untouched.
 - A failure while the new directory is moved into place moves the old one back. If that also fails, the error names the work directory that holds the old files.
 - A failed new install leaves no directory at the target.
+- niksi never puts the old directory or link back over something that took its place meanwhile. `putBack` uses calls that fail when the path exists, and the error names the work directory instead.
 - When the work directory cannot be removed after a replacement, the replacement still counts. `applySkill` returns the path, and `land` reports it as a warning. When a later placement of the same skill fails, `applySkill` throws a `PlacementError` that carries the paths, and `land` still reports them.
 
 The guarantee covers one directory. `applySkill` records the new integrity only after every placement of the skill is written. When a later placement fails, earlier placements keep the new files and the lockfile entry keeps the old integrity. `land` continues with the next item and writes the lockfile. Links, the store, and the lockfile are not part of this guarantee. Neither are crash recovery and concurrent writers.

@@ -168,10 +168,20 @@ const printCounts = (report: RunReport): void => {
 type KeptLeftover = Extract<Leftover, { paths: string[] }>;
 
 const KEPT_LEFTOVER = {
+  copied: { noun: "copied skill", why: "Delete it yourself if you do not need it" },
   edited: { noun: "edited skill", why: "Delete it yourself if you do not need the edits" },
   "not-created": {
     noun: "skill",
-    why: "niksi has no record of creating these files. Delete them yourself if you do not need them",
+    why: "niksi has no record of creating it. Delete it yourself if you do not need it",
+  },
+  linked: {
+    noun: "skill",
+    why: "niksi has no record of making these links to it. Delete them if you do not need the skill, and run `nik install` again",
+  },
+  source: { noun: "skill", why: "These skills are read from its folder" },
+  interrupted: {
+    noun: "skill",
+    why: "An interrupted run left its files here. Move them back or delete them",
   },
 } as const;
 
@@ -186,7 +196,7 @@ const printLeftovers = (leftovers: Leftover[]): void => {
       );
     const removed = group.filter(({ kind }) => kind === "removed");
     if (removed.length > 0) log.info(line("Removed", "skill", removed));
-    for (const kind of ["edited", "not-created"] as const) {
+    for (const kind of Object.keys(KEPT_LEFTOVER) as KeptLeftover["kind"][]) {
       const kept = group.filter((skill): skill is KeptLeftover => skill.kind === kind);
       if (kept.length === 0) continue;
       const { noun, why } = KEPT_LEFTOVER[kind];

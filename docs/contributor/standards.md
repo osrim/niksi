@@ -84,6 +84,10 @@ No rule may report `critical` on the benign corpus in `cli/testdata/benign-skill
 
 A pattern rule may list `keywords`: literal strings that every match contains, ignoring case. A file without any keyword skips the rule, so a keyword list must never change a finding. The fixture test checks this on every fixture and the benign corpus.
 
+A pattern rule whose severity depends on the text around a match is a `Judge` in `rules.ts`. It works in steps: read the file in the first, the line in the second, and only the match in the last, which runs once per match.
+
+The fixture test repeats the first fire case of each rule and fails when the scan time grows faster than the input. Put a case first that matches again each time it repeats, or list the rule in `MATCH_ONCE`.
+
 External audit services are an extra gate input, never a replacement for these rules.
 
 ## Supply chain

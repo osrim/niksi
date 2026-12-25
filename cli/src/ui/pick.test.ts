@@ -277,6 +277,19 @@ const printedLines = (listing: Listing): string[] => {
 };
 
 describe("printSkills", () => {
+  test("a name longer than the terminal stays in one piece", () => {
+    const { isTTY, columns } = process.stdout;
+    Object.assign(process.stdout, { isTTY: true, columns: 40 });
+    const output = captureOutput();
+    try {
+      printSkills([{ skill: skill({ name: "a".repeat(60), description: "Plan." }) }]);
+      expect(output.stdout()).toContain(`│    ${"a".repeat(60)}  Plan.\n`);
+    } finally {
+      output.restore();
+      Object.assign(process.stdout, { isTTY, columns });
+    }
+  });
+
   const shells = ["sh", "bash", "zsh"].filter((name) => Bun.which(name) !== null);
 
   test.each(shells.flatMap((shell) => ["", "my kit"].map((root) => ({ shell, root }))))(

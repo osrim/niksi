@@ -130,7 +130,7 @@ export const skillRows = (
 // A skill that no pasted word selects gets no row, so each row is safe to paste.
 export const printSkills = (rows: PickerRow[]): void => {
   const typable = rows.filter((row) => isTypable(row.skill.selector));
-  if (typable.length > 0) log.message(skillRows(typable));
+  if (typable.length > 0) log.rows(skillRows(typable));
   const untypable = untypableLines(rows.map((row) => row.skill.selector));
   if (untypable.length > 0) log.info(untypable);
 };

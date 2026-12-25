@@ -60,7 +60,7 @@ When a skill mentions a name that several skills in the source share, the depend
 
 `niksi` rejects plain `http://` URLs, URLs that carry a username or password, and any coordinate that contains `#`.
 
-- Without skill names, `add` opens a [picker](#pickers). A source with one skill skips the picker. Without a terminal, `add` prints the names and descriptions instead, and exits `2`. See [List the skills in a source](#list-the-skills-in-a-source).
+- Without skill names, `add` opens a [picker](#pickers). A source with one skill skips the picker. Without a terminal, `add` prints the names and descriptions in place of the picker, and exits `2`. A question before the picker, such as the one about a local directory outside the project, stops the run first. `--list` always prints them. See [List the skills in a source](#list-the-skills-in-a-source).
 - `--all` selects every skill in the source.
 - When a forge URL names a directory, `add` searches only that directory.
   `https://github.com/o/r/tree/main/plugins/x` searches `plugins/x`.

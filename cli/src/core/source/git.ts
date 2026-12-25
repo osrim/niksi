@@ -1,4 +1,5 @@
 import { rm } from "node:fs/promises";
+import { createLimit } from "../limit.ts";
 import { cacheSlot, createWorkDir, placeClone } from "./clone-cache.ts";
 
 export interface GitResult {
@@ -36,7 +37,18 @@ const readText = async (
   return text + decoder.decode();
 };
 
-export const git = async (
+// Each process takes several file descriptors, and macOS allows a shell 256 by default.
+const oneOfFew = createLimit(8);
+
+export const git = (
+  args: string[],
+  cwd?: string,
+  env?: Record<string, string>,
+  input?: string | Buffer,
+  onErr?: (text: string) => void,
+): Promise<GitResult> => oneOfFew(() => runGit(args, cwd, env, input, onErr));
+
+const runGit = async (
   args: string[],
   cwd?: string,
   env?: Record<string, string>,

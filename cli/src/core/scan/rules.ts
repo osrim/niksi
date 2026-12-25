@@ -6,7 +6,7 @@ import { lineAt, lineWindow, type Fence } from "../skill/text.ts";
 import { fileName } from "./archive.ts";
 import { base64Exec } from "./base64-exec.ts";
 import { combine, nearest } from "./combine.ts";
-import { clauseStarts } from "./command-start.ts";
+import { clauseStarts, commandStarts } from "./command-start.ts";
 import { credentialDisclosure } from "./credential-disclosure.ts";
 import { credentialPaths } from "./credential-paths.ts";
 import { confusableHost } from "./confusable-host.ts";
@@ -534,6 +534,8 @@ interface PatternRule {
   pattern: RegExp;
   // Every match holds one of these, ignoring case, so a file without any skips the pattern.
   keywords?: readonly string[];
+  // The match is an option of one of these commands, so a prohibition of the command governs it.
+  isCommand?: (word: string) => boolean;
 }
 
 const lineAround = (text: string, index: number): string => {
@@ -576,6 +578,9 @@ const settingsSeverity: Judge = (match, { text, isEntry }) => {
   return isEntry && line.opensWithWrite(match.index) ? "critical" : "warn";
 };
 
+// Claude Code, and the package runners that start it.
+const RUNS_CLAUDE = /^(?:claude(?:-code)?|npx|bunx|pnpx)$/u;
+
 export const PATTERN_RULES: PatternRule[] = [
   {
     rule: "exfil-domain",
@@ -602,6 +607,7 @@ export const PATTERN_RULES: PatternRule[] = [
     severity: "critical",
     pattern: /--dangerously-skip-permissions/gu,
     keywords: ["dangerously-skip-permissions"],
+    isCommand: (word) => RUNS_CLAUDE.test(commandName(word)),
   },
   {
     rule: "env-secrets",
@@ -620,25 +626,27 @@ const KEYWORDS = new Map(
 export const keywordMiss = ({ rule }: PatternRule, text: string): boolean =>
   KEYWORDS.get(rule)?.test(text) === false;
 
-const patternRule = ({ severity, pattern }: PatternRule): JudgedRule => {
+const patternRule = ({ severity, pattern, isCommand }: PatternRule): JudgedRule => {
   const judge = typeof severity === "function" ? severity : () => severity;
   return {
     comments: "kept",
     counts: "matches",
-    sightings: (file) =>
-      [...file.text.matchAll(pattern)].flatMap((match) => {
+    sightings: (file) => {
+      const startOf = isCommand ? commandStarts(file, isCommand, true) : (index: number) => index;
+      return [...file.text.matchAll(pattern)].flatMap((match) => {
         const judged = judge(match, file);
         if (!judged) return [];
         return [
           {
             severity: judged,
             index: match.index,
-            command: match.index,
+            command: startOf(match.index),
             quote: { text: match[0].trim(), at: 0 },
             compared: lineWindow(file.text, match.index),
           },
         ];
-      }),
+      });
+    },
   };
 };
 

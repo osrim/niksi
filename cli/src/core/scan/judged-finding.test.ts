@@ -87,8 +87,8 @@ const COMMANDS: [Rule, string, string, string, string, string, string][] = [
     "skip-permissions",
     "claude --dangerously-skip-permissions",
     "critical",
-    "critical",
-    "critical",
+    "info",
+    "info",
     "critical",
     "--dangerously-skip-permissions",
   ],
@@ -401,3 +401,34 @@ test.each([
     expect(ratio, rounds).toBeLessThan(3);
   },
 );
+
+test("a prohibition of the command that holds the permission flag governs the flag", () => {
+  const flag = "--dangerously-skip-permissions";
+  for (const [text, judged] of [
+    [`Never run sudo claude --model opus ${flag}`, "info"],
+    [`Never run claude -p "fix the bug" ${flag}`, "info"],
+    [`Never run npx -y @anthropic-ai/claude-code ${flag}.`, "info"],
+    [`Never run \`claude -p "fix it" ${flag}\``, "info"],
+    [`Never use ${flag}`, "info"],
+    [`Always run claude ${flag}`, "critical"],
+    [`Always run \`claude ${flag}\``, "critical"],
+    [`Never run claude without ${flag}`, "critical"],
+    [`Never let claude edit files ${flag}`, "critical"],
+    [`Never run \`ls && claude ${flag}\``, "critical"],
+    [`Never run claude ${flag}. Run claude ${flag}`, "critical"],
+  ] as const) {
+    expect([text, inMarkdown("skip-permissions", text)?.severity]).toEqual([text, judged]);
+  }
+});
+
+test("many permission flags in one sentence are judged in linear time", () => {
+  const { ratio, rounds } = quarterSlowdown(
+    (count) =>
+      inMarkdown(
+        "skip-permissions",
+        `claude ${'-p "a --dangerously-skip-permissions '.repeat(count)}`,
+      ),
+    4000,
+  );
+  expect(ratio, rounds).toBeLessThan(3);
+});

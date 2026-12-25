@@ -9,6 +9,7 @@ const OPENS_CLAUSE = /^(?:["'`*_]*\(|[-\u{2013}\u{2014}]+$)/u;
 const ENDS_CLAUSE = /[.,:;!?)][\]"'`*_]*$/u;
 const PROHIBITS = /^(?:never|not|don't|avoid|refuses?)$/iu;
 const FLAG_OR_REDIRECT = /^(?:-|\d*[<>]|&>)/u;
+const FLAG = /^["'`]?-/u;
 const PATH = /["'`]?[\w.~/-]*/uy;
 
 // The number of the clause that holds each word, counted on from `clause`, and the number for a word
@@ -49,13 +50,35 @@ interface Word {
   head: number;
 }
 
+// The commands a rule looks for.
+interface Commands {
+  isCommand: (word: string) => boolean;
+  // Whether a command reaches past the values of its options, as in `claude -p "fix it" --flag`.
+  optionValues?: boolean;
+}
+
+// The indexes of the words that are the value of the flag before them. A quoted value can have more
+// than one word.
+const valuesOf = (words: readonly string[]): Set<number> => {
+  const values = new Set<number>();
+  let quote: string | undefined;
+  for (const [i, word] of words.entries()) {
+    if (quote === undefined && (!FLAG.test(words[i - 1] ?? "") || FLAG.test(word))) continue;
+    values.add(i);
+    const opened: string | undefined = quote ?? /^["']/u.exec(word)?.[0];
+    const closes = opened !== undefined && word.endsWith(opened) && (quote ?? word) !== opened;
+    quote = closes ? undefined : opened;
+  }
+  return values;
+};
+
 // `bash` in `bash -i >& /dev/tcp/…` and `sudo` in `sudo dd` start the command of the word after
 // them: only flags and redirects may stand between. `echo` in `echo x | base64 -d` starts the
 // command of the word after the pipe.
 const readWords = (
   text: string,
   { commands }: Statement,
-  isCommand: (word: string) => boolean,
+  { isCommand, optionValues = false }: Commands,
 ): Word[] => {
   const read: Word[] = [];
   let clause = 0;
@@ -67,6 +90,7 @@ const readWords = (
     clause = next;
     // For each word, the last one before it that is not a flag or a redirect.
     const holders = [feeder];
+    const values = optionValues ? valuesOf(words) : undefined;
     feeder = -1;
     for (const [i, word] of words.entries()) {
       const at = first + i;
@@ -84,7 +108,8 @@ const readWords = (
         pathEnd: PATH.test(text) ? PATH.lastIndex : starts[i]!,
         head: joins ? read[holder]!.head : first + start,
       });
-      holders.push(FLAG_OR_REDIRECT.test(word) ? (i === 0 ? -1 : holders[i]!) : at);
+      const passes = FLAG_OR_REDIRECT.test(word) || values?.has(i);
+      holders.push(passes ? (i === 0 ? -1 : holders[i]!) : at);
       if (leads) feeder = at;
     }
   }
@@ -106,10 +131,11 @@ const wordAt = (words: Word[], place: number): Word | undefined =>
 export const commandStarts = (
   file: TextFile,
   isCommand: (word: string) => boolean,
+  optionValues = false,
 ): ((index: number, end?: number) => number | undefined) => {
   const known = new Map<Statement, { words: Word[]; prohibits: number }>();
   const read = (statement: Statement): { words: Word[]; prohibits: number } => {
-    const words = readWords(file.text, statement, isCommand);
+    const words = readWords(file.text, statement, { isCommand, optionValues });
     const prohibits = words.find(({ text }) => PROHIBITS.test(bare(text)))?.index ?? Infinity;
     return { words, prohibits };
   };

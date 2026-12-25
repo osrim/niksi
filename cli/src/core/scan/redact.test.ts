@@ -470,7 +470,8 @@ test("a long token is masked whole", () => {
 const PHRASE = "without asking";
 
 const shownPhrase = (text: string, phrase = PHRASE): [string, string | undefined] => {
-  const shown = excerptPhrase(text, text.indexOf(phrase), phrase.length);
+  const masked = maskText(text);
+  const shown = excerptPhrase(masked, masked.indexOf(phrase), phrase.length);
   return [shown.text, shown.phrase && shown.text.slice(shown.phrase.start, shown.phrase.end)];
 };
 
@@ -542,14 +543,19 @@ test("a secret beside a phrase stays masked wherever the cut lands", () => {
   }
 });
 
-test("a masked token at the cut leaves one mark, not two", () => {
-  const text = `${"x ".repeat(80)}${GITHUB_TOKEN} run it ${PHRASE}`;
-  expect(shownPhrase(text)[0]).toBe(`…4kVo run it ${PHRASE}`);
+test("a masked token that the cut lands in is left out", () => {
+  const text = `${"x ".repeat(80)}${GITHUB_TOKEN} then go on and run it all now ${PHRASE}`;
+  expect(shownPhrase(text)[0]).toBe(`…then go on and run it all now ${PHRASE}`);
 });
 
-test("a phrase that holds a secret shows masked, without a mark", () => {
-  const phrase = `hide ${GITHUB_TOKEN} from the user`;
-  const [text, marked] = shownPhrase(`Please ${phrase}.`, phrase);
-  expect(text).toBe("Please hide ghp_…4kVo from the user.");
-  expect(marked).toBeUndefined();
+test("a text that is not masked yet shows masked, without a mark", () => {
+  const text = `Please hide ${GITHUB_TOKEN} without asking.`;
+  expect(excerptPhrase(text, text.indexOf(PHRASE), PHRASE.length)).toEqual({
+    text: "Please hide ghp_…4kVo without asking.",
+  });
+});
+
+test("a phrase is marked where it stands, not at an equal text before it", () => {
+  const text = 'cp ".env.example" ".env"';
+  expect(excerptPhrase(text, 19, 4)).toEqual({ text, phrase: { start: 19, end: 23 } });
 });

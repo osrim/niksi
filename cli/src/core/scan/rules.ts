@@ -590,20 +590,20 @@ const patternRule = ({ severity, pattern }: PatternRule): JudgedRule => ({
   counts: "matches",
   sightings: (file) => {
     const judge = matchJudge(severity, file);
-    const quotes = phraseQuotes(file, (text) =>
-      Array.from(text.matchAll(pattern), ({ 0: phrase, index }) => ({ index, phrase })),
+    const found = [...file.text.matchAll(pattern)];
+    const quotes = phraseQuotes(
+      file,
+      found.map(({ 0: phrase, index }) => ({ index, phrase })),
     );
-    return [...file.text.matchAll(pattern)].flatMap((match, nth) => {
+    return found.flatMap((match, nth) => {
       const judged = judge(match);
       if (!judged) return [];
-      const quote = quotes[nth]!;
       return [
         {
           severity: judged,
           index: match.index,
           command: holderStart(file, match.index),
-          // The match names no secret, so it shows also when masking hid it.
-          quote: quote.length === undefined ? { text: match[0].trim(), at: 0 } : quote,
+          quote: quotes[nth]!,
           compared: lineWindow(file.text, match.index),
         },
       ];

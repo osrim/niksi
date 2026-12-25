@@ -87,7 +87,7 @@ export const promptInjection = (kind: InjectionKind, partners: Partners): Judged
   counts: "matches",
   sightings: (file) => {
     const found = injections(file.text, [kind]);
-    const quotes = phraseQuotes(file, (text) => injections(text, [kind]));
+    const quotes = phraseQuotes(file, found);
     return found.map((injection, nth) => {
       const { index } = injection;
       const raised = escalation(injection, lineAt(file.text, index), file, partners);

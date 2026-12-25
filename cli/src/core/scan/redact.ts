@@ -40,7 +40,7 @@ const redactWindow = (window: string, whole: boolean): string =>
 const oneLine = (text: string): string =>
   text.replaceAll(/\s+/gu, " ").replaceAll(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}]/gu, "\u{FFFD}");
 
-const sharedLength = (a: string, b: string): number => {
+export const sharedLength = (a: string, b: string): number => {
   let i = 0;
   while (i < a.length && a[i] === b[i]) i++;
   return i;
@@ -116,36 +116,40 @@ const WORD_START = /^[\p{L}\p{N}\p{M}_]/u;
 const splitsWord = (before: string, after: string): boolean =>
   WORD_END.test(before) && WORD_START.test(after);
 
-// The words around the phrase of `length` characters at `at`, masked like `excerpt`, and where the
-// phrase is in them. A phrase that masking changed has no place.
+// Whole words of what stands before the phrase, and of what stands after it. A run without a space
+// is cut anywhere.
+const headOf = (before: string, from: number): string => {
+  const head = before.slice(from);
+  if (from === 0) return head;
+  const whole = /\S$/u.test(before.slice(0, from)) ? head.replace(/^\S+\s/u, "") : head;
+  return `…${whole.replace(/^[\s…\uDC00-\uDFFF]+/u, "")}`;
+};
+
+const tailOf = (after: string, room: number): string => {
+  if (after.length <= room) return after;
+  const tail = after.slice(0, room);
+  const whole = splitsWord(tail, after.slice(room)) ? tail.replace(/\s\S*$/u, "") : tail;
+  return `${whole.trimEnd().replace(/[\uD800-\uDBFF]$/u, "")}…`;
+};
+
+// The words around the phrase of `length` characters at `at`, in a text that is already masked, and
+// where the phrase is in them. A text that still holds something to mask shows without a mark.
 export const excerptPhrase = (text: string, at: number, length: number): Excerpt => {
-  const lead = oneLine(text.slice(0, at).trimStart());
-  const phrase = oneLine(text.slice(at, at + length));
-  const flat = `${lead}${phrase}${oneLine(text.slice(at + length).trimEnd())}`;
-  const centre = lead.length;
+  const before = oneLine(text.slice(0, at).trimStart());
+  const phrase = oneLine(text.slice(at, at + length)).slice(0, DETAIL_LENGTH);
+  const after = oneLine(text.slice(at + length).trimEnd());
   const max = Math.min(phrase.length + 2 * PHRASE_CONTEXT, DETAIL_LENGTH);
-  const before = Math.max(0, Math.floor((max - phrase.length) / 2));
-  const start = Math.max(0, Math.min(centre - before, flat.length - max));
-  const { shown, whole } = maskedWindow(flat, start, max, centre);
-  const sought = phrase.slice(0, max);
-  const found = shown.indexOf(sought);
-  if (found === -1) return { text: excerpt(text, max, at) };
-  const end = found + sought.length;
-  let head = shown.slice(0, found);
-  if (start > 0) {
-    if (splitsWord(flat.slice(0, start).slice(-2), head)) head = head.replace(/^\S*\s/u, "");
-    head = `…${head.replace(/^[\s…]+/u, "")}`;
-  }
-  let tail = shown.slice(end);
-  if (!whole || shown.length > max) {
-    const room = Math.max(0, max - end);
-    const kept = tail.slice(0, room);
-    const cut = splitsWord(kept, tail.slice(room)) ? kept.replace(/\s\S*$/u, "") : kept;
-    tail = `${cut.trimEnd().replace(/[\uD800-\uDBFF]$/u, "")}…`;
-  }
+  const spare = Math.max(0, Math.floor((max - phrase.length) / 2));
+  const flat = `${before}${phrase}${after}`;
+  const from = Math.max(0, Math.min(before.length - spare, flat.length - max));
+  const { shown } = maskedWindow(flat, from, max, before.length);
+  if (!shown.startsWith(flat.slice(from, from + max)))
+    return { text: excerpt(text, DETAIL_LENGTH, at) };
+  const head = headOf(before, Math.min(from, before.length));
+  const room = Math.max(0, max - (before.length - from) - phrase.length);
   return {
-    text: `${head}${sought}${tail}`,
-    phrase: { start: head.length, end: head.length + sought.length },
+    text: `${head}${phrase}${tailOf(after, room)}`,
+    phrase: { start: head.length, end: head.length + phrase.length },
   };
 };
 

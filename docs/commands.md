@@ -911,23 +911,15 @@ nik update --source local --yes
 git diff --quiet niksi-lock.json || git commit -m "chore: record skill integrity" niksi-lock.json
 ```
 
-To open a pull request for updates, write a report and use it as the body. Without `--dangerous-skip-critical-approval`, a skill with critical findings stays at its recorded revision and the command exits `3`. The same goes for a skill that the policy in `niksi.json` blocks. The report lists it under **Needs a person**. When a skill fails, for example because its source is gone, the command exits `1` and the report lists the skill under **Not updated**. The pull request still carries the other updates:
+To open a pull request for updates on GitHub, use [update mode of the action](ci.md#get-pull-requests-for-skill-updates). On another CI system, write a report and use it as the body:
 
 ```sh
-report="$(mktemp)"
-status=0
-nik update --all --yes --report "$report" || status=$?
-[ -s "$report" ] || exit "$status"
-git diff --quiet niksi-lock.json && exit "$status"
-git switch -c skill-updates
-git add -A
-git commit -m "chore: update skills"
-git push -u origin skill-updates
-gh pr create --title "chore: update skills" --body-file "$report"
-exit "$status"
+nik update --all --yes --report ../skill-updates.md
 ```
 
-The report is written outside the repository, so `git add -A` does not commit it. A changed skill whose upstream revision is inside the [cooldown](#cooldown) waits for a later run, and the report lists it under **Not updated**. The script ends with the exit code of `nik update`, so the job fails when a skill failed or needs a person, also after it opened the pull request. It opens none when nothing changed, or when `nik update` stopped before it wrote the report.
+- The exit code is `1` when a skill failed, and `3` when a skill needs a person. The other skills are updated in both cases, so open the pull request first, then fail the job with that code.
+- Commit `niksi-lock.json` and the copies of the skills that the report lists under **Updated**. A write that failed can leave a changed copy behind, so don't commit everything with `git add -A`.
+- Open no pull request when the report has no **Updated** section, or when there is no report.
 
 ## Exit codes
 

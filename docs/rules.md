@@ -60,7 +60,7 @@ What matches: [Text patterns](security-scan.md#text-patterns).
 
 ## binary
 
-The skill holds a file that is not plain text, or a text file with NUL bytes, which an editor can show differently from what an agent reads. The scan cannot tell what a binary file does.
+The skill holds a file that is not plain text, or a text file with NUL bytes, which an editor can show differently from what an agent reads. The scan cannot tell what a binary file does. When the content is a program, the finding names its format, such as `(ELF executable)`, whatever the file is called and with or without the executable bit. `not a real .ttf` means that the content is not what the extension says.
 
 Normal for images and fonts. Check what any other file is, and does.
 
@@ -342,7 +342,7 @@ What matches: [Load-time execution](security-scan.md#load-time-execution).
 
 ## misleading-extension
 
-The content of the file is not what its name says, such as a program named `logo.png`, or a PNG named `photo.jpg`.
+The content of the file is not what its name says, such as a program named `logo.png`, a PNG named `photo.jpg`, or a TrueType font named `a.woff`.
 
 Normal for a renamed image. Check that the file is not a program.
 

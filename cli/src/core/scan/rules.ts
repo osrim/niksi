@@ -16,7 +16,13 @@ import { embeddedSecrets } from "./embedded-secret.ts";
 import { invalidEncoding } from "./encoding.ts";
 import { escapedInvisibles } from "./escaped-invisible.ts";
 import { EXFIL_HOST } from "./exfil-host.ts";
-import { ARCHIVE_EXTS, contentDiffers, isMedia, misleadingExtension } from "./file-signature.ts";
+import {
+  ARCHIVE_EXTS,
+  contentDiffers,
+  isMedia,
+  misleadingExtension,
+  programFormat,
+} from "./file-signature.ts";
 import { holderStart } from "./held-match.ts";
 import { hiddenHtml } from "./hidden-html.ts";
 import { invisibleCharacters } from "./invisible.ts";
@@ -76,9 +82,12 @@ const fileTypeDetail = (rule: FileTypeRule): string => `${rule} file`;
 
 const fileTypeFinding = (rule: FileTypeRule, file: SkillFile): RawFinding => {
   const type = fileTypeDetail(rule);
-  const detail = contentDiffers(file)
-    ? `${type}, not a real ${extname(file.path).toLowerCase()}`
-    : type;
+  const program = rule === "executable" ? undefined : programFormat(file);
+  const detail = program
+    ? `${type} (${program})`
+    : contentDiffers(file)
+      ? `${type}, not a real ${extname(file.path).toLowerCase()}`
+      : type;
   return finding(rule, { severity: "warn", file: file.path, detail });
 };
 

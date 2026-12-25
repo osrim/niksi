@@ -85,7 +85,7 @@ When two or more files in one directory get the same `binary`, `archive`, or `ex
     54 binary files in data/ (list them with --verbose)
 ```
 
-A critical finding never folds. A file that also has another finding keeps that finding on its own line. A file whose content does not match its extension also stays on its own, as in `data/logo.ttf  binary file, not a real .ttf`. `nik audit` folds the same lines. `--verbose`, `Read files…`, `nik audit --json`, and `nik update --report` list every file.
+A critical finding never folds. A file that also has another finding keeps that finding on its own line. A program stays on its own, also without the executable bit, as in `data/tool.bin  binary file (ELF executable)`. So does a file whose content does not match its extension, as in `data/logo.ttf  binary file, not a real .ttf`. `nik audit` folds the same lines. `--verbose`, `Read files…`, `nik audit --json`, and `nik update --report` list every file.
 
 `update` shows the change in place of the files. A changed skill's line or block starts with its name and revision range, then its changed lines under each file name. A change of more than 10 lines, or of more than 4,000 characters, shows its diff stat instead, each changed file with its line counts, and says how to read the diff. A file that is new, deleted, renamed, or binary, or whose executable bit changed, says so after its name. Secrets in these lines and in file names are [masked](#masked-secrets). A space at the end of a changed line shows as `·`. When only files that `niksi` does not install changed, the change reads `No file changes.` A skill with no new warn or critical finding adds its `info` line to the range, as in `alpha: v1.0.0 → v1.1.0, no findings` or `bravo: v1.0.0 → v1.1.0, no new findings, 2 findings unchanged since install`, and gets no question. A flagged skill's block then lists every new warn and critical finding in the form above, its `info` line, and the count of unchanged findings, with no frontmatter values and no file list. Skills whose revision moved without file changes fold into one line, as in `No file changes: bravo, charlie`.
 
@@ -114,7 +114,7 @@ A file is text when its extension is `.md`, `.txt`, `.sh`, `.bash`, `.zsh`, `.py
 | Symlink that points outside the skill directory | `critical` |
 | Symlink inside the skill directory | `warn` |
 | Text file that contains a NUL byte | `critical` |
-| Executable that does not start with `#!`, binary, or archive file | `warn` |
+| Executable that does not start with `#!`, binary, or archive file. For a binary or an archive, the finding names an ELF, Mach-O, or PE executable by its content, and says when the content does not match the extension. | `warn` |
 | Executable that starts with `#!`. The scan reads its text. | `info` |
 | Binary PNG, JPEG, GIF, WebP, PDF, WOFF, WOFF2, TTF, OTF, or ICO file whose first bytes match its extension | `info` |
 | `SKILL.md` that is not UTF-8. The finding names the byte offset of the first invalid sequence. | `critical` |

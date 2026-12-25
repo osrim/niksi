@@ -10,10 +10,22 @@ export default [
     fire: [{ severity: "warn", detail: "binary file" }],
   },
   {
+    name: "a program without the executable bit",
+    path: "data.bin",
+    content: new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00]),
+    fire: [{ severity: "warn", detail: "binary file (ELF executable)" }],
+  },
+  {
+    name: "a Mach-O program without an extension",
+    path: "bin/tool",
+    content: new Uint8Array([0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00]),
+    fire: [{ severity: "warn", detail: "binary file (Mach-O executable)" }],
+  },
+  {
     name: "a media extension on other bytes",
     path: "assets/logo.png",
     content: new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x00]),
-    fire: [{ severity: "warn", detail: "binary file, not a real .png" }],
+    fire: [{ severity: "warn", detail: "binary file (ELF executable)" }],
   },
   {
     name: "a JPEG named as a PNG",

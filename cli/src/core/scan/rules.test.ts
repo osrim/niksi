@@ -70,12 +70,12 @@ test("a file that is not what its extension says does not share its detail with 
     .filter(({ rule }) => rule !== "misleading-extension")
     .map((f) => [f.file, f.detail]);
   expect(details).toEqual([
-    ["a/x.7z", "archive file, not a real .7z"],
+    ["a/x.7z", "archive file (ELF executable)"],
     ["a/x.ttf", "executable file, not a real .ttf"],
-    ["a/x.ttf", "binary file, not a real .ttf"],
+    ["a/x.ttf", "binary file (ELF executable)"],
     ["a/y.7z", "archive file"],
     ["a/y.bin", "executable file"],
-    ["a/y.bin", "binary file"],
+    ["a/y.bin", "binary file (ELF executable)"],
   ]);
 });
 

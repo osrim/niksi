@@ -141,6 +141,11 @@ export const misleadingExtension = (
   return undefined;
 };
 
+export const programFormat = (file: SkillFile): Format | undefined => {
+  const format = sniff(file.content);
+  return format && BINARY_EXECUTABLES.has(format) ? format : undefined;
+};
+
 // Wider than `misleadingExtension`: also a `.png` with unknown bytes, or a PNG named `.mp3`.
 export const contentDiffers = (file: SkillFile): boolean => {
   if (misleadingExtension(file)) return true;

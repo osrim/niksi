@@ -169,6 +169,17 @@ test("54 unknown binaries take one line, are not listed again, and keep their co
   ]);
 });
 
+test("a program without the executable bit stays visible next to a fold", () => {
+  const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x00]);
+  const program = (path: string) => ({ path, content: elf, mode: MODE_FILE });
+  const text = review("india", [...bins(9), program("data/x.bin"), program("data/y.bin")]);
+
+  expect(text).toContain("\n11 warn findings\n");
+  expect(text).toContain("\n    9 binary files in data/ (");
+  expect(text).toContain("\n    data/x.bin  binary file (ELF executable)\n");
+  expect(text).toContain("\n    data/y.bin  binary file (ELF executable)\n");
+});
+
 test("a file with the wrong content stays visible next to a fold", () => {
   const fake = { path: "data/fake.ttf", content: Buffer.from([0, 9]), mode: MODE_FILE };
   const text = review("india", [file("SKILL.md", "---\nname: india\n---\n"), ...bins(9), fake]);

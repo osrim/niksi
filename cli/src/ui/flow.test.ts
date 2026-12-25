@@ -164,7 +164,8 @@ test("fetches a batch of many skills from one partial clone", async () => {
   const listing = await openRevision(source, rev);
   expect(listing.offered.map((skill) => skill.name)).toEqual(names);
 
-  const fetched = await fetchSkillFiles(listing, listing.offered);
+  const { fetched, broken } = await fetchSkillFiles(listing, listing.offered);
+  expect(broken).toEqual([]);
   expect(fetched.map(({ files }) => files.length)).toEqual([
     10, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
   ]);

@@ -168,7 +168,7 @@ export const run = async (
           other: await readOtherScopeLock(scope),
           options: { ...options, denyWarn: policy?.denyWarn },
         })
-      : { approved: [], declined: [], blocked: [] };
+      : { approved: [], declined: [], blocked: [], broken: [] };
   const { approved } = reviewed;
   const retry = retryCommand({ coordinate, parsed, listing, scope, agents, options });
   const stopped = stoppedOutcomes(reviewed, retry);
@@ -298,7 +298,7 @@ const retryCommand =
   };
 
 const stoppedOutcomes = (
-  { declined, blocked }: ReviewResult,
+  { declined, blocked, broken }: ReviewResult,
   retry: (skill: ListedSkill) => string,
 ): SkillOutcome[] => [
   ...declined.map(({ skill, findings }) => ({
@@ -311,6 +311,11 @@ const stoppedOutcomes = (
     name: skill.name,
     findings,
     retry: retry(skill),
+  })),
+  ...broken.map(({ skill, error }) => ({
+    kind: "failed" as const,
+    name: skill.name,
+    error: error.message,
   })),
 ];
 

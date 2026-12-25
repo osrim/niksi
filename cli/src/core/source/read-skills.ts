@@ -1,24 +1,20 @@
 import { MODE_GITLINK, isSkillContent, type SkillFile } from "../skill/files.ts";
-import {
-  lsTreeEntries,
-  readBlobs,
-  storedBlobs,
-  UnreachableError,
-  type FetchProgress,
-  type TreeEntry,
-} from "./git.ts";
+import { hasTree, lsTreeEntries, readBlobs, type FetchProgress, type TreeEntry } from "./git.ts";
 import type { SkillContent, SkillRead } from "./index.ts";
 
 const pathInSkill = (entry: TreeEntry, skill: string): string =>
   entry.path.slice(skill ? skill.length + 1 : 0);
 
-const entriesOf = (entries: TreeEntry[], skill: string): TreeEntry[] =>
-  entries.filter(
-    (entry) =>
-      (skill === "" || entry.path.startsWith(`${skill}/`)) &&
-      entry.mode !== MODE_GITLINK &&
-      isSkillContent(pathInSkill(entry, skill)),
+// A name that is not UTF-8 can't be written as it is, so a skill that holds one is never read.
+const entriesOf = (entries: TreeEntry[], commit: string, skill: string): TreeEntry[] | Error => {
+  const inSkill = entries.filter((entry) => skill === "" || entry.path.startsWith(`${skill}/`));
+  if (inSkill.some(({ invalid }) => invalid)) {
+    return new Error(`a path at ${commit} is not valid UTF-8`);
+  }
+  return inSkill.filter(
+    (entry) => entry.mode !== MODE_GITLINK && isSkillContent(pathInSkill(entry, skill)),
   );
+};
 
 const listAt = async (
   clone: string,
@@ -27,12 +23,14 @@ const listAt = async (
 ): Promise<(TreeEntry[] | Error)[]> => {
   try {
     const entries = await lsTreeEntries(clone, commit, ...paths);
-    return paths.map((path) => entriesOf(entries, path));
+    if (entries.length > 0 || paths.length === 1 || !(await hasTree(clone, commit))) {
+      return paths.map((path) => entriesOf(entries, commit, path));
+    }
   } catch (error) {
     if (paths.length === 1) return [error as Error];
-    // One name that is not UTF-8 stops the whole list, so each skill gets its own.
-    return (await Promise.all(paths.map((path) => listAt(clone, commit, [path])))).flat();
   }
+  // One path that Git refuses, such as `../stale`, stops the whole list, so each skill gets its own.
+  return (await Promise.all(paths.map((path) => listAt(clone, commit, [path])))).flat();
 };
 
 // Asks Git once per commit, so a commit that upstream lost costs one lookup.
@@ -58,45 +56,22 @@ const listSkills = async (
 
 const oidsOf = (entries: TreeEntry[]): string[] => entries.map(({ oid }) => oid);
 
-const readStored = async (
-  clone: string,
-  oids: string[],
-  unreachable: UnreachableError,
-): Promise<Buffer[]> => {
-  const stored = await storedBlobs(clone, oids);
-  return oids.map((oid) => {
-    const blob = stored.get(oid);
-    if (blob === undefined) throw unreachable;
-    return blob;
-  });
-};
-
 const readContents = async (
   clone: string,
   skills: TreeEntry[][],
   onProgress?: FetchProgress,
 ): Promise<(Buffer[] | Error)[]> => {
-  let unreachable: UnreachableError | undefined;
   try {
     const blobs = await readBlobs(clone, skills.flatMap(oidsOf), onProgress);
     let start = 0;
     return skills.map(({ length }) => blobs.slice(start, (start += length)));
   } catch (error) {
     if (skills.length === 1) return [error as Error];
-    if (error instanceof UnreachableError) unreachable = error;
   }
-  // One broken file fails the whole request, so each skill is read alone and only its own fails. A
-  // source that can't be reached gets no more requests.
+  // One broken file fails the whole request, so each skill is read alone and only its own fails.
   const read: (Buffer[] | Error)[] = [];
   for (const oids of skills.map(oidsOf)) {
-    try {
-      read.push(
-        unreachable ? await readStored(clone, oids, unreachable) : await readBlobs(clone, oids),
-      );
-    } catch (error) {
-      if (error instanceof UnreachableError) unreachable = error;
-      read.push(error as Error);
-    }
+    read.push(await readBlobs(clone, oids).catch((error: Error) => error));
   }
   return read;
 };

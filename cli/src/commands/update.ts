@@ -54,7 +54,6 @@ import { usageError } from "../core/usage.ts";
 import { checkExitCode, checkedSkill } from "../core/verdicts.ts";
 import { readOtherScopeLock, reportUpdateDeps, type UpdatedFiles } from "../ui/deps.ts";
 import {
-  filesOf,
   land,
   readBySource,
   reportRestoreError,
@@ -558,7 +557,8 @@ const readChanges = (selected: UpdatableVerdict[], scope: Scope): Promise<ReadCh
       for (const [index, verdict] of selected.entries()) {
         const [upstream, recorded] = contents.splice(0, wanted[index]!.length);
         try {
-          const files = filesOf(upstream!);
+          if (upstream instanceof Error) throw upstream;
+          const files = upstream!;
           if (isMoved(verdict)) read.moved.push({ verdict, files });
           else read.changed.push(await pendingUpdate(verdict, files, recorded, scope));
         } catch (error) {

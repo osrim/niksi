@@ -90,9 +90,11 @@ const runGit = async (
   const child = Bun.spawn(full, {
     // Git must not wait for credentials in a non-interactive run. niksi reads Git's messages, so
     // they stay in English: `LC_ALL=C` also overrides `LANGUAGE`, and Git passes file names as bytes.
+    // A path is a name from a source, never a pattern.
     env: {
       ...process.env,
       LC_ALL: "C",
+      GIT_LITERAL_PATHSPECS: "1",
       GIT_TERMINAL_PROMPT: "0",
       ...batch,
       ...env,
@@ -337,6 +339,13 @@ export const isBlob = async (clone: string, rev: string, path: string): Promise<
   return result.code === 0 && /^\d+ blob /u.test(result.out);
 };
 
+export const hasTree = async (clone: string, commit: string): Promise<boolean> =>
+  (
+    await git(["cat-file", "-e", "--end-of-options", `${commit}^{tree}`], clone, {
+      GIT_NO_LAZY_FETCH: "1",
+    })
+  ).code === 0;
+
 export interface PathContent {
   commit: string;
   tree: string;
@@ -380,16 +389,18 @@ export interface TreeEntry {
   mode: string;
   oid: string;
   path: string;
+  // Set when the name is not UTF-8. `path` then only shows about where the file is.
+  invalid?: true;
 }
 
-// Lossy decoding maps distinct invalid bytes to U+FFFD, so two Git paths could name one file.
-const utf8 = new TextDecoder("utf-8", { fatal: true });
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-const decodeTree = (buf: Buffer, rev: string): string => {
+// Lossy decoding maps distinct invalid bytes to U+FFFD, so two Git paths could name one file.
+const decodePath = (bytes: Buffer): Pick<TreeEntry, "path" | "invalid"> => {
   try {
-    return utf8.decode(buf);
+    return { path: utf8.decode(bytes) };
   } catch {
-    throw new Error(`a path at ${rev} is not valid UTF-8`);
+    return { path: bytes.toString("utf8"), invalid: true };
   }
 };
 
@@ -403,14 +414,14 @@ export const lsTreeEntries = async (
   const args = ["ls-tree", "-r", "-z", "--end-of-options", rev, ...pathspec];
   const result = await git(args, clone);
   if (result.code !== 0) return [];
-  return decodeTree(result.buf, rev)
-    .split("\0")
-    .filter(Boolean)
-    .map((record) => {
-      const tab = record.indexOf("\t");
-      const [mode, , oid] = record.slice(0, tab).split(" ");
-      return { mode: mode!, oid: oid!, path: record.slice(tab + 1) };
-    });
+  const entries: TreeEntry[] = [];
+  let start = 0;
+  for (let end; (end = result.buf.indexOf(0, start)) >= 0; start = end + 1) {
+    const tab = result.buf.indexOf("\t", start);
+    const [mode, , oid] = result.buf.toString("latin1", start, tab).split(" ");
+    entries.push({ mode: mode!, oid: oid!, ...decodePath(result.buf.subarray(tab + 1, end)) });
+  }
+  return entries;
 };
 
 export interface TagRef {

@@ -589,7 +589,7 @@ test("pathHistory lists each content of a path and reports a start that does not
   );
 });
 
-test("lsTreeEntries rejects a path that is not valid UTF-8", async () => {
+test("lsTreeEntries marks a path that is not valid UTF-8", async () => {
   const clone = await ensureClone(remote);
   const blob = (
     await $`git -C ${clone} hash-object -w --stdin < ${Buffer.from("x\n")}`.text()
@@ -602,9 +602,8 @@ test("lsTreeEntries rejects a path that is not valid UTF-8", async () => {
     ]),
   );
   const tree = (await $`git -C ${clone} mktree -z < ${Buffer.concat(records)}`.text()).trim();
-  await expect(lsTreeEntries(clone, tree, "")).rejects.toThrow(
-    `a path at ${tree} is not valid UTF-8`,
-  );
+  const marks = (await lsTreeEntries(clone, tree, "")).map(({ invalid }) => invalid);
+  expect(marks).toEqual([true, true]);
 });
 
 test("commitTime reads the committer date, and rejects a commit the clone lacks", async () => {

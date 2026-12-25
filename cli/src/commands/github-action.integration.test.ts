@@ -551,6 +551,119 @@ test("update mode opens the pull request without a blocked skill and exits 3", a
   expect(result.gh).toContain("pr create");
 });
 
+const OPEN_PR = { GH_OPEN_PR: "7 https://github.com/owner/repo/pull/7" };
+
+const branches = (remote: string): Promise<string> =>
+  $`git -C ${remote} branch --format=${"%(refname:short)"}`.text();
+
+// Adds a skill from a Git source of its own to the project, and returns that source.
+const addSkillFrom = async (
+  { checkout }: GitProject,
+  skill: string,
+  placement: string[],
+): Promise<string> => {
+  const source = join(tmp, `${skill}-source`);
+  await makeSkill(source, skill, "version one\n");
+  await initRepo(source);
+  await commitAll(source, "version one");
+  const url = pathToFileURL(source).href;
+  const added = await runCli(checkout, "add", url, "--all", "-p", ...placement, "-y");
+  expect(added.exitCode).toBe(0);
+  await commitAll(checkout, `add ${skill}`);
+  await $`git -C ${checkout} push -q origin main`.quiet();
+  return source;
+};
+
+test("update mode opens the pull request without a skill whose source is gone and exits 1", async () => {
+  const project = await gitProject("update-failed", ["hello"]);
+  await rm(await addSkillFrom(project, "orphan", ["--agent", "claude"]), { recursive: true });
+  const upstream = await release(project.source, "v1.1.0", "version two\n", "hello");
+
+  const result = await runAction("update.sh", project.checkout, PR_RUN);
+
+  expect(result.exitCode).toBe(1);
+  const lock = await remoteLock(project.remote, "niksi-update");
+  expect(lock.hello?.commit).toBe(upstream);
+  expect(lock.orphan).toEqual((await remoteLock(project.remote, "main")).orphan);
+  expect(result.gh).toContain("pr create");
+  expect(result.outputs).toContain("pull-request-url=https://github.com/owner/repo/pull/8");
+  expect(result.body.split("### Not updated")[1]).toContain("`orphan`");
+});
+
+test("update mode opens the pull request without a skill whose folder holds another skill", async () => {
+  const project = await gitProject("update-nested", ["outer"], ["--copy", "--path", "out"]);
+  const inner = await addSkillFrom(project, "inner", ["--copy", "--path", "out/outer"]);
+  await release(project.source, "v1.1.0", "version two\n", "outer");
+  await release(inner, "v1.1.0", "version two\n", "inner");
+
+  const result = await runAction("update.sh", project.checkout, PR_RUN);
+
+  expect(result.exitCode).toBe(1);
+  expect(await changedOnBranch(project.remote)).toEqual([
+    "niksi-lock.json",
+    "out/outer/inner/SKILL.md",
+  ]);
+  const lock = await remoteLock(project.remote, "niksi-update");
+  expect(lock.outer).toEqual((await remoteLock(project.remote, "main")).outer);
+  expect(result.body.split("### Not updated")[1]).toContain("`outer`: write failed");
+});
+
+test("update mode keeps the open pull request when every skill failed", async () => {
+  const project = await gitProject("update-all-failed", ["hello"]);
+  await rm(project.source, { recursive: true });
+
+  const result = await runAction("update.sh", project.checkout, { ...PR_RUN, ...OPEN_PR });
+
+  expect(result.exitCode).toBe(1);
+  expect(result.summary).toContain("### Not updated");
+  expect(result.gh).not.toMatch(/pr (?:close|create|edit)/u);
+  expect(await branches(project.remote)).toBe("main\n");
+});
+
+test.each([1, 3])(
+  "update mode opens nothing when nik update exits %d without a report",
+  async (code) => {
+    const name = `update-no-report-${code}`;
+    const project = await gitProject(name, ["hello"]);
+    await release(project.source, "v1.1.0", "version two\n", "hello");
+    const fake = join(tmp, `${name}-bin`);
+    await mkdir(fake);
+    await writeFile(
+      join(fake, "nik"),
+      `#!/bin/sh\n"${join(bin, "nik")}" "$@"\n[ "$1" = update ] || exit\nrm "$RUNNER_TEMP/niksi-update-report.md"\nexit ${code}\n`,
+      { mode: 0o755 },
+    );
+
+    const result = await runAction("update.sh", project.checkout, {
+      ...PR_RUN,
+      ...OPEN_PR,
+      PATH: `${fake}:${bin}:${process.env.PATH}`,
+    });
+
+    expect(result.exitCode).toBe(code);
+    expect(result.gh).toBe("");
+    expect(await branches(project.remote)).toBe("main\n");
+  },
+);
+
+test("update mode leaves out the copies of a skill whose write failed halfway", async () => {
+  const placement = ["--copy", "--agent", "claude,codex"];
+  const project = await gitProject("update-half-written", ["hello"], placement);
+  await release(project.source, "v1.1.0", "version two\n", "hello");
+  const locked = join(project.checkout, ".agents", "skills");
+  await chmod(locked, 0o555);
+
+  const result = await runAction("update.sh", project.checkout, { ...PR_RUN, ...OPEN_PR });
+  await chmod(locked, 0o755);
+
+  expect(result.exitCode).toBe(1);
+  expect(
+    await readText(join(project.checkout, ".claude", "skills", "hello", "SKILL.md")),
+  ).toContain("version two");
+  expect(result.gh).not.toMatch(/pr (?:close|create|edit)/u);
+  expect(await branches(project.remote)).toBe("main\n");
+});
+
 const SCAN_RUN = {
   INPUT_PATH: ".",
   GITHUB_SERVER_URL: "https://github.com",

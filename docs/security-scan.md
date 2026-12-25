@@ -71,26 +71,29 @@ charlie: 4 links to 1 host: github.com, 3 other info findings (12 files)
 
 A skill with a warn or critical finding is a block, in this order:
 
-1. Every warn and critical finding: the rule and what it saw, file and line, detail. Equal file-type findings fold into one line (see below). Below the findings of a rule, one line says when the finding is normal and what to check, and one links to [rules.md](rules.md).
+1. Every warn and critical finding: the rule and what it saw, file and line, detail. Ordinary binary files fold into one line (see below). Below the findings of a rule, one line says when the finding is normal and what to check, and one links to [rules.md](rules.md).
 2. Its `info` findings as one line, in the form above.
 3. The `description` and `allowed-tools` values from the `SKILL.md` frontmatter.
 4. Its notable files, each with its size. A notable file is a script, an executable, a binary, an archive, or a symlink that no warn or critical finding names. Other text files, such as Markdown, JSON, YAML, or SVG, are left out.
 5. `and 58 more files (list them with --verbose)`, when files were left out. Files that a finding names or counts are not part of this number.
 
-When two or more files in one directory get the same `binary`, `archive`, or `executable` warn finding, the review shows one line for them, with their number and directory. The line also names what the files share: a format that the scan knows from the content, the executable bit, or the ending of an archive, as in `3 archive files (.zip) in assets/`. Files that differ in one of these get separate lines. The count of findings, in the heading and in the question, stays the same.
+Ordinary binary files share one line, with their number, extension, and directory. The count of findings, in the heading and in the question, stays the same.
 
 ```text
 54 warn findings
   binary: ships a file that is not plain text
-    54 binary files in data/ (list them with --verbose)
+    54 .bin files in data/ (list them with --verbose)
 ```
 
-These always stay on their own line:
+Two or more files share a line only when all of this holds:
 
-- A critical finding, and a finding of any other rule.
-- A program, also without the executable bit, as in `data/tool.bin  binary file (ELF executable)`.
-- A file whose content does not match its extension, as in `data/logo.ttf  binary file, not a real .ttf`.
-- A file with a line break or another control character in its path.
+- Each one has a `binary` warn finding, and no other finding.
+- The scan knows nothing else about them: they have no format that it recognizes, no executable bit, and no content that contradicts the extension.
+- They are files of the skill, not members of an archive.
+- Their paths are plain: ASCII letters, digits, spaces, and `. _ - @ +`, with an extension, and no hidden file or directory.
+- They have the same directory and the same extension.
+
+Every other file has its own line, as in `data/tool.bin  binary file (ELF executable)` or `data/logo.ttf  binary file, not a real .ttf`.
 
 `nik audit` folds the same lines. `--verbose`, `Read files…`, `nik audit --json`, and `nik update --report` list every file. What the scan reads from the content is for a reader only: it does not make a finding new in an update, and `--json` leaves it out. The report of `nik update` names the format of a program.
 

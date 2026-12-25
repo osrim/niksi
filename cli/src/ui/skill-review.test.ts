@@ -162,7 +162,7 @@ test("54 unknown binaries take one line, are not listed again, and keep their co
     "",
     "54 warn findings",
     "  binary: ships a file that is not plain text",
-    "    54 binary files in data/ (list them with --verbose)",
+    "    54 .bin files in data/ (list them with --verbose)",
     "    Normal for images and fonts. Check what any other file is, and does.",
     expect.stringContaining("Learn more: "),
     "",
@@ -176,7 +176,7 @@ test("a program without the executable bit stays visible next to a fold", () => 
   const text = review("india", [...bins(9), program("data/x.bin"), program("data/y.bin")]);
 
   expect(text).toContain("\n11 warn findings\n");
-  expect(text).toContain("\n    9 binary files in data/ (");
+  expect(text).toContain("\n    9 .bin files in data/ (");
   expect(text).toContain("\n    data/x.bin  binary file (ELF executable)\n");
   expect(text).toContain("\n    data/y.bin  binary file (ELF executable)\n");
 });
@@ -186,7 +186,7 @@ test("a file with the wrong content stays visible next to a fold", () => {
   const text = review("india", [file("SKILL.md", "---\nname: india\n---\n"), ...bins(9), fake]);
 
   expect(text).toContain("\n10 warn findings\n");
-  expect(text).toContain("\n    9 binary files in data/ (");
+  expect(text).toContain("\n    9 .bin files in data/ (");
   expect(text).toContain("\n    data/fake.ttf  binary file, not a real .ttf\n");
 });
 
@@ -361,12 +361,12 @@ test("an update folds equal file-type findings, and --verbose lists every one", 
   const findings = runScanners({ name: "india", files: bins(54) });
 
   const short = String(renderSkillChange("india", change, findings));
-  expect(short).toContain("    54 binary files in data/ (list them with --verbose)");
+  expect(short).toContain("    54 .bin files in data/ (list them with --verbose)");
   expect(short).not.toContain("data/7.bin");
 
   const listed = { verbose: true, unchanged: findings };
   const full = String(renderSkillChange("india", change, findings, listed));
-  expect(full).not.toContain("54 binary files");
+  expect(full).not.toContain("54 .bin files");
   expect(full.match(/data\/\d+\.bin/gu)).toHaveLength(108);
 });
 

@@ -162,7 +162,8 @@ const breaksExtension = (file: SkillFile, format: string | undefined): boolean =
   const ext = extension(file);
   if (!isWholeFont(ext, file.content) || misleadingExtension(file)) return true;
   if (!format) return ext in MEDIA;
-  if (OPENTYPE_EXTS.has(ext) || ext in EXPECTED) return false;
+  if (OPENTYPE_EXTS.has(ext)) return false;
+  if (ext in EXPECTED) return format !== EXPECTED[ext];
   // A tar starts with the name of its first member, which can look like a format.
   if (ext === ".tar" && startsTar(file.content)) return false;
   if (format === "ZIP archive" && ZIP_INSIDE.has(ext)) return false;

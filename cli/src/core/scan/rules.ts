@@ -72,32 +72,25 @@ export const finding = (rule: Rule, fields: Fields): RawFinding => {
 
 type FileTypeRule = "archive" | "binary" | "executable";
 
-const EXTENSION = /(?:\.tar)?\.[^.]+$/u;
-
 // What a reader sees of a file beside the detail, which `update` and `audit --json` compare.
-const aboutFile = (rule: FileTypeRule, file: SkillFile, text: boolean): AboutFile => {
+const aboutFile = (rule: FileTypeRule, file: SkillFile): AboutFile => {
   const { format, program, notReal } = readContent(file);
-  const parts = pathParts(file);
-  const archives = parts.slice(0, -1).map((part) => `${part}!`);
-  const inside = parts.at(-1)!;
-  const known = rule === "archive" ? undefined : (format ?? (text ? "text" : undefined));
   return {
-    directory: `${archives.join("")}${inside.slice(0, inside.lastIndexOf("/") + 1)}` || "./",
-    ...(rule === "archive" && { ending: EXTENSION.exec(inside.toLowerCase())?.[0] ?? "" }),
+    ...(pathParts(file).length > 1 && { member: true }),
     ...(program ? { program: format! } : notReal && { notReal }),
     traits: [
-      ...(known ? [known] : []),
-      ...(rule !== "executable" && file.mode === MODE_EXEC ? ["executable"] : []),
+      ...(format && rule !== "archive" ? [format] : []),
+      ...(file.mode === MODE_EXEC && rule !== "executable" ? ["executable"] : []),
     ],
   };
 };
 
-const fileTypeFinding = (rule: FileTypeRule, file: SkillFile, text = false): RawFinding =>
+const fileTypeFinding = (rule: FileTypeRule, file: SkillFile): RawFinding =>
   finding(rule, {
     severity: "warn",
     file: file.path,
     detail: `${rule} file`,
-    about: aboutFile(rule, file, text),
+    about: aboutFile(rule, file),
   });
 
 const AGENT_CONFIG_FILES = new Set([
@@ -111,7 +104,7 @@ const AGENT_CONFIG_FILES = new Set([
 
 const binaryFinding = (file: SkillFile): RawFinding => {
   if (!isMedia(file)) return fileTypeFinding("binary", file);
-  const about = aboutFile("binary", file, false);
+  const about = aboutFile("binary", file);
   return finding("binary", {
     severity: "info",
     file: file.path,
@@ -150,7 +143,7 @@ const fileFlags: Scanner = ({ files, textOf }) => {
               file: file.path,
               detail: "executable script",
             })
-          : fileTypeFinding("executable", file, textOf(file) !== undefined),
+          : fileTypeFinding("executable", file),
       );
     }
     if (ARCHIVE_EXTS.has(extname(file.path).toLowerCase())) {

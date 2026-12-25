@@ -45,15 +45,13 @@ export interface Match {
 
 // What the scan knows of a file beside the detail of its finding, for a reader only.
 export interface AboutFile {
-  // The directory or archive that holds the file.
-  directory: string;
-  // The ending of an archive's name. A line that names no file has to say it.
-  ending?: string;
+  // The file is inside an archive.
+  member?: true;
   // The format of a program, by its content.
   program?: string;
   // The extension that the content does not match.
   notReal?: string;
-  // What else tells it from another file of its type: its format, the executable bit.
+  // What else the scan saw: another known format, the executable bit.
   traits: string[];
 }
 
@@ -136,7 +134,7 @@ export const markDenyWarn = (findings: Finding[], denyWarn: boolean | undefined)
 
 // A finding as a reader sees it: once for each kind.
 const shownAs = (found: Finding): Finding[] => {
-  const { kinds, phrase: _phrase, line: _line, ...shared } = found;
+  const { kinds, phrase: _phrase, line: _line, about: _about, ...shared } = found;
   return kinds?.map((kind) => Object.assign({}, shared, kind)) ?? [found];
 };
 

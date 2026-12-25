@@ -125,11 +125,11 @@ test("equal file-type findings of a directory are one line", () => {
         severity: "warn",
         file: `data/${name}.bin`,
         detail: "binary file",
-        about: { directory: "data/", traits: [] },
+        about: { traits: [] },
       }),
     ),
   );
 
-  expect(block("eta", bins)).toContain("    3 binary files in data/ (list them with --verbose)");
+  expect(block("eta", bins)).toContain("    3 .bin files in data/ (list them with --verbose)");
   expect(block("eta", bins)).not.toContain("a.bin");
 });

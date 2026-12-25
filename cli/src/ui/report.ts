@@ -10,7 +10,6 @@ import {
   bold,
   dim,
   headline,
-  holdsControl,
   joinText,
   orange,
   pad,
@@ -22,6 +21,7 @@ import {
   type Printable,
   type SafeText,
 } from "./style.ts";
+import { foldedLine, foldKey } from "./fold.ts";
 import { log } from "./log.ts";
 
 export const logError = (message: Printable): void =>
@@ -64,9 +64,7 @@ const sentenceOf = ({ detail, phrase }: Finding): SafeText => {
 };
 
 // What the scan knows of the file beside the detail.
-const contentOf = (
-  { program, notReal, traits }: AboutFile = { directory: "", traits: [] },
-): string => {
+const contentOf = ({ program, notReal, traits }: AboutFile = { traits: [] }): string => {
   if (!program && notReal) return `, not a real ${notReal}`;
   const known = program ? [program] : traits;
   return known.length > 0 ? ` (${known.join(", ")})` : "";
@@ -82,40 +80,17 @@ const detailOf = (finding: Finding, section: Severity): SafeText => {
   return marks.length > 0 ? safe`${detail}${dim(` (${marks.join(", ")})`)}` : detail;
 };
 
-const LINE_BREAK = /[\u2028\u2029]/u;
-
-// A folded line hides the names of its files, so a name must not be able to hold a surprise.
-const isOrdinary = (path: string): boolean => !holdsControl(path) && !LINE_BREAK.test(path);
-
-// Findings with the same key are equal in all that the scan knows, but for the name of the file.
-// Any other finding is its own key.
-const foldKey = (finding: Finding): string | Finding => {
-  const { severity, confidence, accepted, detail, file, about } = finding;
-  const equal = severity === "warn" && confidence === "high" && !accepted;
-  if (!equal || !file || !isOrdinary(file)) return finding;
-  if (!about || about.program || about.notReal) return finding;
-  return JSON.stringify([detail, about.directory, about.ending, about.traits]);
-};
-
-const foldedLine = ({ detail, about }: Finding, count: number): SafeText => {
-  const { directory, ending, traits } = about!;
-  const known = [...(ending ? [ending] : []), ...traits];
-  const files = `${plural(count, detail)}${known.length > 0 ? ` (${known.join(", ")})` : ""}`;
-  return safe`    ${files} in ${maskPath(directory)} ${dim("(list them with --verbose)")}`;
-};
-
 export interface RenderOptions {
-  // Print the equal file-type findings of a directory as one line, which points to `--verbose`.
+  // Print ordinary binary files of a directory as one line, which points to `--verbose`.
   fold?: boolean;
 }
 
-const renderRuleGroup = (group: Finding[], section: Severity, fold: boolean): SafeText[] => {
+type FoldKey = (finding: Finding) => string | undefined;
+
+const renderRuleGroup = (group: Finding[], section: Severity, keyOf: FoldKey): SafeText[] => {
   const { rule, help, hint } = group[0]!;
   const lines = [safe`  ${bold(rule)}: ${help}`];
-  const named = Map.groupBy(group, ({ file }) => file);
-  const keyOf = (finding: Finding): string | Finding =>
-    fold && named.get(finding.file)!.length === 1 ? foldKey(finding) : finding;
-  const rows = [...Map.groupBy(group, keyOf).values()];
+  const rows = [...Map.groupBy(group, (finding) => keyOf(finding) ?? finding).values()];
   const width = rows.reduce(
     (widest, [finding, ...more]) =>
       more.length > 0 ? widest : Math.max(widest, widthOf(shownPlace(finding!))),
@@ -125,7 +100,7 @@ const renderRuleGroup = (group: Finding[], section: Severity, fold: boolean): Sa
   for (const [first, ...more] of rows) {
     const finding = first!;
     if (more.length > 0) {
-      lines.push(foldedLine(finding, more.length + 1));
+      lines.push(safe`    ${foldedLine(finding.file!, more.length + 1)}`);
       previous = undefined;
       continue;
     }
@@ -142,14 +117,20 @@ const renderRuleGroup = (group: Finding[], section: Severity, fold: boolean): Sa
 export const renderFindingSections = (
   findings: Finding[],
   { fold = false }: RenderOptions = {},
-): SafeText[] =>
-  (["critical", "warn", "info"] as const).flatMap((severity) => {
+): SafeText[] => {
+  const byFile = Map.groupBy(byExplanation(findings).flat(), ({ file }) => file);
+  const keyOf: FoldKey = (finding) =>
+    fold ? foldKey(finding, byFile.get(finding.file)!.length) : undefined;
+  return (["critical", "warn", "info"] as const).flatMap((severity) => {
     const bucket = findings.filter((finding) => finding.severity === severity);
     if (bucket.length === 0) return [];
     const heading = bold(SEVERITY_COLOR[severity](sectionTitle(severity, bucket)));
-    const groups = byExplanation(bucket).flatMap((group) => renderRuleGroup(group, severity, fold));
+    const groups = byExplanation(bucket).flatMap((group) =>
+      renderRuleGroup(group, severity, keyOf),
+    );
     return [joinText([heading, ...groups], "\n")];
   });
+};
 
 export const renderFindings = (
   name: string,

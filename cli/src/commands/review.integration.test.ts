@@ -50,7 +50,7 @@ test("54 equal binaries stay one line in the review, and every one is in --json 
   // One empty table in a whole table directory.
   const font = `\0\u0001\0\0\0\u0001\0\0\0\0\0\0glyf\0\0\0\0\0\0\0\u001c\0\0\0\0`;
   await writeFile(join(source, "demo", "data", "font.ttf"), font);
-  const folded = "54 binary files in data/ (list them with --verbose)";
+  const folded = "54 .bin files in data/ (list them with --verbose)";
 
   const asked = await runTerminal(
     project,
@@ -71,7 +71,7 @@ test("54 equal binaries stay one line in the review, and every one is in --json 
     asked.stdout.indexOf("Install demo with"),
   );
   expect(review).toContain(folded);
-  expect(review).not.toContain(".bin");
+  expect(review).not.toContain("data/7.bin");
   // Four more rows hold the question and its three options.
   expect(review.split("\n").length + 4).toBeLessThanOrEqual(24);
 

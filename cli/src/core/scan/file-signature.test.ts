@@ -105,6 +105,9 @@ const notReal = (path: string, bytes: number[] | string): string | undefined =>
 test.each([
   ["fonts/a.ttf", [0x01, 0x02], ".ttf"],
   ["fonts/a.woff", TTF, ".woff"],
+  ["art.jpg", TTF, ".jpg"],
+  ["logo.png", TTF, ".png"],
+  ["report.docx", TTF, ".docx"],
   ["fonts/a.woff2", [0x77, 0x4f, 0x46, 0x32, 0x00], ".woff2"],
   ["fonts/a.ttf", ZIP, ".ttf"],
   ["logo.PNG", JPEG, ".png"],

@@ -616,7 +616,7 @@ const binary = (path: string, known: Partial<AboutFile>): Finding => ({
   hint: "Check it.",
   file: path,
   detail: "binary file",
-  about: { directory: "./", traits: ["PNG image"], ...known },
+  about: { traits: ["PNG image"], ...known },
 });
 
 test("the report names a program, and leaves the text of other files as it is", () => {

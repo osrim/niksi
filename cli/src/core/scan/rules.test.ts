@@ -71,34 +71,29 @@ test("the content of a file stays out of the detail, which update and audit comp
   ).filter(({ rule }) => rule !== "misleading-extension" && rule !== "archive-contents");
   expect(
     found.map(({ file: path, detail, about }) => {
-      const { directory, ...known } = about!;
-      return [path, detail, directory, known];
+      return [path, detail, about];
     }),
   ).toEqual([
-    ["a/x.7z", "archive file", "a/", { ending: ".7z", program: "ELF executable", traits: [] }],
-    ["a/x.ttf", "executable file", "a/", { program: "ELF executable", traits: ["ELF executable"] }],
+    ["a/x.7z", "archive file", { program: "ELF executable", traits: [] }],
+    ["a/x.ttf", "executable file", { program: "ELF executable", traits: ["ELF executable"] }],
     [
       "a/x.ttf",
       "binary file",
-      "a/",
       { program: "ELF executable", traits: ["ELF executable", "executable"] },
     ],
-    ["a/y.tar.gz", "archive file", "a/", { ending: ".tar.gz", traits: [] }],
-    ["a/y.bin", "executable file", "a/", { traits: ["PNG image"] }],
-    ["a/y.bin", "binary file", "a/", { traits: ["PNG image", "executable"] }],
-    ["notes.md", "executable file", "./", { traits: ["text"] }],
+    ["a/y.tar.gz", "archive file", { traits: [] }],
+    ["a/y.bin", "executable file", { traits: ["PNG image"] }],
+    ["a/y.bin", "binary file", { traits: ["PNG image", "executable"] }],
+    ["notes.md", "executable file", { traits: [] }],
   ]);
   for (const each of found) expect(factsOf(each)).not.toHaveProperty("about");
 });
 
-test("a member's directory is inside its archive, and a name with ! is no archive", () => {
+test("a file inside an archive is known as its member, and a name with ! is not", () => {
   const member = Object.assign(file("t.zip!a.bin", "\0"), { chain: ["t.zip", "a.bin"] });
-  const directories = fileFlagsOf(member, file("a!one.bin", "\0"), file("x!y/z.bin", "\0"));
-  expect(directories).toEqual(["t.zip!", "./", "x!y/"]);
+  const found = scan(member, file("a!one.bin", "\0"));
+  expect(found.map(({ about }) => about?.member)).toEqual([true, undefined]);
 });
-
-const fileFlagsOf = (...files: SkillFile[]) =>
-  scan(...files).flatMap(({ about }) => about?.directory ?? []);
 
 const skill = (...lines: string[]) => file("SKILL.md", `---\n${lines.join("\n")}\n---\nbody\n`);
 

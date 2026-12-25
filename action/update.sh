@@ -3,6 +3,7 @@ set -euo pipefail
 
 report="$RUNNER_TEMP/niksi-update-report.md"
 body="$RUNNER_TEMP/niksi-pull-request.md"
+before="$RUNNER_TEMP/niksi-skills-before.json"
 # GitHub drops a job summary over 1 MiB and refuses a pull request body over 65,536 characters.
 summary_limit=1000000
 body_limit=60000
@@ -59,23 +60,24 @@ push_branch() {
   git push -q --force origin "HEAD:refs/heads/$INPUT_BRANCH"
 }
 
-# Earlier steps of the job may have written or staged other files, and a failed update may have
-# written some of its copies. Commit only the lockfile and the copies of each skill whose entry
-# changed: update_paths holds those paths, NUL-separated so that any path survives.
+# The lockfile entry of a skill changes only when nik update landed the skill. Commit the lockfile
+# and the copies of those skills, and nothing when there are none: a failed update may have written
+# some of its copies, and earlier steps of the job other files. The paths are NUL-separated so that
+# any path survives. `nik list` adds what is on disk to each entry, so that part is not compared.
 updated_paths() {
-  local list="$RUNNER_TEMP/niksi-list.json" committed="$RUNNER_TEMP/niksi-committed-lock.json" lockfile
-  nik list --project --json > "$list"
-  lockfile=$(jq -r .lockfile "$list")
-  git -C "$(dirname "$lockfile")" show "HEAD:./$(basename "$lockfile")" > "$committed" 2> /dev/null \
-    || echo '{}' > "$committed"
-  jq -j --slurpfile before "$committed" --slurpfile after "$lockfile" '
-    (.lockfile | sub("/[^/]*$"; "")) as $root
-    | (.lockfile,
-      (.skills[] | select(.copy == true)
-        | select($before[0].skills[.name] != $after[0].skills[.name])
-        | if .copyPath == "." then "\($root)/\(.name)"
-          elif .copyPath then "\($root)/\(.copyPath)/\(.name)"
-          else .links[] end)) + "\u0000"' "$list"
+  nik list --project --json > "$RUNNER_TEMP/niksi-skills-after.json"
+  jq -j --slurpfile before "$before" '
+    def entry: del(.state, .modified, .agents, .links);
+    ($before[0].skills | map({key: .name, value: entry}) | from_entries) as $recorded
+    | (.lockfile | sub("/[^/]*$"; "")) as $root
+    | [.skills[] | select(entry != $recorded[.name])] as $landed
+    | if $landed == [] then empty else
+        (.lockfile,
+        ($landed[] | select(.copy == true)
+          | if .copyPath == "." then "\($root)/\(.name)"
+            elif .copyPath then "\($root)/\(.copyPath)/\(.name)"
+            else .links[] end)) + "\u0000"
+      end' "$RUNNER_TEMP/niksi-skills-after.json"
 }
 
 stage_update() {
@@ -83,6 +85,7 @@ stage_update() {
   update_paths=()
   updated_paths > "$RUNNER_TEMP/niksi-updated-paths"
   while IFS= read -r -d '' path; do updated+=("$path"); done < "$RUNNER_TEMP/niksi-updated-paths"
+  if [ "${#updated[@]}" -eq 0 ]; then return; fi
 
   # Ignored files stay out, as they did when the action staged the whole tree. A copy can hold
   # more new files than fit in one command line, so Git reads them from a file.
@@ -137,6 +140,8 @@ rm -f "$report" "$body"
 
 args=(update --project --yes --report "$report")
 if [ -n "${INPUT_SOURCE:-}" ]; then args+=(--source "$INPUT_SOURCE"); else args+=(--all); fi
+# A lockfile that nik can't read leaves the list empty, and nik update then reports the error.
+nik list --project --json > "$before" 2> /dev/null || true
 status=0
 nik "${args[@]}" || status=$?
 if [ -f "$report" ]; then

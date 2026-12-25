@@ -71,7 +71,7 @@ When `pull-request` is `true`, the default, the action then manages one pull req
 
 1. It commits `niksi-lock.json` and the copies, made with `--copy`, of the skills that updated to `branch` and force-pushes it. New copy files that `.gitignore` excludes, and other files that earlier steps of the job wrote or staged, stay out of the commit.
 2. It opens a pull request into the branch the workflow runs on, with `title` as the title and the report as the body. If a pull request from `branch` is already open, it updates that one.
-3. When none of those files changed, it opens nothing and prints `Nothing to update.` It also closes the open pull request from `branch`, unless a skill failed (exit `1`) or needs a person (exit `3`).
+3. When no skill updated, it opens nothing and prints `Nothing to update.` It also closes the open pull request from `branch`, unless a skill failed (exit `1`) or needs a person (exit `3`).
 
 GitHub limits a pull request body to 65,536 characters and a job summary to 1 MiB. When the report is longer than 60,000 bytes in the body, or 1,000,000 bytes in the summary, the page leaves out what does not fit:
 
@@ -131,7 +131,7 @@ The policy in `niksi.json` blocks a skill the same way. When `policy.denyWarn` i
 
 ### Failed skills
 
-A skill can fail to update, for example because its source is gone. It stays at its recorded revision, and the report lists it under **Not updated** with the reason. The action still opens the pull request with the skills that updated, then fails the step with exit `1`. When every skill failed, it opens nothing and leaves an open pull request as it is.
+A skill can fail to update, for example because its source is gone. It stays at its recorded revision, and the report lists it under **Not updated** with the reason. The action still opens the pull request with the skills that updated, then fails the step with exit `1`. When no skill updated, it opens nothing and leaves an open pull request and its branch as they are.
 
 When `nik update` exits `2`, or stops before it writes the report, the action opens no pull request and fails the step.
 

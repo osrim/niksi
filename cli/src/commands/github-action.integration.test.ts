@@ -646,21 +646,87 @@ test.each([1, 3])(
   },
 );
 
-test("update mode leaves out the copies of a skill whose write failed halfway", async () => {
-  const placement = ["--copy", "--agent", "claude,codex"];
-  const project = await gitProject("update-half-written", ["hello"], placement);
-  await release(project.source, "v1.1.0", "version two\n", "hello");
-  const locked = join(project.checkout, ".agents", "skills");
+// Runs update mode while `dir` of the checkout is read-only, so a skill that writes there fails.
+const runWithReadOnly = async (
+  { checkout }: GitProject,
+  dir: string,
+  inputs: Record<string, string> = PR_RUN,
+): Promise<ActionResult> => {
+  const locked = join(checkout, dir);
+  await mkdir(locked, { recursive: true });
   await chmod(locked, 0o555);
-
-  const result = await runAction("update.sh", project.checkout, { ...PR_RUN, ...OPEN_PR });
+  const result = await runAction("update.sh", checkout, inputs);
   await chmod(locked, 0o755);
+  return result;
+};
+
+const COPY_TO_TWO = ["--copy", "--agent", "claude,codex"];
+
+const editLock = async (
+  { checkout }: GitProject,
+  edit: (lock: { lockfileVersion: number; skills: Record<string, object> }) => object,
+): Promise<void> => {
+  const file = join(checkout, "niksi-lock.json");
+  await writeFile(file, JSON.stringify(edit(JSON.parse(await readFile(file, "utf8")))));
+};
+
+test.each<{ what: string; placement: string[]; locked: string; version: number }>([
+  { what: "copies", placement: COPY_TO_TWO, locked: ".agents/skills", version: 1 },
+  { what: "copies", placement: COPY_TO_TWO, locked: ".agents/skills", version: 2 },
+  { what: "links", placement: ["--agent", "claude"], locked: ".niksi/skills", version: 1 },
+])(
+  "update mode keeps the open pull request when every write of $what failed and lockfile version $version is rewritten",
+  async ({ what, placement, locked, version }) => {
+    const project = await gitProject(`update-rewrite-${what}-${version}`, ["hello"], placement);
+    await editLock(project, ({ skills }) => ({
+      lockfileVersion: version,
+      skills: what === "links" ? { hello: { ...skills.hello, agents: undefined } } : skills,
+    }));
+    await commitAll(project.checkout, "compact lockfile");
+    await $`git -C ${project.checkout} push -q origin main main~1:refs/heads/niksi-update`.quiet();
+    const tip = await $`git -C ${project.remote} rev-parse niksi-update`.text();
+    const committed = await readText(join(project.checkout, "niksi-lock.json"));
+    await release(project.source, "v1.1.0", "version two\n", "hello");
+
+    const result = await runWithReadOnly(project, locked, { ...PR_RUN, ...OPEN_PR });
+
+    expect(result.exitCode).toBe(1);
+    expect(await readText(join(project.checkout, "niksi-lock.json"))).not.toBe(committed);
+    expect(result.gh).not.toMatch(/pr (?:close|create|edit)/u);
+    expect(await $`git -C ${project.remote} rev-parse niksi-update`.text()).toBe(tip);
+  },
+);
+
+test("update mode leaves out a half-written copy whose entry an earlier step changed", async () => {
+  const project = await gitProject("update-half-written", ["hello"], ["--copy", "--path", "out"]);
+  const broken = await addSkillFrom(project, "broken", COPY_TO_TWO);
+  await editLock(project, ({ skills, ...lock }) => ({
+    ...lock,
+    skills: { ...skills, broken: { ...skills.broken, root: "broken" } },
+  }));
+  await release(project.source, "v1.1.0", "version two\n", "hello");
+  await release(broken, "v1.1.0", "version two\n", "broken");
+
+  const result = await runWithReadOnly(project, ".agents/skills");
 
   expect(result.exitCode).toBe(1);
   expect(
-    await readText(join(project.checkout, ".claude", "skills", "hello", "SKILL.md")),
+    await readText(join(project.checkout, ".claude", "skills", "broken", "SKILL.md")),
   ).toContain("version two");
-  expect(result.gh).not.toMatch(/pr (?:close|create|edit)/u);
+  expect(await changedOnBranch(project.remote)).toEqual(["niksi-lock.json", "out/hello/SKILL.md"]);
+});
+
+test("update mode passes without a lockfile and closes the open pull request", async () => {
+  const project = await gitProject("update-no-lockfile", ["hello"]);
+  await $`git -C ${project.checkout} rm -q niksi-lock.json`.quiet();
+  await commitAll(project.checkout, "remove the skills");
+  await writeFile(join(project.checkout, "build.log"), "written by an earlier step\n");
+
+  const result = await runAction("update.sh", project.checkout, { ...PR_RUN, ...OPEN_PR });
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("Nothing to update.");
+  expect(result.gh).toContain("pr close 7 --delete-branch");
   expect(await branches(project.remote)).toBe("main\n");
 });
 

@@ -188,7 +188,8 @@ that ref only.
 - When no source is known, or the files differ from the source, `adopt` keeps
   your files and records the skill directory itself as a local source. Run
   `nik update` to record later edits. `nik disable` refuses such a skill,
-  because removing its files would delete its source.
+  because removing its files would delete its source. `nik remove` stops
+  tracking it and [keeps its files](#skills-with-no-other-source).
 - When a source can't be reached, `adopt` skips the skill and exits `1`.
 - In project scope, `adopt` checks each source against the policy in
   `niksi.json` before it fetches anything. When the policy doesn't allow a
@@ -487,18 +488,51 @@ jq -r '.skills[] | select(.verdict != "up-to-date") | "\(.name): \(.verdict)"' u
 ## `remove`
 
 ```text
-nik remove [...skills] [-g|-p] [-a] [-y]
+nik remove [...skills] [-g|-p] [-a] [-y] [--purge]
 ```
 
-`remove` deletes the selected lockfile entries and the links or copies that `niksi` created. For a path copy, it deletes only the named skill directory. It keeps the destination root and does not use the network.
+`remove` deletes the selected lockfile entries and the links or copies that `niksi` created. It keeps the files of a [skill with no other source](#skills-with-no-other-source). For a path copy, it deletes only the named skill directory. It keeps the destination root and does not use the network.
 
 Without names or `--all`, it opens a picker. `--all` selects every installed skill. `--yes` skips the confirmation.
 
 `remove` also deletes disabled entries. The picker labels them `[disabled]`. For a disabled entry, `remove` deletes only the lockfile entry and leaves its old location alone, since `disable` already deleted the links or copies.
 
-Before it confirms, `remove` warns when you edited a selected skill, because removing it discards the edits. The warning prints with `--yes` too.
+### Skills with no other source
 
-Before it confirms, `remove` notes when another installed skill in the same scope still mentions a selected skill. It prints one line per mentioned skill and names the skills that mention it:
+When the files on disk are the only copy of a skill, `remove` deletes the lockfile entry and keeps the files, also with `--yes`. This covers:
+
+- a skill you wrote that [`nik adopt`](#adopt) recorded as its own source
+- a skill from a local directory that no longer has it
+
+The result line says where the files are:
+
+```text
+my-notes: no longer tracked, files kept in .claude/skills/my-notes
+```
+
+In a terminal without `--yes`, `remove` shows the folders and asks:
+
+```text
+▲  my-notes has no other source. This folder is the only copy:
+│  .claude/skills/my-notes
+│
+◆  Remove my-notes (project)?
+│  ● Stop tracking it, keep the files
+│  ○ Delete the files
+│  ○ Cancel
+```
+
+`Cancel` ends the run and changes nothing. To delete the files without the question, pass `--purge` with `--yes`. `--purge` has no effect on a skill with another source, since `remove` deletes those files anyway.
+
+When you also selected skills with another source, `remove` asks about them in a second question. Each answer holds only for the skills that its question names.
+
+Your agent still loads a skill whose files stay. A later `nik install` leaves the files alone.
+
+### Before it confirms
+
+`remove` warns when you edited a skill whose files it will delete, because removing it discards the edits. The warning prints with `--yes` too.
+
+`remove` also notes when another installed skill in the same scope still mentions a selected skill. It prints one line per mentioned skill and names the skills that mention it:
 
 ```text
 grilling is referenced by implement, wayfinder
@@ -506,7 +540,7 @@ grilling is referenced by implement, wayfinder
 
 The check reads the stored files of every other entry in the scope's lockfile, from any source, disabled ones included. It skips an entry whose files are missing from the store. `nik install` restores them. It also skips an entry whose stored files cannot be read, and names it in a note. Mentions between selected skills do not count. It uses the same mention detection as `add`, so it can miss or over-match a mention. The note never blocks. `--yes` proceeds.
 
-The last line counts the removed skills, as in `Removed 1 skill (project). Commit niksi-lock.json.` When a skill fails, it reads `Removed 1 of 2 skills (project). 1 failed.` The exclude line and the commit hint follow the rules under [`add`](#add).
+The last line counts the removed skills, as in `Removed 1 skill (project). Commit niksi-lock.json.` A skill whose files stay counts too. When a skill fails, it reads `Removed 1 of 2 skills (project). 1 failed.` When you answer one of the two questions with No, it reads `Removed 1 of 2 skills (project). 1 declined.` The exclude line and the commit hint follow the rules under [`add`](#add).
 
 ## `list`
 
@@ -626,9 +660,9 @@ nik disable [...skills|source] [-g|-p] [-a] [-y]
 - A skill that is already disabled prints `name: already disabled`. `disable` drops it from the batch.
 - `disable` warns when you edited a selected skill, because it discards the edits. One confirmation covers the batch. `--yes` skips it.
 - `disable` notes before it confirms when an enabled skill in the same scope still mentions a selected skill, as `remove` does. A disabled skill that mentions it does not count, because it does not run either.
-- `disable` skips a skill whose copy is also its local source, as `nik adopt`
-  records a skill with no known source, because removing the copy would delete
-  the source. It names `nik remove` and exits `1`.
+- `disable` skips a [skill with no other source](#skills-with-no-other-source),
+  because it would delete the only copy. It exits `1` and names `nik remove`,
+  which stops tracking the skill and keeps the files.
 - The disabled state is in `niksi-lock.json`. Commit it to share it. `install`, `update`, and `list` read it. `remove` deletes a disabled entry.
 - The last line counts the disabled skills as `remove` does, as in `Disabled 2 skills (project). Commit niksi-lock.json.`
 
@@ -735,6 +769,7 @@ An unknown shell exits `2`.
 | `-y`, `--yes` | `add`, `adopt`, `install`, `update`, `remove`, `disable`, `enable`, `prune` | Accept ordinary confirmations and defaults. It cannot approve critical findings, or warn findings under `policy.denyWarn`. |
 | `--dangerous-skip-critical-approval` | `add`, `adopt`, `update` | Skip approval for critical findings. Dangerous. Findings remain visible. |
 | `--verbose` | `add`, `adopt`, `update`, `audit` | List every file and every `info` finding of each skill in the review. In `update`, list them for each changed skill. In `audit`, print every skill and every `info` finding. It has no short form: `-v` is `--version`. |
+| `--purge` | `remove` | Also delete the files of a [skill with no other source](#skills-with-no-other-source). It does not confirm the removal. |
 | `--copy` | `add` | Write directories instead of links. |
 | `--path <directory>` | `add` | With `--copy`, write named skill directories below a project destination root. |
 | `--frozen-lockfile` | `install` | Fail with exit `1` when there is no `niksi-lock.json`. |
@@ -763,6 +798,7 @@ Running a command from your home directory selects global scope.
 | Scope or agents | Pass `-g`, `-p`, or `--agent`. |
 | Path-copy destination | Pass `--copy --path <directory>`. Do not pass an agent flag. |
 | Write confirmation | Pass `--yes`. |
+| Files of a skill with no other source, in `remove` | Pass `--yes` to keep them, or `--yes --purge` to delete them. |
 | Warn finding review | Pass `--yes`. Under `policy.denyWarn`, it needs the critical finding approval instead. |
 | Critical finding approval | Run in a terminal, or pass `--dangerous-skip-critical-approval` to skip approval. |
 

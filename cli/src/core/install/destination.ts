@@ -18,10 +18,10 @@ import { directoryState, forgetSkill, recordOf } from "./install-record.ts";
 import { placementOf, type LockEntry, type Lockfile } from "./lockfile.ts";
 import type { Scope } from "../paths.ts";
 import { pathCopyDisplay, pathCopyState, pathCopyTarget, removePathCopy } from "./path-copy.ts";
-import { realpathOrNearest } from "./target.ts";
+import { isInside, realpathOrNearest } from "./target.ts";
 import { integrityOfDir } from "../skill/integrity.ts";
 import { coordinateFor, LOCAL_PREFIX } from "../source/index.ts";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
 export type InstalledSkill = LockEntry & { name: string };
@@ -221,6 +221,23 @@ export const holdsOwnSource = async (skill: InstalledSkill, scope: Scope): Promi
   if (source === undefined) return false;
   const paths = await Promise.all((await recordedPaths(skill, scope)).map(realpathOrNearest));
   return paths.includes(source);
+};
+
+// The folders to lose when the skill is deleted and nothing can restore it: its local source is in
+// one of them, or is gone. Empty when the source is elsewhere. A link holds no files itself.
+export const onlyCopies = async (skill: InstalledSkill, scope: Scope): Promise<string[]> => {
+  if (skill.disabled === true) return [];
+  const source = await localSourceDir(skill);
+  if (source === undefined) return [];
+  const folders = new Map<string, string>();
+  for (const path of await recordedPaths(skill, scope)) {
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) continue;
+    const real = await realpathOrNearest(path);
+    if (!folders.has(real)) folders.set(real, path);
+  }
+  const holdsSource = [...folders.keys()].some((folder) => isInside(source, folder));
+  if (!holdsSource && existsSync(join(source, "SKILL.md"))) return [];
+  return [...folders.values()];
 };
 
 export const addDestination = (

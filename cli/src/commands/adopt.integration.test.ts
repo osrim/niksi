@@ -118,6 +118,9 @@ test("a skill with no known source is recorded as a local copy and its files sta
 
   const disabled = await runCli(dir, "disable", "notes", "-y");
   expect(disabled.exitCode).toBe(1);
+  expect(disabled.stderr).toContain(
+    "Run `nik remove notes -p` to stop tracking it and keep the files",
+  );
   expect(existsSync(join(dir, ".claude", "skills", "notes", "SKILL.md"))).toBe(true);
   expect((await readLockJson(dir))["notes"]!["disabled"]).toBeUndefined();
 });

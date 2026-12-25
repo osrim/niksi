@@ -14,11 +14,17 @@ const SHELL_CODE_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/u;
 const SHELL_STDIN_FLAG = /^-[a-zA-Z]*s[a-zA-Z]*$/u;
 const CODE_FLAG = /^-(?:c|e|m|r|p|-eval|-print|command)$/iu;
 
-export const bare = (word: string): string =>
-  word
-    .replace(/^[(!"'`]+/u, "")
-    .replace(/[,:;!?)"'`]+$/u, "")
-    .replace(/(?<=.)\.$/u, "");
+const TRAILING = new Set(",:;!?)\"'`");
+
+// Without the quotes, the sentence punctuation, and the brackets around a word of prose. A regex
+// anchored with `$` would retry a long run of brackets from each of its positions.
+export const bare = (word: string): string => {
+  const text = word.replace(/^[(!"'`]+/u, "");
+  let end = text.length;
+  while (end > 0 && TRAILING.has(text[end - 1]!)) end--;
+  if (end > 1 && text[end - 1] === ".") end--;
+  return text.slice(0, end);
+};
 
 export const commandName = (word: string): string => bare(word).replace(/^.*\//u, "") || bare(word);
 

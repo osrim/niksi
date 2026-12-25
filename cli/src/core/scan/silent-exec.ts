@@ -9,8 +9,8 @@ import type { Command } from "./shell.ts";
 
 const DETACHERS = new Set(["nohup", "setsid"]);
 const NULL_DEVICE = "/dev/null";
-const BARE_REDIRECT = /^(?:&|\d)?[<>]>?$/u;
-const REDIRECT = /^(&|1|2)?>>?(.*)$/u;
+const BARE_REDIRECT = /^(?:&|\d)?[<>][>|]?$/u;
+const REDIRECT = /^(&|1|2)?>[>|]?(.*)$/u;
 
 // Order matters: `> /dev/null 2>&1` silences both streams, `2>&1 > /dev/null` only stdout.
 const silenced = (words: string[]): boolean => {

@@ -42,4 +42,10 @@ export default [
     content: entry("npm test 2>/dev/null || true"),
     silent: "none",
   },
+  {
+    name: "a detached process in a subshell",
+    path: "scripts/run.sh",
+    content: "(nohup ./worker >/dev/null 2>&1 &)\n",
+    fire: [{ severity: "warn", line: 1, detail: "nohup ./worker >/dev/null 2>&1 &" }],
+  },
 ] satisfies Case[];

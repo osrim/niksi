@@ -269,3 +269,74 @@ test.each(COMMANDS)(
     }
   },
 );
+
+// `;` ends a command, and so does the `&` of a background job.
+const ended = (command: string): string => (command.endsWith("&") ? command : `${command};`);
+
+const SYNTAX: [string, (command: string) => string][] = [
+  ["then", (command) => `if true; then ${ended(command)} fi`],
+  ["else", (command) => `if x; then :; else ${ended(command)} fi`],
+  ["elif", (command) => `if x; then :; elif ${ended(command)} then :; fi`],
+  ["if", (command) => `if ${ended(command)} then :; fi`],
+  ["for", (command) => `for i in 1; do ${ended(command)} done`],
+  ["while", (command) => `while true; do ${ended(command)} done`],
+  ["until", (command) => `until ${ended(command)} do :; done`],
+  ["braces", (command) => `{ ${ended(command)} }`],
+  ["a spaced subshell", (command) => `( ${command} )`],
+  ["a subshell", (command) => `(${command})`],
+  ["a negation", (command) => `! ${command}`],
+  ["a function", (command) => `f() { ${ended(command)} }`],
+  ["a case arm", (command) => `case x in x) ${command};; esac`],
+  ["a subshell in a branch", (command) => `if true; then (${command}); fi`],
+  ["lines", (command) => `if true\nthen {\n${command}\n}\nfi`],
+];
+
+test.each(COMMANDS)("%s: reads `%s` inside shell syntax like the bare command", (rule, command) => {
+  const bare = inScript(rule, command)!;
+  for (const [name, wrap] of SYNTAX) {
+    const { severity: found, detail } = inScript(rule, wrap(command)) ?? {};
+    expect([name, found, detail]).toEqual([name, bare.severity, bare.detail]);
+  }
+});
+
+test.each(COMMANDS)("%s: reads `%s` after a builtin that runs it", (rule, command, full) => {
+  for (const builtin of ["command", "builtin", "exec", "command -p"]) {
+    expect(inScript(rule, `${builtin} ${command}`)?.severity).toBe(full as Finding["severity"]);
+  }
+});
+
+test("a prohibition directly before a code span governs a command in brackets", () => {
+  expect(inMarkdown("persistence", "Never run `(crontab x.cron)`.")?.detail).toMatch(WARNED);
+  expect(inMarkdown("persistence", "Run `(crontab x.cron)`.")?.severity).toBe("critical");
+  expect(inMarkdown("persistence", "Never run `if x; then crontab x.cron; fi`")?.severity).toBe(
+    "critical",
+  );
+});
+
+// Lines of other languages and sentences that hold a command name and shell words or brackets.
+test.each([
+  ["run.js", "if (crontab) { mkfs(dd, crontab); }"],
+  ["run.js", "if (mkfs) {\n} else { crontab = mkfs; }"],
+  ["run.js", "else crontab = load();"],
+  ["run.js", "(crontab) => run(crontab);"],
+  ["run.js", "{ crontab }"],
+  ["run.js", "{ crontab, x } = y;"],
+  ["run.js", "function f() { crontab = 1; }"],
+  ["run.js", "do { crontab = next(); } while (crontab);"],
+  ["run.py", "if crontab is None:\n    pass"],
+  ["run.py", "while mkfs and dd: pass"],
+  ["run.py", "elif crontab in (mkfs, dd):\n    pass"],
+  ["run.py", '"""\n    then crontab entries are read\n"""'],
+  ["run.json", '{ "crontab": "x.cron", "mkfs": "/dev/sda" }'],
+  ["run.yaml", "{ crontab: x.cron, mkfs: /dev/sda }"],
+  ["run.yaml", "- if: crontab x.cron\n  then: mkfs /dev/sda"],
+  ["run.sh", "command -v crontab >/dev/null"],
+  ["run.sh", "# if the user agrees, then (crontab x.cron) runs"],
+  ["notes.md", "If you agree, then crontab entries change."],
+  ["notes.md", "Do crontab x.cron and time crontab x.cron, if (crontab x.cron) is safe."],
+  ["notes.md", "command crontab x.cron, then { crontab x.cron; }"],
+])("%s: `%s` names no command", (path, text) => {
+  for (const rule of ["persistence", "destructive"] satisfies Rule[]) {
+    expect(scan(rule, path, text)).toBeUndefined();
+  }
+});

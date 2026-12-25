@@ -128,4 +128,11 @@ export default [
     content: entry("rm -f /"),
     silent: "none",
   },
+  {
+    name: "disk and history commands inside shell syntax",
+    path: "scripts/run.sh",
+    content:
+      "(git reset --hard)\n(sudo dd if=x of=/dev/sda)\nif true; then sudo dd if=x of=/dev/sda; fi\n",
+    fire: [{ severity: "critical", line: 2, detail: "sudo dd if=x of=/dev/sda (3 matches)" }],
+  },
 ] satisfies Case[];

@@ -45,6 +45,8 @@ export interface Command {
   starts: number[];
   // The skipped wrappers, such as `sudo` and `nohup`.
   wrappers: string[];
+  // The shell syntax skipped before it, as written, such as `then `, `(`, or `case x in x) `.
+  lead: string;
   substitutions: Substitution[];
 }
 
@@ -90,10 +92,27 @@ const WRAPPERS = new Map<string, Set<string>>([
   ["xargs", new Set(["-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"])],
 ]);
 
+// Shell builtins that run the command after them. In a sentence they are ordinary words.
+const BUILTIN_WRAPPERS = new Map<string, Set<string>>([
+  ["builtin", new Set()],
+  ["command", new Set()],
+  ["exec", new Set(["-a"])],
+]);
+const SHELL_WRAPPERS = new Map([...WRAPPERS, ...BUILTIN_WRAPPERS]);
+
+export const isBuiltinWrapper = (word: string): boolean => BUILTIN_WRAPPERS.has(word);
+
 const ASSIGNMENT = /^[A-Za-z_]\w*=/u;
+// `command -v curl` only looks the command up.
+const LOOKS_UP = /^-p?[vV]/u;
 
 // The index past the wrappers and assignments that start at `start`, collected into `wrappers`.
-const wrappersEnd = (words: string[], start: number, wrappers: string[] = []): number => {
+const wrappersEnd = (
+  words: string[],
+  start: number,
+  wrappers: string[] = [],
+  known = WRAPPERS,
+): number => {
   let i = start;
   while (i < words.length) {
     const word = words[i]!;
@@ -101,8 +120,8 @@ const wrappersEnd = (words: string[], start: number, wrappers: string[] = []): n
       i++;
       continue;
     }
-    const takesValue = WRAPPERS.get(word);
-    if (!takesValue) break;
+    const takesValue = known.get(word);
+    if (!takesValue || (word === "command" && LOOKS_UP.test(words[i + 1] ?? ""))) break;
     wrappers.push(word);
     i++;
     while (words[i]?.startsWith("-")) i += takesValue.has(words[i]!) ? 2 : 1;
@@ -133,10 +152,44 @@ interface Frame {
   kind?: Substitution["kind"];
 }
 
+// An unquoted `(` or `)` outside a substitution.
+interface Bracket {
+  opens: boolean;
+  // Offsets in the word and in the scanned text.
+  at: number;
+  index: number;
+  // The bracket that closes or opens the pair.
+  mate?: Bracket;
+  // A `(` opens a subshell, and a `)` ends the pattern of a `case` arm.
+  // "text" is a `(` that is no shell syntax, as in `(x) => y` and `name(x)`.
+  role?: "subshell" | "pattern" | "text";
+}
+
+// A word, or a piece of one around an unquoted bracket: `x)curl` is `x`, `)`, and `curl`.
+interface Token {
+  text: string;
+  index: number;
+  quoted: boolean;
+  // The number of the word that holds it.
+  word: number;
+  bracket?: Bracket;
+}
+
+interface Word extends Token {
+  brackets?: Bracket[];
+}
+
+interface SplitCommand {
+  start: number;
+  end: number;
+  words: Word[];
+  substitutions: Substitution[];
+}
+
 interface Draft {
   start: number;
-  text: string;
-  commands: Command[];
+  end: number;
+  commands: SplitCommand[];
   background: boolean;
 }
 
@@ -157,11 +210,10 @@ interface Splitter {
   at: number;
   drafts: Draft[];
   stack: Frame[];
-  commands: Command[];
-  words: string[];
-  starts: number[];
+  commands: SplitCommand[];
+  words: Word[];
   substitutions: Substitution[];
-  word: string | undefined;
+  word: Word | undefined;
   // How far the word reads as a file descriptor and redirect, such as `2>` or `&>>`.
   fd: FdPrefix;
   statementStart: number;
@@ -177,15 +229,14 @@ const touch = (s: Splitter, i: number): void => {
   if (s.statementStart < 0) s.statementStart = i;
   if (s.commandStart < 0) s.commandStart = i;
   if (s.word === undefined) {
-    s.starts.push(i);
-    s.word = "";
+    s.word = { text: "", index: i, quoted: false, word: s.words.length };
     s.fd = "digits";
   }
 };
 
 const append = (s: Splitter, chars: string, i: number): void => {
   touch(s, i);
-  s.word += chars;
+  s.word!.text += chars;
   for (const ch of chars) s.fd = nextFd(s.fd, ch);
 };
 
@@ -194,6 +245,8 @@ const append = (s: Splitter, chars: string, i: number): void => {
 const appendUnquoted = (s: Splitter, ch: string, i: number): void => {
   if (ch === ">" && s.word !== undefined && s.fd === "none") endWord(s);
   append(s, ch, i);
+  if (ch !== "(" && ch !== ")") return;
+  (s.word!.brackets ??= []).push({ opens: ch === "(", at: s.word!.text.length - 1, index: i });
 };
 
 const endWord = (s: Splitter): void => {
@@ -204,18 +257,10 @@ const endWord = (s: Splitter): void => {
 const endCommand = (s: Splitter, end: number): void => {
   endWord(s);
   if (s.commandStart >= 0) {
-    const { words, wrappers } = skipWrappers(s.words);
-    s.commands.push({
-      index: s.commandStart,
-      text: s.text.slice(s.commandStart, end).trim(),
-      words: words.map(mapHome),
-      starts: s.starts.slice(s.words.length - words.length),
-      wrappers,
-      substitutions: s.substitutions,
-    });
+    const { commandStart: start, words, substitutions } = s;
+    s.commands.push({ start, end, words, substitutions });
   }
   s.words = [];
-  s.starts = [];
   s.substitutions = [];
   s.commandStart = -1;
 };
@@ -223,27 +268,27 @@ const endCommand = (s: Splitter, end: number): void => {
 const endStatement = (s: Splitter, end: number, background = false): void => {
   endCommand(s, end);
   if (s.commands.length > 0) {
-    s.drafts.push({
-      start: s.statementStart,
-      text: s.text.slice(s.statementStart, end).trim(),
-      commands: s.commands,
-      background,
-    });
+    s.drafts.push({ start: s.statementStart, end, commands: s.commands, background });
   }
   s.commands = [];
   s.statementStart = -1;
 };
 
+const quote = (s: Splitter, i: number): void => {
+  touch(s, i);
+  s.word!.quoted = true;
+};
+
 // A quote that opens or closes at the top level is dropped from the word.
 const open = (s: Splitter, frame: Frame, chars: string, i: number): void => {
-  if (s.stack.length === 0 && !frame.kind) touch(s, i);
+  if (s.stack.length === 0 && !frame.kind) quote(s, i);
   else append(s, chars, i);
   s.stack.push(frame);
 };
 
 const close = (s: Splitter, chars: string, i: number): void => {
   const frame = s.stack.pop()!;
-  if (s.stack.length === 0 && !frame.kind) touch(s, i);
+  if (s.stack.length === 0 && !frame.kind) quote(s, i);
   else append(s, chars, i);
   if (frame.kind && !s.stack.some((outer) => outer.kind)) {
     s.substitutions.push({
@@ -290,7 +335,8 @@ const nested = (s: Splitter, ch: string, i: number): number => {
 const endsStatement = (s: Splitter, i: number): boolean => {
   const next = s.text[i + 1];
   const previous = i > s.from ? s.text[i - 1]! : "";
-  return !/[<>]/u.test(previous) && (next === undefined || /\s/u.test(next));
+  if (/[<>]/u.test(previous)) return false;
+  return next === undefined || /\s/u.test(next) || (s.shell && next === ")");
 };
 
 const topLevel = (s: Splitter, ch: string, i: number): number | "comment" => {
@@ -302,6 +348,8 @@ const topLevel = (s: Splitter, ch: string, i: number): number | "comment" => {
   else if ((ch === "&" || ch === "|") && next === ch) {
     endStatement(s, i);
     return i + 1;
+  } else if (ch === "|" && s.fd === "arrows" && s.word?.text.endsWith(">")) {
+    append(s, ch, i);
   } else if (ch === "|") {
     endCommand(s, i);
     return next === "&" ? i + 1 : i;
@@ -314,6 +362,7 @@ const escape = (s: Splitter, i: number): number | undefined => {
   if (!s.shell || s.text[i] !== "\\" || s.stack.at(-1)?.close === "'") return undefined;
   if (next === undefined || !ESCAPABLE.test(next)) return undefined;
   append(s, s.stack.length === 0 ? next : `\\${next}`, i);
+  s.word!.quoted = true;
   return i + 1;
 };
 
@@ -326,7 +375,6 @@ const splitter = (text: string, shell: boolean): Splitter => ({
   stack: [],
   commands: [],
   words: [],
-  starts: [],
   substitutions: [],
   word: undefined,
   fd: "digits",
@@ -371,22 +419,433 @@ interface Segment {
   index: number;
 }
 
-const draftStatements = (segment: Segment, kind: StatementKind, drafts: Draft[]): Statement[] =>
-  drafts.map((draft): Statement => ({
+// A statement as the splitter found it, before its shell syntax is read.
+interface RawStatement {
+  kind: StatementKind;
+  // In a sentence and in a comment, brackets and keywords are only text.
+  syntax: boolean;
+  segment: Segment;
+  start: number;
+  end: number;
+  commands: RawCommand[];
+  background: boolean;
+}
+
+interface RawCommand {
+  tokens: Token[];
+  end: number;
+  substitutions: Substitution[];
+}
+
+const wordTokens = (whole: Word): Token | Token[] => {
+  const { text, quoted, word, brackets } = whole;
+  if (!brackets) return whole;
+  const tokens: Token[] = [];
+  let from = 0;
+  let { index } = whole;
+  for (const bracket of brackets) {
+    if (bracket.at > from) tokens.push({ text: text.slice(from, bracket.at), index, quoted, word });
+    tokens.push({ text: text[bracket.at]!, index: bracket.index, quoted: false, word, bracket });
+    from = bracket.at + 1;
+    index = bracket.index + 1;
+  }
+  if (from < text.length) tokens.push({ text: text.slice(from), index, quoted, word });
+  return tokens;
+};
+
+const LOOPS = ["for", "while", "until", "select"];
+// The reserved word that a compound command needs later, and the ones that a part of one needs
+// earlier. Without them `if (x) {` and `else x = 1` are another language.
+const NEEDS_LATER = new Map([
+  ["if", "then"],
+  ["elif", "then"],
+  ["while", "do"],
+  ["until", "do"],
+]);
+const NEEDS_EARLIER = new Map([
+  ["then", ["if", "elif"]],
+  ["else", ["then"]],
+  ["do", LOOPS],
+]);
+const COMPOUND_WORDS = new Set([...LOOPS, "if", "elif", "then", "do", "case", "esac"]);
+const COMPOUND_ENDS = new Set(["fi", "done", "esac", "}"]);
+// What can follow the end of a compound command, as `then` does in `(true) then`.
+const CONTINUES = new Set([...COMPOUND_ENDS, "then", "do", "else", "elif"]);
+const OPENS_BODY = new Set([...LOOPS, "(", "{", "[[", "if", "case"]);
+const LEADS = new Set([...LOOPS, ..."{ ! if then elif else do time coproc".split(" ")]);
+const STARTS_REDIRECT = /^(?:\d*[<>]|&>)/u;
+// A key or an operator of another language, as in `{ git: 1 }` and `{ git = 1 }`.
+const KEY = /[,:]$/u;
+const OPERATOR = /^(?:[=:,?]|=>|[=!]==?|[-+*/%|&?]{1,2}=)$/u;
+
+const isReserved = ({ text, quoted }: Token, words: Set<string>): boolean =>
+  !quoted && words.has(text);
+
+const isOpening = (token: Token | undefined): boolean => token?.bracket?.opens === true;
+
+const isClosing = (token: Token | undefined): boolean => token?.bracket?.opens === false;
+
+// The first and the last statement that holds each word of a compound command.
+interface Compounds {
+  first: Map<string, number>;
+  last: Map<string, number>;
+}
+
+const readCompounds = (statements: readonly RawStatement[]): Compounds => {
+  const first = new Map<string, number>();
+  const last = new Map<string, number>();
+  for (const [n, { commands }] of statements.entries()) {
+    for (const [c, { tokens }] of commands.entries()) {
+      for (const [t, token] of tokens.entries()) {
+        if (!isReserved(token, COMPOUND_WORDS)) continue;
+        const { text } = token;
+        if (text === "then" || text === "do") {
+          const before = tokens[t - 1];
+          const ends =
+            before && (isReserved(before, COMPOUND_ENDS) || /^(?:\)|\]\])$/u.test(before.text));
+          if (before ? !ends : c > 0) continue;
+        }
+        if (!first.has(text)) first.set(text, n);
+        last.set(text, n);
+      }
+    }
+  }
+  return { first, last };
+};
+
+const inCompound = ({ first, last }: Compounds, word: string, n: number): boolean => {
+  const later = NEEDS_LATER.get(word);
+  if (later !== undefined) return (last.get(later) ?? -1) >= n;
+  const earlier = NEEDS_EARLIER.get(word);
+  return !earlier || earlier.some((each) => (first.get(each) ?? Infinity) <= n);
+};
+
+const inCase = ({ first, last }: Compounds, n: number): boolean =>
+  (first.get("case") ?? Infinity) <= n && (last.get("esac") ?? -1) >= n;
+
+const canFollowSubshell = (token: Token | undefined): boolean =>
+  token === undefined ||
+  isClosing(token) ||
+  STARTS_REDIRECT.test(token.text) ||
+  isReserved(token, CONTINUES);
+
+// Whether a command can start at `t`, as far as the token before it tells.
+const startsCommand = (tokens: readonly Token[], t: number): boolean => {
+  const before = tokens[t - 1];
+  return !before || before.bracket !== undefined || isReserved(before, LEADS);
+};
+
+// Whether a word that starts at `t` can be the pattern of a `case` arm.
+const startsPattern = (tokens: readonly Token[], t: number): boolean =>
+  startsCommand(tokens, t) || tokens[t - 1]!.text === "in";
+
+interface Pending {
+  bracket: Bracket;
+  tokens: readonly Token[];
+  t: number;
+  // The number of its statement.
+  n: number;
+}
+
+// Pairs the brackets of a run of code, and finds the ones that end the pattern of a `case` arm.
+const pairBrackets = (statements: readonly RawStatement[], compounds: Compounds): void => {
+  const pending: Pending[] = [];
+  const pair = (
+    bracket: Bracket,
+    { tokens, t, n }: Omit<Pending, "bracket">,
+    pattern: number,
+  ): void => {
+    const ends = canFollowSubshell(tokens[t + 1]);
+    const top = pending.at(-1);
+    const inWord = top?.n === n && top.bracket.role === "text";
+    if (!ends && !inWord && inCase(compounds, n) && startsPattern(tokens, pattern)) {
+      bracket.role = "pattern";
+      // `(x)` is a pattern too, but the `(` in `(case y in x)` opens a subshell.
+      if (top?.tokens !== tokens || t - top.t > 2) return;
+    }
+    if (!top) return;
+    pending.pop();
+    top.bracket.mate = bracket;
+    bracket.mate = top.bracket;
+    if (!ends) top.bracket.role = "text";
+  };
+  for (const [n, { commands }] of statements.entries()) {
+    for (const { tokens } of commands) {
+      // Where the word that ends before the current token starts.
+      let ended = 0;
+      let start = 0;
+      for (const [t, { bracket, word }] of tokens.entries()) {
+        if (word !== tokens[t - 1]?.word) [ended, start] = [start, t];
+        if (bracket?.opens) {
+          if (!startsPattern(tokens, t)) bracket.role = "text";
+          pending.push({ bracket, tokens, t, n });
+        } else if (bracket) pair(bracket, { tokens, t, n }, t === start ? ended : start);
+      }
+    }
+  }
+};
+
+// Where each command after the first one in `tokens` starts: after the pattern of a `case` arm,
+// and at a reserved word that follows the end of a compound command.
+const innerStarts = (tokens: readonly Token[], n: number, compounds: Compounds): number[] => {
+  const starts: number[] = [];
+  if (compounds.last.size === 0) return starts;
+  let ended = false;
+  let tests = false;
+  for (const [t, token] of tokens.entries()) {
+    const afterPattern = tokens[t - 1]?.bracket?.role === "pattern" && !isClosing(token);
+    const continues = ended && isReserved(token, CONTINUES) && inCompound(compounds, token.text, n);
+    if (afterPattern || continues) starts.push(t);
+    tests ||= token.text === "[[" && startsCommand(tokens, t);
+    ended =
+      (isClosing(token) &&
+        token.bracket!.mate !== undefined &&
+        token.bracket!.mate.role !== "text") ||
+      (tests && token.text === "]]") ||
+      ((t === 0 || ended) && isReserved(token, COMPOUND_ENDS));
+  }
+  return starts;
+};
+
+// The index of the function body after `f()`, `function f`, or `function f()`, or `at` without one.
+const functionBody = (tokens: readonly Token[], at: number): number => {
+  const named = tokens[at]!.text === "function";
+  const name = named ? at + 1 : at;
+  const brackets = isOpening(tokens[name + 1]) && isClosing(tokens[name + 2]);
+  const body = tokens[brackets ? name + 3 : name + 1];
+  if (!(named || brackets) || !body || !isReserved(body, OPENS_BODY)) return at;
+  return brackets ? name + 3 : name + 1;
+};
+
+interface Lead {
+  // The number of tokens before the command.
+  length: number;
+  subshells: Bracket[];
+  braced: boolean;
+}
+
+const NO_LEAD: Lead = { length: 0, subshells: [], braced: false };
+
+// `(…)` and `{…}` also write a tuple or an object in other languages.
+const isCommandLike = (tokens: readonly Token[], { length, braced }: Lead): boolean => {
+  const name = tokens[length]!;
+  const next = tokens[length + 1];
+  if (KEY.test(name.text) || (next && !next.quoted && OPERATOR.test(next.text))) return false;
+  if (!braced) return true;
+  return next?.text !== "}" && !tokens.some(({ text, quoted }) => !quoted && /^\}./u.test(text));
+};
+
+// How many tokens the keyword at `at` takes, or 0 when it is an ordinary word there.
+const keywordLength = (tokens: readonly Token[], at: number): number => {
+  const { text } = tokens[at]!;
+  if (text === "for" || text === "select") return tokens[at + 2]?.text === "do" ? 2 : 0;
+  if (text !== "time") return 1;
+  const length = tokens[at + 1]?.text === "-p" ? 2 : 1;
+  const next = tokens[at + length];
+  return next && (isOpening(next) || isReserved(next, LEADS)) ? length : 0;
+};
+
+// The keywords and brackets before the first command of `tokens`.
+const readLead = (tokens: readonly Token[], n: number, compounds: Compounds): Lead => {
+  const lead: Lead = { length: 0, subshells: [], braced: false };
+  let compound = false;
+  for (let t = 0; t < tokens.length; lead.length = t) {
+    const { text, bracket } = tokens[t]!;
+    const body = bracket ? t : functionBody(tokens, t);
+    if (bracket) {
+      if (!bracket.opens) break;
+      if (bracket.role === "text") return NO_LEAD;
+      lead.subshells.push(bracket);
+      t++;
+    } else if (body > t) t = body;
+    else {
+      const length = isReserved(tokens[t]!, LEADS) ? keywordLength(tokens, t) : 0;
+      if (length === 0) break;
+      if (!inCompound(compounds, text, n)) return NO_LEAD;
+      compound ||= NEEDS_LATER.has(text) || NEEDS_EARLIER.has(text);
+      lead.braced ||= text === "{";
+      t += length;
+    }
+  }
+  const empty = lead.length === tokens.length;
+  if (!empty && (lead.braced || !compound) && !isCommandLike(tokens, lead)) return NO_LEAD;
+  for (const bracket of lead.subshells) bracket.role = "subshell";
+  // A line that holds only a lead, such as `then`, leaves the command to the next line.
+  return empty ? NO_LEAD : lead;
+};
+
+// A command past its lead, without the brackets that close its subshells.
+interface Read {
+  start: number;
+  end: number;
+  command: Command;
+  lead: Lead;
+  // The brackets left out, and the last of them, which end the command.
+  dropped: Token[];
+  closing: Token[];
+}
+
+const readCommand = (
+  { kind, segment, syntax }: RawStatement,
+  { tokens, end, substitutions }: RawCommand,
+  { lead, from, braced }: { lead: Lead; from: number; braced: boolean },
+): Read | undefined => {
+  const drops = ({ text, quoted, bracket }: Token): boolean =>
+    bracket
+      ? !bracket.opens && bracket.mate?.role === "subshell"
+      : braced && !quoted && text === "}";
+  const kept: { text: string; index: number }[] = [];
+  const dropped: Token[] = [];
+  let closing: Token[] = [];
+  let word = -1;
+  for (let t = lead.length; t < tokens.length; t++) {
+    const token = tokens[t]!;
+    if (syntax && drops(token)) {
+      dropped.push(token);
+      closing.push(token);
+      word = -1;
+      continue;
+    }
+    const joined = token.word === word ? kept.pop() : undefined;
+    kept.push(joined ? { text: joined.text + token.text, index: joined.index } : token);
+    word = token.word;
+    if (closing.length > 0) closing = [];
+  }
+  if (kept.length === 0) return undefined;
+  // In a code span the command keeps its lead, so a prohibition directly before the span governs it.
+  const start = tokens[kind === "code" ? lead.length : 0]!.index;
+  const words = kept.map(({ text }) => text);
+  const wrappers: string[] = [];
+  const skipped = wrappersEnd(words, 0, wrappers, syntax ? SHELL_WRAPPERS : WRAPPERS);
+  const command = {
+    index: segment.index + start,
+    text: segment.text.slice(start, closing[0]?.index ?? end).trim(),
+    words: words.slice(skipped).map(mapHome),
+    starts: kept.slice(skipped).map(({ index }) => segment.index + index),
+    wrappers,
+    lead: segment.text.slice(from, start),
+    substitutions: substitutions.map((sub) => ({ ...sub, index: segment.index + sub.index })),
+  };
+  return { start, end, command, lead, dropped, closing };
+};
+
+// A statement leaves out the brackets around the whole of it, and keeps both brackets of a
+// subshell that ends before it does, as in `(curl …) | sh`.
+const spanOf = (reads: readonly Read[]): { start: number; end: number } => {
+  const [first] = reads as [Read];
+  const last = reads.at(-1)!;
+  if (first.lead.length === 0 && last.closing.length === 0)
+    return { start: first.start, end: last.end };
+  const inner = new Set(reads.slice(1).flatMap(({ lead }) => lead.subshells));
+  const outer = last.closing.filter(({ bracket }) => !bracket || !inner.has(bracket.mate!));
+  const around = new Set(outer.map(({ bracket }) => bracket));
+  const inside = new Set(reads.flatMap(({ dropped }) => dropped.map(({ bracket }) => bracket)));
+  const kept = first.lead.subshells.find(
+    ({ mate }) => mate && inside.has(mate) && !around.has(mate),
+  );
+  return { start: kept?.index ?? first.start, end: outer[0]?.index ?? last.end };
+};
+
+const statementOf = (
+  { kind, segment }: RawStatement,
+  reads: readonly Read[],
+  { start, end }: { start: number; end: number },
+  background: boolean,
+): Statement => ({
+  kind,
+  line: segment.line,
+  index: segment.index + start,
+  text: segment.text.slice(start, end).trim(),
+  commands: reads.map(({ command }) => command),
+  background,
+});
+
+// The command that starts at each of `starts`, with its share of the substitutions.
+const cutCommand = (command: RawCommand, starts: number[]): RawCommand[] => {
+  if (starts.length === 0) return [command];
+  const { tokens, end, substitutions } = command;
+  let sub = 0;
+  return [0, ...starts].map((from, i) => {
+    const to = starts[i];
+    const until = to === undefined ? end : tokens[to]!.index;
+    const first = sub;
+    while (sub < substitutions.length && substitutions[sub]!.index < until) sub++;
+    return {
+      tokens: tokens.slice(from, to),
+      end: until,
+      substitutions: substitutions.slice(first, sub),
+    };
+  });
+};
+
+const readStatement = (raw: RawStatement, n: number, compounds: Compounds): Statement[] => {
+  const statements: Statement[] = [];
+  let reads: Read[] = [];
+  let braced = false;
+  // Where the statement being read starts, and the one before it on the same line.
+  let opened = raw.start;
+  let before = raw.start;
+  for (const command of raw.commands) {
+    for (const [i, part] of cutCommand(
+      command,
+      innerStarts(command.tokens, n, compounds),
+    ).entries()) {
+      if (i > 0 && raw.kind === "code") {
+        if (reads.length > 0) statements.push(statementOf(raw, reads, spanOf(reads), false));
+        reads = [];
+        braced = false;
+        before = opened;
+        opened = part.tokens[0]!.index;
+      }
+      const lead = readLead(part.tokens, n, compounds);
+      braced ||= lead.braced;
+      const from = reads.length === 0 ? before : part.tokens[0]!.index;
+      const read = readCommand(raw, part, { lead, from, braced });
+      if (read) reads.push(read);
+    }
+  }
+  if (reads.length === 0) return statements;
+  const span = raw.kind === "code" ? spanOf(reads) : raw;
+  return [...statements, statementOf(raw, reads, span, raw.background)];
+};
+
+const plainStatement = (raw: RawStatement): Statement => {
+  const reads = raw.commands.map((command) => {
+    const from = command.tokens[0]!.index;
+    return readCommand(raw, command, { lead: NO_LEAD, from, braced: false })!;
+  });
+  return statementOf(raw, reads, raw, raw.background);
+};
+
+// The statements of one run of code: a script, a code block, or a code span.
+const readSyntax = (raws: readonly RawStatement[]): Statement[] => {
+  const code = raws.filter(({ syntax }) => syntax);
+  const compounds = readCompounds(code);
+  pairBrackets(code, compounds);
+  return [
+    ...code.flatMap((raw, n) => readStatement(raw, n, compounds)),
+    ...raws.filter(({ syntax }) => !syntax).map(plainStatement),
+  ];
+};
+
+const rawStatements = (
+  segment: Segment,
+  kind: StatementKind,
+  syntax: boolean,
+  drafts: Draft[],
+): RawStatement[] =>
+  drafts.map(({ start, end, commands, background }) => ({
     kind,
-    line: segment.line,
-    index: segment.index + draft.start,
-    text: draft.text,
-    commands: draft.commands.map((command) => ({
-      ...command,
-      index: segment.index + command.index,
-      starts: command.starts.map((start) => segment.index + start),
-      substitutions: command.substitutions.map((sub) => ({
-        ...sub,
-        index: segment.index + sub.index,
-      })),
+    syntax,
+    segment,
+    start,
+    end,
+    background,
+    commands: commands.map(({ words, substitutions, end: commandEnd }) => ({
+      tokens: syntax && words.some(({ brackets }) => brackets) ? words.flatMap(wordTokens) : words,
+      end: commandEnd,
+      substitutions,
     })),
-    background: draft.background,
   }));
 
 // A comment is read again as shell, and so is a comment inside it, until one holds no `#`.
@@ -394,8 +853,9 @@ const segmentStatements = (
   first: Segment,
   shell: boolean,
   firstKind: StatementKind,
-): Statement[] => {
-  const statements: Statement[] = [];
+  syntax: boolean,
+): RawStatement[] => {
+  const statements: RawStatement[] = [];
   let segment: Segment | undefined = first;
   let kind = firstKind;
   while (segment) {
@@ -406,7 +866,8 @@ const segmentStatements = (
       continue;
     }
     const { drafts, commentAt } = split(segment.text, shell);
-    for (const statement of draftStatements(segment, kind, drafts)) statements.push(statement);
+    const reads = syntax && kind !== "comment";
+    for (const raw of rawStatements(segment, kind, reads, drafts)) statements.push(raw);
     segment =
       commentAt === undefined
         ? undefined
@@ -416,6 +877,11 @@ const segmentStatements = (
   }
   return statements;
 };
+
+const codeStatements = (lines: Segment[]): Statement[] =>
+  readSyntax(
+    codeSegments(lines).flatMap((segment) => segmentStatements(segment, true, "code", true)),
+  );
 
 const linesOf = (text: string): Segment[] => {
   let index = 0;
@@ -500,7 +966,7 @@ const proseSegments = (
   { text, line, index }: Segment,
   inline: Span[],
   cursor: { at: number },
-): Segment[] => {
+): { sentence: Segment[]; spans: Segment[] } => {
   const end = index + text.length;
   while (cursor.at < inline.length && inline[cursor.at]!.end <= index) cursor.at++;
   const spans: Segment[] = [];
@@ -517,7 +983,8 @@ const proseSegments = (
     kept = past;
   }
   parts.push(text.slice(kept));
-  return TABLE_ROW.test(text) ? spans : [{ text: parts.join(""), line, index }, ...spans];
+  const sentence = TABLE_ROW.test(text) ? [] : [{ text: parts.join(""), line, index }];
+  return { sentence, spans };
 };
 
 const markdownStatements = (text: string, map: MarkdownMap): Statement[] => {
@@ -525,15 +992,19 @@ const markdownStatements = (text: string, map: MarkdownMap): Statement[] => {
   const statements: Statement[] = [];
   for (const block of map.codeBlocks) {
     const body = lines.slice(block.line - 1, block.line - 1 + block.lines);
-    for (const segment of codeSegments(body)) {
-      statements.push(...segmentStatements(segment, true, "code"));
-    }
+    for (const statement of codeStatements(body)) statements.push(statement);
   }
   const inline = map.spans("inline").toSorted((x, y) => x.start - y.start);
   const cursor = { at: 0 };
   for (const line of lines.filter((segment) => !map.isCode(segment.index))) {
-    for (const segment of proseSegments(line, inline, cursor)) {
-      statements.push(...segmentStatements(segment, false, "prose"));
+    const { sentence, spans } = proseSegments(line, inline, cursor);
+    for (const [segments, syntax] of [
+      [sentence, false],
+      [spans, true],
+    ] as const) {
+      for (const segment of segments) {
+        statements.push(...readSyntax(segmentStatements(segment, false, "prose", syntax)));
+      }
     }
   }
   return statements;
@@ -541,7 +1012,6 @@ const markdownStatements = (text: string, map: MarkdownMap): Statement[] => {
 
 // With a map the text is Markdown: its code blocks are shell text, and its prose names commands.
 export const shellStatements = (text: string, map?: MarkdownMap): Statement[] =>
-  (map
-    ? markdownStatements(text, map)
-    : codeSegments(linesOf(text)).flatMap((segment) => segmentStatements(segment, true, "code"))
-  ).toSorted((a, b) => a.index - b.index);
+  (map ? markdownStatements(text, map) : codeStatements(linesOf(text))).toSorted(
+    (a, b) => a.index - b.index,
+  );

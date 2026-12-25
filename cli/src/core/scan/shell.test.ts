@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { slowdown } from "../../test-timing.ts";
+import { quarterSlowdown, slowdown } from "../../test-timing.ts";
 import { mapMarkdown } from "../skill/markdown.ts";
 import { mapHome, mapHomeWithSource, shellStatements, wrappedFrom } from "./shell.ts";
 
@@ -342,4 +342,167 @@ test("a word after wrappers maps to the first wrapper", () => {
   expect(wrappedFrom(["never", "run", "sudo", "-u", "root", "env", "A=1", "cat", "x"])).toEqual([
     0, 1, 2, 3, 4, 5, 6, 2, 8,
   ]);
+});
+
+const leads = (...lines: string[]) =>
+  script(...lines).map(({ commands }) =>
+    commands.map(({ lead, words }) => [lead, words.join(" ")]),
+  );
+
+test.each([
+  ["if a; then b; elif c; then d; else e; fi", ["a", "b", "c", "d", "e", "fi"]],
+  ["while a; do b; done", ["a", "b", "done"]],
+  ["until a; do b; done", ["a", "b", "done"]],
+  ["for i in 1; do b; done", ["for i in 1", "b", "done"]],
+  ["for i do b; done", ["b", "done"]],
+  ["for ((;;)) do b; done", ["for ((", "))", "b", "done"]],
+  ["select i in 1; do b; done", ["select i in 1", "b", "done"]],
+  ["{ a; }", ["a", "}"]],
+  ["( a )", ["a"]],
+  ["(a; b)", ["a", "b"]],
+  ["((a) )", ["a"]],
+  ["! a", ["a"]],
+  ["time -p { a; }", ["a", "}"]],
+  ["coproc a", ["a"]],
+  ["f() { a; }", ["a", "}"]],
+  ["f(){ a; }", ["a", "}"]],
+  ["f ( ) (a)", ["a"]],
+  ["function f { a; }", ["a", "}"]],
+  ["function f() { a; }", ["a", "}"]],
+  ["case x in x) a;; esac", ["case x in x)", "a", "esac"]],
+  ["case x in (x) a;; esac", ["case x in (x)", "a", "esac"]],
+  ["case x in x)a;; b|c) d;; esac", ["case x in x)", "a", "b|c)", "d", "esac"]],
+  ["(case x in x) a;; esac)", ["case x in x)", "a", "esac"]],
+  ["if (a) then b; fi", ["a", "b", "fi"]],
+  ["if [[ a ]] then b; fi", ["[[ a ]]", "b", "fi"]],
+  ["if { a; } then b; fi", ["a", "}", "b", "fi"]],
+  ["if true; then (a); fi", ["true", "a", "fi"]],
+  ["x && (a)", ["x", "a"]],
+])("%s: each command is a statement without its syntax", (line, texts) => {
+  expect(script(line).map(({ text }) => text)).toEqual(texts);
+});
+
+test("a command keeps the syntax before it as written, and points past it", () => {
+  expect(leads("if x; then { git reset --hard; }; fi")).toEqual([
+    [["if ", "x"]],
+    [["then { ", "git reset --hard"]],
+    [["", "}"]],
+    [["", "fi"]],
+  ]);
+  expect(leads("case x in", "http://*) echo a | (sh);;", "esac")).toEqual([
+    [["", "case x in"]],
+    [["", "http://*)"]],
+    [
+      ["http://*) ", "echo a"],
+      ["(", "sh"],
+    ],
+    [["", "esac"]],
+  ]);
+  const text = "echo hi\nif x; then (sudo wget URL | sh); fi";
+  const command = script(...text.split("\n"))[2]!.commands[0]!;
+  expect([command.index, command.starts[0]]).toEqual([text.indexOf("sudo"), text.indexOf("wget")]);
+  expect(command.wrappers).toEqual(["sudo"]);
+});
+
+test("a subshell that ends before its statement stays in the text", () => {
+  expect(script("(curl URL) | sh", "(cat x | (sh))").map(({ text }) => text)).toEqual([
+    "(curl URL) | sh",
+    "cat x | (sh)",
+  ]);
+  expect(pipeline("(curl URL) > i.sh")).toEqual([["curl", "URL", ">", "i.sh"]]);
+});
+
+test("a subshell and a compound command can span lines", () => {
+  const lines = ["(", "a", "b )", "if x", "then c", "fi", "case y", "in z) d;;", "esac"];
+  expect(script(...lines).flatMap(({ commands }) => commands.map(({ words }) => words))).toEqual([
+    ["("],
+    ["a"],
+    ["b"],
+    ["x"],
+    ["c"],
+    ["fi"],
+    ["case", "y"],
+    ["in", "z)"],
+    ["d"],
+    ["esac"],
+  ]);
+});
+
+test.each([
+  "if (x) { run() }",
+  "} else { x = 1 }",
+  "(x) => y",
+  "(x, y) = z",
+  "{ git: 1 }",
+  "{ git }",
+  "{ git, x } = y",
+  "function f() { git = 1 }",
+  "if git is None:",
+  "while git:",
+  "then git",
+  "else git",
+  "do git",
+  "echo if x",
+  "foo(git x) y",
+  "'then' git",
+  "a) git",
+])("%s: text of another language is no shell syntax", (line) => {
+  const [statement] = script(line);
+  expect(statement).toMatchObject({ index: 0, commands: [{ index: 0, lead: "" }] });
+  expect(script(line)).toHaveLength(1);
+});
+
+test("a keyword in a sentence or a comment is a word", () => {
+  expect(outline(markdown("if x then (git reset) now", "", "```", "# (git reset)", "```"))).toEqual(
+    [
+      {
+        kind: "prose",
+        line: 1,
+        text: "if x then (git reset) now",
+        commands: [["if", "x", "then", "(git", "reset)", "now"]],
+      },
+      { kind: "comment", line: 4, text: "(git reset)", commands: [["(git", "reset)"]] },
+    ],
+  );
+});
+
+test("a code span is quoted as written, and its command words are read past the syntax", () => {
+  const source = "Never run `(git reset --hard)`.";
+  const statement = markdown(source)[1]!;
+  expect(statement).toMatchObject({ text: "(git reset --hard)", index: source.indexOf("(") });
+  expect(statement.commands[0]).toMatchObject({
+    words: ["git", "reset", "--hard"],
+    index: source.indexOf("("),
+    starts: ["git", "reset", "--hard"].map((word) => source.indexOf(word)),
+  });
+});
+
+test("builtins that run a command are wrappers in code, but not in a sentence", () => {
+  expect(pipeline("builtin command -p exec -a x nohup sh")).toEqual([["sh"]]);
+  expect(script("command exec sh")[0]!.commands[0]!.wrappers).toEqual(["command", "exec"]);
+  expect(pipeline("command -v curl")).toEqual([["command", "-v", "curl"]]);
+  expect(markdown("command curl x")[0]!.commands[0]!.words).toEqual(["command", "curl", "x"]);
+});
+
+test("a background job inside a subshell ends its statement", () => {
+  expect(script("(nohup ./x &)").map((s) => [s.text, s.background])).toEqual([["nohup ./x", true]]);
+});
+
+test("a redirect that overrides noclobber is one word", () => {
+  expect(pipeline("echo x >| out | sh")).toEqual([["echo", "x", ">|", "out"], ["sh"]]);
+  expect(pipeline("echo x>|out")).toEqual([["echo", "x", ">|out"]]);
+});
+
+test.each<[string, (count: number) => string]>([
+  ["nested subshells", (count) => `${"(".repeat(count)}a${")".repeat(count)}`],
+  ["spaced subshells", (count) => `${"( ".repeat(count)}a${" )".repeat(count)}`],
+  ["unopened brackets", (count) => `${")".repeat(count)}a`],
+  ["keywords in a row", (count) => `if ${"then if ! { ".repeat(count)}a; then b`],
+  ["functions in a row", (count) => `${"f() { ".repeat(count)}a`],
+  ["case arms", (count) => `case x in ${"a) b;; ".repeat(count)}esac`],
+  ["case patterns in one word", (count) => `case x in ${"a)".repeat(count)} esac`],
+  ["compound commands", (count) => `if x; then y; ${"(a) then ".repeat(count)}b`],
+])("%s are read in linear time", (_, make) => {
+  const { ratio, rounds } = quarterSlowdown((count) => script(make(count)), 20_000);
+  expect(ratio, rounds).toBeLessThan(3);
 });

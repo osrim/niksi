@@ -674,7 +674,7 @@ const isCommandWord = (word: string): boolean => {
 
 // Prose and comments name the command after other words, as in "To install, run bash <(curl …)".
 const commandWords = (statement: Statement, command: Command): string[] => {
-  if (statement.kind === "code") return command.words;
+  if (statement.kind === "code" || command.wrappers.includes("exec")) return command.words;
   const start = command.words.findIndex(isCommandWord);
   return start === -1 ? [] : command.words.slice(start);
 };
@@ -711,7 +711,8 @@ const runSubstitution = (statement: Statement, command: Command): Substitution |
   ];
   const [first = "", ...args] = commandWords(statement, command);
   const name = commandName(first);
-  if (/^["'`]?(?:\$\(|`)/u.test(first) || RUNS_ARGUMENT.test(name)) return ordered[0];
+  const runsAny = RUNS_ARGUMENT.test(name) || command.wrappers.includes("exec");
+  if (/^["'`]?(?:\$\(|`)/u.test(first) || runsAny) return ordered[0];
   if (!INTERPRETER.test(name)) return undefined;
   const process = ordered.find((sub) => sub.kind === "<(");
   return process ?? (args.some((arg) => isCodeFlag(name, arg)) ? ordered[0] : undefined);
@@ -755,7 +756,8 @@ const asPath = (word: string): string | undefined => {
   return path && path !== "-" && !path.startsWith("&") && path !== "/dev/null" ? path : undefined;
 };
 
-const REDIRECT = /^1?>>?(.*)$/u;
+// `>`, `>>`, `>|`, `&>`, `&>>`, or `>&` and the file it writes, but not a copy such as `>&2`.
+const REDIRECT = /^[1&]?>(?:[>|]|&(?![\d-]))?(.*)$/u;
 
 interface Downloader {
   valueFlags: Set<string>;
@@ -909,6 +911,25 @@ const downloadTargets = (words: string[]): string[] => {
   return [...saved.files, ...named.flatMap((url) => asPath(url) ?? [])];
 };
 
+const BARE_REDIRECT = /^\d*[<>]+$/u;
+const PATHLIKE = /[./]/u;
+
+// `tee` writes its input to each operand. In prose, the words after the first one that do not look
+// like a path belong to the sentence.
+const teeTargets = (words: string[], prose: boolean): string[] => {
+  const saved: Saved = { files: [], urls: [], outputs: [], remoteNameAll: false };
+  const operands: string[] = [];
+  for (let i = 1; i < words.length; i++) {
+    const word = words[i]!;
+    const redirect = REDIRECT.exec(word);
+    if (redirect) i += readRedirect(redirect[1]!, words[i + 1], saved);
+    else if (BARE_REDIRECT.test(word)) i++;
+    else if (!/^(?:-|\d*[<>])/u.test(word)) operands.push(word);
+  }
+  const files = operands.filter((word, i) => i === 0 || !prose || PATHLIKE.test(bare(word)));
+  return [...files, ...saved.files];
+};
+
 const EXEC_MODE = /\+[rwxXst]*x|^[0-7]{0,1}[0-7]*[1357][0-7]{0,2}$/u;
 
 const runTargets = (words: string[]): string[] => {
@@ -931,18 +952,34 @@ interface Step extends Quoted {
   path: string;
 }
 
-const steps = (statements: Statement[], targets: (words: string[]) => string[]): Step[] =>
-  statements.flatMap((statement) =>
-    statement.commands.flatMap((command) => {
-      const paths = targets(commandWords(statement, command)).flatMap((target) => {
-        const path = asPath(target);
-        return path ? [path] : [];
-      });
-      if (paths.length === 0) return [];
-      const { at } = commandAt(statement, command);
-      return paths.map((path) => ({ statement, at, line: statement.line, path }));
-    }),
-  );
+const stepsOf = (statement: Statement, command: Command, targets: string[]): Step[] => {
+  const paths = targets.flatMap((target) => asPath(target) ?? []);
+  if (paths.length === 0) return [];
+  const { at } = commandAt(statement, command);
+  return paths.map((path) => ({ statement, at, line: statement.line, path }));
+};
+
+// Where a statement saves a download: a downloader's own output, or the `tee` that it feeds.
+const saves = (statement: Statement): Step[] => {
+  let download: Command | undefined;
+  return statement.commands.flatMap((command) => {
+    const words = commandWords(statement, command);
+    if (isDownload(words)) {
+      download = command;
+      return stepsOf(statement, command, downloadTargets(words));
+    }
+    if (!download || commandName(command.words[0] ?? "") !== "tee") return [];
+    return stepsOf(statement, download, teeTargets(command.words, statement.kind === "prose"));
+  });
+};
+
+const runs = (statement: Statement): Step[] =>
+  statement.commands.flatMap((command) => {
+    const words = commandWords(statement, command);
+    // `exec setup.sh` runs the file itself.
+    const executed = command.wrappers.includes("exec") ? words.slice(0, 1) : [];
+    return stepsOf(statement, command, [...runTargets(words), ...executed]);
+  });
 
 // A download that runs in its own statement, or with the command that runs what it saved.
 type Hit = [Quoted] | [Quoted, Quoted];
@@ -954,7 +991,7 @@ const quotedAt = (pattern: RegExp) => (statement: Statement) => ({
 });
 
 const savedAndRun = (statements: Statement[]): Hit[] => {
-  const files = combine(steps(statements, downloadTargets), steps(statements, runTargets), {
+  const files = combine(statements.flatMap(saves), statements.flatMap(runs), {
     key: (step) => step.path,
   }).map(({ anchor, partner }): Hit => [anchor, partner]);
   const code = statements.filter((s) => s.kind !== "prose");

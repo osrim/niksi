@@ -1,6 +1,13 @@
 import type { Severity } from "./index.ts";
 import type { JudgedRule, Sighting } from "./judged-finding.ts";
-import { mapHome, mapHomeWithSource, wrappedFrom, type Command, type Statement } from "./shell.ts";
+import {
+  isBuiltinWrapper,
+  mapHome,
+  mapHomeWithSource,
+  wrappedFrom,
+  type Command,
+  type Statement,
+} from "./shell.ts";
 
 // Paths are matched after mapHome, so `~` stands for every home spelling.
 const PATH_END = String.raw`(?![\w-]|\.[\w-])`;
@@ -132,13 +139,20 @@ const trimTrailing = (path: string): string => {
 
 const commandName = (command: Command): string => (command.words[0] ?? "").replace(/^.*\//u, "");
 
+// Behind a keyword, a bracket, or a builtin such as `exec`, managing a file is not told apart from
+// reading it.
+const manages = (command: Command): boolean =>
+  command.lead === "" &&
+  !command.wrappers.some(isBuiltinWrapper) &&
+  MANAGES.has(commandName(command));
+
 const privateSeverity = (
   statement: Statement,
   command: Command,
   reads: () => boolean,
 ): Severity => {
   if (reads()) return "critical";
-  if (statement.kind !== "code" || MANAGES.has(commandName(command))) return "warn";
+  if (statement.kind !== "code" || manages(command)) return "warn";
   return "critical";
 };
 

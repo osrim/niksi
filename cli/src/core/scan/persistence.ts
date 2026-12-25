@@ -23,7 +23,7 @@ const FETCHES = /\/tmp\b|(?<![\w-])(?:curl|wget)(?![\w-])|\bhttps?:\/\//iu;
 const PRELOAD = /(?:^|\s)(?:export\s+)?(?:LD_PRELOAD|DYLD_INSERT_LIBRARIES)=/u;
 const RUN_KEY = /\\CurrentVersion\\Run(?:Once)?\b/iu;
 
-const REDIRECT = /^(?:\d|&)?>(>?)(.*)$/u;
+const REDIRECT = /^(?:\d|&)?>(?:(>)|\|)?(.*)$/u;
 const COPIES = new Set(["cp", "mv", "install", "ln", "rsync"]);
 
 interface Write {
@@ -103,7 +103,8 @@ const commandSeverity = (words: string[], piped: boolean, code: boolean): Severi
 const writeSeverity = ({ path, append }: Write, statement: Statement): Severity | undefined => {
   if (LOCATION.test(path) || (append && AUTHORIZED_KEYS.test(path))) return "critical";
   if (!START_FILE.test(path)) return undefined;
-  return FETCHES.test(mapHome(statement.text).replace(path, "")) ? "critical" : "warn";
+  const text = `${statement.commands[0]?.lead ?? ""}${statement.text}`;
+  return FETCHES.test(mapHome(text).replace(path, "")) ? "critical" : "warn";
 };
 
 interface Found<S = Severity> {

@@ -265,6 +265,15 @@ export const parseCoordinate = (raw: string): Coordinate => {
   throw new Error(`Invalid coordinate "${raw}". Use owner/repo, a Git URL, or a local path.`);
 };
 
+// parseCoordinate must read the ref back after @.
+const PASTABLE_REF = /^[\w.+-]+$/u;
+
+// The ref to print after @ for a pinned skill.
+export const pinnedRef = (
+  name: string | undefined,
+  commit: string | undefined,
+): string | undefined => (name !== undefined && PASTABLE_REF.test(name) ? name : commit);
+
 export const parseSource = (raw: string, remedy: string): Coordinate => {
   const coordinate = parseCoordinate(raw);
   if (coordinate.skill !== undefined || coordinate.ref !== undefined || coordinate.tree) {

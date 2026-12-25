@@ -1,3 +1,4 @@
+import { addFlags, type AddDestination } from "../core/add-command.ts";
 import { referrersTo } from "../core/skill/deps.ts";
 import {
   mergeDependencies,
@@ -24,7 +25,7 @@ import type { Scope } from "../core/paths.ts";
 import { otherScope } from "../core/install/scope.ts";
 import { discoveryCoordinate, type Changes, type DiscoveryLocation } from "../core/source/index.ts";
 import { shownPlace } from "../core/scan/redact.ts";
-import type { Revision } from "../core/source/revision.ts";
+import { pinnedRef } from "../core/source/coordinate.ts";
 import type { OutdatedVerdict } from "../core/source/upstream.ts";
 import { lockfileProblem } from "./errors.ts";
 import { withSpinner } from "./prompt.ts";
@@ -64,23 +65,6 @@ export const noteReferrers = async (
   }
 };
 
-export interface AddDestination {
-  scope: Scope;
-  agents?: AgentId[];
-  copy?: boolean;
-  copyPath?: string | undefined;
-}
-
-const addFlags = ({ scope, agents = [], copy = false, copyPath }: AddDestination): string =>
-  [
-    copy ? "--copy" : "",
-    copyPath === undefined ? "" : `--path ${shellWord(copyPath)}`,
-    agents.length > 0 ? `--agent ${agents.join(",")}` : "",
-    scope === "global" ? "-g" : "-p",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
 export const reportNotInstalled = (
   missing: Dependency[],
   listing: Listing,
@@ -116,12 +100,6 @@ export const reportNotInstalled = (
   }
 };
 
-// parseCoordinate must read the ref back after @.
-const PASTABLE_REF = /^[\w.+-]+$/u;
-
-const pinnedRef = (name: string | undefined, { commit }: Revision): string | undefined =>
-  name !== undefined && PASTABLE_REF.test(name) ? name : commit;
-
 // `ref` is what the coordinate of this run names. A tree URL holds it already.
 export const reportNotAdded = (
   missing: Dependency[],
@@ -135,7 +113,7 @@ export const reportNotAdded = (
     reportNotInstalled(missing, listing, location, destination);
     return;
   }
-  const after = root ? undefined : pinnedRef(ref, rev);
+  const after = root ? undefined : pinnedRef(ref, rev.commit);
   reportNotInstalled(missing, listing, { ...location, pinnedAs: ref }, destination, after);
 };
 
@@ -251,7 +229,7 @@ const reportGroupHints = (
   if (atReviewed.length > 0) {
     const { skill, upstream } = group.find((item) => item.verdict.skill.track === "pin")!.verdict;
     // The tree URL names the reviewed ref too, so it still resolves after the recorded ref is gone.
-    const ref = pinnedRef(upstream.pinnedAs, upstream);
+    const ref = pinnedRef(upstream.pinnedAs, upstream.commit);
     const reviewed = ref === undefined ? skill : { ...skill, pinnedAs: ref };
     reportNotInstalled(atReviewed, listing, reviewed, { scope }, ref);
   }

@@ -33,6 +33,7 @@ Use these terms in code, docs, and output.
 | moved | Upstream revision changed but the skill files did not. | retagged, shifted |
 | rewritten | A pinned symbolic ref now resolves to a different commit. | retagged |
 | gone | The source no longer has the skill at its recorded path. | missing, deleted |
+| namesake | Skill in the same source with the name of a gone skill, at another path. `update` suggests it and never switches to it. | replacement, moved skill |
 | modified | Installed files differ from the locked integrity: someone edited them, or the lockfile moved. | dirty, drift, tampered |
 | edited | Modified, and at least one directory has no proof that niksi wrote it as it is now. Only edited files need a question before they are replaced. | changed by hand, customized |
 | restored | Modified files replaced with locked content. | reset, repaired, reverted |

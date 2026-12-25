@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sourceFor } from "../core/source/index.ts";
+import type { GoneSkill } from "../core/gone.ts";
 import type { Revision } from "../core/source/revision.ts";
 import type { UpdatableVerdict, UpdateVerdict } from "../core/source/upstream.ts";
 import { captureEnv } from "../test-env.ts";
@@ -39,6 +40,17 @@ const base = (name = "tdd", over: Partial<Revision> = {}, upstream: Partial<Revi
   upstream: { commit: NEW, branch: "main", track: "auto" as const, ...upstream },
   ahead: 2,
 });
+
+const GONE: GoneSkill = {
+  name: "tdd",
+  path: "skills/tdd",
+  namesakes: [],
+  removal: "delete",
+  remove: "nik remove tdd -p",
+  adds: [],
+};
+
+const NONE_GONE = new Map<string, GoneSkill>();
 
 const verdict = (kind: UpdatableVerdict["kind"]): UpdatableVerdict => ({ kind, ...base() });
 
@@ -338,7 +350,7 @@ describe("reportVerdicts", () => {
     const outdated: UpdateVerdict = { kind: "outdated", ...base("o") };
     const upToDate: UpdateVerdict = { kind: "up-to-date", ...base("u") };
 
-    expect(reportVerdicts([moved, outdated, upToDate], "project")).toEqual({
+    expect(reportVerdicts([moved, outdated, upToDate], NONE_GONE, "project")).toEqual({
       moved: [moved],
       outdated: [outdated],
       upToDate: ["u"],
@@ -346,28 +358,68 @@ describe("reportVerdicts", () => {
     expect(output.text()).toBe("");
   });
 
-  test("a gone skill from a local source names the project scope explicitly", () => {
-    reportVerdicts([{ kind: "gone", ...base(), source: sourceFor("local:/src") }], "project");
-    expect(output.text()).toContain("Run nik remove tdd -p to remove it.");
-  });
-
-  test("a gone skill from a Git source does not suggest remove", () => {
-    reportVerdicts([{ kind: "gone", ...base() }], "global");
-    expect(output.text()).not.toContain("nik remove");
+  test.each<[string, Partial<GoneSkill>, string[]]>([
+    [
+      "none has its name",
+      {},
+      ["tdd: source no longer has skills/tdd.", "│  Run nik remove tdd -p to remove it."],
+    ],
+    [
+      "one has its name",
+      { namesakes: ["ops/tdd"], adds: ["nik add o/r ops/tdd -p"] },
+      [
+        "tdd: source no longer has skills/tdd. It has a skill with the same name at ops/tdd.",
+        "│  To switch, remove the old one, then add the new one:",
+        "│    nik remove tdd -p",
+        "│    nik add o/r ops/tdd -p",
+      ],
+    ],
+    [
+      "several have its name",
+      { namesakes: ["", "web/tdd"], adds: ["nik add o/r -p", "nik add o/r web/tdd -p"] },
+      [
+        "It has 2 skills with the same name at its root, web/tdd.",
+        "│  To switch, remove the old one, then add the one you want:",
+        "│    nik remove tdd -p",
+        "│    nik add o/r -p",
+        "│    nik add o/r web/tdd -p",
+      ],
+    ],
+    [
+      "the installed copy is the only one",
+      {
+        namesakes: ["ops/tdd"],
+        removal: "purge",
+        remove: "nik remove tdd -p --purge",
+        adds: ["nik add ./team ops/tdd -p"],
+      },
+      [
+        "│  To switch, delete the installed copy, then add the new one:",
+        "│    nik remove tdd -p --purge",
+        "│    nik add ./team ops/tdd -p",
+      ],
+    ],
+    [
+      "nik remove would keep the files",
+      { namesakes: ["ops/tdd"], removal: "keep" },
+      [
+        "It has a skill with the same name at ops/tdd.",
+        "│  Run nik remove tdd -p to stop tracking it and keep the files.",
+      ],
+    ],
+  ])("a gone skill prints what to run when %s", (_when, over, lines) => {
+    reportVerdicts(
+      [{ kind: "gone", ...base() }],
+      new Map([["tdd", { ...GONE, ...over }]]),
+      "project",
+    );
+    expect(output.text()).toContain(lines.join("\n"));
   });
 
   test.each<{ verdict: UpdateVerdict; message: string }>([
     {
       verdict: { kind: "unreachable", error: "cannot reach r", ...base() },
       message: "tdd: no upstream. cannot reach r",
-    },
-    {
-      verdict: { kind: "gone", ...base() },
-      message: "tdd: source no longer has skills/tdd.",
-    },
-    {
-      verdict: { kind: "gone", ...base(), source: sourceFor("local:/src") },
-      message: "tdd: source no longer has skills/tdd.\n│  Run nik remove tdd -g to remove it.",
     },
     {
       verdict: { kind: "rewritten", pinnedAs: "v1", expected: OLD, actual: NEW, ...base() },
@@ -381,7 +433,7 @@ describe("reportVerdicts", () => {
   ])(
     "$verdict.kind prints its message and is not a candidate",
     ({ verdict: reported, message }) => {
-      expect(reportVerdicts([reported], "global")).toEqual({
+      expect(reportVerdicts([reported], NONE_GONE, "global")).toEqual({
         moved: [],
         outdated: [],
         upToDate: [],

@@ -1,4 +1,5 @@
 import { scopeFlag } from "./install/scope.ts";
+import type { GoneSkill } from "./gone.ts";
 import { masksChange, type FilePatch } from "./patch.ts";
 import { plural } from "./plural.ts";
 import { PROJECT_CONFIG_NAME } from "./project-config.ts";
@@ -170,6 +171,22 @@ const renderChange = ({ name, change, findings, unchanged = 0 }: Reported): stri
           : [...renderCompare(change), ...renderReviewed(findings, unchanged)]),
       ];
 
+const goneReason = ({ path, namesakes, removal, remove, adds }: GoneSkill): string => {
+  const places = namesakes.map((other) => (other ? code(other) : "its root")).join(", ");
+  const found = namesakes.length === 1 ? "a skill" : `${namesakes.length} skills`;
+  const lost = [
+    `source no longer has ${path ? code(path) : "this skill"}.`,
+    ...(places ? [`It has ${found} with the same name at ${places}.`] : []),
+  ].join(" ");
+  if (adds.length === 0) {
+    const effect = removal === "keep" ? "stop tracking it and keep the files" : "remove it";
+    return `${lost} Run ${code(remove)} to ${effect}.`;
+  }
+  const effect = removal === "purge" ? " to delete the installed copy" : "";
+  const next = adds.length === 1 ? "then" : "then one of these:";
+  return `${lost} To switch, run ${code(remove)}${effect}, ${next} ${adds.map(code).join(", ")}.`;
+};
+
 const reason = (skip: NotUpdated): string => {
   switch (skip.kind) {
     case "declined":
@@ -179,7 +196,7 @@ const reason = (skip: NotUpdated): string => {
     case "not-selected":
       return "update available, not selected";
     case "gone":
-      return "no longer in the source";
+      return goneReason(skip);
     case "disabled":
       return "disabled, not checked";
     case "failed":
@@ -270,13 +287,17 @@ export const renderUpdateReport = (report: RunReport): string => {
   ].join("\n");
 };
 
-const outcomeOf = (verdict: UpdateVerdict, requested: boolean): SkillOutcome | null => {
+const outcomeOf = (
+  verdict: UpdateVerdict,
+  requested: boolean,
+  gone: Map<string, GoneSkill>,
+): SkillOutcome | null => {
   const { name } = verdict.skill;
   switch (verdict.kind) {
     case "unreachable":
       return { kind: "unreachable", name, error: verdict.error, requested };
     case "gone":
-      return { kind: "gone", name, requested };
+      return { kind: "gone", requested, ...gone.get(name)! };
     case "rewritten":
       return {
         kind: "rewritten",
@@ -300,9 +321,10 @@ export const recordVerdicts = (
   report: RunReport,
   requested: string[],
   verdicts: UpdateVerdict[],
+  gone: Map<string, GoneSkill>,
 ): void => {
   for (const verdict of verdicts) {
-    const outcome = outcomeOf(verdict, requested.includes(verdict.skill.name));
+    const outcome = outcomeOf(verdict, requested.includes(verdict.skill.name), gone);
     if (outcome) report.skills.push(outcome);
   }
 };

@@ -384,7 +384,7 @@ nik update --check [-g|-p] [--json]
 - A plan sits above the one write confirmation: how many skills to update and the scope, the skills with warn or critical findings, and the skills not updated with the reason, as in `7 skills to update (project)` and `1 not updated: india (declined)`. The confirmation asks `Update 7 skills?`. With `--yes` there is no confirmation and no plan.
 - Candidates left unselected in the picker are reported as still having an update available. Named skills leave the others unmentioned, and when every named skill is current the run ends with `<name> is up to date.`
 - A pinned tag, or another pinned ref that is not a branch, that now resolves to a different commit is reported as rewritten and never updated automatically. A pinned branch is never reported as rewritten.
-- A named skill fails when its source no longer has it, its source is unreachable, or its pinned ref was rewritten. `update` reports it, updates the rest, and exits `1`. With `--all` or `--source` and no names, a failed skill that is not pinned also exits `1`. When a local source no longer has the skill, the message names `nik remove`.
+- A named skill fails when its source no longer has it, its source is unreachable, or its pinned ref was rewritten. `update` reports it, updates the rest, and exits `1`. With `--all` or `--source` and no names, a failed skill that is not pinned also exits `1`. See [Moved and deleted skills](#moved-and-deleted-skills).
 - `update` reports missing dependencies but does not install them. Its
   `nik add` command carries the scope of the run. A name that several skills in
   the source share gets one command per path, as in `add`. If an entry
@@ -415,6 +415,25 @@ nik update --check [-g|-p] [--json]
 - `--check` only shows which skills have updates, and installs and records nothing. See [Check for updates](#check-for-updates).
 - `update` ends with a recap, as `add` does. It lists each skill that was declined, waiting for the cooldown, failed, or blocked, and each skill updated with warn or critical findings. A skill blocked by its findings comes with the command to run in a terminal, and a skill the project policy blocks comes with its remedy. The updated skills follow on one line of names per revision range, as in `Updated v1.0.0 → v1.1.0: alpha, bravo`, and skills that moved without file changes get their own line, as in `Updated v1.0.0 → v1.1.0, no file changes: charlie`. The last line counts the outcomes, as in `Updated 9 of 10 skills (project). 1 blocked. Commit niksi-lock.json.`
 
+### Moved and deleted skills
+
+When a source no longer has a skill at its recorded path, `update` and `update --check` look in the same source for a skill with the same name, and print what to run:
+
+```text
+deploy: source no longer has skills/deploy. It has a skill with the same name at ops/deploy.
+To switch, remove the old one, then add the new one:
+  nik remove deploy -p
+  nik add acme/skills ops/deploy --agent claude -p
+```
+
+- `update` never switches by itself. The same name doesn't prove that it is the same skill, so `nik add` reviews it like any new skill.
+- The `nik add` command keeps the scope, the agents, and the copy or path copy of the installed skill. For a pinned skill, it names the ref that `update` would move to.
+- When several skills in the source have the name, each one gets a `nik add` command. Run the one you want.
+- When a local source lost the skill, the installed files are the only copy, and `nik remove` [keeps them](#skills-with-no-other-source). To switch, they have to go first, so the command is `nik remove deploy -p --purge`, which asks before it deletes them.
+- When no skill has the name, the message names `nik remove`. You can also keep the installed skill: its files stay as they are.
+- `update` prints no command to switch when it wouldn't work, for example because another skill needs the installed folder. It then says what `nik remove` does.
+- For a Git source, `update` looks in the revision that `nik add` installs. For a local source, it looks in the directory that you passed to `nik add`.
+
 ### Cooldown
 
 An upstream revision that changes a skill's files waits 3 days before `update` takes it on its own, so a tag pushed from a hijacked maintainer account doesn't reach every `nik update --all --yes` the same day. The age is the Git committer date of the revision `update` would move to: the commit of the latest stable tag, or the head of the branch (see [Tag or branch](#tag-or-branch)). A commit dated in the past passes at once; see [security-scan.md](security-scan.md#limits). When a skill follows the branch and the branch gets a commit at least every few days, a changed skill from it can keep waiting under `--all`, because each new commit is young. Run `nik update <skill>` to update it.
@@ -442,7 +461,7 @@ The report has these sections. A section with no skills is left out.
 
 - **Updated**: each written skill with its old and new revision, the diff stat, its diff in a folded block, a compare link, its new warn and critical findings under `New critical:` and `New warn:`, its `info` findings, each with what to check and a link to its rule in [rules.md](rules.md), and the count of the others, as in `2 findings unchanged since install.` A moved revision, or one that changed only files that `niksi` does not install, shows `No file changes.` instead.
 - **Needs a person**: each skill that critical findings blocked, or warn findings under `policy.denyWarn`, with the same detail and the `nik update` command to run in a terminal. Then each skill whose source the project policy doesn't allow, with its source.
-- **Not updated**: each other skill and its reason: declined at review, write not confirmed, update available but not selected, waiting for the cooldown with the upstream revision's age, write failed, pinned, pinned ref rewritten, no longer in the source, no upstream, or disabled.
+- **Not updated**: each other skill and its reason: declined at review, write not confirmed, update available but not selected, waiting for the cooldown with the upstream revision's age, write failed, pinned, pinned ref rewritten, no longer in the source, no upstream, or disabled. A skill that its source no longer has comes with the [commands to switch or remove it](#moved-and-deleted-skills).
 - **Up to date**: the names of the checked skills that had no update.
 
 The diff of each skill is cut at 5,000 characters, and a line under it says how many lines are left out. It holds only the files that `niksi` installs, so a change in `node_modules` never shows. Secrets are masked in the whole report, also in file names. See [Masked secrets](security-scan.md#masked-secrets). A skill from `github.com` or `gitlab.com` gets a link to that site's page that compares the two commits. Other hosts, other ports, and local sources get no link, and neither does a repository path that holds a secret.
@@ -479,6 +498,7 @@ Checked 9 skills (project). 1 up to date, 5 moved, 3 outdated.
 - A skill whose upstream revision is younger than the [cooldown](#cooldown) says `waits for cooldown`, because `nik update --all` would leave it out. It still counts as outdated.
 - It names the skills whose revision moved without file changes on one line.
 - The last line counts each verdict, worst last. When the policy leaves skills out, it reads `Checked 8 of 9 skills (project).` and ends with `1 blocked`.
+- A skill that its source no longer has comes with the commands to switch to the skill that has its name now, or to remove it. See [Moved and deleted skills](#moved-and-deleted-skills).
 - It doesn't check disabled skills. It names them in one info line.
 - In project scope, it doesn't check a skill whose source the policy in `niksi.json` doesn't allow. It names each such skill and its source. See [Project configuration](configuration.md#project-configuration).
 - It takes only `-g`, `-p`, and `--json`. Skill names, `--all`, `--source`, `--yes`, `--dangerous-skip-critical-approval`, `--report`, `--min-release-age`, and `--verbose` with `--check` exit `2`. So does `--json` without `--check`.

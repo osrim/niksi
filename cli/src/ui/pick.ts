@@ -116,7 +116,7 @@ export interface Extension {
   agents: AgentId[];
 }
 
-interface Picked {
+export interface Picked {
   skills: ListedSkill[];
   extend: Extension[];
   // Skills whose path copy was missing when picked: placing them must not replace what appeared since.

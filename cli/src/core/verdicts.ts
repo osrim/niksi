@@ -2,7 +2,7 @@ import { CRITICAL_EXIT } from "./scan/index.ts";
 import type { Revision } from "./source/revision.ts";
 import type { UpdateVerdict } from "./source/upstream.ts";
 
-type RevisionIds = Pick<Revision, "commit" | "tag" | "pinnedAs">;
+export type RevisionIds = Pick<Revision, "commit" | "tag" | "pinnedAs">;
 
 export interface CheckedSkill {
   name: string;
@@ -15,7 +15,7 @@ export interface CheckedSkill {
   error?: string;
 }
 
-const idsOf = ({ commit, tag, pinnedAs }: RevisionIds): RevisionIds => ({
+export const idsOf = ({ commit, tag, pinnedAs }: RevisionIds): RevisionIds => ({
   ...(commit === undefined ? {} : { commit }),
   ...(tag === undefined ? {} : { tag }),
   ...(pinnedAs === undefined ? {} : { pinnedAs }),

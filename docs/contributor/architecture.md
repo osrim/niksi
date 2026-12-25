@@ -41,6 +41,8 @@ cli/src/
     suggest.ts       command and option typo suggestions
     update-check.ts  latest release version check
     update-report.ts Markdown report of an update run
+    json.ts          JSON text with control characters escaped
+    run-json.ts      the JSON of an add or update run, from the run report
     usage.ts         usage error type and its remedy
     verdicts.ts      JSON entry of each verdict and the exit code of update --check
     source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match, namesakes of a gone skill, diffs of two sets of files, compare links
@@ -195,6 +197,8 @@ Review questions and dependency offers go through a `Decisions` object from `ui/
 New or changed files pass through `ui/gate.ts`. The gate takes a `ReviewOptions` object with `yes`, `dangerousSkipCriticalApproval`, and `denyWarn`. `add`, `adopt`, and `update` set `denyWarn` from the project policy, and the gate then treats a warn finding as critical. `reviewSkills` lists files, runs the scan, shows findings, and returns one review per skill, in the order it showed them: the caller's own item, the outcome (`approved`, `declined`, or `blocked`), the findings it asked about, and the findings unchanged since install. An approved review also holds the accepted rules to record. `update` gives each skill its lockfile entry and the files of its installed copy, with no files when the copy cannot be read. The gate takes the copy as the baseline only while it matches the entry's `integrity`, and otherwise every match is new. It compares with `newFindings` in `core/scan/new-findings.ts`, which scans both copies with `scanMatches` (every match of each rule, before redaction), asks only about new warn and critical matches, and returns the unchanged findings beside them. The gate does not touch the process. A `blocked` review, a finding that needs approval without a terminal or the dangerous flag, becomes a blocked outcome in the run report.
 
 The run report gives the exit code of `add`, `adopt`, `update`, and `install`. `exitCodeOf` in `core/run-report.ts` works it out from the outcomes: `3` for a blocked skill, which includes a skill of `update` whose source the project policy doesn't allow, else `1` for a failed skill or kept edits, else `0`. A report file that `update --report` cannot write also counts as `1`. Only `ui/recap.ts` applies the code, with the last line. `confirmWrite` and `pickUpdates` take the report, so a prompt without a terminal exits `3` when the run already blocked a skill, and `2` otherwise.
+
+With `--json`, `add` and `update` hand their run report to `ui/json-output.ts` as soon as they know the scope. `startJson` points `process.stdout.write` at stderr, so no printed line can reach stdout, and makes `isInteractive` false. `endJson` writes the object. The command calls it at the end of a run, and `exitWithError` calls it before it exits, so each exit after that point writes one object with the outcomes so far.
 
 `add` and `update` ask their write confirmation through `confirmWrite` in `ui/gate.ts`, not `confirm`. The gate questions and `confirmWrite` offer `Read files…`, or `Read the changes…` and `Read all files…` when a skill has a diff, which pass the reviewed skills to `ui/pager.ts`. The pager module builds the session text from pure helpers and pipes it to the pager.
 

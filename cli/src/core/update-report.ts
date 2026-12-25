@@ -298,6 +298,7 @@ export const recordVerdicts = (
   verdicts: UpdateVerdict[],
 ): void => {
   for (const verdict of verdicts) {
+    report.revisions?.set(verdict.skill.name, { from: verdict.skill, to: verdict.upstream });
     const outcome = outcomeOf(verdict, requested.includes(verdict.skill.name), report.scope);
     if (outcome) report.skills.push(outcome);
   }

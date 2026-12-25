@@ -4,12 +4,14 @@ import { ReadStream } from "node:tty";
 import { isAccessible } from "@clack/core";
 import * as p from "@clack/prompts";
 import { noTerminalExitCode, type RunReport } from "../core/run-report.ts";
+import { endJson, writesJson } from "./json-output.ts";
 import { logError, logInfo } from "./report.ts";
 import { closingText, log, withGutter } from "./log.ts";
 import { searchPicker, type Choice, type SearchPickerConfig } from "./search-picker.ts";
 import { dim, green, magenta, red, render, safe, type Printable } from "./style.ts";
 
-export const isInteractive = (): boolean => Boolean(process.stdin.isTTY && process.stdout.isTTY);
+export const isInteractive = (): boolean =>
+  !writesJson() && Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
 let frameOpen = false;
 const heldNotes: Printable[] = [];
@@ -48,6 +50,7 @@ export const exitWithError = (message: Printable, exitCode: number): never => {
   } else {
     process.stderr.write(`${[...heldNotes.splice(0), message].map(render).join("\n")}\n`);
   }
+  endJson();
   process.exit(exitCode);
 };
 
@@ -56,10 +59,8 @@ export const fail = (message: Printable): never => exitWithError(message, 1);
 // A command that can block a skill before it asks passes its run report.
 export const requireTTY = (question: string, remedy: string, report?: RunReport): void => {
   if (isInteractive()) return;
-  exitWithError(
-    `${question}, and there is no terminal to ask.\n${remedy}`,
-    noTerminalExitCode(report),
-  );
+  const why = writesJson() ? "--json never asks" : "there is no terminal to ask";
+  exitWithError(`${question}, and ${why}.\n${remedy}`, noTerminalExitCode(report));
 };
 
 interface Confirmation {
@@ -219,7 +220,7 @@ const lineSpinner = (): Spinner => ({
 });
 
 export const createSpinner = (): Spinner => {
-  if (!process.stdout.isTTY) return lineSpinner();
+  if (writesJson() || !process.stdout.isTTY) return lineSpinner();
   return p.isCI() || isAccessible() ? clackSpinner() : terminalSpinner();
 };
 

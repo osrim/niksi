@@ -324,13 +324,22 @@ test.each([
   expect(await readFile(lockPath, "utf8")).toBe(before);
 });
 
-test("update --json without --check exits 2 and writes nothing", async () => {
+test("update --json without names or --all stops instead of asking, exits 2, and writes nothing", async () => {
   const before = await readFile(lockPath, "utf8");
 
   const result = await runCli(project, "update", "--json");
 
   expect(result.exitCode).toBe(2);
-  expect(result.stderr).toContain("Pass --check with --json.");
+  expect(result.stderr).toContain("Pass skill names or --all.");
+  expect(
+    JSON.parse(result.stdout).skills.map(({ name, outcome }: Record<string, string>) => [
+      name,
+      outcome,
+    ]),
+  ).toEqual([
+    ["mine", "up-to-date"],
+    ["pinned", "pinned"],
+  ]);
   expect(await readFile(lockPath, "utf8")).toBe(before);
 });
 

@@ -71,11 +71,21 @@ export type SkillOutcome =
 
 export type OutcomeKind = SkillOutcome["kind"];
 
+// The revision that niksi-lock.json recorded before the run, and the one the run would install.
+export interface Revisions {
+  from?: Labelled;
+  to?: Labelled;
+}
+
 export interface RunReport {
   verb: string;
   scope: Scope;
   skills: SkillOutcome[];
   lockfileChanged: boolean;
+  // By skill name, for --json.
+  revisions?: Map<string, Revisions>;
+  // The project policy fails a warn finding like a critical one.
+  denyWarn?: boolean | undefined;
   // How plain successes print: a line of names per revision, or one line of counts.
   fold?: "names" | "counts";
   // Skills on disk that the lockfile dropped or disabled. One that `install` could not remove is a

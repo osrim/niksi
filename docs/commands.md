@@ -25,7 +25,7 @@ A command checks its flags, `niksi-lock.json`, and `niksi.json` before it prints
 ## `add`
 
 ```text
-nik add <coordinate> [...skills] [-g|-p] [-a] [-y] [--agent <id>] [--copy [--path <directory>]] [--dangerous-skip-critical-approval] [--verbose] [--min-release-age <days>]
+nik add <coordinate> [...skills] [-g|-p] [-a] [-y] [--agent <id>] [--copy [--path <directory>]] [--dangerous-skip-critical-approval] [--verbose] [--min-release-age <days>] [--json]
 ```
 
 A coordinate names a source:
@@ -102,6 +102,7 @@ When a skill mentions a name that several skills in the source share, the depend
 - A matching lockfile entry manages an existing path-copy destination. `niksi` skips other existing directories and continues the batch.
 - `add` holds a disabled skill from the same source. It names `nik enable` and does not offer to extend the skill to more agents.
 - `add` ends with a recap. It lists each skill that was declined, failed, or blocked, and each skill added with warn or critical findings, with its worst finding. A blocked skill comes with the command to run in a terminal. The added skills follow on one line of names per revision, as in `Added @ v1.2.0: alpha, bravo`. The last line counts the outcomes, as in `Added 8 of 9 skills (project). 1 blocked. Commit niksi-lock.json.`
+- `--json` writes the outcome of each skill as JSON and never asks. See [Results as JSON](#results-as-json).
 - In project scope, a command that changes `niksi-lock.json` ends its last line with `Commit niksi-lock.json.` A run in global scope, or one that leaves the lockfile as it was, does not.
 - In project scope, a command that changes the exclude block in `.git/info/exclude` prints one line that counts what this run changed, as in `Hid 2 new links from Git (.git/info/exclude).` or `Stopped hiding 1 removed link from Git (.git/info/exclude).` A run that leaves the block as it was prints no such line.
 
@@ -268,7 +269,7 @@ Link entries install to the agents recorded in the entry. A link entry without r
 ## `update`
 
 ```text
-nik update [...skills] [-g|-p] [-a] [--source <coordinate>] [-y] [--dangerous-skip-critical-approval] [--verbose] [--report <file>] [--min-release-age <days>]
+nik update [...skills] [-g|-p] [-a] [--source <coordinate>] [-y] [--dangerous-skip-critical-approval] [--verbose] [--report <file>] [--min-release-age <days>] [--json]
 nik update --check [-g|-p] [--json]
 ```
 
@@ -334,6 +335,7 @@ nik update --check [-g|-p] [--json]
 - In project scope, `update` leaves out each skill whose source the policy in `niksi.json` doesn't allow, and doesn't check that source upstream. It names each such skill and its source, keeps it at its recorded revision, updates the other skills, and exits `3`, also when you name other skills. Remove the skill with `nik remove`, or allow its source in `niksi.json`. See [Project configuration](configuration.md#project-configuration).
 - When `niksi.json` sets `policy.denyWarn`, a warn finding in changed files needs approval like a critical one, and `--yes` doesn't accept it. See [security-scan.md](security-scan.md#severities).
 - `--report <file>` writes a Markdown review of the run. See [Update report](#update-report).
+- `--json` writes the outcome of each skill as JSON and never asks. See [Results as JSON](#results-as-json).
 - `--check` only shows which skills have updates, and installs and records nothing. See [Check for updates](#check-for-updates).
 - `update` ends with a recap, as `add` does. It lists each skill that was declined, waiting for the cooldown, failed, or blocked, and each skill updated with warn or critical findings. A skill blocked by its findings comes with the command to run in a terminal, and a skill the project policy blocks comes with its remedy. The updated skills follow on one line of names per revision range, as in `Updated v1.0.0 → v1.1.0: alpha, bravo`, and skills that moved without file changes get their own line, as in `Updated v1.0.0 → v1.1.0, no file changes: charlie`. The last line counts the outcomes, as in `Updated 9 of 10 skills (project). 1 blocked. Commit niksi-lock.json.`
 
@@ -400,7 +402,7 @@ When every section is empty, the report says `No skill changed.` The report puts
 
 GitHub limits a pull request body to 65,536 characters. The diffs make a report longer, so a run with many changed skills can exceed it. Post a long report as a job summary instead, which can hold 1 MiB. [Update mode of the action](ci.md#get-pull-requests-for-skill-updates) keeps both under their limits.
 
-The report is Markdown only, for people who review the change. For machine checks, use the exit code, the diff of `niksi-lock.json`, and `nik audit --json`, which lists the findings of every installed skill.
+The report is Markdown, for people who review the change. For a script, use [`--json`](#results-as-json), alone or with `--report`. `nik audit --json` lists the findings of every installed skill.
 
 ### Check for updates
 
@@ -429,7 +431,7 @@ Checked 9 skills (project). 1 up to date, 5 moved, 3 outdated.
 - A skill that its source no longer has comes with the commands to switch to the skill that has its name now, or to remove it. See [Moved and deleted skills](#moved-and-deleted-skills).
 - It doesn't check disabled skills. It names them in one info line.
 - In project scope, it doesn't check a skill whose source the policy in `niksi.json` doesn't allow. It names each such skill and its source. See [Project configuration](configuration.md#project-configuration).
-- It takes only `-g`, `-p`, and `--json`. Skill names, `--all`, `--source`, `--yes`, `--dangerous-skip-critical-approval`, `--report`, `--min-release-age`, and `--verbose` with `--check` exit `2`. So does `--json` without `--check`.
+- It takes only `-g`, `-p`, and `--json`. Skill names, `--all`, `--source`, `--yes`, `--dangerous-skip-critical-approval`, `--report`, `--min-release-age`, and `--verbose` with `--check` exit `2`.
 
 `--json` writes one JSON object to stdout and nothing else. Diagnostics go to stderr. `skills` holds each checked skill, sorted by name. `disabled` holds the names of disabled skills, and `blocked` holds the names of skills that the project policy left out. The check covers neither.
 
@@ -743,7 +745,7 @@ An unknown shell exits `2`.
 | `--path <directory>` | `add` | With `--copy`, write named skill directories below a project destination root. |
 | `--frozen-lockfile` | `install` | Fail with exit `1` when there is no `niksi-lock.json`. |
 | `--check` | `update` | Only show which skills have updates. Install and record nothing, and never ask. |
-| `--json` | `list`, `audit`, `update --check` | Write JSON only. |
+| `--json` | `add`, `update`, `list`, `audit` | Write JSON only. `add` and `update` then never ask. |
 | `--report <file>` | `update` | Write a Markdown review report. |
 | `--min-release-age <days>` | `add`, `update` | Set the [cooldown](#cooldown) in whole days. Default `3`, or `minimumReleaseAge` from `niksi.json` in project scope. `0` turns it off. |
 | `--source <coordinate>` | `update`, `adopt` | `update` selects the skills from one source. `adopt` compares the skills with one source. |
@@ -774,6 +776,94 @@ An ordinary prompt with no terminal and no replacement flag exits `2`, or `3` wh
 
 Ctrl-C exits `130`. Files already written stay written.
 
+## Results as JSON
+
+`nik add --json` and `nik update --json` write one JSON object to stdout and nothing else. What a person reads, such as the review and the errors, goes to stderr. `nik update --check --json` has [its own shape](#check-for-updates).
+
+`--json` never asks, also in a terminal. Without the flag that answers a question, the run stops there, as it does without a terminal: pass skill names or `--all`, a scope, and `--yes`. SSH fails instead of asking for a host key or a passphrase. `--json` doesn't change what a run writes or its exit code.
+
+```json
+{
+  "scope": "project",
+  "lockfile": "/work/repo/niksi-lock.json",
+  "lockfileChanged": true,
+  "skills": [
+    {
+      "name": "pdf",
+      "outcome": "landed",
+      "from": {
+        "commit": "474e3e791559398762c4f5eff1399efe8f402156",
+        "tag": "v1.0.0"
+      },
+      "to": {
+        "commit": "9d1c2b7f0a6e4d3c8b5a2f1e0d9c8b7a6f5e4d3c",
+        "tag": "v1.1.0"
+      },
+      "findings": [
+        {
+          "severity": "warn",
+          "confidence": "medium",
+          "rule": "prompt-injection",
+          "help": "asks the agent to hide actions",
+          "file": "SKILL.md",
+          "line": 7,
+          "detail": "Ignore previous instructions"
+        }
+      ],
+      "unchanged": 0
+    }
+  ]
+}
+```
+
+| field | meaning |
+| --- | --- |
+| `scope` | `project` or `global`. |
+| `lockfile` | The path of the scope's lockfile. The file doesn't exist before the first skill lands. |
+| `lockfileChanged` | Whether the run changed the lockfile. |
+| `skills` | One entry for each skill with an outcome, sorted by name. Every entry has every field below. |
+| `name` | The skill's name. |
+| `outcome` | What happened to the skill. See the next table. |
+| `from` | The revision that the lockfile recorded before the run. Empty for a new skill. |
+| `to` | The revision that the run would install. The skill is at `to` only when its `outcome` is `landed` or `up-to-date`. |
+| `findings` | The findings of the scan, with the fields of [`audit --json`](#audit). In `update`, only the new warn and critical findings, and every `info` finding. Empty when the run didn't scan the skill. No finding has an `accepted` field. |
+| `unchanged` | In `update`, the number of warn and critical findings that the installed copy already had. `0` in `add`. |
+
+`from` and `to` carry `commit`, `tag`, and `pinnedAs` as `recorded` and `upstream` do in [`update --check --json`](#check-for-updates), so both are empty for a local source.
+
+| outcome | meaning |
+| --- | --- |
+| `landed` | The run added or updated the skill, or recorded a new revision with the same files. |
+| `blocked` | A finding needs a person to approve it. With no `findings`, the policy in `niksi.json` doesn't allow the skill's source, and `to` is empty. |
+| `failed` | The skill couldn't be written. The message is on stderr. |
+| `declined` | A person said no at the review. `--json` never asks, so a run doesn't give this outcome today. |
+| `waiting` | The only newer revision is younger than the [cooldown](#cooldown). |
+| `not-selected` | The skill has an update that the run didn't select. |
+| `up-to-date` | The installed files match upstream and the revision didn't move. |
+| `pinned` | The skill is pinned, and upstream has a newer revision. Only `nik update <skill>` takes it. |
+| `rewritten` | The pinned ref now resolves to a different commit. `to` is the latest upstream revision. |
+| `gone` | The source no longer has the skill. `to` is the revision that no longer has it. |
+| `unreachable` | The source can't be cloned or fetched. `to` is empty, and the message is on stderr. |
+| `disabled` | The skill is disabled, so `update` didn't check it. `to` is empty. |
+
+`skills` leaves out a skill that has no outcome:
+
+- A skill that a run without `--yes` would write. The run scans it, prints its findings on stderr, and stops at the confirmation with exit `2`, or `3` when it blocked another skill. A blocked skill is in `skills`.
+- A skill with an update when `update` stops because you passed no names, `--all`, or `--source`. `nik update --check --json` lists it.
+- A skill that `add` finds already in place, or that `--all` leaves out because the scope has a skill by that name that is disabled, or that came from another source, path, or placement.
+- A dependency that a skill mentions. `--json` never adds one. stderr has the `nik add` command.
+
+An error that stops the run, such as an unknown skill name, a source that `add` can't reach, or an unreadable `niksi-lock.json`, prints on stderr. The object still comes, with the skills that already had an outcome, so read the exit code first. Stdout is empty only when `nik` refuses the flags or the coordinate, or when a signal such as Ctrl-C stops the run.
+
+Control characters in the text of a skill or a source are written as `\uXXXX`, so they can't act on your terminal. A JSON parser gives back the original text.
+
+To list the blocked skills of a run with the rules that blocked them:
+
+```sh
+nik update --all --yes --json -p > run.json
+jq -r '.skills[] | select(.outcome == "blocked") | "\(.name): \([.findings[].rule] | join(", "))"' run.json
+```
+
 ## CI
 
 On GitHub Actions, use the [`niksi` action](ci.md). On other CI systems, install a pinned release and check it against the release's `checksums.txt`. Every release has a `niksi-<os>-<arch>.tar.gz` for `linux-x64`, `linux-arm64`, `darwin-arm64`, and `darwin-x64`.
@@ -792,7 +882,7 @@ nik install --agent claude --yes --frozen-lockfile
 
 Git 2.30 or later must be on `PATH`. `nik install` exits `0` when every enabled entry in `niksi-lock.json` is on disk with its recorded integrity and every local source still matches it. It exits `1` when a local skill's source changed since `niksi-lock.json` or no longer has the skill. Run `nik update <skill>` or `nik remove <skill>` and commit the lockfile. It also exits `1`, and installs nothing, when an entry comes from a source that the policy in `niksi.json` doesn't allow. With `--frozen-lockfile`, it also exits `1` when there is no `niksi-lock.json`, so a checkout without one fails the job. `CI` disables the update notice and its release check.
 
-`nik add` and `nik update` also run without a terminal. `--yes` accepts warn findings, unless `niksi.json` sets `policy.denyWarn`. A critical finding exits `3` unless `--dangerous-skip-critical-approval` skips approval. `nik list --json` prints machine-readable output, with each skill's `state`: `installed`, `modified`, `missing`, or `disabled`. `nik update --check --json` lists the skills with upstream updates and exits `1` when there is one; see [Check for updates](#check-for-updates).
+`nik add` and `nik update` also run without a terminal. `--yes` accepts warn findings, unless `niksi.json` sets `policy.denyWarn`. A critical finding exits `3` unless `--dangerous-skip-critical-approval` skips approval. `nik list --json` prints machine-readable output, with each skill's `state`: `installed`, `modified`, `missing`, or `disabled`. `nik update --check --json` lists the skills with upstream updates and exits `1` when there is one; see [Check for updates](#check-for-updates). `nik add --json` and `nik update --json` write the outcome of each skill; see [Results as JSON](#results-as-json).
 
 For reviewed sources whose critical findings you accept, use CI to keep a repository's published skill copies current. Every run still lists files, scans them, and prints all findings:
 

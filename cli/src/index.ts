@@ -62,6 +62,7 @@ const buildCli = (): CAC => {
       "--min-release-age <days>",
       "Warn when the release is younger than this many days. Default 3, or minimumReleaseAge in niksi.json. 0 turns it off",
     )
+    .option("--json", "Write JSON. Never ask")
     .action(async (coordinate, skills, options) =>
       (await LOADERS.add()).run(coordinate, operands(skills, options), options),
     );
@@ -108,7 +109,7 @@ const buildCli = (): CAC => {
       "Skip releases younger than this many days unless named. Default 3, or minimumReleaseAge in niksi.json. 0 turns it off",
     )
     .option("--check", "Only show which skills have updates. Never ask, install, or record")
-    .option("--json", "With --check, write JSON")
+    .option("--json", "Write JSON. Never ask")
     .action(async (skills, options) =>
       (await LOADERS.update()).run(operands(skills, options), options),
     );

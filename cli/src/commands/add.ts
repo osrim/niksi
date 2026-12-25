@@ -10,7 +10,7 @@ import {
   readProjectConfig,
   type ProjectConfig,
 } from "../core/project-config.ts";
-import type { RunReport, SkillOutcome } from "../core/run-report.ts";
+import type { Revisions, RunReport, SkillOutcome } from "../core/run-report.ts";
 import {
   COMMIT_HASH,
   displayLabel,
@@ -37,7 +37,8 @@ import { readOtherScopeLock } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
 import { confirmWrite, type ReviewOptions } from "../ui/gate.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { pickSkillsToAdd, type Extension } from "../ui/pick.ts";
+import { endJson, setJsonReport, startJson } from "../ui/json-output.ts";
+import { pickSkillsToAdd, type Extension, type Picked } from "../ui/pick.ts";
 import { createSpinner, fail, intro, outro } from "../ui/prompt.ts";
 import { finishRun, printRecap } from "../ui/recap.ts";
 import { selectTyped } from "../ui/refusal.ts";
@@ -77,6 +78,7 @@ export const help: CommandHelp = {
     "$ nik add owner/repo@v1.2.0 --all -y",
     "$ nik add owner/repo/pdf --copy",
     "$ nik add owner/repo --all -y --copy --path ./custom-directory",
+    "$ nik add owner/repo --all -y --json",
   ],
 };
 
@@ -86,6 +88,7 @@ interface AddOptions extends ScopeOptions, ReviewOptions {
   copy?: boolean;
   path?: string;
   minReleaseAge?: unknown;
+  json?: boolean;
 }
 
 const MODES = {
@@ -110,6 +113,12 @@ export const run = async (
   names: string[],
   options: AddOptions,
 ): Promise<void> => {
+  if (options.json) startJson();
+  await runAdd(coordinate, names, options);
+  endJson();
+};
+
+const runAdd = async (coordinate: string, names: string[], options: AddOptions): Promise<void> => {
   const copy = options.copy ?? false;
   const mode = MODES[copy ? "copy" : "link"];
   const early = await preflight(coordinate, options);
@@ -118,9 +127,11 @@ export const run = async (
   const { parsed } = early;
   if (parsed.skill) names = [parsed.skill, ...names];
 
-  const source = sourceForCoordinate(parsed);
+  const source = sourceForCoordinate(parsed, { sshBatch: Boolean(options.json) });
   const scope = await chooseAddScope(options, mode.where);
+  const report = early.report ?? addReport(scope);
   const { minimumReleaseAge, policy } = early.config ?? (await readProjectConfig(scope));
+  report.denyWarn = policy?.denyWarn;
   refuseSource(sourceViolation(policy, source.id));
   const opened = await openSource(source, parsed, scope);
   if (!opened) return;
@@ -149,6 +160,7 @@ export const run = async (
     outro(mode.nothingToDo);
     return;
   }
+  report.revisions = revisionsOf(picked, loaded.lock, listing);
 
   const context: AddContext = {
     listing,
@@ -172,7 +184,7 @@ export const run = async (
   const { approved } = reviewed;
   const retry = retryCommand({ coordinate, parsed, listing, scope, agents, options });
   const stopped = stoppedOutcomes(reviewed, retry);
-  const report = addReport(scope, stopped, false);
+  report.skills.push(...stopped);
   if (approved.length === 0 && picked.extend.length === 0) {
     printRecap(report);
     return;
@@ -194,12 +206,8 @@ export const run = async (
     return;
   }
 
-  const { outcomes, lockfileChanged } = await landSkills(
-    [...approved, ...picked.extend],
-    context,
-    loaded,
-  );
-  printRecap(addReport(scope, [...outcomes, ...stopped], lockfileChanged));
+  await landSkills([...approved, ...picked.extend], context, loaded, report);
+  printRecap(report);
 };
 
 interface PlanInput {
@@ -237,19 +245,33 @@ const destinationOf = (scope: Scope, agents: AgentId[], copyPath: string | undef
   return copyPath === "." ? "the project root" : copyPath;
 };
 
-const addReport = (scope: Scope, skills: SkillOutcome[], lockfileChanged: boolean): RunReport => ({
+const addReport = (scope: Scope): RunReport => ({
   verb: "Added",
   scope,
-  skills,
-  lockfileChanged,
+  skills: [],
+  lockfileChanged: false,
 });
+
+const revisionsOf = (
+  { skills, extend }: Picked,
+  lock: Lockfile,
+  { rev }: Listing,
+): Map<string, Revisions> => {
+  const revisions = new Map<string, Revisions>();
+  for (const { name } of skills) revisions.set(name, { from: lock.skills[name] ?? {}, to: rev });
+  for (const { skill } of extend) {
+    const kept = lock.skills[skill.name] ?? {};
+    revisions.set(skill.name, { from: kept, to: kept });
+  }
+  return revisions;
+};
 
 const landSkills = async (
   items: (ReviewedSkill | Extension)[],
   context: AddContext,
   loaded: LoadedLockfile,
-): Promise<{ outcomes: SkillOutcome[]; lockfileChanged: boolean }> => {
-  const outcomes: SkillOutcome[] = [];
+  report: RunReport,
+): Promise<void> => {
   const { lockfileChanged } = await land({
     items,
     name: (item) => item.skill.name,
@@ -257,17 +279,21 @@ const landSkills = async (
       const { label, ...applied } =
         "files" in item ? await addSkill(item, context) : await extendSkill(item, context);
       const findings = "findings" in item ? item.findings : [];
-      outcomes.push({ kind: "landed", name: item.skill.name, label, findings });
+      report.skills.push({ kind: "landed", name: item.skill.name, label, findings });
       return applied;
     },
     onError: (item, error) => {
       logSkillError(item.skill.name, error);
-      outcomes.push({ kind: "failed", name: item.skill.name, error: (error as Error).message });
+      report.skills.push({
+        kind: "failed",
+        name: item.skill.name,
+        error: (error as Error).message,
+      });
     },
     scope: context.scope,
     lock: loaded,
   });
-  return { outcomes, lockfileChanged };
+  report.lockfileChanged = lockfileChanged;
 };
 
 interface RetryContext {
@@ -339,6 +365,7 @@ const knownScope = (options: AddOptions): Promise<Scope | undefined> =>
 interface Preflight {
   parsed: Coordinate;
   copyPath?: string;
+  report?: RunReport;
   config?: ProjectConfig;
   loaded?: LoadedLockfile;
 }
@@ -359,9 +386,12 @@ const preflight = async (coordinate: string, options: AddOptions): Promise<Prefl
   const copyPath = await checkCopyPath(options.path);
   const scope = await knownScope(options);
   if (scope === undefined) return { parsed, ...copyPath };
+  const report = addReport(scope);
+  setJsonReport(report);
   return {
     parsed,
     ...copyPath,
+    report,
     config: await readProjectConfig(scope),
     loaded: await loadLock(scope),
   };

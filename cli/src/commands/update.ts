@@ -59,6 +59,7 @@ import { reviewDecisions } from "../ui/decisions.ts";
 import { confirmWrite, reviewSkills, type InstalledCopy, type ReviewOptions } from "../ui/gate.ts";
 import { findingsOf as bySeverity } from "../ui/plan.ts";
 import type { CommandHelp } from "../ui/help.ts";
+import { endJson, setJsonReport, startJson } from "../ui/json-output.ts";
 import { pickUpdates } from "../ui/pick.ts";
 import { fail, intro, outro, noteInFrame, withSpinner } from "../ui/prompt.ts";
 import { finishRun, printRecap } from "../ui/recap.ts";
@@ -91,6 +92,7 @@ export const help: CommandHelp = {
     "$ nik update --all -y",
     "$ nik update --source local -y",
     "$ nik update --all -y --min-release-age 7",
+    "$ nik update --all -y --json",
     "$ nik update -g",
   ],
 };
@@ -115,15 +117,28 @@ interface Selection {
 
 export const run = async (names: string[], options: UpdateOptions): Promise<void> => {
   if (options.check) return runCheck(names, options);
-  if (options.json) throw usageError("Pass --check with --json.");
+  if (options.json) startJson();
+  await runUpdate(names, options);
+  endJson();
+};
+
+const runUpdate = async (names: string[], options: UpdateOptions): Promise<void> => {
   const source = sourceSelector(options.source, names);
   const reportPath = await reportTarget(options.report);
   const scope = resolveScope(options, noteInFrame) ?? "project";
+  const report: RunReport = {
+    verb: "Updated",
+    scope,
+    skills: [],
+    lockfileChanged: false,
+    revisions: new Map(),
+  };
+  setJsonReport(report);
   const { minimumReleaseAge, policy } = await readProjectConfig(scope);
+  report.denyWarn = policy?.denyWarn;
   const days = minReleaseAge(options.minReleaseAge, minimumReleaseAge);
   const loaded = await loadLock(scope);
   intro("nik update");
-  const report: RunReport = { verb: "Updated", scope, skills: [], lockfileChanged: false };
   const selection = {
     names,
     source,
@@ -209,7 +224,7 @@ const updateScope = async (
 
   const verdicts = await withSpinner(
     `Checking upstream for ${plural(skills.length, "skill")}`,
-    () => computeVerdicts(skills, names, cooldown),
+    () => computeVerdicts(skills, names, cooldown, { sshBatch: Boolean(options.json) }),
     () => "Checked upstream sources",
   );
   const requested = requestedNames(skills, names, all) ?? [];
@@ -242,6 +257,7 @@ const checkedSkills = (
 ): InstalledSkill[] => {
   const { scope } = report;
   const { enabled, disabled } = splitDisabled(scoped);
+  for (const [name, from] of Object.entries(scoped.skills)) report.revisions?.set(name, { from });
   const skills = installedSkills(enabled);
   const disabledNames = Object.keys(disabled.skills).toSorted();
   refuseDisabled(names, disabledNames, scope);

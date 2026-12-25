@@ -4,6 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { $ } from "bun";
+import type { RunReport, SkillOutcome } from "../core/run-report.ts";
+import type { Finding } from "../core/scan/index.ts";
+import { MODE_FILE } from "../core/skill/files.ts";
+import { diffFiles } from "../core/source/files-diff.ts";
+import { renderUpdateReport } from "../core/update-report.ts";
 import {
   cli,
   cliEnv,
@@ -154,6 +159,9 @@ interface GitProject {
 
 const PR_RUN = {
   GITHUB_REF: "refs/heads/main",
+  GITHUB_SERVER_URL: "https://github.com",
+  GITHUB_REPOSITORY: "owner/repo",
+  GITHUB_RUN_ID: "1",
   INPUT_PULL_REQUEST: "true",
   INPUT_BRANCH: "niksi-update",
   INPUT_TITLE: "chore: update skills",
@@ -297,13 +305,8 @@ test("update mode commits new copy files whose paths exceed one command line", a
   await mkdir(deep, { recursive: true });
   for (let i = 0; i < 5000; i++) await writeFile(join(deep, `${i}.md`), "note\n");
   await release(project.source, "v1.1.0", "version two\n", "hello");
-  const longReport = {
-    GITHUB_SERVER_URL: "https://github.com",
-    GITHUB_REPOSITORY: "owner/repo",
-    GITHUB_RUN_ID: "1",
-  };
 
-  const result = await runAction("update.sh", project.checkout, { ...PR_RUN, ...longReport });
+  const result = await runAction("update.sh", project.checkout, PR_RUN);
 
   expect(result.exitCode).toBe(0);
   expect((await changedOnBranch(project.remote)).length).toBe(5002);
@@ -359,6 +362,117 @@ test("update mode with pull-request false writes the report and pushes nothing",
   expect(result.summary).toContain("## nik update (project)");
   expect(result.gh).toBe("");
   expect(await $`git -C ${project.remote} branch --list niksi-update`.text()).toBe("");
+});
+
+// Limits of GitHub: the runner drops a longer job summary, and the API refuses a longer body.
+const SUMMARY_LIMIT = 1024 * 1024;
+const BODY_LIMIT = 65_536;
+
+const warnFinding: Finding = {
+  severity: "warn",
+  confidence: "medium",
+  rule: "prompt-injection",
+  help: "asks the agent to hide actions",
+  file: "SKILL.md",
+  line: 7,
+  detail: "do not tell the user",
+};
+
+// A report of `count` skills whose diffs each fill the limit of a skill, and one blocked skill.
+const reportOf = async (count: number, findings = 1): Promise<string> => {
+  const text = `<details>\n</details>\n${"0123456789 é\n".repeat(1000)}`;
+  const after = [{ path: "a.md", content: Buffer.from(text), mode: MODE_FILE }];
+  const { stat, files } = await diffFiles([], after);
+  const change = {
+    from: { commit: "a".repeat(40) },
+    to: { commit: "b".repeat(40) },
+    stat,
+    patch: files,
+    compare: { forge: "GitHub", url: `https://github.com/o/r/compare/${"a".repeat(83)}` },
+  };
+  const skills = Array.from({ length: count }, (_, i): SkillOutcome => {
+    const found = Array.from({ length: findings }, () => warnFinding);
+    return { kind: "landed", name: `skill-${i}`, label: "", findings: found, change };
+  });
+  const report: RunReport = { verb: "Updated", scope: "project", skills, lockfileChanged: true };
+  skills.push({ kind: "blocked", name: "risky", findings: [warnFinding], retry: "", change });
+  skills.push({ kind: "failed", name: "broken", error: "disk full" });
+  return renderUpdateReport(report);
+};
+
+// Runs update mode with a `nik` that updates one skill and then writes `report` as its report.
+const runWithReport = async (name: string, report: string): Promise<ActionResult> => {
+  const project = await gitProject(name, ["hello"]);
+  await release(project.source, "v1.1.0", "version two\n", "hello");
+  const [fake, fixture] = [join(tmp, `${name}-bin`), join(tmp, `${name}.md`)];
+  await writeFile(fixture, report);
+  await mkdir(fake);
+  await writeFile(
+    join(fake, "nik"),
+    `#!/bin/sh\n"${join(bin, "nik")}" "$@" || exit\nif [ "$1" = update ]; then cp "${fixture}" "$RUNNER_TEMP/niksi-update-report.md"; fi\n`,
+    { mode: 0o755 },
+  );
+  return runAction("update.sh", project.checkout, {
+    ...PR_RUN,
+    PATH: `${fake}:${bin}:${process.env.PATH}`,
+  });
+};
+
+const count = (text: string, part: string | RegExp): number => text.split(part).length - 1;
+
+const DIFF = /^<summary>Read the changes<\/summary>$/mu;
+const LEFT_OUT = "Diff left out: this page has no room for it.";
+const RUN_URL = "https://github.com/owner/repo/actions/runs/1";
+
+const expectOutcomes = (page: string, skills: number): void => {
+  expect(count(page, /^#### `skill-\d+`$/mu)).toBe(skills);
+  expect(count(page, "`do not tell the user`")).toBe(skills + 1);
+  expect(page).toContain("### Needs a person");
+  expect(page).toContain("#### `risky`");
+  expect(page).toContain("- `broken`: write failed: `disk full`");
+};
+
+test("update mode leaves diffs out of a pull request body that has no room for them", async () => {
+  const report = await reportOf(13);
+  expect(Buffer.byteLength(report)).toBeGreaterThan(BODY_LIMIT);
+
+  const { exitCode, body, summary } = await runWithReport("limit-body", report);
+
+  expect(exitCode).toBe(0);
+  expect(summary).toBe(report);
+  expect(Buffer.byteLength(body)).toBeLessThan(BODY_LIMIT);
+  expectOutcomes(body, 13);
+  expect(count(body, DIFF)).toBeGreaterThan(5);
+  expect(count(body, DIFF) + count(body, LEFT_OUT)).toBe(14);
+  expect(body).toContain(RUN_URL);
+});
+
+test("update mode writes a summary that GitHub accepts, with every outcome and finding", async () => {
+  const report = await reportOf(220);
+  expect(Buffer.byteLength(report)).toBeGreaterThan(SUMMARY_LIMIT);
+
+  const { exitCode, body, summary, outputs } = await runWithReport("limit-summary", report);
+
+  expect(exitCode).toBe(0);
+  expect(Buffer.byteLength(summary)).toBeLessThan(SUMMARY_LIMIT);
+  expectOutcomes(summary, 220);
+  expect(count(summary, DIFF)).toBeGreaterThan(150);
+  expect(count(summary, DIFF) + count(summary, LEFT_OUT)).toBe(221);
+  expect(Buffer.byteLength(body)).toBeLessThan(BODY_LIMIT);
+  expectOutcomes(body, 220);
+  expect(body).toContain(RUN_URL);
+  const kept = /report=(.+)/u.exec(outputs)![1]!;
+  expect(await readFile(kept, "utf8")).toBe(report);
+});
+
+test("update mode cuts a page that findings alone fill, and says so", async () => {
+  const { body, summary } = await runWithReport("limit-findings", await reportOf(300, 40));
+
+  expect(Buffer.byteLength(summary)).toBeLessThan(SUMMARY_LIMIT);
+  expect(summary).toMatch(/\n\d+ more lines do not fit on this page\.\n$/u);
+  expect(Buffer.byteLength(body)).toBeLessThan(BODY_LIMIT);
+  expect(body).toMatch(/\n\d+ more lines do not fit on this page\.\n$/u);
+  expect(body).toContain(RUN_URL);
 });
 
 test("update mode ignores a report left by an earlier step", async () => {
@@ -515,7 +629,6 @@ test("update mode pushes and calls gh with the token input", async () => {
 
   const result = await runAction("update.sh", project.checkout, {
     ...PR_RUN,
-    GITHUB_SERVER_URL: "https://github.com",
     INPUT_TOKEN: "app-token",
     INPUT_DEFAULT_TOKEN: "false",
   });

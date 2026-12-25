@@ -3,6 +3,9 @@ set -euo pipefail
 
 report="$RUNNER_TEMP/niksi-update-report.md"
 body="$RUNNER_TEMP/niksi-pull-request.md"
+# GitHub drops a job summary over 1 MiB and refuses a pull request body over 65,536 characters.
+summary_limit=1000000
+body_limit=60000
 bot_name="github-actions[bot]"
 bot_email="41898282+github-actions[bot]@users.noreply.github.com"
 
@@ -29,6 +32,12 @@ use_token() {
   export GIT_CONFIG_KEY_1="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $basic"
 }
 
+# Prints the report in at most $1 bytes, after the notice $2 when that leaves something out.
+fit_report() {
+  if [ "$(wc -c < "$report")" -gt "$1" ]; then printf '%s\n\n' "$2"; fi
+  LC_ALL=C awk -v limit="$1" -f "$(dirname "${BASH_SOURCE[0]}")/fit-report.awk" "$report"
+}
+
 write_body() {
   {
     echo "\`nik update\` found skill updates. Read its review before you merge."
@@ -37,11 +46,7 @@ write_body() {
       echo "GitHub starts no workflows for a pull request that \`GITHUB_TOKEN\` opens. To start pending checks, someone with write access can select ‘Approve workflows to run’ on this pull request."
       echo
     fi
-    if [ "$(wc -c < "$report")" -gt 60000 ]; then
-      echo "The review is too long for a pull request body. Read it in the job summary: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-    else
-      cat "$report"
-    fi
+    fit_report "$body_limit" "GitHub limits the length of a pull request, so this review is not complete. Read more of it in the job summary: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
   } > "$body"
 }
 
@@ -123,7 +128,7 @@ if [ -n "${INPUT_SOURCE:-}" ]; then args+=(--source "$INPUT_SOURCE"); else args+
 status=0
 nik "${args[@]}" || status=$?
 if [ -f "$report" ]; then
-  cat "$report" >> "$GITHUB_STEP_SUMMARY"
+  fit_report "$summary_limit" "GitHub limits a job summary to 1 MiB, so this review is not complete. The \`report\` output of this step names the file with all of it." >> "$GITHUB_STEP_SUMMARY"
   echo "report=$report" >> "$GITHUB_OUTPUT"
 fi
 

@@ -63,7 +63,7 @@ The step fails in these cases:
 
 ## Get pull requests for skill updates
 
-Update mode runs `nik update --project --yes --report <file>` in the checkout and adds the report to the job summary. The report lists each skill with its old and new revision, a diff stat, its diff in a folded block, a link that compares the two commits on `github.com` or `gitlab.com`, its new findings, and a count of the findings unchanged since install. Without `source`, the action passes `--all`, which selects every skill that isn't pinned.
+Update mode runs `nik update --project --yes --report <file>` in the checkout and adds [the report](commands.md#update-report) to the job summary. The report lists each skill with its old and new revision, a diff stat, its diff in a folded block, a link that compares the two commits on `github.com` or `gitlab.com`, its new findings, and a count of the findings unchanged since install. Without `source`, the action passes `--all`, which selects every skill that isn't pinned.
 
 An upstream revision that changes a skill's files waits for a later run while it is younger than 3 days, so a tag pushed from a hijacked account doesn't reach your pull request the same day. The report lists a waiting skill under **Not updated** with its age. See [the cooldown](commands.md#cooldown).
 
@@ -73,9 +73,15 @@ When `pull-request` is `true`, the default, the action then manages one pull req
 2. It opens a pull request into the branch the workflow runs on, with `title` as the title and the report as the body. If a pull request from `branch` is already open, it updates that one.
 3. When none of those files changed, it opens nothing and prints `Nothing to update.` It also closes the open pull request from `branch`, unless a skill needs a person (exit `3`).
 
-GitHub limits a pull request body to 65,536 characters. When the report is longer than 60,000, the body links to the job summary instead.
+GitHub limits a pull request body to 65,536 characters and a job summary to 1 MiB. When the report is longer than 60,000 bytes in the body, or 1,000,000 bytes in the summary, the page leaves out what does not fit:
 
-The report holds text of the changed files, with secrets masked and each skill's diff cut at 5,000 characters. When a skill comes from a private source, everyone who can read the pull request or the job summary can read that text.
+1. It leaves out diffs, and says so under each skill that lost one.
+2. When there is still no room, it leaves out the diff stats and the compare links.
+3. The outcomes and the findings stay. When they alone don't fit, the page ends with the number of lines left out.
+
+A shortened body starts with a link to the job summary. A shortened summary names the `report` output, which always holds the whole report.
+
+The report holds text of the changed files, with [secrets masked](security-scan.md#masked-secrets) and each skill's diff cut at 5,000 characters. When a skill comes from a private source, everyone who can read the pull request or the job summary can read that text.
 
 To check for updates once a week, run update mode on a schedule:
 

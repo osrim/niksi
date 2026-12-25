@@ -102,4 +102,11 @@ test("completes skill names after a spelled-out alias, and command names after h
     "",
   ]);
   expect(await complete("help", "un")).toEqual(["uninstall"]);
+  expect(await complete("-h", "help", "un")).toEqual(["uninstall"]);
+});
+
+test("offers one argument to help and completion, which take one", async () => {
+  expect(await complete("help", "add", "un")).toEqual([]);
+  expect(await complete("completion", "bash", "z")).toEqual([]);
+  expect(await complete("help", "add", "--h")).toEqual(["--help"]);
 });

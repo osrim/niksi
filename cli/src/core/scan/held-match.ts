@@ -63,10 +63,14 @@ const REFERENCE =
 // What can stand before a match in its own word, as `https://` and `>~/` do.
 const OPENS_MATCH = /^(?:\d?>{1,2})?[\w.~@$%+/:=?{}-]*$/u;
 const SETS_VARIABLE = /^[A-Z_][A-Z\d_]*=/u;
-const OPENS_QUOTED = /^(?:-\w|--?[A-Za-z][\w-]*=|[A-Za-z_]\w*=)?$/u;
+const OPENS_QUOTED = /^(?:--?[A-Za-z][\w-]*=|[A-Za-z_]\w*=)?$/u;
 // "Edit" starts a sentence, and "POST" does not.
 const CAPITALIZED = /^[A-Z][a-z]/u;
-const AMBIGUOUS_CLOSER = /[\s=([{:,]$/u;
+// Text at the edge of a quoted argument that rather stands outside of one: the quote then closes
+// what came before, or opens what comes after.
+const UNCLEAR_START = /^[\s.,;:!?)]/u;
+const UNCLEAR_END = /[\s=([{:,]$/u;
+const ENDS_SENTENCE = /[.!?;]\s/u;
 
 const isKnownCommand = (word: string): boolean => {
   const name = commandName(word);
@@ -85,6 +89,23 @@ const joinsWords = (word: string): boolean =>
   word
     .split(/[^\w/-]+/u)
     .some((part) => !EXTENSION.has(part) && (isSentenceWord(part) || isKnownCommand(part)));
+
+const isClearlyQuoted = (inside: string, after: string | undefined): boolean =>
+  !UNCLEAR_START.test(inside) &&
+  !UNCLEAR_END.test(inside) &&
+  (after === undefined || /\s/u.test(after));
+
+// Whether a quote that is open before the match clearly closes after it, with nothing before the match
+// that could be a command or a sentence of its own.
+const enclosesMatch = (inside: string, rest: string, quote: string): boolean => {
+  const closes = rest.indexOf(quote);
+  if (closes === -1 || joinsWords(inside) || ENDS_SENTENCE.test(inside)) return false;
+  const after = rest[closes + 1];
+  return isClearlyQuoted(
+    `${inside}x${rest.slice(0, closes)}`,
+    /[.,;:!?)]/u.test(after ?? "") ? " " : after,
+  );
+};
 
 interface Argument {
   text: string;
@@ -112,13 +133,10 @@ const splitArguments = (
     } else if (ch === '"' || ch === "'") {
       if (quoted || !OPENS_QUOTED.test(word)) return undefined;
       const closes = text.indexOf(ch, i + 1);
-      const inside = text.slice(i + 1, closes === -1 ? undefined : closes);
-      if (closes === -1) {
-        return rest.includes(ch) && !joinsWords(inside) ? { words, open: "" } : undefined;
-      }
-      const next = text[closes + 1];
-      if (AMBIGUOUS_CLOSER.test(inside) || (next !== undefined && !/\s/u.test(next)))
-        return undefined;
+      // The match is inside the quotes, so they close after it.
+      if (closes === -1)
+        return enclosesMatch(text.slice(i + 1), rest, ch) ? { words, open: "" } : undefined;
+      if (!isClearlyQuoted(text.slice(i + 1, closes), text[closes + 1])) return undefined;
       quoted = true;
       i = closes;
     } else word += ch;
@@ -128,9 +146,6 @@ const splitArguments = (
 
 // `docker run` and `kubectl exec` in a code span.
 const SUBCOMMAND = /^(?:run|execute|call|invoke)$/u;
-
-// How many words in a row may tell nothing about whether they are arguments.
-const PLAIN_WORDS = { sentence: 1, span: 3 };
 
 // Whether `words` are one command and its arguments. Each word has to be one, so a word, a mark, or a
 // markup that this does not know ends the proof and not the command.
@@ -143,7 +158,8 @@ const isOneCommand = (
   let due = true;
   let named = false;
   let launcher: ReadonlySet<string> | undefined;
-  let plain = 0;
+  // The word before tells nothing about whether it is an argument. Two in a row can be a sentence.
+  let plain = false;
   for (const [i, { text, quoted, variable }] of words.entries()) {
     const before = words[i - 1]?.text ?? "";
     const next = words[i + 1];
@@ -160,15 +176,15 @@ const isOneCommand = (
         // A name such as `echo.cat` joins two commands, and `cat` or `./cat.sh` is one.
         if (!NAME.test(text) || (/\w\.\w/u.test(text) && joinsWords(text))) return false;
         if (!known && (place !== "span" || i > 0)) return false;
-        [due, named, plain] = [false, true, 0];
+        [due, named, plain] = [false, true, false];
       }
       continue;
     }
     // `LC_ALL=C` in the middle starts another command, unless a flag takes it, as in `-e LC_ALL=C`.
     if (variable && !FLAG.test(before)) return false;
-    if (quoted) plain = 0;
+    if (quoted) plain = false;
     else if (text !== "|" && !/^\w+$/u.test(text) && joinsWords(text)) return false;
-    else if (FLAG.test(text) || REDIRECT.test(text)) plain = 0;
+    else if (FLAG.test(text) || REDIRECT.test(text)) plain = false;
     else if (text === "|") [due, launcher] = [true, undefined];
     else if (text === "--") {
       // In `cat -- x > y` it ends the options, and in "cat -- edit y" it is a dash.
@@ -176,9 +192,10 @@ const isOneCommand = (
     } else if (text === "-") {
       if ((i !== 1 && !FLAG.test(before)) || (next && !next.quoted && PLAIN.test(next.text)))
         return false;
-    } else if (REFERENCE.test(text)) plain = 0;
+    } else if (REFERENCE.test(text)) plain = false;
     else if (isPlain(text)) {
-      if (++plain > PLAIN_WORDS[place]) return false;
+      if (plain) return false;
+      plain = true;
     } else if (place !== "span" || i !== 1 || !SUBCOMMAND.test(text)) return false;
   }
   // After a pipe, the match would stand where the name of the next command does.
@@ -203,7 +220,10 @@ export const holderStart = (file: TextFile, index: number): number => {
   const start = prohibition.index + prohibition[0].length;
   const held = before.slice(start);
   if (/[\\`\r\u2028\u2029]/u.test(held) || !file.afterProhibition(from + start)) return index;
-  const place = before[start - 1] === "`" ? "span" : "sentence";
+  // The quote or backtick around the command. The command ends where it closes.
+  const around = before[start - 1]!;
+  if (/["']/u.test(around) && held.includes(around)) return index;
+  const place = around === "`" ? "span" : "sentence";
   const after = text.slice(index, index + REACH);
   const rest = after.slice(0, after.search(/[\n`]|$/u));
   // `(cat x > y)` and `{ cat x > y; }` in a code span.

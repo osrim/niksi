@@ -25,11 +25,13 @@ import {
   gitReason,
   commitTime,
   headCommit,
+  isBlob,
   isBranch,
   listTags,
   lsTreeEntries,
   pathHistory,
   resolveRef,
+  prefetchBlobs,
   readBlobs,
   sshAlternate,
   subtreeOid,
@@ -404,6 +406,78 @@ test("readBlobs returns one buffer per oid, in the order asked, including repeat
     Buffer.from("first\n"),
   ]);
   expect(await readBlobs(clone, [])).toEqual([]);
+});
+
+// A clone that lacks the blobs of `count` files, and their object ids.
+const partialClone = async (count: number): Promise<{ clone: string; oids: string[] }> => {
+  await $`git -C ${remote} config uploadpack.allowFilter true`.quiet();
+  await mkdir(join(work, "many"));
+  for (let i = 0; i < count; i++) await writeFile(join(work, "many", `${i}.txt`), `file ${i}\n`);
+  const sha = await commit("many");
+  await $`git -C ${work} push -q origin main`.quiet();
+  const clone = await ensureClone(`file://${remote}`);
+  const oids = (await lsTreeEntries(clone, sha, "many")).map(({ oid }) => oid);
+  return { clone, oids };
+};
+
+const missingFrom = async (clone: string, oids: string[]): Promise<string[]> => {
+  const listed = await git(
+    ["cat-file", "--batch-check"],
+    clone,
+    { GIT_NO_LAZY_FETCH: "1" },
+    `${oids.join("\n")}\n`,
+  );
+  return listed.out.split("\n").filter((line) => line.endsWith(" missing"));
+};
+
+test("prefetchBlobs downloads each absent blob once and counts up to their number", async () => {
+  const { clone, oids } = await partialClone(5);
+  expect(await missingFrom(clone, oids)).toHaveLength(5);
+  const counts: [number, number][] = [];
+
+  await prefetchBlobs(clone, [...oids, ...oids], (done, total) => counts.push([done, total]));
+
+  expect(await missingFrom(clone, oids)).toEqual([]);
+  expect(counts.at(-1)).toEqual([5, 5]);
+  expect(counts.map(([done]) => done)).toEqual(counts.map(([done]) => done).toSorted());
+
+  counts.length = 0;
+  await prefetchBlobs(clone, oids, (done, total) => counts.push([done, total]));
+  expect(counts).toEqual([]);
+});
+
+test("prefetchBlobs names the reason of a failed fetch, without Git's progress", async () => {
+  const { clone, oids } = await partialClone(2);
+  await rename(remote, `${remote}-gone`);
+  await expect(prefetchBlobs(clone, oids, () => {})).rejects.toThrow(
+    /^cannot fetch blobs \(not a Git repository\)$/u,
+  );
+});
+
+test("several fetches into one clone at once leave every blob readable", async () => {
+  const { clone, oids } = await partialClone(40);
+  const overlapping = [0, 5, 10, 15, 20].map((start) => oids.slice(start, start + 20));
+
+  await Promise.all([
+    ...overlapping.map((some) => prefetchBlobs(clone, some)),
+    cloneOrFetch(`file://${remote}`),
+    prefetchBlobs(clone, oids),
+  ]);
+
+  expect(await missingFrom(clone, oids)).toEqual([]);
+  expect((await readBlobs(clone, oids)).map(String).toSorted()).toEqual(
+    Array.from({ length: 40 }, (_, i) => `file ${i}\n`).toSorted(),
+  );
+  expect((await git(["fsck", "--connectivity-only"], clone)).code).toBe(0);
+});
+
+test("isBlob tells a file from a directory without downloading it", async () => {
+  const { clone, oids } = await partialClone(1);
+  expect(await isBlob(clone, "origin/main", "many/0.txt")).toBeTrue();
+  expect(await isBlob(clone, "origin/main", "readme-link")).toBeTrue();
+  expect(await isBlob(clone, "origin/main", "many")).toBeFalse();
+  expect(await isBlob(clone, "origin/main", "many/none.txt")).toBeFalse();
+  expect(await missingFrom(clone, oids)).toHaveLength(1);
 });
 
 test("refs resolve branches, lightweight tags, annotated tags, and commits", async () => {

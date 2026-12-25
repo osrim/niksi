@@ -50,6 +50,15 @@ export class IntegrityError extends Error {
 export const entryMatches = async (entry: string, expected: string): Promise<boolean> =>
   (await integrityOfDir(entry)) === expected;
 
+export const storeHolds = async (
+  source: string,
+  name: string,
+  integrity: string,
+): Promise<boolean> => {
+  const entry = storeEntryPath(source, name, integrity);
+  return existsSync(entry) && (await entryMatches(entry, integrity));
+};
+
 export interface Materialized {
   integrity: string;
   entry: string;

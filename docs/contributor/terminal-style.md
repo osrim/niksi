@@ -184,7 +184,7 @@ Print inside the frame through `log` in `ui/log.ts`, never `p.log` directly. In 
 
 Tables have no borders. Group rows by source and indent skill rows by two spaces. Measure rendered width with `Bun.stringWidth`.
 
-One spinner covers one wait. Its final line states the result. Spinners do not nest. Start one through `ui/prompt.ts`, never Clack directly: when stdout is not a terminal, it prints only the final line, with no cursor codes.
+One spinner covers one wait. Its final line states the result. During a download, its label counts the files, such as `Fetching 38 skills from … (120 of 245 files)`. Only the animated spinner shows the count: piped output, a CI terminal, and a screen reader never get it. Spinners do not nest. Start one through `ui/prompt.ts`, never Clack directly: when stdout is not a terminal, it prints only the final line, with no cursor codes.
 
 ## Lockfile errors
 

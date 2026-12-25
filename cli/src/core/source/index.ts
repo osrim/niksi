@@ -8,7 +8,7 @@ import type { FilePatch } from "../patch.ts";
 import type { SkillFile } from "../skill/files.ts";
 import type { InstalledSkill } from "../install/destination.ts";
 import { GitSource } from "./git-source.ts";
-import type { CloneOptions } from "./git.ts";
+import type { CloneOptions, FetchProgress } from "./git.ts";
 import { LocalSource } from "./local-source.ts";
 
 export const LOCAL_PREFIX = "local:";
@@ -37,6 +37,11 @@ export interface PastContent {
   tree?: string;
 }
 
+export interface SkillContent {
+  commit?: string | undefined;
+  path: string;
+}
+
 export interface Anchored {
   source: Source;
   root: string;
@@ -53,6 +58,8 @@ export interface Source {
   committedAt(rev: Revision): Promise<number | undefined>;
   discover(rev: string | undefined, root?: string): Promise<DiscoveredSkill[]>;
   splitTree(segments: string[], namespace?: RefNamespace): Promise<{ ref?: string; dir: string }>;
+  // Downloads in one request what `fetchFiles` and `changes` read for these contents.
+  prefetch(contents: SkillContent[], onProgress?: FetchProgress): Promise<void>;
   fetchFiles(rev: string | undefined, path: string): Promise<SkillFile[]>;
   history(rev: Revision, path: string): Promise<PastContent[]>;
   // What `after` changes. `installed` is the directory of the installed copy.

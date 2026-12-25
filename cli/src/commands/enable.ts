@@ -5,7 +5,7 @@ import { policyViolations } from "../core/policy.ts";
 import { readProjectConfig } from "../core/project-config.ts";
 import { displayLabel } from "../core/source/revision.ts";
 import { checkAgentFlag, restoreAgents, warnLinkCollisions } from "../ui/destination.ts";
-import { landAndClose, reportRestoreError, restoreSkill } from "../ui/flow.ts";
+import { fetchForRestore, landAndClose, reportRestoreError, restoreSkill } from "../ui/flow.ts";
 import { countLine } from "../ui/recap.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { selectRecorded } from "../ui/pick.ts";
@@ -58,6 +58,7 @@ export const run = async (args: string[], options: EnableOptions): Promise<void>
   const agents = await restoreAgents(selected, options, scope);
   warnLinkCollisions(selected, scope, agents);
 
+  await fetchForRestore(selected, scope, agents);
   await landAndClose({
     items: selected,
     name: ({ name }) => name,

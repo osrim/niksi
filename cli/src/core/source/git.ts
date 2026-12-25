@@ -22,11 +22,26 @@ const sshBatchEnv = (): Record<string, string> => {
 // Clones made with `sshBatch`. Every git call in them, fetches included, runs ssh in batch mode.
 const batchClones = new Set<string>();
 
+const readText = async (
+  stream: ReadableStream<Uint8Array>,
+  onText?: (text: string) => void,
+): Promise<string> => {
+  const decoder = new TextDecoder();
+  let text = "";
+  for await (const chunk of stream) {
+    const part = decoder.decode(chunk, { stream: true });
+    text += part;
+    onText?.(part);
+  }
+  return text + decoder.decode();
+};
+
 export const git = async (
   args: string[],
   cwd?: string,
   env?: Record<string, string>,
   input?: string | Buffer,
+  onErr?: (text: string) => void,
 ): Promise<GitResult> => {
   const full = cwd ? ["git", "-C", cwd, ...args] : ["git", ...args];
   const batch = cwd !== undefined && batchClones.has(cwd) ? sshBatchEnv() : {};
@@ -41,7 +56,7 @@ export const git = async (
   });
   const [stdout, err, code] = await Promise.all([
     new Response(child.stdout).arrayBuffer(),
-    new Response(child.stderr).text(),
+    readText(child.stderr, onErr),
     child.exited,
   ]);
   const buf = Buffer.from(stdout);
@@ -254,8 +269,9 @@ export const subtreeOid = async (
 
 // A file or symlink, as discovery reads it: a tree or a submodule at `path` is no manifest.
 export const isBlob = async (clone: string, rev: string, path: string): Promise<boolean> => {
-  const result = await git(["cat-file", "-t", `${rev}:${path}`], clone);
-  return result.code === 0 && result.out === "blob";
+  // `cat-file -t` downloads a blob that the clone lacks. The tree names the type without it.
+  const result = await git(["ls-tree", "--end-of-options", rev, "--", path], clone);
+  return result.code === 0 && /^\d+ blob /u.test(result.out);
 };
 
 export interface PathContent {
@@ -438,7 +454,7 @@ const catFileBatch = async (clone: string, oids: string[]): Promise<Array<Buffer
 
 // Git's own lazy-fetch command, verbatim. The filter bounds traversal; the oids on stdin still
 // arrive.
-const PREFETCH = [
+const BLOB_FETCH = [
   "-c",
   "fetch.negotiationAlgorithm=noop",
   "fetch",
@@ -450,15 +466,67 @@ const PREFETCH = [
   "--stdin",
 ];
 
+export type FetchProgress = (done: number, total: number) => void;
+
+// Reads `Receiving objects: 40% (2/5)`, which Git prints in the user's language. The server's own
+// counts start with `remote:`.
+const progressReader = (total: number, onProgress: FetchProgress): ((text: string) => void) => {
+  let unfinished = "";
+  return (text) => {
+    const lines = (unfinished + text).split(/[\r\n]/u);
+    unfinished = lines.pop() ?? "";
+    for (const line of lines) {
+      const [, done, of] = /^(?!remote:).*\((\d+)\/(\d+)\)/u.exec(line) ?? [];
+      if (Number(of) === total) onProgress(Number(done), total);
+    }
+  };
+};
+
+const fetchBlobs = async (
+  clone: string,
+  oids: string[],
+  onProgress?: FetchProgress,
+): Promise<void> => {
+  const fetched = await git(
+    onProgress ? [...BLOB_FETCH, "--progress"] : BLOB_FETCH,
+    clone,
+    undefined,
+    oidLines(oids),
+    onProgress && progressReader(oids.length, onProgress),
+  );
+  if (fetched.code === 0) return;
+  // Git ends each progress step with a carriage return, so an error can follow on the same line.
+  const err = fetched.err.replace(/[^\r\n]*\r(?!\n)/gu, "");
+  throw new Error(`cannot fetch blobs${gitReason({ err })}`);
+};
+
+// Fetches the blobs that the clone lacks in one request, so later reads need no network.
+export const prefetchBlobs = async (
+  clone: string,
+  oids: string[],
+  onProgress?: FetchProgress,
+): Promise<void> => {
+  const wanted = [...new Set(oids)];
+  if (wanted.length === 0) return;
+  const checked = await git(
+    ["cat-file", "--batch-check"],
+    clone,
+    { GIT_NO_LAZY_FETCH: "1" },
+    oidLines(wanted),
+  );
+  if (checked.code !== 0) throw new Error(`cannot read blobs${gitReason(checked)}`);
+  const lines = checked.out.split("\n");
+  const absent = wanted.filter((oid, index) => lines[index] === `${oid} missing`);
+  if (absent.length > 0) await fetchBlobs(clone, absent, onProgress);
+};
+
 export const readBlobs = async (clone: string, oids: string[]): Promise<Buffer[]> => {
   if (oids.length === 0) return [];
   const blobs = await catFileBatch(clone, oids);
   const absent = oids.filter((_, index) => blobs[index] === undefined);
   if (absent.length === 0) return blobs as Buffer[];
 
-  const fetched = await git(PREFETCH, clone, undefined, oidLines(absent));
-  if (fetched.code !== 0) throw new Error(`cannot fetch blobs${gitReason(fetched)}`);
-
+  await fetchBlobs(clone, absent);
   const refetched = await catFileBatch(clone, absent);
   let next = 0;
   return blobs.map((content, index) => {

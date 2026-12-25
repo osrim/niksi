@@ -27,6 +27,7 @@ import {
 import { displayLabel } from "../core/source/revision.ts";
 import type { UpdatableVerdict } from "../core/source/upstream.ts";
 import { USAGE_ERROR } from "../core/usage.ts";
+import { withFileCount } from "./flow.ts";
 import { askMultiselect, fail, requireTTY, unwrap, withSpinner } from "./prompt.ts";
 import { groupPicker, type PickerOption } from "./group-picker.ts";
 import type { Choice } from "./search-picker.ts";
@@ -155,15 +156,21 @@ const shortfallsByPath = async (
     return entry !== undefined && sameSkill(entry, { source: source.id, path: skill.path });
   });
   if (candidates.length === 0) return shortfalls;
+  const message = safe`Checking ${plural(candidates.length, "installed skill")} against ${source.display}`;
   const pairs = await withSpinner(
-    safe`Checking ${plural(candidates.length, "installed skill")} against ${source.display}`,
-    () =>
-      Promise.all(
+    message,
+    async (show) => {
+      await source.prefetch(
+        candidates.map(({ path }) => ({ commit: rev.commit, path })),
+        withFileCount(message, show),
+      );
+      return Promise.all(
         candidates.map(async (skill): Promise<[ListedSkill, string]> => [
           skill,
           integrityOf(await source.fetchFiles(rev.commit, skill.path)),
         ]),
-      ),
+      );
+    },
     (checked) => `Checked ${plural(checked.length, "installed skill")}`,
   );
   for (const [skill, integrity] of pairs) {

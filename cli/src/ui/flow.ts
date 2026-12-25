@@ -1,8 +1,13 @@
 import { nikCommand } from "../core/shell-word.ts";
 import type { AgentId } from "../core/install/agents.ts";
 import { applySkill, PlacementError, type Applied } from "../core/install/apply.ts";
-import { installDestination, type InstalledSkill } from "../core/install/destination.ts";
-import { sourceFor } from "../core/source/index.ts";
+import {
+  installDestination,
+  skillInPlace,
+  type InstalledSkill,
+} from "../core/install/destination.ts";
+import type { FetchProgress } from "../core/source/git.ts";
+import { sourceFor, type SkillContent, type Source } from "../core/source/index.ts";
 import type { ListedSkill, Listing } from "../core/source/listing.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import {
@@ -11,7 +16,7 @@ import {
   writeLock,
   type LoadedLockfile,
 } from "../core/install/lockfile.ts";
-import { IntegrityError } from "../core/install/store.ts";
+import { IntegrityError, storeHolds } from "../core/install/store.ts";
 import type { Scope } from "../core/paths.ts";
 import { scopeFlag } from "../core/install/scope.ts";
 import { askConfirm, outro as closeFrame, requireTTY, withSpinner } from "./prompt.ts";
@@ -28,13 +33,50 @@ export interface SkillFiles {
   files: SkillFile[];
 }
 
+export const withFileCount =
+  (message: Printable, show: (message: Printable) => void): FetchProgress =>
+  (done, total) =>
+    show(safe`${message} (${done} of ${plural(total, "file")})`);
+
+export interface WantedFiles {
+  source: Source;
+  contents: SkillContent[];
+}
+
+// One request per source. Returns how many skills it fetched. A source that fails is left to the
+// read of each skill, which fetches that skill alone and reports its own error.
+export const prefetchSkills = async (
+  wanted: WantedFiles[],
+  show: (message: Printable) => void,
+): Promise<number> => {
+  let fetched = 0;
+  for (const skills of Map.groupBy(wanted, ({ source }) => source.id).values()) {
+    const { source } = skills[0]!;
+    const message = safe`Fetching ${plural(skills.length, "skill")} from ${source.display}`;
+    show(message);
+    try {
+      await source.prefetch(
+        skills.flatMap(({ contents }) => contents),
+        withFileCount(message, show),
+      );
+      fetched += skills.length;
+    } catch {}
+  }
+  return fetched;
+};
+
 export const fetchSkillFiles = (
   { source, rev }: Pick<Listing, "source" | "rev">,
   skills: ListedSkill[],
-): Promise<SkillFiles[]> =>
-  withSpinner(
-    safe`Fetching ${plural(skills.length, "skill")} from ${source.display}`,
-    async () => {
+): Promise<SkillFiles[]> => {
+  const message = safe`Fetching ${plural(skills.length, "skill")} from ${source.display}`;
+  return withSpinner(
+    message,
+    async (show) => {
+      await source.prefetch(
+        skills.map(({ path }) => ({ commit: rev.commit, path })),
+        withFileCount(message, show),
+      );
       const fetched: SkillFiles[] = [];
       for (const skill of skills) {
         fetched.push({ skill, files: await source.fetchFiles(rev.commit, skill.path) });
@@ -43,6 +85,7 @@ export const fetchSkillFiles = (
     },
     (fetched) => safe`Fetched ${plural(fetched.length, "skill")} from ${source.display}`,
   );
+};
 
 type LocalSourceState = "changed" | "gone";
 
@@ -72,6 +115,46 @@ const LOCAL_SOURCE_FAILURE: Record<
     reason: String(safe`${sourceGone(path)}.`),
     remedy: removeHint(name, scope),
   }),
+};
+
+// An error here is left to `restoreSkill`, which reports it for its own entry.
+const needsFetch = async (
+  entry: InstalledSkill,
+  scope: Scope,
+  agents: AgentId[],
+): Promise<boolean> => {
+  if (sourceFor(entry.source).kind === "local") return false;
+  try {
+    if (await storeHolds(entry.source, entry.name, entry.integrity)) return false;
+    return entry.copyPath === undefined || !(await skillInPlace(entry, scope, agents));
+  } catch {
+    return false;
+  }
+};
+
+// Call it before `restoreSkill` runs for each entry, so one source gives one fetch.
+export const fetchForRestore = async (
+  entries: InstalledSkill[],
+  scope: Scope,
+  agents: AgentId[],
+): Promise<void> => {
+  const needed = await Promise.all(entries.map((entry) => needsFetch(entry, scope, agents)));
+  const wanted = entries
+    .filter((_, index) => needed[index])
+    .map(({ source, commit, path }) => ({
+      source: sourceFor(source),
+      contents: [{ commit, path }],
+    }));
+  if (wanted.length === 0) return;
+  const all = plural(wanted.length, "skill");
+  await withSpinner(
+    `Fetching ${all}`,
+    (show) => prefetchSkills(wanted, show),
+    (fetched) => {
+      if (fetched === 0) return null;
+      return fetched === wanted.length ? `Fetched ${all}` : `Fetched ${fetched} of ${all}`;
+    },
+  );
 };
 
 export const restoreSkill = async (

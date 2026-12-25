@@ -52,7 +52,14 @@ import { recordVerdicts, renderUpdateReport } from "../core/update-report.ts";
 import { usageError } from "../core/usage.ts";
 import { checkExitCode, checkedSkill } from "../core/verdicts.ts";
 import { readOtherScopeLock, reportUpdateDeps, type UpdatedFiles } from "../ui/deps.ts";
-import { land, reportRestoreError, restoreErrorText, type Landed } from "../ui/flow.ts";
+import {
+  land,
+  prefetchSkills,
+  reportRestoreError,
+  restoreErrorText,
+  type Landed,
+  type WantedFiles,
+} from "../ui/flow.ts";
 import { reviewDecisions } from "../ui/decisions.ts";
 import { confirmWrite, reviewSkills, type InstalledCopy, type ReviewOptions } from "../ui/gate.ts";
 import { findingsOf as bySeverity } from "../ui/plan.ts";
@@ -516,16 +523,33 @@ const readChange = async (verdict: OutdatedVerdict, scope: Scope): Promise<Pendi
   };
 };
 
-const readChanges = (changed: OutdatedVerdict[], scope: Scope): Promise<PendingUpdate[]> =>
-  withSpinner(
-    `Reading ${plural(changed.length, "skill")}`,
-    async () => {
+// The diff of a changed skill also reads the files of its recorded commit.
+const wantedFiles = ({ kind, skill, source, upstream }: UpdatableVerdict): WantedFiles => ({
+  source,
+  contents: (kind === "outdated" ? [skill, upstream] : [upstream]).map(({ commit }) => ({
+    commit,
+    path: skill.path,
+  })),
+});
+
+const readChanges = (
+  selected: UpdatableVerdict[],
+  changed: OutdatedVerdict[],
+  scope: Scope,
+): Promise<PendingUpdate[]> => {
+  const reading = `Reading ${plural(selected.length, "skill")}`;
+  return withSpinner(
+    reading,
+    async (show) => {
+      await prefetchSkills(selected.map(wantedFiles), show);
+      show(reading);
       const read: PendingUpdate[] = [];
       for (const verdict of changed) read.push(await readChange(verdict, scope));
       return read;
     },
-    () => `Read ${plural(changed.length, "skill")}`,
+    () => `Read ${plural(selected.length, "skill")}`,
   );
+};
 
 const previewAndReview = async (
   selected: UpdatableVerdict[],
@@ -544,8 +568,8 @@ const previewAndReview = async (
     );
   }
   const actions = moved.map((verdict): UpdateAction => ({ kind: "moved", verdict }));
+  const pending = await readChanges(selected, changed, scope);
   if (changed.length === 0) return actions;
-  const pending = await readChanges(changed, scope);
   const reviews = await reviewSkills(
     pending.map(({ installed, ...updated }) => ({
       name: updated.verdict.skill.name,

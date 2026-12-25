@@ -84,6 +84,7 @@ Every cut runs on masked text.
 `core/source/clone-cache.ts` owns the folders under `~/.cache/niksi/repos`, and `cloneOrFetch` in `core/source/git.ts` fills them. Runs never wait for each other to clone or fetch:
 
 - A clone is written into a work directory of its own (`<key>.new-*`), then renamed into place. A run that loses the rename deletes its own copy and fetches into the winner's clone.
+- A clone starts without file contents. `Source.prefetch` downloads the files of all the skills a command needs in one `git fetch` per source, also when they sit at different commits. `fetchFiles` and `changes` then read them from the clone. It names blobs and moves no ref, so several runs can fetch into one clone at once.
 - Git exits `1` when it can't update a ref, as when another run moves it during the fetch. `fetchClone` then fetches again, 3 times in all.
 - When a fetch into a clone fails, the run makes a new clone, which gets the next free name (`<key>.1`, `<key>.2`). The highest number is the current clone. When the failure was not about refs, the run first fetches into the old clone once more. If that works, the failure was a short one, and the run deletes its own copy.
 - A run deletes only the work directory it made itself. The replaced clones and the work directories of killed runs stay, because another run can still use them.
@@ -114,18 +115,20 @@ The action is `action.yml` at the repository root. Its steps run the Bash script
 
 ## Write path
 
-Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFiles`, `confirm`, `restoreSkill`, `reportRestoreError`, `land`, and `landAndClose`.
+Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFiles`, `prefetchSkills`, `fetchForRestore`, `confirm`, `restoreSkill`, `reportRestoreError`, `land`, and `landAndClose`.
 
 | command | uses |
 | --- | --- |
 | `add` | `fetchSkillFiles` through `ui/review.ts`, `confirm`, `land` |
 | `adopt` | `land` |
-| `update` | `land` |
+| `update` | `prefetchSkills`, `land` |
 | `remove` | `confirm`, `landAndClose` |
-| `install` | `restoreSkill`, `reportRestoreError`, `land` |
+| `install` | `fetchForRestore`, `restoreSkill`, `reportRestoreError`, `land` |
 | `disable` | `confirm`, `landAndClose` |
-| `enable` | `restoreSkill`, `reportRestoreError`, `landAndClose` |
+| `enable` | `fetchForRestore`, `restoreSkill`, `reportRestoreError`, `landAndClose` |
 | `prune` | `confirm`, `landAndClose` |
+
+`fetchForRestore` runs before the first `restoreSkill`. It downloads the files of every entry that the store does not hold, with one fetch per source. When a source fails, it reports nothing: each skill of that source then fetches alone in `restoreSkill` and reports its own error, and the skills of other sources still land.
 
 `restoreSkill` restores one lockfile entry. It reads the destination from the recorded placement, takes the files from the store or the source, checks the integrity, and writes. For a local source it first compares the source directory with the recorded integrity, so a stored copy cannot hide a source that changed or no longer has the skill. `reportRestoreError` reports a failed restore with its remedy. `land` applies each item, reports failures, writes the supplied lockfile after the batch, and hides managed links from Git. A failed item does not stop the batch. `land` returns how many items landed and failed, and does not touch the process. `add`, `adopt`, `update`, and `install` record each result in the run report. `remove`, `disable`, `enable`, and `prune` have no report, so they call `landAndClose`, which runs `land`, prints the last line, and exits `1` after a failure. When a command supplies a lockfile, the written lockfile matches what is on disk. `add`, `remove`, `disable`, and `enable` always supply a lockfile. `update` supplies one only when a selected revision moved or a selected file update was approved. `install` supplies none because it restores the recorded state without changing it, so a failed restore leaves the recorded entry with no files on disk. `prune` supplies none because it deletes only unrecorded store entries and never changes a lockfile. `prune` also passes `quiet`, so only failures and the last line print.
 

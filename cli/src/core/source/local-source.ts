@@ -91,6 +91,10 @@ export class LocalSource implements Source {
     return Promise.resolve({ dir: segments.join("/") });
   }
 
+  prefetch(): Promise<void> {
+    return Promise.resolve();
+  }
+
   async fetchFiles(_rev: string | undefined, path: string): Promise<SkillFile[]> {
     return readDirFiles(await this.requireDir(path));
   }

@@ -3,6 +3,7 @@ import {
   commitTime,
   defaultBranch,
   ensureClone,
+  type FetchProgress,
   findRef,
   git,
   isBlob,
@@ -10,8 +11,10 @@ import {
   isTag,
   lsTreeEntries,
   pathHistory,
+  prefetchBlobs,
   readBlobs,
   subtreeOid,
+  type TreeEntry,
 } from "./git.ts";
 import { diffFiles, noDiff } from "./files-diff.ts";
 import { MODE_GITLINK, isSkillContent, type SkillFile } from "../skill/files.ts";
@@ -20,7 +23,7 @@ import { repoName, type RefNamespace } from "./coordinate.ts";
 import { resolveRevision, resolveUpstream, type Revision } from "./revision.ts";
 import type { InstalledSkill } from "../install/destination.ts";
 import type { Scope } from "../paths.ts";
-import type { Anchored, Changes, PastContent, Upstream, Source } from "./index.ts";
+import type { Anchored, Changes, PastContent, SkillContent, Upstream, Source } from "./index.ts";
 
 // How many commits that changed a skill path `history` reads back from the newest.
 const HISTORY_LIMIT = 100;
@@ -45,6 +48,14 @@ const qualifiedRef = async (
   // findRef tries a branch first, so a tag keeps its prefix when a branch has its name.
   return (await isBranch(clone, name)) ? `refs/tags/${name}` : name;
 };
+
+const pathInSkill = (entry: TreeEntry, skill: string): string =>
+  entry.path.slice(skill ? skill.length + 1 : 0);
+
+const skillEntries = async (clone: string, commit: string, skill: string): Promise<TreeEntry[]> =>
+  (await lsTreeEntries(clone, commit, skill)).filter(
+    (entry) => entry.mode !== MODE_GITLINK && isSkillContent(pathInSkill(entry, skill)),
+  );
 
 const requireCommit = (rev: string | undefined): string => {
   if (!rev) throw new Error("git source: no commit to read");
@@ -143,20 +154,28 @@ export class GitSource implements Source {
     return { dir: segments.join("/") };
   }
 
+  async prefetch(contents: SkillContent[], onProgress?: FetchProgress): Promise<void> {
+    const clone = await this.clone();
+    const entries = await Promise.all(
+      contents.map(({ commit, path }) => skillEntries(clone, requireCommit(commit), path)),
+    );
+    await prefetchBlobs(
+      clone,
+      entries.flat().map((entry) => entry.oid),
+      onProgress,
+    );
+  }
+
   async fetchFiles(rev: string | undefined, path: string): Promise<SkillFile[]> {
     const commit = requireCommit(rev);
     const clone = await this.clone();
-    const entries = await lsTreeEntries(clone, commit, path);
-    const strip = path ? path.length + 1 : 0;
-    const files = entries.filter(
-      (entry) => entry.mode !== MODE_GITLINK && isSkillContent(entry.path.slice(strip)),
-    );
+    const files = await skillEntries(clone, commit, path);
     const contents = await readBlobs(
       clone,
       files.map((entry) => entry.oid),
     );
     return files.map((entry, index) => ({
-      path: entry.path.slice(strip),
+      path: pathInSkill(entry, path),
       content: contents[index]!,
       mode: entry.mode,
     }));

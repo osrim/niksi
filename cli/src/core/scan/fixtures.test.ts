@@ -4,7 +4,8 @@ import { dirname, join } from "node:path";
 import { Glob } from "bun";
 import { decodeText, MODE_FILE, readDirFiles, type SkillFile } from "../skill/files.ts";
 import { runScanners, type Finding, type Severity } from "./index.ts";
-import { keywordMiss, PATTERN_RULES, RULES } from "./rules.ts";
+import { RULES } from "./rule-list.ts";
+import { keywordMiss, PATTERN_RULES } from "./rules.ts";
 import type { Case, Expected } from "./test-fixture.ts";
 import { SYNTHETIC } from "./test-secrets.ts";
 

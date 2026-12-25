@@ -372,7 +372,8 @@ const warnFinding: Finding = {
   severity: "warn",
   confidence: "medium",
   rule: "prompt-injection",
-  help: "asks the agent to hide actions",
+  help: "tells the agent to hide something from you",
+  hint: "Normal for details that are only noise. Check what it keeps from you.",
   file: "SKILL.md",
   line: 7,
   detail: "do not tell the user",
@@ -421,6 +422,7 @@ const runWithReport = async (name: string, report: string): Promise<ActionResult
 const count = (text: string, part: string | RegExp): number => text.split(part).length - 1;
 
 const DIFF = /^<summary>Read the changes<\/summary>$/mu;
+const ADVICE = /^ {2}- Normal for details .+ \[Learn more\]\(https:.+\)$/mu;
 const LEFT_OUT = "Diff left out: this page has no room for it.";
 const RUN_URL = "https://github.com/owner/repo/actions/runs/1";
 
@@ -442,6 +444,7 @@ test("update mode leaves diffs out of a pull request body that has no room for t
   expect(summary).toBe(report);
   expect(Buffer.byteLength(body)).toBeLessThan(BODY_LIMIT);
   expectOutcomes(body, 13);
+  expect(count(body, ADVICE)).toBe(14);
   expect(count(body, DIFF)).toBeGreaterThan(5);
   expect(count(body, DIFF) + count(body, LEFT_OUT)).toBe(14);
   expect(body).toContain(RUN_URL);
@@ -460,6 +463,9 @@ test("update mode writes a summary that GitHub accepts, with every outcome and f
   expect(count(summary, DIFF) + count(summary, LEFT_OUT)).toBe(221);
   expect(Buffer.byteLength(body)).toBeLessThan(BODY_LIMIT);
   expectOutcomes(body, 220);
+  // The advice gives way to outcomes, and the empty line that ends the list of findings stays.
+  expect(count(body, ADVICE)).toBeLessThan(221);
+  expect(body).not.toMatch(/^ *- `prompt-injection`.*\n[^\n -]/mu);
   expect(body).toContain(RUN_URL);
   const kept = /report=(.+)/u.exec(outputs)![1]!;
   expect(await readFile(kept, "utf8")).toBe(report);

@@ -1,5 +1,5 @@
 import type { SkillFile } from "../skill/files.ts";
-import { scanMatches, shownDetail, type Finding, type Match, type ScannedSkill } from "./index.ts";
+import { scanMatches, finishDetail, type Finding, type Match, type ScannedSkill } from "./index.ts";
 import { describe } from "./judged-finding.ts";
 import { rank, strongest } from "./severity.ts";
 
@@ -65,15 +65,16 @@ const unchangedOf = (baseline: Baseline, found: Finding, stops: Match[]): Set<Ma
 
 // Every match picked is the finding as the rule reported it, so a rule with no match list keeps its detail.
 const fromMatches = (found: Scanned, picked: Match[]): Finding => {
-  const { matches, line, ...rest } = found;
-  if (picked.length === matches.length) return { ...rest, ...(line === undefined ? {} : { line }) };
+  const { matches, ...whole } = found;
+  if (picked.length === matches.length) return whole;
+  const { line: _line, phrase: _phrase, ...rest } = whole;
   const best = strongest(picked)!;
-  return {
+  return finishDetail({
     ...rest,
     severity: best.severity,
     ...(best.line === undefined ? {} : { line: best.line }),
-    detail: shownDetail(describe(best, picked.length)),
-  };
+    ...describe(best, picked.length),
+  });
 };
 
 const bySeverity = (a: Finding, b: Finding): number => rank(b.severity) - rank(a.severity);

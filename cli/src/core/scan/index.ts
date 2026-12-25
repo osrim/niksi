@@ -1,8 +1,8 @@
 import type { SkillFile } from "../skill/files.ts";
 import { readArchives } from "./archive.ts";
-import { capDetail, redact } from "./redact.ts";
+import { capDetail, redact, type Span } from "./redact.ts";
 import { defaultScanners, finding } from "./rules.ts";
-import type { Rule } from "./rules.ts";
+import type { Rule } from "./rule-list.ts";
 import { gated, rank } from "./severity.ts";
 import { readSkill, type SkillText } from "./skill-text.ts";
 
@@ -14,6 +14,8 @@ export type Confidence = "low" | "medium" | "high";
 export interface Quote {
   text: string;
   at: number;
+  // How long the match is, for a finding that shows only the words around it and marks it.
+  length?: number;
   // Text that fits keeps its spacing, as a command to copy does.
   verbatim?: boolean;
 }
@@ -41,9 +43,12 @@ export interface Finding {
   confidence: Confidence;
   rule: Rule;
   help: string;
+  hint: string;
   file?: string;
   line?: number;
   detail: string;
+  // Where the matched phrase is in `detail`.
+  phrase?: Span;
   accepted?: true;
   deniedBy?: "policy.denyWarn";
   // Every match of the rule in the file. Only `scanMatches` keeps it.
@@ -51,7 +56,7 @@ export interface Finding {
 }
 
 // What a rule reports for one file.
-export type Detected = Pick<Finding, "severity" | "line" | "detail" | "matches">;
+export type Detected = Pick<Finding, "severity" | "line" | "detail" | "phrase" | "matches">;
 
 export interface ScannedSkill {
   name: string;
@@ -84,6 +89,11 @@ export const markDenyWarn = (findings: Finding[], denyWarn: boolean | undefined)
     deniedWarn(found, denyWarn) ? { ...found, deniedBy: "policy.denyWarn" } : found,
   );
 
+// Findings that share a rule and an explanation, in the order of their first one.
+export const byExplanation = (findings: Finding[]): Finding[][] => [
+  ...Map.groupBy(findings, ({ rule, help }) => `${rule}\0${help}`).values(),
+];
+
 const scan = (skill: ScannedSkill): Finding[] => {
   const { members, unread } = readArchives(skill.files);
   const unscanned = unread.map(({ file, detail }) =>
@@ -95,7 +105,14 @@ const scan = (skill: ScannedSkill): Finding[] => {
   );
 };
 
-export const shownDetail = (detail: string): string => capDetail(redact(detail));
+// Masks and cuts the detail of a finding just made. When that changes the detail, the phrase is no
+// longer where it was, so it loses its mark.
+export const finishDetail = <T extends Finding>(found: T): T => {
+  const detail = capDetail(redact(found.detail));
+  if (detail !== found.detail) delete found.phrase;
+  found.detail = detail;
+  return found;
+};
 
 // A rule that keeps no match list has one match: its whole detail.
 const matchesOf = ({ matches, severity, line, detail, confidence }: Finding): Match[] =>
@@ -104,11 +121,10 @@ const matchesOf = ({ matches, severity, line, detail, confidence }: Finding): Ma
   ];
 
 export const scanMatches = (skill: ScannedSkill): (Finding & { matches: Match[] })[] =>
-  scan(skill).map((found) =>
-    Object.assign(found, { matches: matchesOf(found), detail: shownDetail(found.detail) }),
-  );
+  scan(skill).map((found) => {
+    const matches = matchesOf(found);
+    return Object.assign(finishDetail(found), { matches });
+  });
 
 export const runScanners = (skill: ScannedSkill): Finding[] =>
-  scan(skill).map(({ matches: _matches, ...found }) =>
-    Object.assign(found, { detail: shownDetail(found.detail) }),
-  );
+  scan(skill).map(({ matches: _matches, ...found }) => finishDetail(found));

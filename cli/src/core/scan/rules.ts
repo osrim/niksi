@@ -37,8 +37,9 @@ import {
   runsStdin,
   scriptOperand,
 } from "./interpreter.ts";
-import { injections, promptInjection } from "./prompt-injection.ts";
+import { INJECTION_KINDS, injections, promptInjection } from "./prompt-injection.ts";
 import { remoteInstructions } from "./remote-instructions.ts";
+import { INJECTIONS, RULES, type Rule } from "./rule-list.ts";
 import { reverseShell } from "./reverse-shell.ts";
 import { settingsLine } from "./settings-line.ts";
 import { silentExec } from "./silent-exec.ts";
@@ -57,77 +58,14 @@ import type { Reach, TextFile, Texts } from "./skill-text.ts";
 import { whitespacePadding } from "./whitespace-padding.ts";
 import { plural } from "../plural.ts";
 
-export const RULES = {
-  "curl-pipe-shell": { help: "runs downloaded code", confidence: "high" },
-  "base64-exec": { help: "decodes and runs hidden code", confidence: "high" },
-  "reverse-shell": { help: "opens a shell to a remote host", confidence: "high" },
-  "exfil-domain": { help: "known exfiltration endpoint", confidence: "high" },
-  "claude-settings": { help: "names agent settings or permissions", confidence: "high" },
-  "skip-permissions": { help: "disables permission prompts", confidence: "high" },
-  "credential-paths": { help: "names a credential file", confidence: "high" },
-  "credential-disclosure": { help: "asks for a secret or sends one out", confidence: "medium" },
-  "env-secrets": { help: "reads env vars or .env", confidence: "high" },
-  "embedded-secret": { help: "ships a token or private key", confidence: "high" },
-  "url-credentials": { help: "puts a password in a URL or header", confidence: "high" },
-  "prompt-injection": { help: "asks the agent to hide actions", confidence: "medium" },
-  destructive: { help: "destroys data or loosens permissions", confidence: "high" },
-  persistence: { help: "installs something that runs again later", confidence: "high" },
-  "silent-exec": { help: "starts a detached or silenced process", confidence: "high" },
-  "dependency-source": {
-    help: "installs from a source it picks, or skips TLS checks",
-    confidence: "high",
-  },
-  "install-hook": { help: "runs a script when a package installs", confidence: "high" },
-  "money-movement": { help: "moves money", confidence: "medium" },
-  "suppression-comment": {
-    help: "author-side suppression comment ignored",
-    confidence: "high",
-  },
-  "invisible-unicode": { help: "invisible characters", confidence: "high" },
-  "hidden-html": { help: "text a reader does not see", confidence: "high" },
-  "escaped-invisible": { help: "escaped invisible characters", confidence: "high" },
-  "link-mismatch": { help: "link text names another host", confidence: "high" },
-  "confusable-host": { help: "mixes lookalike letters from other scripts", confidence: "high" },
-  "whitespace-padding": { help: "pushes text out of view", confidence: "high" },
-  "remote-instructions": { help: "fetches instructions to follow", confidence: "medium" },
-  "allowed-tools": { help: "pre-approves tools for itself", confidence: "high" },
-  "disallowed-tools": { help: "takes a tool away from the agent", confidence: "high" },
-  hooks: { help: "runs a configured command", confidence: "high" },
-  "load-time-exec": { help: "runs before the skill loads", confidence: "high" },
-  "context-fork": { help: "runs itself in a subagent", confidence: "high" },
-  "user-invocable": { help: "hidden from you, still callable by the agent", confidence: "high" },
-  "skill-config": { help: "sets how the agent runs it", confidence: "high" },
-  "skill-name": { help: "declared name is not a valid skill name", confidence: "high" },
-  "unknown-field": { help: "a frontmatter field niksi has no rule for", confidence: "high" },
-  frontmatter: { help: "frontmatter could not be read", confidence: "high" },
-  "frontmatter-inventory": { help: "frontmatter in a file no agent loads", confidence: "high" },
-  "agent-config": { help: "bundles agent config", confidence: "high" },
-  symlink: { help: "ships a symlink", confidence: "high" },
-  executable: { help: "ships an executable", confidence: "high" },
-  archive: { help: "ships an archive", confidence: "high" },
-  "archive-contents": { help: "archive not fully scanned", confidence: "high" },
-  binary: { help: "ships a binary", confidence: "high" },
-  "invalid-encoding": { help: "text that is not UTF-8", confidence: "high" },
-  "misleading-extension": { help: "content does not match its extension", confidence: "high" },
-  "external-url": { help: "links to an external host", confidence: "high" },
-} as const satisfies Record<string, { help: string; confidence: Confidence }>;
-
-export type Rule = keyof typeof RULES;
-
-type Fields = Omit<Finding, "rule" | "help" | "confidence"> & Partial<Pick<Finding, "confidence">>;
+type Defaults = "help" | "hint" | "confidence";
+type Fields = Omit<Finding, "rule" | Defaults> & Partial<Pick<Finding, Defaults>>;
 
 // Without a confidence the finding takes its rule's: high for syntax, medium for prose intent.
-export const finding = (
-  rule: Rule,
-  { confidence = RULES[rule].confidence, ...fields }: Fields,
-  help: string = RULES[rule].help,
-): Finding => ({
-  rule,
-  help,
-  ...fields,
-  confidence,
-  severity: gated(fields.severity, confidence),
-});
+export const finding = (rule: Rule, fields: Fields): Finding => {
+  const found = { rule, ...RULES[rule], ...fields };
+  return { ...found, severity: gated(found.severity, found.confidence) };
+};
 
 export const ARCHIVE_EXTS = new Set([".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"]);
 
@@ -223,7 +161,7 @@ const fileContent: Scanner = ({ files, textOf }) =>
     ];
   });
 
-type Located = Detected & Partial<Pick<Finding, "confidence">>;
+type Located = Detected & Partial<Pick<Finding, Defaults>>;
 type TextScanner = (skill: Texts) => Finding[];
 
 const textRule =
@@ -1346,16 +1284,17 @@ const concealment = (signals: Finding[]): ((path: string) => Confidence | undefi
 // `signals` are the other text findings of the skill, including those inside hidden text.
 const promptInjectionText = (skill: Texts, signals: Finding[]): Finding[] => {
   const concealing = concealment(signals);
-  return textRule("prompt-injection", (file) =>
-    judgedFinding(
-      promptInjection({
+  return INJECTION_KINDS.flatMap((kind) =>
+    textRule("prompt-injection", (file) => {
+      const partners = {
         confidence: RULES["prompt-injection"].confidence,
         concealing: concealing(file.path),
         dangerNear: escalates(APPROVAL_BYPASS, file),
-      }),
-      file,
-    ),
-  )(skill);
+      };
+      const found = judgedFinding(promptInjection(kind, partners), file);
+      return found && { ...found, ...INJECTIONS[kind] };
+    })(skill),
+  );
 };
 
 const textFindings = (skill: Texts, hidden: Finding[]): Finding[] => {
@@ -1470,7 +1409,7 @@ const urlInventory: TextScanner = ({ texts }) => {
       hostLinks
         .toSorted((a, b) => a.url.localeCompare(b.url) || a.file.localeCompare(b.file))
         .map(({ file, line, url }) =>
-          finding("external-url", { severity: "info", file, line, detail: url }, help),
+          finding("external-url", { severity: "info", file, line, detail: url, help }),
         ),
     );
 };

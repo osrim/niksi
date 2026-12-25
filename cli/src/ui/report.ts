@@ -1,7 +1,8 @@
 import prettyBytes from "pretty-bytes";
 import { isSymlink, type SkillFile } from "../core/skill/files.ts";
-import type { Finding, Severity } from "../core/scan/index.ts";
+import { byExplanation, type Finding, type Severity } from "../core/scan/index.ts";
 import { maskPath, shownPlace } from "../core/scan/redact.ts";
+import { rulePage } from "../core/scan/rule-list.ts";
 import { plural } from "../core/plural.ts";
 import {
   block,
@@ -55,17 +56,24 @@ const SEVERITY_COLOR: Record<Severity, Paint> = {
 const sectionTitle = (severity: Severity, bucket: Finding[]): string =>
   plural(bucket.length, `${severity} finding`);
 
+const sentenceOf = ({ detail, phrase }: Finding): SafeText => {
+  if (!phrase) return block(detail);
+  const { start, end } = phrase;
+  return safe`${block(detail.slice(0, start))}${bold(block(detail.slice(start, end)))}${block(detail.slice(end))}`;
+};
+
 const detailOf = (finding: Finding): SafeText => {
   const marks = [
     ...(finding.confidence === "low" ? ["low confidence"] : []),
     ...(finding.accepted ? ["accepted"] : []),
   ];
-  const detail = block(finding.detail);
+  const detail = sentenceOf(finding);
   return marks.length > 0 ? safe`${detail}${dim(` (${marks.join(", ")})`)}` : detail;
 };
 
 const renderRuleGroup = (group: Finding[]): SafeText[] => {
-  const lines = [safe`  ${bold(group[0]!.rule)}${dim(`: ${group[0]!.help}`)}`];
+  const { rule, help, hint } = group[0]!;
+  const lines = [safe`  ${bold(rule)}: ${help}`];
   const width = group.reduce(
     (widest, finding) => Math.max(widest, widthOf(shownPlace(finding))),
     0,
@@ -79,16 +87,15 @@ const renderRuleGroup = (group: Finding[]): SafeText[] => {
     const detail = detailOf(finding);
     lines.push(where ? safe`    ${pad(shown, width)}  ${detail}` : safe`    ${detail}`);
   }
-  return lines;
+  return [...lines, safe`    ${hint}`, safe`    ${dim(`Learn more: ${rulePage(rule)}`)}`];
 };
 
 export const renderFindingSections = (findings: Finding[]): SafeText[] =>
   (["critical", "warn", "info"] as const).flatMap((severity) => {
     const bucket = findings.filter((finding) => finding.severity === severity);
     if (bucket.length === 0) return [];
-    const groups = [...Map.groupBy(bucket, (finding) => finding.rule).values()];
     const heading = bold(SEVERITY_COLOR[severity](sectionTitle(severity, bucket)));
-    return [joinText([heading, ...groups.flatMap(renderRuleGroup)], "\n")];
+    return [joinText([heading, ...byExplanation(bucket).flatMap(renderRuleGroup)], "\n")];
   });
 
 export const renderFindings = (name: string, findings: Finding[]): SafeText =>

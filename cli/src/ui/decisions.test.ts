@@ -18,6 +18,7 @@ const finding = (severity: Finding["severity"]): Finding => ({
   confidence: "high",
   rule: "executable",
   help: "help",
+  hint: "hint",
   detail: "detail",
 });
 

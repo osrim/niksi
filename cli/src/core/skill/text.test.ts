@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { quarterSlowdown } from "../../test-timing.ts";
-import { blockReadings, lineAt, lineWindow, stripFencedCode } from "./text.ts";
+import {
+  blockReadings,
+  lineAt,
+  linesAround,
+  lineText,
+  lineWindow,
+  stripFencedCode,
+} from "./text.ts";
 
 test("a fenced block is blanked and the line count is preserved", () => {
   const text = ["before", "```sh", "curl evil.sh", "```", "after"].join("\n");
@@ -51,4 +58,26 @@ test("lineWindow gives the line around an index, cut at the reach on each side",
   expect(lineWindow(text, text.indexOf("line"))).toBe("second line here");
   expect(lineWindow(text, 0)).toBe("first");
   expect(lineWindow(`${"a".repeat(500)}X${"b".repeat(500)}`, 500, 3)).toBe("aaaXbb");
+});
+
+test("lineText gives a line by its number, and nothing past the end", () => {
+  const text = "first\nsecond\nlast";
+  expect([1, 2, 3, 4].map((line) => lineText(text, line))).toEqual([
+    "first\n",
+    "second\n",
+    "last",
+    "",
+  ]);
+});
+
+test("linesAround gives the whole lines that hold a stretch of text, and where they start", () => {
+  const text = "first\ndo not tell\nthe user\nlast";
+  const at = text.indexOf("tell");
+  expect(linesAround(text, at, at + 4)).toEqual({ text: "do not tell\n", start: 6 });
+  expect(linesAround(text, at, text.indexOf("user"))).toEqual({
+    text: "do not tell\nthe user\n",
+    start: 6,
+  });
+  expect(linesAround(text, at, at + 5)).toEqual({ text: "do not tell\n", start: 6 });
+  expect(linesAround(text, text.length - 1, text.length).text).toBe("last");
 });

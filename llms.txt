@@ -16,6 +16,7 @@ agent this workflow.
 - [Configuration](https://raw.githubusercontent.com/osrim/niksi/main/docs/configuration.md): scope, agents, paths, environment variables, and the project's `niksi.json`
 - [Lockfile format](https://raw.githubusercontent.com/osrim/niksi/main/docs/lockfile.md): every field of `niksi-lock.json` and how the integrity is computed
 - [Security scan](https://raw.githubusercontent.com/osrim/niksi/main/docs/security-scan.md): what the scan catches, its severities, and what it cannot catch
+- [Scan rules](https://raw.githubusercontent.com/osrim/niksi/main/docs/rules.md): what each finding means, when it is normal, and what to check
 - [CI](https://raw.githubusercontent.com/osrim/niksi/main/docs/ci.md): the GitHub Action and its modes
 
 ## Agent skill

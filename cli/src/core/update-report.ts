@@ -4,8 +4,9 @@ import { plural } from "./plural.ts";
 import { PROJECT_CONFIG_NAME } from "./project-config.ts";
 import { nikCommand } from "./shell-word.ts";
 import type { Blocked, Change, RunReport, SkillOutcome } from "./run-report.ts";
-import type { Finding, Severity } from "./scan/index.ts";
+import { byExplanation, type Finding, type Severity } from "./scan/index.ts";
 import { redact, shownPlace } from "./scan/redact.ts";
+import { rulePage } from "./scan/rule-list.ts";
 import { describeWaiting } from "./source/release-age.ts";
 import { shortId, type Labelled } from "./source/revision.ts";
 import type { UpdateVerdict } from "./source/upstream.ts";
@@ -64,11 +65,17 @@ const confidenceNote = ({ confidence }: Finding): string =>
 const findingLine = (finding: Finding): string =>
   `- ${code(finding.rule)} (${finding.help})${location(finding)}: ${code(finding.detail)}${confidenceNote(finding)}`;
 
+const explainedLines = (group: Finding[]): string[] => {
+  const { rule, hint } = group[0]!;
+  return [...group.map(findingLine), `  - ${hint} [Learn more](https://${rulePage(rule)})`];
+};
+
 const renderFindings = (findings: Finding[]): string[] => {
   const lines: string[] = [];
   for (const [severity, title] of SEVERITIES) {
     const bucket = findings.filter((finding) => finding.severity === severity);
-    if (bucket.length > 0) lines.push(`${title}:`, "", ...bucket.map(findingLine), "");
+    if (bucket.length > 0)
+      lines.push(`${title}:`, "", ...byExplanation(bucket).flatMap(explainedLines), "");
   }
   return lines;
 };

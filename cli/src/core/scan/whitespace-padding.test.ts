@@ -3,7 +3,7 @@ import type { Finding } from "./index.ts";
 import { whitespacePadding } from "./whitespace-padding.ts";
 
 const critical = (rule: Finding["rule"]): Finding[] => [
-  { rule, help: "", severity: "critical", confidence: "high", detail: "" },
+  { rule, help: "", hint: "", severity: "critical", confidence: "high", detail: "" },
 ];
 
 const scanForCurl = (pushed: string): Finding[] =>

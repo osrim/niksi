@@ -27,6 +27,26 @@ export const lineAt = (text: string, index: number): number => {
   return lineOf(indexed.starts, index) + 1;
 };
 
+// The line numbered `line` from one, or nothing past the end.
+export const lineText = (text: string, line: number): string => {
+  lineAt(text, 0);
+  const { starts } = indexed!;
+  return text.slice(starts[line - 1] ?? text.length, starts[line]);
+};
+
+// The whole lines that hold the text from `start` to `end`, and where the first one starts.
+export const linesAround = (
+  text: string,
+  start: number,
+  end: number,
+): { text: string; start: number } => {
+  const first = lineAt(text, start) - 1;
+  const last = lineAt(text, Math.max(start, end - 1)) - 1;
+  const { starts } = indexed!;
+  const from = starts[first]!;
+  return { text: text.slice(from, starts[last + 1] ?? text.length), start: from };
+};
+
 // The line around `index`, cut at `reach` characters each side so a long line costs each match the same.
 export const lineWindow = (text: string, index: number, reach = 160): string => {
   const before = text.slice(Math.max(0, index - reach), index);

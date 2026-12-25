@@ -7,7 +7,7 @@ const judge = (text: string, scan: (body: string) => Finding[] = () => []) =>
   hiddenHtml(readText("SKILL.md", text), scan);
 
 const match = (severity: Finding["severity"]): Finding[] => [
-  { rule: "prompt-injection", help: "", severity, confidence: "medium", detail: "" },
+  { rule: "prompt-injection", help: "", hint: "", severity, confidence: "medium", detail: "" },
 ];
 
 test("a warn match inside hidden text is critical and names its rule", () => {

@@ -14,6 +14,7 @@ import { bundledPaths, bundledReference } from "./bundled-reference.ts";
 import type { LocalLink } from "./confusable-host.ts";
 import { proseJudge, type ProseJudge } from "./context.ts";
 import { isMedia } from "./file-signature.ts";
+import { maskText } from "./redact.ts";
 import { proseSentences, sentences, type Sentence } from "./prose.ts";
 import { shellStatements, type Statement } from "./shell.ts";
 
@@ -28,6 +29,9 @@ export interface TextFile extends DecodedText, ProseJudge {
   // The SKILL.md that an agent loads.
   isEntry: boolean;
   isScript: boolean;
+  // The text with its secrets masked, also one that spans lines. Every line keeps its number, not its
+  // columns.
+  readonly maskedText: string;
   // Plain prose is split as Markdown, but only Markdown prose is judged: `afterProhibition` and
   // `demoted` are always false elsewhere.
   readonly statements: Statement[];
@@ -76,6 +80,7 @@ const once = <T>(work: () => T): (() => T) => {
 
 // What a text reads as in each mode, whatever file holds it.
 interface Reading {
+  masked: () => string;
   map: () => MarkdownMap;
   markdownStatements: () => Statement[];
   codeStatements: () => Statement[];
@@ -115,6 +120,11 @@ const createReadings = (): Readings => {
     const map = once(() => mapMarkdown(text));
     const blocks = once(() => blockReadings(text));
     const reading = {
+      // An equal text is the same string, so what is kept for one serves the other.
+      masked: once(() => {
+        const masked = maskText(text);
+        return masked === text ? text : masked;
+      }),
       map,
       markdownStatements: once(() => shellStatements(text, map())),
       codeStatements: once(() => shellStatements(text)),
@@ -165,6 +175,9 @@ const textFile = (
     kind,
     isEntry: file.path === "SKILL.md",
     isScript: SCRIPT_EXTS.has(extension) || startsWithShebang(file),
+    get maskedText() {
+      return reading.masked();
+    },
     get statements() {
       return kind === "code" ? reading.codeStatements() : reading.markdownStatements();
     },

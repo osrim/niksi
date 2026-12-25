@@ -1,6 +1,6 @@
 import { lineAt } from "../skill/text.ts";
 import type { Confidence, Detected, Match, Quote, Severity } from "./index.ts";
-import { countMark, DETAIL_LENGTH, excerpt } from "./redact.ts";
+import { countMark, DETAIL_LENGTH, excerpt, excerptPhrase, type Excerpt } from "./redact.ts";
 import { gated, lowerIf, stronger, strongest } from "./severity.ts";
 import { statementAt, type Statement } from "./shell.ts";
 import type { TextFile } from "./skill-text.ts";
@@ -130,25 +130,42 @@ const occurrences = (found: readonly Judged[]): Judged[] => {
 // Past the excerpt and its masking margin, so many matches in one long text each cost the same.
 const QUOTE_REACH = 8192;
 
-const quoted = ({ text, at, verbatim }: Quote, room: number): string => {
-  if (verbatim && text.length <= room) return text;
+// A phrase shows few words after it, so less of the text there can matter.
+const PHRASE_REACH = 2048;
+
+const nearby = ({ text, at }: Quote, after: number): { text: string; at: number } => {
   const from = Math.max(0, at - QUOTE_REACH);
-  return excerpt(text.slice(from, at + QUOTE_REACH), room, at - from);
+  return { text: text.slice(from, at + after), at: at - from };
+};
+
+const quoted = (quote: Quote, room: number): string => {
+  if (quote.verbatim && quote.text.length <= room) return quote.text;
+  const { text, at } = nearby(quote, QUOTE_REACH);
+  return excerpt(text, room, at);
 };
 
 // Each command of a pair gets half the room, plus what the other leaves unused.
 const roomBeside = ({ text }: Quote): number =>
   DETAIL_LENGTH - Math.min(text.length, DETAIL_LENGTH / 2);
 
-const shown = ({ detail, text, quote = { text, at: 0 }, run }: Match): string => {
-  if (detail !== undefined) return detail;
-  if (!run) return quoted(quote, DETAIL_LENGTH);
-  return `${quoted(quote, roomBeside(run.quote))} → ${quoted(run.quote, roomBeside(quote))} (line ${run.line})`;
+const shown = ({ detail, text, quote = { text, at: 0 }, run }: Match): Excerpt => {
+  if (detail !== undefined) return { text: detail };
+  if (quote.length !== undefined) {
+    const around = nearby(quote, quote.length + PHRASE_REACH);
+    return excerptPhrase(around.text, around.at, quote.length);
+  }
+  if (!run) return { text: quoted(quote, DETAIL_LENGTH) };
+  return {
+    text: `${quoted(quote, roomBeside(run.quote))} → ${quoted(run.quote, roomBeside(quote))} (line ${run.line})`,
+  };
 };
 
 // How a finding words its strongest match, out of `count` matches.
-export const describe = (match: Match, count: number): string =>
-  [shown(match), ...(match.quiet ? ["(in a warning)"] : []), ...countMark(count)].join(" ");
+export const describe = (match: Match, count: number): Pick<Detected, "detail" | "phrase"> => {
+  const { text, phrase } = shown(match);
+  const marks = [...(match.quiet ? ["(in a warning)"] : []), ...countMark(count)];
+  return { detail: [text, ...marks].join(" "), ...(phrase && { phrase }) };
+};
 
 // The judged severity on each line the rule matched, for the rules that a match nearby raises.
 export const judgedLines = (
@@ -173,7 +190,7 @@ export const judgedFinding = (
     severity: best.severity,
     ...(best.confidence && { confidence: best.confidence }),
     line: best.line,
-    detail: describe(matchOf(file, best), count),
+    ...describe(matchOf(file, best), count),
     matches: (byLine ? occurrences(judged) : judged).map((match) => matchOf(file, match)),
   };
 };

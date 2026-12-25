@@ -95,6 +95,59 @@ export const excerpt = (text: string, max: number, matchAt = 0): string => {
   return `${lead}${shown.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`;
 };
 
+// From `start` up to `end` in a shown text.
+export interface Span {
+  start: number;
+  end: number;
+}
+
+export interface Excerpt {
+  text: string;
+  phrase?: Span;
+}
+
+// With these on each side, a short phrase, its file, and its line fit one row of 80 columns.
+const PHRASE_CONTEXT = 18;
+
+const WORD_END = /[\p{L}\p{N}\p{M}_]$/u;
+const WORD_START = /^[\p{L}\p{N}\p{M}_]/u;
+
+const splitsWord = (before: string, after: string): boolean =>
+  WORD_END.test(before) && WORD_START.test(after);
+
+// The words around the phrase of `length` characters at `at`, masked like `excerpt`, and where the
+// phrase is in them. A phrase that masking changed has no place.
+export const excerptPhrase = (text: string, at: number, length: number): Excerpt => {
+  const lead = oneLine(text.slice(0, at).trimStart());
+  const phrase = oneLine(text.slice(at, at + length));
+  const flat = `${lead}${phrase}${oneLine(text.slice(at + length).trimEnd())}`;
+  const centre = lead.length;
+  const max = Math.min(phrase.length + 2 * PHRASE_CONTEXT, DETAIL_LENGTH);
+  const before = Math.max(0, Math.floor((max - phrase.length) / 2));
+  const start = Math.max(0, Math.min(centre - before, flat.length - max));
+  const { shown, whole } = maskedWindow(flat, start, max, centre);
+  const sought = phrase.slice(0, max);
+  const found = shown.indexOf(sought);
+  if (found === -1) return { text: excerpt(text, max, at) };
+  const end = found + sought.length;
+  let head = shown.slice(0, found);
+  if (start > 0) {
+    if (splitsWord(flat.slice(0, start).slice(-2), head)) head = head.replace(/^\S*\s/u, "");
+    head = `…${head.replace(/^[\s…]+/u, "")}`;
+  }
+  let tail = shown.slice(end);
+  if (!whole || shown.length > max) {
+    const room = Math.max(0, max - end);
+    const kept = tail.slice(0, room);
+    const cut = splitsWord(kept, tail.slice(room)) ? kept.replace(/\s\S*$/u, "") : kept;
+    tail = `${cut.trimEnd().replace(/[\uD800-\uDBFF]$/u, "")}…`;
+  }
+  return {
+    text: `${head}${sought}${tail}`,
+    phrase: { start: head.length, end: head.length + sought.length },
+  };
+};
+
 const KEY_MARK = /-----(BEGIN|END) [ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----/gu;
 const KEY_RUN = /[A-Za-z0-9+/=]{16,}/gu;
 const WORD = /^[^\p{L}\p{N}]*\p{L}?\p{Ll}{2,}[^\p{L}\p{N}]*$/u;

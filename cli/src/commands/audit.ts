@@ -197,7 +197,7 @@ const runJson = async (options: AuditOptions): Promise<void> => {
           source: skill.source,
           path: skill.path,
           integrity: skill.integrity,
-          findings,
+          findings: findings.map(({ hint: _hint, phrase: _phrase, ...found }) => found),
         })),
         missing: audit.missing,
         disabled: audit.disabled,

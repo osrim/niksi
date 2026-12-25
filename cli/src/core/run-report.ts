@@ -1,4 +1,5 @@
 import type { Scope } from "./paths.ts";
+import type { Leftover } from "./install/leftovers.ts";
 import { CRITICAL_EXIT, type Finding } from "./scan/index.ts";
 import type { Labelled } from "./source/revision.ts";
 
@@ -50,6 +51,8 @@ export type SkillOutcome =
       unchanged?: number;
       // Set when the skill was already on disk with its recorded content before the run.
       alreadyPresent?: boolean;
+      // The revisions `install` moved an unedited skill between, as in `v1.0.0 → v1.1.0`.
+      range?: string;
     }
   | { kind: "declined"; name: string; findings: Finding[]; unchanged?: number }
   | { kind: "waiting"; name: string; to: Labelled; age: number }
@@ -68,6 +71,9 @@ export interface RunReport {
   lockfileChanged: boolean;
   // How plain successes print: a line of names per revision, or one line of counts.
   fold?: "names" | "counts";
+  // Skills on disk that the lockfile dropped or disabled. One that `install` could not remove is a
+  // failed skill too.
+  leftovers?: Leftover[];
   // Set when `update` could not write its --report file. It fails the run, and no skill counts for it.
   reportFileFailed?: boolean;
 }

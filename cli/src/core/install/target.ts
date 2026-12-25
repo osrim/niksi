@@ -1,5 +1,5 @@
 import { lstatSync } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 interface PathPlatform {
@@ -12,6 +12,23 @@ const nativePaths: PathPlatform = { isAbsolute, relative, sep };
 
 export const present = (path: string): boolean =>
   lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+// What tells one directory or link from any other at its path. A rename keeps both values. The
+// device number is not part of it, because it changes with the order in which disks mount.
+export interface Identity {
+  inode: string;
+  born: string;
+}
+
+export const identityOf = async (path: string): Promise<Identity | undefined> => {
+  const stats = await lstat(path, { bigint: true }).catch(() => undefined);
+  // Without a birth time, a reused inode number looks like the original.
+  if (stats === undefined || stats.birthtimeNs <= 0n) return undefined;
+  return { inode: String(stats.ino), born: String(stats.birthtimeNs) };
+};
+
+export const sameIdentity = (a: Identity, b: Identity | undefined): boolean =>
+  a.inode === b?.inode && a.born === b.born;
 
 // Resolves the deepest existing ancestor so a path inside a not-yet-created directory still compares.
 export const realpathOrNearest = async (path: string): Promise<string> => {

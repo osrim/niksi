@@ -36,7 +36,7 @@ When `nik add` prints another `nik add` command for a skill the new one mentions
 
 - `--all` holds back a revision younger than the cooldown (3 days, or `minimumReleaseAge` in `niksi.json`) and prints `waits for cooldown`. Naming the skill takes it, so name it only at the user's request.
 - A skill with `track: pin` updates only when named.
-- Updating a `modified` skill replaces the user's edits. Ask first.
+- Updating a `modified` skill replaces the user's edits, if there are any. Ask first.
 
 ## Triage
 
@@ -53,9 +53,9 @@ Read each skill's findings and act on the worst one. A run with `--yes` can exit
 - `installed`: the skill is on disk and its files match what was reviewed.
 - `missing`: no working link or copy is at its recorded location. `nik install -p` restores it. If it reports `exists but is unmanaged`, something else holds that path, such as a link that leads elsewhere: ask the user to move or delete it, then run `nik install -p` again.
 - `disabled` (`disabled: true`): `nik enable <name> -p` restores it.
-- `modified`: the files differ from what was reviewed.
+- `modified`: the files differ from the lockfile. Either the user edited them, or the lockfile moved, as after `git pull`. `nik install -p` updates the skills nobody edited, and lists the edited ones under `Kept your edits` with exit `1`.
 
-Read `modified` apart from `state`: a `missing` link whose canonical copy has edits carries `modified: true`. `nik install -p --yes` restores every skill with `modified: true` in the scope and drops all their edits, so list them all and ask first.
+Read `modified` apart from `state`: a `missing` link whose canonical copy has edits carries `modified: true`. `nik install -p --yes` also restores the skills under `Kept your edits` and drops their edits, so run `nik install -p` first, list what it kept, and ask. `nik install` also removes unedited linked skills that `niksi-lock.json` no longer has, and names them in a `Removed` line: report it. A `Kept` line names a dropped skill that stays, such as a copy, with the paths: ask before you delete them.
 
 For a `copyPath` entry, `agents` and `links` are always empty, even when it is installed.
 

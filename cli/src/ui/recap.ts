@@ -10,6 +10,8 @@ import {
   type SkillOutcome,
   type StoppedCheck,
 } from "../core/run-report.ts";
+import { displayPath } from "../core/install/link.ts";
+import type { Leftover } from "../core/install/leftovers.ts";
 import type { Finding } from "../core/scan/index.ts";
 import { describeWaiting } from "../core/source/release-age.ts";
 import { displayLabel } from "../core/source/revision.ts";
@@ -143,9 +145,65 @@ const printCounts = (report: RunReport): void => {
   const landed = outcomesOf(report, "landed");
   if (landed.length === 0) return;
   const present = landed.filter((skill) => skill.alreadyPresent).length;
-  log.success(
-    `${plural(landed.length, "skill")} in place: ${landed.length - present} written, ${present} already present`,
+  const ranges = Map.groupBy(
+    landed.filter((skill) => skill.range !== undefined),
+    (skill) => skill.range!,
   );
+  log.success(
+    joinText(
+      [
+        `${plural(landed.length, "skill")} in place: ${landed.length - present} written, ${present} already present`,
+        ...[...ranges].map(([range, group]) =>
+          wrapItems(
+            `${INDENT}${range}:`,
+            group.map((skill) => skillName(skill.name)),
+          ),
+        ),
+      ],
+      "\n",
+    ),
+  );
+};
+
+type KeptLeftover = Extract<Leftover, { paths: string[] }>;
+
+const KEPT_LEFTOVER = {
+  copied: { noun: "copied skill", why: "Delete it yourself if you do not need it" },
+  edited: { noun: "edited skill", why: "Delete it yourself if you do not need the edits" },
+  "not-created": {
+    noun: "skill",
+    why: "niksi has no record of creating it. Delete it yourself if you do not need it",
+  },
+  linked: {
+    noun: "skill",
+    why: "niksi has no record of making these links to it. Delete them if you do not need the skill, and run `nik install` again",
+  },
+  source: { noun: "skill", why: "These skills are read from its folder" },
+  interrupted: {
+    noun: "skill",
+    why: "An interrupted run left its files here. Move them back or delete them",
+  },
+} as const;
+
+const printLeftovers = (leftovers: Leftover[]): void => {
+  for (const disabled of [false, true]) {
+    const which = `that niksi-lock.json ${disabled ? "disables" : "no longer has"}:`;
+    const group = leftovers.filter((skill) => skill.disabled === disabled);
+    const line = (verb: string, noun: string, skills: Leftover[]): SafeText =>
+      wrapItems(
+        `${verb} ${plural(skills.length, noun)} ${which}`,
+        skills.map(({ name }) => skillName(name)),
+      );
+    const removed = group.filter(({ kind }) => kind === "removed");
+    if (removed.length > 0) log.info(line("Removed", "skill", removed));
+    for (const kind of Object.keys(KEPT_LEFTOVER) as KeptLeftover["kind"][]) {
+      const kept = group.filter((skill): skill is KeptLeftover => skill.kind === kind);
+      if (kept.length === 0) continue;
+      const { noun, why } = KEPT_LEFTOVER[kind];
+      const paths = kept.flatMap((skill) => skill.paths).map(displayPath);
+      log.info(safe`${line("Kept", noun, kept)}\n${why}: ${joinText(paths)}`);
+    }
+  }
 };
 
 interface Count {
@@ -212,11 +270,16 @@ export const printRecap = (report: RunReport): void => {
   );
   if (report.fold === "counts") printCounts(report);
   else printLanded(report);
+  printLeftovers(report.leftovers ?? []);
   endRun(report, lastLine(report));
 };
 
 // A run that tried to land no skill ends with its no-op message instead.
 export const finishRun = (report: RunReport, noop: Printable): void => {
-  if (hasRecap(report)) printRecap(report);
-  else endRun(report, withReportNote(noop, report));
+  if (hasRecap(report)) {
+    printRecap(report);
+    return;
+  }
+  printLeftovers(report.leftovers ?? []);
+  endRun(report, withReportNote(noop, report));
 };

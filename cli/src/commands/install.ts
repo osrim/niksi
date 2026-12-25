@@ -1,29 +1,43 @@
 import type { AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
-import { loadLock, splitDisabled, type LoadedLockfile } from "../core/install/lockfile.ts";
+import { readRecord, type RecordedSkill } from "../core/install/install-record.ts";
+import { removeLeftovers, type Leftover } from "../core/install/leftovers.ts";
+import {
+  loadLock,
+  splitDisabled,
+  type LoadedLockfile,
+  type Lockfile,
+} from "../core/install/lockfile.ts";
 import { policyViolations } from "../core/policy.ts";
 import { readProjectConfig } from "../core/project-config.ts";
 import {
+  editedSkills,
   installedSkills,
-  modifiedSkills,
   skillInPlace,
   type InstalledSkill,
 } from "../core/install/destination.ts";
 import type { SkillOutcome } from "../core/run-report.ts";
-import { shortId } from "../core/source/revision.ts";
+import { revisionLabel, shortId } from "../core/source/revision.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
 import { land, reportRestoreError, restoreErrorText, restoreSkill } from "../ui/flow.ts";
 import type { CommandHelp } from "../ui/help.ts";
-import { askConfirm, fail, intro, isInteractive, outro, noteInFrame } from "../ui/prompt.ts";
-import { printRecap } from "../ui/recap.ts";
+import { askConfirm, fail, intro, isInteractive, noteInFrame } from "../ui/prompt.ts";
+import { finishRun } from "../ui/recap.ts";
+import { logSkillError } from "../ui/report.ts";
 import { refuseViolations, reportDisabled, reportModified } from "../ui/status.ts";
 import { safe, skillName, tildify, type SafeText } from "../ui/style.ts";
-import { checkAgentFlag, restoreAgents, warnLinkCollisions } from "../ui/destination.ts";
+import {
+  checkAgentFlag,
+  hideLinksFromGit,
+  restoreAgents,
+  warnLinkCollisions,
+} from "../ui/destination.ts";
 import { plural } from "../core/plural.ts";
 import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
-  description: "Restore every skill in niksi-lock.json. Modified files need confirmation.",
+  description:
+    "Restore every skill in niksi-lock.json, and remove linked skills it no longer has. Files you edited stay unless you confirm.",
   examples: [
     "$ nik install",
     "$ nik i -g",
@@ -49,59 +63,75 @@ export const run = async (options: InstallOptions): Promise<void> => {
   refuseViolations(policyViolations(policy, skills), "Nothing installed.");
   const disabledNames = Object.keys(disabled.skills).toSorted();
   reportDisabled(disabledNames, scope);
-  if (skills.length === 0) {
-    if (disabledNames.length === 0) log.info(emptyLockMessage(loaded, scope));
-    outro("Nothing to install.");
-    return;
-  }
-  const agents = await restoreAgents(skills, options, scope);
+  if (skills.length === 0 && disabledNames.length === 0) log.info(emptyLockMessage(loaded, scope));
+  const agents = skills.length === 0 ? [] : await restoreAgents(skills, options, scope);
   warnLinkCollisions(skills, scope, agents);
 
-  const modified = await modifiedSkills(skills, scope);
-  let restore = false;
-  if (modified.size > 0) {
-    reportModified([...modified], "Restoring discards those edits and cannot be undone.");
-    restore = await confirmOptional(
-      `Restore ${plural(modified.size, "modified skill")} from the source?`,
-      options.yes,
-    );
+  const edited = await editedSkills(skills, scope);
+  const discardEdits = edited.size > 0 && (await askToDiscard(edited, options.yes));
+  // Without a lockfile there is nothing to compare with, so nothing counts as dropped.
+  const leftovers = loaded.exists ? await cleanUp(scope, loaded.lock) : [];
+  const outcomes: SkillOutcome[] = failedLeftovers(leftovers);
+  if (!discardEdits) outcomes.push(...[...edited].map((name) => ({ kind: "kept" as const, name })));
+  if (skills.length > 0) {
+    const landing = discardEdits ? skills : skills.filter(({ name }) => !edited.has(name));
+    outcomes.push(...(await installSkills(landing, scope, agents, edited)));
   }
-  const kept = restore ? [] : skills.filter(({ name }) => modified.has(name));
-  const outcomes: SkillOutcome[] = kept.map(({ name }) => ({ kind: "kept", name }));
-  outcomes.push(
-    ...(await installSkills(
-      skills.filter((skill) => !kept.includes(skill)),
+  finishRun(
+    {
+      verb: "Installed",
       scope,
-      agents,
-    )),
+      skills: outcomes,
+      lockfileChanged: false,
+      fold: "counts",
+      leftovers,
+    },
+    "Nothing to install.",
   );
-  printRecap({
-    verb: "Installed",
-    scope,
-    skills: outcomes,
-    lockfileChanged: false,
-    fold: "counts",
-  });
 };
+
+const askToDiscard = (edited: Set<string>, yes: boolean | undefined): Promise<boolean> => {
+  reportModified([...edited], "Restoring discards those edits and cannot be undone.");
+  return confirmOptional(`Restore ${plural(edited.size, "modified skill")} from the source?`, yes);
+};
+
+// The recap names each removed skill, so the exclude line does not count its links again.
+const cleanUp = async (scope: Scope, lock: Lockfile): Promise<Leftover[]> => {
+  const leftovers = await removeLeftovers(scope, lock);
+  if (leftovers.length > 0) await hideLinksFromGit(scope, { announce: false });
+  return leftovers;
+};
+
+const failedLeftovers = (leftovers: Leftover[]): SkillOutcome[] =>
+  leftovers.flatMap((leftover) => {
+    if (leftover.kind !== "failed") return [];
+    logSkillError(leftover.name, leftover.error);
+    return [{ kind: "failed", name: leftover.name, error: (leftover.error as Error).message }];
+  });
 
 const installSkills = async (
   skills: InstalledSkill[],
   scope: Scope,
   agents: AgentId[],
+  // The user agreed to lose the edits of these skills, and of no other.
+  edited: Set<string>,
 ): Promise<SkillOutcome[]> => {
   const outcomes: SkillOutcome[] = [];
+  const record = await readRecord(scope);
   await land({
     items: skills,
     name: ({ name }) => name,
     apply: async (entry) => {
       const alreadyPresent = await skillInPlace(entry, scope, agents);
-      const applied = await restoreSkill(entry, scope, agents);
+      const discardEdits = edited.has(entry.name);
+      const applied = await restoreSkill(entry, scope, agents, { discardEdits });
       outcomes.push({
         kind: "landed",
         name: entry.name,
         label: shortId(entry),
         findings: [],
         alreadyPresent,
+        ...(alreadyPresent ? {} : movedRange(record[entry.name], entry)),
       });
       return applied;
     },
@@ -118,6 +148,15 @@ const installSkills = async (
     lock: null,
   });
   return outcomes;
+};
+
+const movedRange = (
+  before: RecordedSkill | undefined,
+  entry: InstalledSkill,
+): { range?: string } => {
+  const to = revisionLabel(entry);
+  if (!before?.label || !to || before.label === to) return {};
+  return { range: `${before.label} → ${to}` };
 };
 
 const lockRemedy = (scope: Scope): string =>

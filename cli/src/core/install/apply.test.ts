@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
+import * as fsp from "node:fs/promises";
 import {
   chmod,
   lstat,
@@ -19,10 +20,12 @@ import { tmpdir } from "node:os";
 import { applySkill, PlacementError, type Destination } from "./apply.ts";
 import { integrityOf } from "../skill/integrity.ts";
 import type { AgentId } from "./agents.ts";
+import { recordOf, wroteLink } from "./install-record.ts";
 import { canonicalPath, copyState, linkedAgents, removeCopy, skillPath } from "./link.ts";
 import { emptyLock } from "./lockfile.ts";
 import { projectRoot, storeDir } from "../paths.ts";
 import { pathCopyTarget } from "./path-copy.ts";
+import { identityOf } from "./target.ts";
 import type { Revision } from "../source/revision.ts";
 import type { SkillFile } from "../skill/files.ts";
 import { IntegrityError, materialize, storeEntryPath } from "./store.ts";
@@ -713,3 +716,130 @@ test("applySkill records a skill named after an Object property", async () => {
   expect(Object.keys(lock.skills)).toEqual(["__proto__"]);
   expect(lock.skills["__proto__"]?.integrity).toBe(integrity);
 });
+
+const UNASKED = [
+  ["a canonical copy", ".niksi/skills", { kind: "link", agents: ["claude"] }],
+  ["an agent copy", ".claude/skills", { kind: "agent-copy", agents: ["claude"], managed: [] }],
+  ["a path copy", "vendor", { kind: "path-copy", root: "vendor", managed: false }],
+] as const;
+
+test.each(UNASKED)(
+  "an unasked write keeps an edit that is saved to %s just before the replacement",
+  async (_, dir, placement) => {
+    const project = join(tmp, `unasked-${placement.kind}`);
+    await mkdir(join(project, ".git"), { recursive: true });
+    const previous = process.cwd();
+    process.chdir(project);
+    try {
+      const plan = { name: "demo", source: "https://github.com/o/r", path: "", revision };
+      const destination = { scope: "project", ...placement } as Destination;
+      await applySkill({ ...plan, files: lazy }, destination);
+      const next: SkillFile[] = [
+        { path: "SKILL.md", content: Buffer.from("v2\n"), mode: "100644" },
+      ];
+      const unasked = {
+        ...destination,
+        managed: placement.kind === "agent-copy" ? ["claude"] : true,
+        keepEdits: true,
+      } as Destination;
+      const file = join(await realpath(project), dir, "demo", "SKILL.md");
+      const realRename = fsp.rename;
+      spyOn(fsp, "rename").mockImplementation(async (from, to) => {
+        if (String(from) === dirname(file)) await writeFile(file, "saved late\n");
+        return realRename(from, to);
+      });
+
+      const written = applySkill({ ...plan, files: () => Promise.resolve(next) }, unasked);
+
+      await expect(written).rejects.toThrow("changed after niksi checked it");
+      mock.restore();
+      expect(await readFile(file, "utf8")).toBe("saved late\n");
+
+      await writeFile(file, "hello\n");
+      await applySkill({ ...plan, files: () => Promise.resolve(next) }, unasked);
+      expect(await readFile(file, "utf8")).toBe("v2\n");
+    } finally {
+      mock.restore();
+      process.chdir(previous);
+    }
+  },
+);
+
+const inProject = async (name: string, run: (root: string) => Promise<void>): Promise<void> => {
+  const project = join(tmp, name);
+  await mkdir(join(project, ".git"), { recursive: true });
+  const previous = process.cwd();
+  process.chdir(project);
+  try {
+    await run(await realpath(project));
+  } finally {
+    process.chdir(previous);
+  }
+};
+
+const PLAN = { name: "demo", source: "https://github.com/o/r", path: "", revision, files: lazy };
+const linkTo = (...agents: AgentId[]): Destination => ({ kind: "link", scope: "project", agents });
+
+test("a write leaves a link of the user that works, and never counts it as niksi's", async () => {
+  await inProject("own-link", async (root) => {
+    await applySkill(PLAN, linkTo("claude"));
+    const link = join(root, ".agents", "skills", "demo");
+    await mkdir(dirname(link), { recursive: true });
+    await symlink("../../.niksi/skills/demo", link);
+    const before = await identityOf(link);
+
+    await applySkill(PLAN, linkTo("claude", "universal"));
+
+    expect(await identityOf(link)).toEqual(before!);
+    expect(await wroteLink("project", await recordOf("project", "demo"), link)).toBe(false);
+    expect(
+      await wroteLink(
+        "project",
+        await recordOf("project", "demo"),
+        join(root, ".claude", "skills", "demo"),
+      ),
+    ).toBe(true);
+  });
+});
+
+test("a write replaces a broken link only when niksi made it", async () => {
+  await inProject("broken-link", async (root) => {
+    const link = join(root, ".claude", "skills", "demo");
+    await mkdir(dirname(link), { recursive: true });
+    await symlink("../../.niksi/skills/other", link);
+
+    await expect(applySkill(PLAN, linkTo("claude"))).rejects.toThrow("exists but is unmanaged");
+    expect(await readlink(link)).toBe("../../.niksi/skills/other");
+    expect(existsSync(join(root, ".niksi", "skills", "demo"))).toBe(false);
+  });
+});
+
+test.skipIf(asRoot)(
+  "a skill that becomes its own source is not recorded while its old proof stays",
+  async () => {
+    await inProject("own-source", async (root) => {
+      const lock = emptyLock();
+      const destination: Destination = {
+        kind: "path-copy",
+        scope: "project",
+        root: "vendor",
+        managed: true,
+        lock,
+      };
+      await applySkill(PLAN, destination);
+      const before = structuredClone(lock.skills["demo"]!);
+      const own = { ...PLAN, source: "local:./vendor/demo" };
+      await chmod(join(root, ".niksi", "installed"), 0o555);
+
+      const failed = await applySkill(own, destination).catch((e: Error) => e);
+      await chmod(join(root, ".niksi", "installed"), 0o755);
+
+      expect(lock.skills["demo"]).toEqual(before);
+      expect((failed as Error).message).toContain("cannot delete");
+
+      await applySkill(own, destination);
+      expect(lock.skills["demo"]!.source).toBe("local:./vendor/demo");
+      expect((await recordOf("project", "demo"))!.written).toEqual([]);
+    });
+  },
+);

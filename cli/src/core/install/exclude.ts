@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { git } from "../source/git.ts";
+import { readRecord, wroteLink } from "./install-record.ts";
+import { AGENT_IDS } from "./agents.ts";
 import { linkedAgents, skillPath } from "./link.ts";
 import { placementOf, readLock } from "./lockfile.ts";
 import { installedSkills } from "./destination.ts";
@@ -43,20 +45,33 @@ const excludeFile = async (root: string): Promise<string | null> => {
   return isAbsolute(result.out) ? result.out : join(root, result.out);
 };
 
-const managedPatterns = async (toplevel: string): Promise<string[]> => {
-  const patterns: string[] = [];
+const managedLinks = async (): Promise<string[]> => {
+  const paths: string[] = [];
   // A disabled skill gave up its location, so whatever is there now stays visible to Git.
-  const links = installedSkills(await readLock("project")).filter(
-    (skill) => skill.disabled !== true && placementOf(skill).kind === "link",
+  const enabled = installedSkills(await readLock("project")).filter(
+    (skill) => skill.disabled !== true,
   );
-  for (const { name } of links) {
-    for (const agent of await linkedAgents(name, "project")) {
-      const rel = relative(toplevel, skillPath(name, "project", agent));
-      if (!rel.startsWith("..") && !isAbsolute(rel)) patterns.push(rel);
+  for (const skill of enabled) {
+    if (placementOf(skill).kind !== "link") continue;
+    for (const agent of await linkedAgents(skill.name, "project")) {
+      paths.push(skillPath(skill.name, "project", agent));
     }
   }
-  return patterns;
+  // Links niksi made for a leftover that `install` kept.
+  for (const record of Object.values(await readRecord("project"))) {
+    if (enabled.some((skill) => skill.name === record.name)) continue;
+    for (const agent of AGENT_IDS) {
+      const path = skillPath(record.name, "project", agent);
+      if (await wroteLink("project", record, path)) paths.push(path);
+    }
+  }
+  return paths;
 };
+
+const managedPatterns = async (toplevel: string): Promise<string[]> =>
+  (await managedLinks())
+    .map((path) => relative(toplevel, path))
+    .filter((path) => !path.startsWith("..") && !isAbsolute(path));
 
 const siblingWorktreePatterns = async (
   root: string,

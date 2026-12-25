@@ -1,10 +1,10 @@
 import { loadLock } from "../core/install/lockfile.ts";
 import {
+  editedSkills,
   installedSkills,
   occupiedLocationAgents,
   locationDisplayPath,
   locationsOf,
-  modifiedSkills,
   removeInstalledSkill,
 } from "../core/install/destination.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
@@ -64,12 +64,12 @@ export const run = async (args: string[], options: RemoveOptions): Promise<void>
   }
   const agents = new Set(selection.flatMap((name) => occupiedLocationAgents(locations.get(name)!)));
   await refuseUnsafeSkillsDirs(scope, agents);
-  const modified = await modifiedSkills(
+  const edited = await editedSkills(
     skills.filter((skill) => selection.includes(skill.name)),
     scope,
   );
-  if (modified.size > 0) {
-    reportModified([...modified], "Removing discards those edits and cannot be undone.");
+  if (edited.size > 0) {
+    reportModified([...edited], "Removing discards those edits and cannot be undone.");
   }
   await noteReferrers(skills, selection);
 

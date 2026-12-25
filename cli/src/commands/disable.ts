@@ -1,11 +1,11 @@
 import { loadLock, recordLinkAgents, splitDisabled } from "../core/install/lockfile.ts";
 import { nikCommand } from "../core/shell-word.ts";
 import {
+  editedSkills,
   holdsOwnSource,
   installedSkills,
   occupiedLocationAgents,
   locationsOf,
-  modifiedSkills,
   removeInstalledSkill,
 } from "../core/install/destination.ts";
 import { resolveScope, scopeFlag, type ScopeOptions } from "../core/install/scope.ts";
@@ -59,12 +59,12 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
 
   const agents = new Set(names.flatMap((name) => occupiedLocationAgents(locations.get(name)!)));
   await refuseUnsafeSkillsDirs(scope, agents);
-  const modified = await modifiedSkills(
+  const edited = await editedSkills(
     skills.filter((skill) => names.includes(skill.name)),
     scope,
   );
-  if (modified.size > 0) {
-    reportModified([...modified], "Disabling discards those edits and cannot be undone.");
+  if (edited.size > 0) {
+    reportModified([...edited], "Disabling discards those edits and cannot be undone.");
   }
   await noteReferrers(skills, names);
 

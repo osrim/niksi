@@ -448,3 +448,66 @@ test("for every mix of outcomes, the last line names the reason for the exit cod
     }
   }
 });
+
+const moved = (name: string, range: string): SkillOutcome => ({
+  ...(landed(name) as Extract<SkillOutcome, { kind: "landed" }>),
+  range,
+});
+
+test("an install recap names the skills it moved, removed, and kept", () => {
+  const kept = { disabled: false, paths: [`${process.cwd()}/.claude/skills/x`] };
+
+  printRecap(
+    report(
+      [
+        moved("alpha", "v1.0.0 → v1.1.0"),
+        moved("bravo", "v1.0.0 → v1.1.0"),
+        moved("charlie", "v2 → v3"),
+      ],
+      {
+        verb: "Installed",
+        fold: "counts",
+        leftovers: [
+          { name: "delta", disabled: false, kind: "removed" },
+          { name: "echo", disabled: true, kind: "removed" },
+          { name: "foxtrot", kind: "edited", ...kept },
+          { name: "golf", kind: "not-created", ...kept },
+          { name: "hotel", kind: "copied", ...kept },
+          { name: "india", disabled: false, kind: "source", paths: ["alpha"] },
+        ],
+      },
+    ),
+  );
+
+  const text = output.text();
+  const order = [
+    "3 skills in place: 3 written, 0 already present",
+    "  v1.0.0 → v1.1.0: alpha, bravo",
+    "  v2 → v3: charlie",
+    "Removed 1 skill that niksi-lock.json no longer has: delta",
+    "Kept 1 copied skill that niksi-lock.json no longer has: hotel",
+    "Delete it yourself if you do not need it: .claude/skills/x",
+    "Kept 1 edited skill that niksi-lock.json no longer has: foxtrot",
+    "Delete it yourself if you do not need the edits: .claude/skills/x",
+    "Kept 1 skill that niksi-lock.json no longer has: golf",
+    "Kept 1 skill that niksi-lock.json no longer has: india",
+    "These skills are read from its folder: alpha",
+    "Removed 1 skill that niksi-lock.json disables: echo",
+    "Installed 3 skills",
+  ].map((line) => text.indexOf(line));
+  expect(order).not.toContain(-1);
+  expect(order).toEqual(order.toSorted((a, b) => a - b));
+  expect(process.exitCode).toBe(0);
+});
+
+test("a run with leftovers and no skill to install still names them", () => {
+  finishRun(
+    report([], {
+      verb: "Installed",
+      leftovers: [{ name: "alpha", disabled: false, kind: "removed" }],
+    }),
+    "Nothing to install.",
+  );
+
+  expect(output.text()).toMatch(/Removed 1 skill[^]*Nothing to install\./u);
+});

@@ -1,12 +1,14 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { captureEnv } from "../../test-env.ts";
 import type { SkillFile } from "../skill/files.ts";
 import { integrityOf } from "../skill/integrity.ts";
 import { adoptSkill } from "./adopt.ts";
+import { applySkill } from "./apply.ts";
+import { recordOf } from "./install-record.ts";
 import { emptyLock } from "./lockfile.ts";
 
 let tmp: string;
@@ -52,7 +54,7 @@ test("adoptSkill records an agent copy and leaves matching files alone", async (
   const dir = join(tmp, "keep", "pdf");
   await writeCopy(dir, LOCAL);
   const lock = emptyLock();
-  await adoptSkill(plan([dir]), lock);
+  await adoptSkill(plan([dir]), "global", lock);
   expect(lock.skills["pdf"]).toEqual({
     source: "https://github.com/acme/skills",
     path: "skills/pdf",
@@ -77,7 +79,7 @@ test("adoptSkill writes the upstream SKILL.md into every copy and keeps every ot
     await writeFile(join(dir, "node_modules", "dep", "index.js"), "module.exports = 1;\n");
   }
   const lock = emptyLock();
-  await adoptSkill({ ...plan(dirs, UPSTREAM), root: "skills" }, lock);
+  await adoptSkill({ ...plan(dirs, UPSTREAM), root: "skills" }, "global", lock);
   for (const dir of dirs) {
     expect(await readFile(join(dir, "SKILL.md"), "utf8")).toBe("---\nname: pdf\n---\n\n# PDF\n");
     expect(await readFile(join(dir, ".git", "HEAD"), "utf8")).toBe("ref: refs/heads/main\n");
@@ -90,7 +92,7 @@ test("adoptSkill refuses a copy that changed since the scan, and a recorded name
   const dir = join(tmp, "changed", "pdf");
   await writeCopy(dir, skill("edited after the scan\n"));
   const lock = emptyLock();
-  await expect(adoptSkill(plan([dir], UPSTREAM), lock)).rejects.toThrow(
+  await expect(adoptSkill(plan([dir], UPSTREAM), "global", lock)).rejects.toThrow(
     "changed since the scan.\nRun nik adopt again.",
   );
   expect(lock.skills["pdf"]).toBeUndefined();
@@ -102,14 +104,46 @@ test("adoptSkill refuses a copy that changed since the scan, and a recorded name
     integrity: integrityOf(LOCAL),
     track: "auto",
   };
-  await expect(adoptSkill(plan([dir]), lock)).rejects.toThrow("already recorded");
+  await expect(adoptSkill(plan([dir]), "global", lock)).rejects.toThrow("already recorded");
 });
 
 test("adoptSkill records a skill named after an Object property", async () => {
   const dir = join(tmp, "object-property", "constructor");
   await writeCopy(dir, LOCAL);
   const lock = emptyLock();
-  await adoptSkill({ ...plan([dir]), name: "constructor" }, lock);
+  await adoptSkill({ ...plan([dir]), name: "constructor" }, "global", lock);
   expect(Object.keys(lock.skills)).toEqual(["constructor"]);
   expect(lock.skills["constructor"]?.integrity).toBe(integrityOf(LOCAL));
 });
+
+test.skipIf(process.getuid?.() === 0)(
+  "adoptSkill records nothing while an old proof of the files can't be deleted",
+  async () => {
+    const revision = { track: "auto" as const };
+    await applySkill(
+      {
+        name: "pdf",
+        source: "https://github.com/o/r",
+        path: "",
+        revision,
+        files: () => Promise.resolve(LOCAL),
+      },
+      { kind: "agent-copy", scope: "global", agents: ["universal"], managed: [] },
+    );
+    const dir = join(tmp, ".agents", "skills", "pdf");
+    const lock = emptyLock();
+    const records = join(tmp, "niksi-home", "installed");
+    await chmod(records, 0o555);
+
+    const adopted = await adoptSkill(plan([dir], UPSTREAM), "global", lock).catch((e: Error) => e);
+    await chmod(records, 0o755);
+
+    expect(Object.keys(lock.skills)).toEqual([]);
+    expect((adopted as Error).message).toContain("cannot delete ~/niksi-home/installed/pdf.json");
+    expect(await readFile(join(dir, "SKILL.md"), "utf8")).toBe(LOCAL[0]!.content.toString("utf8"));
+
+    await adoptSkill(plan([dir]), "global", lock);
+    const record = await recordOf("global", "pdf");
+    expect(record?.written).toEqual([]);
+  },
+);

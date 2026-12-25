@@ -1,6 +1,7 @@
 import type { Finding } from "../core/scan/index.ts";
 import { pageSkills, type PagedSkill } from "./pager.ts";
-import { askConfirm, askMultiselect, askSelect, type Choice } from "./prompt.ts";
+import { askConfirm, askMultiselect, askSelect } from "./prompt.ts";
+import type { Choice } from "./search-picker.ts";
 import { safe, skillName, type Printable, type SafeText } from "./style.ts";
 
 export interface DependencyOffer {
@@ -75,6 +76,7 @@ const pickDependencies = (offers: DependencyOffer[]): Promise<string[]> =>
   askMultiselect({
     message: "Add these dependencies?",
     options: offers.map(({ selector, label, hint }) => ({ value: selector, label, hint })),
+    noun: "skill",
     required: false,
   });
 

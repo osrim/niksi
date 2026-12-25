@@ -98,13 +98,9 @@ export const run = async (names: string[], options: AdoptOptions): Promise<void>
     skills: reportSkipped(skipped, names),
     lockfileChanged: false,
   };
-  const { selected, asked } = await selectSkills(
-    names,
-    { skills, skipped, lock: loaded.lock },
-    options,
-  );
+  const selected = await selectSkills(names, { skills, skipped, lock: loaded.lock }, options);
   if (selected.length === 0) {
-    finishRun(report, asked ? "Nothing selected." : "Nothing to adopt.");
+    finishRun(report, "Nothing to adopt.");
     return;
   }
 
@@ -266,7 +262,7 @@ const selectSkills = async (
   names: string[],
   { skills, skipped, lock }: Found,
   options: AdoptOptions,
-): Promise<{ selected: UnmanagedSkill[]; asked: boolean }> => {
+): Promise<UnmanagedSkill[]> => {
   if (names.length > 0) {
     for (const name of names) {
       if (lock.skills[name] !== undefined) log.info(safe`${skillName(name)}: already recorded`);
@@ -280,20 +276,21 @@ const selectSkills = async (
         skills.length === 0 ? "none" : joinText(skills.map((skill) => skillName(skill.name)));
       fail(safe`No unmanaged skill named ${unknown.join(", ")}\nUnmanaged skills: ${found}`);
     }
-    return { selected: skills.filter((skill) => names.includes(skill.name)), asked: false };
+    return skills.filter((skill) => names.includes(skill.name));
   }
-  if (options.all || skills.length === 0) return { selected: skills, asked: false };
+  if (options.all || skills.length === 0) return skills;
   requireTTY("nik adopt needs to know which skills", "Pass skill names or --all.");
   const picked = await askMultiselect({
     message: "Select skills to adopt",
     options: skills.map((skill) => ({
       value: skill.name,
-      label: skill.name,
+      label: skillName(skill.name),
       hint: skill.agents.join(", "),
     })),
-    required: false,
+    noun: "skill",
+    required: true,
   });
-  return { selected: skills.filter((skill) => picked.includes(skill.name)), asked: true };
+  return skills.filter((skill) => picked.includes(skill.name));
 };
 
 const asLocal = (skill: UnmanagedSkill, scope: Scope, note: string): Resolved => {

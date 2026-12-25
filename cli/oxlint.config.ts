@@ -39,6 +39,7 @@ export default defineConfig({
         "src/ui/prompt.ts",
         "src/ui/group-picker.ts",
         "src/ui/pager.ts",
+        "src/ui/search-picker.ts",
         "**/*.test.ts",
       ],
       rules: { "eslint/no-restricted-imports": ["error", { paths: [readsPartOfTheLinks] }] },

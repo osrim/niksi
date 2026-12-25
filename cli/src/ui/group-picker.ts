@@ -50,7 +50,7 @@ export interface PickerView<T extends string = string> {
   error: string;
 }
 
-interface Screen {
+export interface Screen {
   columns: number;
   rows: number;
 }
@@ -63,9 +63,9 @@ type Layout = Pick<
 >;
 
 // Clack's guide is "│  ". Group headers and the footer share it.
-const GUIDE_WIDTH = 3;
+export const GUIDE_WIDTH = 3;
 // The window never shrinks below Clack's own minimum.
-const MIN_WINDOW = 5;
+export const MIN_WINDOW = 5;
 const MIN_LABEL_WIDTH = 8;
 
 const flatten = ({ groups, heading = (group) => group }: Layout): Row[] => {
@@ -120,17 +120,21 @@ const renderRow = (rows: Row[], index: number, context: RowContext): SafeText =>
   return index === context.view.cursor || row.group === true ? fitted : dim(fitted);
 };
 
-const windowOf = (rows: Row[], cursor: number, size: number): { start: number; end: number } => {
-  if (rows.length <= size) return { start: 0, end: rows.length };
+export const windowOf = (
+  count: number,
+  cursor: number,
+  size: number,
+): { start: number; end: number } => {
+  if (count <= size) return { start: 0, end: count };
   const visible = size - 2;
-  const start = Math.min(Math.max(cursor - Math.floor(visible / 2), 0), rows.length - visible);
+  const start = Math.min(Math.max(cursor - Math.floor(visible / 2), 0), count - visible);
   return { start, end: start + visible };
 };
 
-const hiddenLine = (rows: Row[], arrow: string, noun: string): SafeText[] => {
-  const count = rows.filter((row) => row.group !== true).length;
-  return count === 0 ? [] : [dim(`${arrow} ${plural(count, noun)}`)];
-};
+export const hiddenLine = (count: number, arrow: string, noun: string): SafeText[] =>
+  count === 0 ? [] : [dim(`${arrow} ${plural(count, `more ${noun}`)}`)];
+
+const optionCount = (rows: Row[]): number => rows.filter((row) => row.group !== true).length;
 
 const renderOptions = (
   config: Layout,
@@ -142,15 +146,15 @@ const renderOptions = (
     Math.min(config.maxItems ?? Number.POSITIVE_INFINITY, screen.rows - reserved),
     MIN_WINDOW,
   );
-  const { start, end } = windowOf(rows, view.cursor, size);
+  const { start, end } = windowOf(rows.length, view.cursor, size);
   const width = screen.columns - GUIDE_WIDTH;
   const shown = rows
     .slice(start, end)
     .map((_, offset) => renderRow(rows, start + offset, { config, view, width }));
   return [
-    ...hiddenLine(rows.slice(0, start), "↑", `more ${config.noun}`),
+    ...hiddenLine(optionCount(rows.slice(0, start)), "↑", config.noun),
     ...shown,
-    ...hiddenLine(rows.slice(end), "↓", `more ${config.noun}`),
+    ...hiddenLine(optionCount(rows.slice(end)), "↓", config.noun),
   ];
 };
 

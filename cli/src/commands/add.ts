@@ -145,7 +145,7 @@ export const run = async (
     options: { all: options.all, copy, copyPath },
   });
   if (picked.skills.length === 0 && picked.extend.length === 0) {
-    outro(picked.asked ? "Nothing selected." : mode.nothingToDo);
+    outro(mode.nothingToDo);
     return;
   }
 

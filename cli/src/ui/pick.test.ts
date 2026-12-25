@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import * as p from "@clack/prompts";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +11,7 @@ import type { Source } from "../core/source/index.ts";
 import type { ListedSkill, Listing } from "../core/source/listing.ts";
 import { LocalSource } from "../core/source/local-source.ts";
 import { groupOptionsBySource, pickSkillsToAdd, skillOption } from "./pick.ts";
+import * as picker from "./search-picker.ts";
 import { listingWith } from "../test-cli.ts";
 import { captureEnv } from "../test-env.ts";
 import { captureOutput, setInteractive } from "../test-output.ts";
@@ -59,22 +59,28 @@ test("a group label that names an Object property starts its own group", () => {
 });
 
 describe("skillOption", () => {
-  test("a held skill is disabled and its description is hidden", () => {
+  test("a held skill is disabled and says that it is installed", () => {
     const option = skillOption({
       skill: skill({ description: "Write the test first." }),
       held: true,
     });
     expect(option.disabled).toBe(true);
-    expect(option).not.toHaveProperty("hint");
+    expect(option.hint).toBe("installed • Write the test first.");
   });
 
-  test("a held skill keeps a hint for a reason the glyph cannot give", () => {
+  test("a held skill says why, and what to do", () => {
     const option = skillOption({
       skill: skill(),
       held: true,
       why: "installed from owner/repo, use nik remove",
     });
     expect(option.hint).toBe("installed from owner/repo, use nik remove");
+  });
+
+  test("a long description of several lines reaches the picker whole, on one line", () => {
+    const description = `${"Plan the work. ".repeat(8)}\n  Then keep a glossary.\n`;
+    const option = skillOption({ skill: skill({ description }) });
+    expect(option.hint).toBe(`${"Plan the work. ".repeat(8)}Then keep a glossary.`);
   });
 
   test("an offerable skill is selectable and hints its description", () => {
@@ -89,7 +95,7 @@ describe("skillOption", () => {
       mark: "existing directory in claude",
     });
     expect(option).not.toHaveProperty("disabled");
-    expect(option.hint).toBe("existing directory in claude");
+    expect(option.hint).toBe("existing directory in claude • Write the test first.");
   });
 
   test("a skill that its name does not select shows its path, and its selector is the value", () => {
@@ -194,7 +200,6 @@ describe("pickSkillsToAdd", () => {
       skills: [],
       extend: [{ skill: only, agents: ["universal"] }],
       restore: new Set(),
-      asked: false,
     });
 
     const same = await pickSkillsToAdd({
@@ -204,7 +209,7 @@ describe("pickSkillsToAdd", () => {
       agents: ["claude"],
       options: { copy: false },
     });
-    expect(same).toEqual({ skills: [], extend: [], restore: new Set(), asked: false });
+    expect(same).toEqual({ skills: [], extend: [], restore: new Set() });
   });
 
   test("changed upstream bytes return an installed skill for review", async () => {
@@ -229,7 +234,7 @@ describe("pickSkillsToAdd", () => {
       options: { copy: false },
     });
 
-    expect(picked).toEqual({ skills: [changed], extend: [], restore: new Set(), asked: false });
+    expect(picked).toEqual({ skills: [changed], extend: [], restore: new Set() });
   });
 
   test("--all extends a copy entry into the chosen agents its row does not name", async () => {
@@ -256,7 +261,6 @@ describe("pickSkillsToAdd", () => {
       skills: [],
       extend: [{ skill: copied, agents: ["opencode"] }],
       restore: new Set(),
-      asked: false,
     });
   });
 
@@ -302,7 +306,6 @@ describe("pickSkillsToAdd", () => {
       skills: [],
       extend: [{ skill: copied, agents: [] }],
       restore: new Set(["copied"]),
-      asked: false,
     });
   });
 
@@ -310,7 +313,7 @@ describe("pickSkillsToAdd", () => {
     const copied = skill({ name: "copied", path: "copied" });
     const changed = skill({ name: "changed", path: "changed" });
     const restoreTTY = setInteractive(true);
-    const multiselect = spyOn(p, "multiselect").mockResolvedValue(["changed"]);
+    const search = spyOn(picker, "searchPicker").mockResolvedValue(["changed"]);
     try {
       const picked = await inProject(async () =>
         pickSkillsToAdd({
@@ -325,15 +328,14 @@ describe("pickSkillsToAdd", () => {
         skills: [changed],
         extend: [],
         restore: new Set(["changed"]),
-        asked: true,
       });
-      const [{ options }] = multiselect.mock.calls[0]!;
+      const [{ options }] = search.mock.calls[0]!;
       expect(options.find((option) => option.value === "changed")).toMatchObject({
         hint: "missing",
       });
       expect(options.find((option) => option.value === "changed")?.disabled).toBeUndefined();
     } finally {
-      multiselect.mockRestore();
+      search.mockRestore();
       restoreTTY();
     }
   });

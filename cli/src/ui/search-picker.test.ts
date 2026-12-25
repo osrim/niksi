@@ -1,0 +1,295 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { PassThrough } from "node:stream";
+import { isCancel } from "@clack/core";
+import {
+  renderSearchPicker,
+  searchPicker,
+  type SearchPickerConfig,
+  type SearchView,
+} from "./search-picker.ts";
+
+const DOWN = "\u001B[B";
+const UP = "\u001B[A";
+const ENTER = "\r";
+const CTRL_A = "\u0001";
+const CTRL_C = "\u0003";
+const BACKSPACE = "\u007F";
+
+const LONG =
+  "Turns a rough idea into a plan, a design, and a list of small steps, then keeps a glossary.";
+
+const config: SearchPickerConfig = {
+  message: "Select skills to add",
+  noun: "skill",
+  required: true,
+  options: [
+    { value: "ask", label: "ask", hint: "Says which skill fits, such as tdd." },
+    { value: "grill-me", label: "grill-me", hint: "A relentless interview." },
+    { value: "grill-docs", label: "grill-docs", hint: "An interview that writes notes." },
+    { value: "grilling", label: "grilling", hint: "installed", disabled: true },
+    { value: "plan", label: "plan", hint: LONG },
+    { value: "tdd", label: "tdd", hint: "Write the test first." },
+  ],
+};
+
+describe("keys", () => {
+  let input: PassThrough;
+  let output: PassThrough & { columns: number; rows: number };
+  let written: string;
+
+  beforeEach(() => {
+    input = new PassThrough();
+    output = Object.assign(new PassThrough(), { columns: 80, rows: 24 });
+    written = "";
+    output.on("data", (chunk) => (written += String(chunk)));
+  });
+
+  afterEach(() => {
+    input.destroy();
+    output.destroy();
+  });
+
+  const open = (over: Partial<SearchPickerConfig> = {}) =>
+    searchPicker({ ...config, ...over }, { input, output });
+
+  // Returns what the picker drew for these keys.
+  const press = async (...keys: string[]): Promise<string> => {
+    written = "";
+    for (const key of keys) {
+      input.write(key);
+      await new Promise(setImmediate);
+    }
+    return Bun.stripANSI(written);
+  };
+
+  test("typing filters the rows, counts the matches, and selects nothing", async () => {
+    const answer = open();
+
+    const shown = await press(..."grill");
+
+    expect(shown).toContain("3 of 6 match • 0 selected");
+    await press(" ", ENTER);
+    expect(await answer).toEqual(["grill-me"]);
+  });
+
+  test("a and i only filter", async () => {
+    const answer = open();
+
+    expect(await press("a", "i")).not.toContain("1 selected");
+    await press(BACKSPACE, BACKSPACE, " ", ENTER);
+    expect(await answer).toEqual(["ask"]);
+  });
+
+  test("a word past the visible part of a description finds its skill", async () => {
+    const answer = open();
+
+    expect(await press(..."GLOSSARY")).toContain("1 of 6 matches");
+    await press(" ", ENTER);
+    expect(await answer).toEqual(["plan"]);
+  });
+
+  test("a name that matches leaves out the skills that only mention it", async () => {
+    const answer = open();
+    expect(await press(..."tdd")).toContain("1 of 6 matches • 0 selected");
+    await press(" ", ENTER);
+    expect(await answer).toEqual(["tdd"]);
+  });
+
+  test("a selection survives a change of filter, and the count shows it", async () => {
+    const answer = open();
+
+    await press(..."plan", " ", ...Array(4).fill(BACKSPACE));
+    expect(await press(..."tdd")).toContain("1 of 6 matches • 1 selected");
+    expect(await press(" ")).toContain("1 of 6 matches • 2 selected");
+    await press(ENTER);
+    expect(await answer).toEqual(["plan", "tdd"]);
+  });
+
+  test("Ctrl+A selects the matches that are not held, and a second one clears them", async () => {
+    const answer = open();
+
+    await press(..."plan", " ", ...Array(4).fill(BACKSPACE));
+    expect(await press(..."grill", CTRL_A)).toContain("3 of 6 match • 3 selected");
+    expect(await press(CTRL_A)).toContain("3 of 6 match • 1 selected");
+    await press(CTRL_A, ENTER);
+    expect(await answer).toEqual(["plan", "grill-me", "grill-docs"]);
+  });
+
+  test("the arrows skip a held row and wrap around", async () => {
+    const answer = open();
+    await press(DOWN, DOWN, DOWN, " ", UP, " ", DOWN, DOWN, DOWN, " ", ENTER);
+    expect(await answer).toEqual(["plan", "grill-docs", "ask"]);
+  });
+
+  test("Enter with nothing marked keeps the prompt open and says what to do", async () => {
+    const answer = open();
+
+    expect(await press(ENTER)).toContain("Select at least one skill. Space selects");
+    expect(await press(DOWN)).toContain("Enter: confirm");
+    await press(" ", ENTER);
+    expect(await answer).toEqual(["grill-me"]);
+  });
+
+  test("Enter with nothing marked answers with nothing when no choice is required", async () => {
+    const answer = open({ required: false });
+    await press(ENTER);
+    expect(await answer).toEqual([]);
+  });
+
+  test("a filter that matches nothing says so, and Space and Ctrl+A select nothing", async () => {
+    const answer = open({ required: false });
+
+    const shown = await press(..."zzz", " ", CTRL_A);
+
+    expect(shown).toContain("No skill matches.");
+    expect(shown).toContain("0 of 6 match • 0 selected");
+    await press(ENTER);
+    expect(await answer).toEqual([]);
+  });
+
+  test("a filter that matches only held rows leaves nothing to select", async () => {
+    const answer = open({ required: false });
+    await press(..."grilling", " ", CTRL_A, ENTER);
+    expect(await answer).toEqual([]);
+  });
+
+  test("the initial values start selected", async () => {
+    const answer = open({ initialValues: ["tdd"] });
+    await press(ENTER);
+    expect(await answer).toEqual(["tdd"]);
+  });
+
+  test("Ctrl+C cancels", async () => {
+    const answer = open();
+    await press(CTRL_C);
+    expect(isCancel(await answer)).toBe(true);
+  });
+});
+
+describe("screen", () => {
+  const SMALL = { columns: 80, rows: 24 };
+  const WIDE = { columns: 140, rows: 40 };
+
+  const frame = (
+    over: Partial<SearchPickerConfig> = {},
+    view: Partial<SearchView> = {},
+    screen = SMALL,
+  ): string[] => {
+    const options = over.options ?? config.options;
+    return Bun.stripANSI(
+      renderSearchPicker(
+        { ...config, ...over },
+        {
+          state: "active",
+          error: "",
+          query: "",
+          focused: options.find((option) => option.disabled !== true)?.value,
+          value: [],
+          ...view,
+        },
+        screen,
+      ),
+    ).split("\n");
+  };
+
+  const many = Array.from({ length: 38 }, (_, i) => ({
+    value: `skill-${i}`,
+    label: `skill-${i}`,
+    hint: LONG.repeat(2),
+  }));
+
+  test("it reads as the approved design", () => {
+    const lines = frame({}, { query: "grill", focused: "grill-docs", value: ["grill-docs"] });
+
+    expect(lines).toEqual([
+      "│",
+      "◆  Select skills to add",
+      "│  Search: grill▏",
+      "│    ◻ grill-me    A relentless interview.",
+      "│  ❯ ◼ grill-docs  An interview that writes notes.",
+      "│      grilling    installed",
+      "│",
+      "│  3 of 6 match • 1 selected",
+      "│  type to filter • ↑/↓ move • Space: select • Ctrl+A: all • Enter: confirm",
+      "└",
+      "",
+    ]);
+    expect(frame({}, {}, WIDE).at(-3)).toBe(
+      "│  type to filter • ↑/↓ move • Space: select • Ctrl+A: all shown • Enter: confirm",
+    );
+  });
+
+  test("at 80x24, 38 skills fit, no row wraps, and the hidden rows are counted", () => {
+    for (const focused of ["skill-0", "skill-20", "skill-37"]) {
+      const lines = frame({ options: many }, { focused });
+
+      expect(lines.length).toBeLessThanOrEqual(24);
+      for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(80);
+      const shown = lines.filter((line) => line.includes("skill-")).length;
+      const hidden = lines
+        .map((line) => /[↑↓] (\d+) more skills?$/u.exec(line)?.[1])
+        .reduce((sum, count) => sum + Number(count ?? 0), 0);
+      expect(shown + hidden).toBe(38);
+      expect(lines.some((line) => line.includes(`❯ ◻ ${focused} `))).toBe(true);
+    }
+    expect(frame({ options: many })).toContain("│  38 skills • 0 selected");
+  });
+
+  test("descriptions use the width of the terminal", () => {
+    for (const screen of [SMALL, WIDE]) {
+      const lines = frame({ options: many }, {}, screen);
+      const row = lines.find((line) => line.includes("skill-0 "))!;
+      expect(row).toEndWith("…");
+      expect(Bun.stringWidth(row)).toBeGreaterThan(screen.columns - 12);
+    }
+  });
+
+  test("one long name keeps its text and leaves the other descriptions in view", () => {
+    const long = "a".repeat(60);
+    const lines = frame({
+      options: [
+        { value: long, label: long, hint: "Long one." },
+        { value: "tdd", label: "tdd", hint: "Write the test first." },
+      ],
+    });
+
+    expect(lines.some((line) => line.includes(`${long}  Long one.`))).toBe(true);
+    expect(lines.some((line) => line.includes("Write the test first."))).toBe(true);
+  });
+
+  test("a long filter keeps its line", () => {
+    for (const line of frame({}, { query: "x".repeat(200), focused: undefined })) {
+      expect(Bun.stringWidth(line)).toBeLessThanOrEqual(80);
+    }
+  });
+
+  test("after submit, it names the selected rows, or what the caller echoes", () => {
+    const view: Partial<SearchView> = { state: "submit", value: ["plan", "tdd"] };
+
+    expect(frame({}, view)).toEqual(["│", "◇  Select skills to add", "│  plan, tdd"]);
+    expect(frame({ echo: (picked) => `${picked.length} agents` }, view).at(-1)).toBe("│  2 agents");
+    expect(frame({}, { state: "submit" }).at(-1)).toBe("│  none");
+  });
+
+  test("it escapes a raw string in each text it shows", () => {
+    const hostile = "a\u001B[2J\u001B[8mb\u009Bc\rd\u202Ee";
+    const shown = "a^[[2J^[[8mb<U+009B>c^Md<U+202E>e";
+    const options = [{ value: hostile, label: hostile, hint: hostile }];
+    const render = (state: SearchView["state"], error = ""): string =>
+      renderSearchPicker(
+        { message: hostile, options, noun: "skill", required: true },
+        { state, error, query: hostile, focused: hostile, value: [hostile] },
+        { columns: 200, rows: 24 },
+      );
+
+    // The message, the filter, and the label and hint of the option.
+    expect(render("active").split(shown)).toHaveLength(5);
+    expect(render("error", hostile).split(shown)).toHaveLength(6);
+    expect(render("submit").split(shown)).toHaveLength(3);
+    for (const text of [render("active"), render("error", hostile), render("submit")]) {
+      for (const code of ["\u001B[2J", "\u001B[8m", "\u009B", "\rd", "\u202E"]) {
+        expect(text).not.toContain(code);
+      }
+    }
+  });
+});

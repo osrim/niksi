@@ -9,7 +9,6 @@ import {
   spyOn,
   test,
 } from "bun:test";
-import * as p from "@clack/prompts";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -26,6 +25,7 @@ import { listingWith, makeSkill, recordedLock } from "../test-cli.ts";
 import { captureEnv } from "../test-env.ts";
 import { captureOutput, setInteractive, type CapturedOutput } from "../test-output.ts";
 import { readOtherScopeLock, reportNotInstalled, reportUpdateDeps, noteReferrers } from "./deps.ts";
+import * as picker from "./search-picker.ts";
 
 let tmp: string;
 let repo: string;
@@ -236,7 +236,7 @@ test("a dependency path in the add command is relative to the discovery root", a
 describe("reportUpdateDeps", () => {
   test("missing dependencies are reported and never installed", async () => {
     setInteractive(true);
-    const multiselect = spyOn(p, "multiselect");
+    const search = spyOn(picker, "searchPicker");
     const lock = emptyLock();
 
     await reportUpdateDeps(
@@ -255,7 +255,7 @@ describe("reportUpdateDeps", () => {
     const text = printed();
     expect(text).toContain("primary mentions helper at SKILL.md:5. Not installed.");
     expect(text).toContain(`Add them: nik add ${repo} helper other -g`);
-    expect(multiselect).not.toHaveBeenCalled();
+    expect(search).not.toHaveBeenCalled();
     expect(lock.skills).toEqual({});
   });
 

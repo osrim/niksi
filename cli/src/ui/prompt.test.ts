@@ -17,6 +17,7 @@ import {
   unwrap,
   withSpinner,
 } from "./prompt.ts";
+import * as picker from "./search-picker.ts";
 
 let output: CapturedOutput;
 let restoreTty: () => void;
@@ -38,6 +39,7 @@ const runSpinnerWithInput = (input: string, signal?: "SIGINT" | "SIGTERM") => {
       process.execPath,
       "-e",
       `import { withSpinner } from "./prompt.ts";
+import * as picker from "./search-picker.ts";
       await withSpinner("Loading fixture", () => new Promise((resolve) => {
         process.stdin.once("data", () => {
           const signal = ${JSON.stringify(signal ?? null)};
@@ -393,6 +395,13 @@ describe("withSpinner", () => {
   });
 });
 
+test("a cancelled askMultiselect exits 130", async () => {
+  spyOn(picker, "searchPicker").mockResolvedValue(p.CANCEL_SYMBOL);
+  const question = { message: "Which?", options: [], noun: "skill", required: true };
+  await expect(askMultiselect(question)).rejects.toThrow("exit");
+  expect(exits).toEqual([130]);
+});
+
 describe("each output function escapes a raw string", () => {
   const HOSTILE = "a\u001B[2J\u001B[8mb\u009Bc\rd\u202Ee";
   const SHOWN = "a^[[2J^[[8mb<U+009B>c^Md<U+202E>e";
@@ -472,15 +481,12 @@ describe("each output function escapes a raw string", () => {
     const shown = { message: SHOWN, options: [{ value: HOSTILE, label: SHOWN, hint: SHOWN }] };
     const confirm = spyOn(p, "confirm").mockResolvedValue(true);
     const select = spyOn(p, "select").mockResolvedValue(HOSTILE);
-    const multiselect = spyOn(p, "multiselect").mockResolvedValue([HOSTILE]);
 
     expect(await askConfirm({ message: HOSTILE, initialValue: true })).toBe(true);
     expect(await askSelect({ message: HOSTILE, options, initialValue: HOSTILE })).toBe(HOSTILE);
-    expect(await askMultiselect({ message: HOSTILE, options, required: false })).toEqual([HOSTILE]);
 
     expect(confirm.mock.calls[0]![0]).toMatchObject({ message: SHOWN });
     expect(select.mock.calls[0]![0]).toMatchObject(shown);
-    expect(multiselect.mock.calls[0]![0]).toMatchObject(shown);
   });
 
   test("a label and a hint stay on one row", async () => {

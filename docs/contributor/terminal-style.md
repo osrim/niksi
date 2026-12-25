@@ -182,7 +182,7 @@ Ask through `askConfirm`, `askSelect`, and `askMultiselect` in `ui/prompt.ts`. `
 
 ## Width
 
-Print inside the frame through `log` in `ui/log.ts`, never `p.log` directly. In a terminal, it wraps each line inside the `│` gutter and indents continuation lines by two spaces. Spinners from `ui/prompt.ts` wrap their final line the same way. The closing line from `outro` wraps too, with its continuation lines indented under its text and no `│`, since the frame has ended. Piped output keeps whole lines, so a log reader can still match them.
+Print inside the frame through `log` in `ui/log.ts`, never `p.log` directly. In a terminal, it wraps each line inside the `│` gutter and indents continuation lines by two spaces. `logRows` does not wrap: use it for rows that hold a word to copy, and cut them to the width first. Spinners from `ui/prompt.ts` wrap their final line the same way. The closing line from `outro` wraps too, with its continuation lines indented under its text and no `│`, since the frame has ended. Piped output keeps whole lines, so a log reader can still match them.
 
 ## Tables and spinners
 

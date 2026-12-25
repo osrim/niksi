@@ -48,7 +48,7 @@ import {
 } from "./style.ts";
 import { plural } from "../core/plural.ts";
 import { skillWord } from "../core/shell-word.ts";
-import { frameWidth, log } from "./log.ts";
+import { frameWidth, log, logRows } from "./log.ts";
 import { isTypable, untypableLines } from "./skill-word.ts";
 
 const COORDINATE_REMEDY = "Pass skill names, owner/repo/skill, or --all.";
@@ -130,7 +130,7 @@ export const skillRows = (
 // A skill that no pasted word selects gets no row, so each row is safe to paste.
 export const printSkills = (rows: PickerRow[]): void => {
   const typable = rows.filter((row) => isTypable(row.skill.selector));
-  if (typable.length > 0) log.rows(skillRows(typable));
+  if (typable.length > 0) logRows(skillRows(typable));
   const untypable = untypableLines(rows.map((row) => row.skill.selector));
   if (untypable.length > 0) log.info(untypable);
 };

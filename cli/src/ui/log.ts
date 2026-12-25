@@ -57,8 +57,6 @@ const wrapped =
   };
 
 export const log = {
-  // Rows cut to the width by the caller. A longer word stays in one piece, so it can be copied.
-  rows: (rows: Printable[]): void => p.log.message(rows.map(render)),
   message: wrapped((message, options) => p.log.message(message, options)),
   info: wrapped((message, options) => p.log.info(message, options)),
   success: wrapped((message, options) => p.log.success(message, options)),
@@ -66,6 +64,9 @@ export const log = {
   warn: wrapped((message, options) => p.log.warn(message, options)),
   error: wrapped((message, options) => p.log.error(message, options)),
 };
+
+// For rows that the caller cut to the width. A longer word stays in one piece, so it can be copied.
+export const logRows = (rows: Printable[]): void => p.log.message(rows.map(render));
 
 export const note = (message: Printable, title: Printable): void =>
   p.note(render(message), render(title));

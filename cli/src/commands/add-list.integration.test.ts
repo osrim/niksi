@@ -22,6 +22,7 @@ import {
   tagHead,
   terminalRunner,
   type RunCli,
+  type RunResult,
   type RunTerminal,
 } from "../test-cli.ts";
 
@@ -66,17 +67,23 @@ const freshProject = async (name: string): Promise<string> => {
   return dir;
 };
 
-// Everything in the project, and what the home holds besides the clone cache, so any write shows.
+// Of the cache, only what nik keeps besides its clones counts: Bun has a cache of its own there.
+const isLasting = (path: string): boolean =>
+  path.startsWith(".cache")
+    ? path.startsWith(".cache/niksi/") && !path.startsWith(".cache/niksi/repos")
+    : path.startsWith(".") || path.startsWith("niksi-home");
+
+const writtenAtHome = async (): Promise<string[]> =>
+  (await readdir(tmp, { recursive: true })).filter(isLasting);
+
 const written = async (project: string): Promise<string[]> => [
   ...(await readdir(project, { recursive: true })),
-  ...(await readdir(tmp)).filter(
-    (name) => (name.startsWith(".") && name !== ".cache") || name === "niksi-home",
-  ),
+  ...(await writtenAtHome()),
 ];
 
 const snapshot = async (dir: string): Promise<string[]> => {
   const names = (await readdir(dir, { recursive: true })).toSorted();
-  const kept = names.filter((name) => !name.startsWith(".cache"));
+  const kept = names.filter((name) => !name.startsWith(".cache") || isLasting(name));
   return Promise.all(kept.map(async (name) => `${name} ${(await lstat(join(dir, name))).mtimeMs}`));
 };
 
@@ -150,6 +157,61 @@ test.each([["--list"], ["-p"]])(
     ]);
   },
 );
+
+test("add --list never opens a login prompt of Git, and still asks a credential helper", async () => {
+  const log = join(tmp, "asked.log");
+  const stub = async (name: string, says: string): Promise<string> => {
+    const path = join(tmp, name);
+    await writeFile(path, `#!/bin/sh\necho "${says}" >> '${log}'\nexit 1\n`);
+    await chmod(path, 0o755);
+    return path;
+  };
+  const askpass = await stub("askpass", "askpass");
+  const helper = await stub("helper", "helper $1 $GCM_INTERACTIVE");
+  const server = Bun.serve({
+    port: 0,
+    fetch: () =>
+      new Response("", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="x"' } }),
+  });
+  const listFrom = async (base: string): Promise<RunResult> => {
+    const run = cliRunner(join(tmp, "askpass-home"), {
+      GIT_ASKPASS: askpass,
+      SSH_ASKPASS: askpass,
+      GIT_SSH_COMMAND: "false",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_COUNT: "3",
+      GIT_CONFIG_KEY_0: `url.${base}.insteadOf`,
+      GIT_CONFIG_VALUE_0: "https://niksi-test.invalid/",
+      GIT_CONFIG_KEY_1: "core.askPass",
+      GIT_CONFIG_VALUE_1: askpass,
+      GIT_CONFIG_KEY_2: "credential.helper",
+      GIT_CONFIG_VALUE_2: helper,
+    });
+    const project = await freshProject("askpass-project");
+    return run(project, "add", "https://niksi-test.invalid/origin", "--list");
+  };
+  const asked = async (): Promise<string[]> => {
+    const lines = (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean);
+    await rm(log, { force: true });
+    return lines;
+  };
+  const locked = `http://127.0.0.1:${server.port}/`;
+  try {
+    const cloning = await listFrom(locked);
+    expect(cloning.exitCode).toBe(1);
+    expect(cloning.stderr).toContain("a git credential helper that can read them");
+    expect(await asked()).toEqual(["helper get never"]);
+
+    expect((await listFrom(`${pathToFileURL(tmp).href}/`)).exitCode).toBe(0);
+    const fetching = await listFrom(locked);
+    expect(fetching.exitCode).toBe(1);
+    const calls = await asked();
+    expect(calls.length).toBeGreaterThan(1);
+    expect(new Set(calls)).toEqual(new Set(["helper get never"]));
+  } finally {
+    await server.stop(true);
+  }
+});
 
 describe("add --list reads", () => {
   test("a pinned ref", async () => {

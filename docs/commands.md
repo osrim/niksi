@@ -113,7 +113,7 @@ When a skill mentions a name that several skills in the source share, the depend
 
 ### List the skills in a source
 
-`nik add <coordinate> --list` prints the name and description of every skill you can add. It asks nothing, installs nothing, and exits `0`:
+`nik add <coordinate> --list` prints the name and description of every skill you can add. It asks nothing, writes nothing in the project, and exits `0`:
 
 ```text
 ┌  nik add --list
@@ -130,7 +130,8 @@ When a skill mentions a name that several skills in the source share, the depend
 - `@ref`, a forge URL that names a directory, and a local directory work as in any `add`.
 - It leaves out what `add` doesn't offer, such as a plugin's copy of a skill in `skills/`.
 - In project scope, which is the default, it checks the source against the policy in `niksi.json` before it fetches. A source that the policy doesn't allow exits `1`. `-g` ignores `niksi.json`.
-- For an SSH address, it needs a key that `ssh` can use without asking. It fails instead of asking for a passphrase or a host key.
+- It never asks for a login, a passphrase, or a host key. For a private source, sign in to Git first, with an SSH key or a credential helper that answers without a question. Otherwise it exits `1`.
+- Like every command, it keeps a clone of the source in the [cache](configuration.md#paths), and in a terminal it can check for a [new version of `niksi`](configuration.md#update-notice).
 - It takes only `-g` and `-p`, and saves neither. Skill names, also in the coordinate, and every other flag of `add` with `--list` exit `2`.
 
 ### Tag or branch

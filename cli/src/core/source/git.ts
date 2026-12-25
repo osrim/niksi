@@ -20,7 +20,15 @@ const sshBatchEnv = (): Record<string, string> => {
   return { GIT_SSH_COMMAND: `${program} -o BatchMode=yes${command.slice(program.length)}` };
 };
 
-// Clones made with `sshBatch`. Every git call in them, fetches included, runs ssh in batch mode.
+// Git runs no askpass program when GIT_ASKPASS is empty, whatever core.askPass and SSH_ASKPASS say. A
+// credential helper still answers from what it has stored, and Git Credential Manager opens no window.
+const neverAskEnv = (): Record<string, string> => ({
+  ...sshBatchEnv(),
+  GIT_ASKPASS: "",
+  GCM_INTERACTIVE: "never",
+});
+
+// Clones made with `sshBatch`. No git call in them asks, fetches included.
 const batchClones = new Set<string>();
 
 const readText = async (
@@ -84,7 +92,7 @@ const runGit = async (
   onErr?: (text: string) => void,
 ): Promise<GitResult> => {
   const full = cwd ? ["git", "-C", cwd, ...args] : ["git", ...args];
-  const batch = cwd !== undefined && batchClones.has(cwd) ? sshBatchEnv() : {};
+  const batch = cwd !== undefined && batchClones.has(cwd) ? neverAskEnv() : {};
   // Bun.spawn, not Bun.$: the shell's captured promise can stay pending after the child exits
   // (oven-sh/bun#26580).
   const child = Bun.spawn(full, {
@@ -192,7 +200,7 @@ export const gitReason = (result: Pick<GitResult, "err">): string => {
 };
 
 export interface CloneOptions {
-  // ssh fails instead of asking. For a source read from a file on disk, or a run that never asks.
+  // ssh and Git fail instead of asking for a login. For a source read from a file on disk, or a run that never asks.
   sshBatch?: boolean;
 }
 
@@ -227,7 +235,7 @@ const cloneTo = async (repo: string, dest: string, sshBatch: boolean): Promise<G
   const httpsAttempt = await git(
     [...args, "--", repo, dest],
     undefined,
-    sshBatch ? sshBatchEnv() : {},
+    sshBatch ? neverAskEnv() : {},
   );
   const sshRepo = httpsAttempt.code === 0 ? null : sshAlternate(repo);
   if (!sshRepo) return httpsAttempt;

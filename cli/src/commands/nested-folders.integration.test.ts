@@ -66,6 +66,11 @@ const setup = async (name: string): Promise<{ project: string; source: string }>
 const entries = async (project: string): Promise<Record<string, { disabled?: boolean }>> =>
   JSON.parse(await readFile(join(project, "niksi-lock.json"), "utf8")).skills;
 
+const disabledIn = async (project: string): Promise<Record<string, boolean>> =>
+  Object.fromEntries(
+    Object.entries(await entries(project)).map(([name, entry]) => [name, entry.disabled === true]),
+  );
+
 const text = (path: string): Promise<string> => readFile(join(path, "SKILL.md"), "utf8");
 
 // The source of `achild` is a folder that its author wrote inside the copy of `zparent`.
@@ -112,8 +117,7 @@ test.each(ORDERS)("disable %s %s keeps a source that lies in another folder", as
   expect(result.stderr).toContain("zparent: another skill lies in");
   expect(result.stderr).toContain("Run `nik remove zparent -p` to stop tracking it");
   expect(await text(join(project, PARENT, "achild"))).toEndWith(MINE);
-  const { achild, zparent } = await entries(project);
-  expect([achild?.disabled, zparent?.disabled]).toEqual([true, undefined]);
+  expect(await disabledIn(project)).toEqual({ achild: true, zparent: false });
   await succeed(project, "enable", "achild");
 });
 
@@ -136,8 +140,7 @@ test.each(ORDERS)("disable %s %s keeps an only copy inside another folder", asyn
 
   expect(result.exitCode).toBe(1);
   expect(existsSync(join(project, PARENT, "achild", "SKILL.md"))).toBe(true);
-  const { achild, zparent } = await entries(project);
-  expect([achild?.disabled, zparent?.disabled]).toEqual([undefined, undefined]);
+  expect(await disabledIn(project)).toEqual({ achild: false, zparent: false });
 });
 
 test("removing or disabling only the parent leaves a skill that is not selected", async () => {

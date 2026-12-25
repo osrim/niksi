@@ -757,6 +757,13 @@ test("disable refuses to delete the only copy, and disables the rest of the batc
   expect(existsSync(join(project, ".claude", "skills", "notes", "todo.txt"))).toBe(true);
   expect(existsSync(join(project, ".claude", "skills", "bravo", "SKILL.md"))).toBe(true);
   expect(existsSync(join(project, ".claude", "skills", "alpha"))).toBe(false);
-  const { alpha, bravo, notes } = await readLockJson(project);
-  expect([alpha?.disabled, bravo?.disabled, notes?.disabled]).toEqual([true, undefined, undefined]);
+  const lock = await readLockJson(project);
+  expect(Object.keys(lock).toSorted()).toEqual(["alpha", "bravo", "notes"]);
+  expect(Object.keys(lock).filter((name) => lock[name]!.disabled === true)).toEqual(["alpha"]);
+  const listed = JSON.parse((await runCli(project, "list", "--json")).stdout).skills;
+  expect(listed).toMatchObject([
+    { name: "alpha", state: "disabled" },
+    { name: "bravo", state: "installed" },
+    { name: "notes", state: "modified" },
+  ]);
 });

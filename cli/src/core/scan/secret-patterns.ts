@@ -131,7 +131,13 @@ export const maskToken = (found: string): string => `${found.slice(0, 4)}…${fo
 
 export const AUTH_HEADER_NAME = String.raw`(?:Authorization:[ \t]*(?:Bearer|Basic|Token)|X-Api-Key:)`;
 
-const AUTH_VALUE = new RegExp(String.raw`(\b${AUTH_HEADER_NAME}[ \t]*)(?!\$)[^\s"']+`, "giu");
+const AUTH_LABEL = String.raw`\b${AUTH_HEADER_NAME}[ \t]*(?!\$)`;
+
+// A value ends where the next header has one, so a header without a value does not take its label.
+const AUTH_VALUE = new RegExp(
+  String.raw`(${AUTH_LABEL})(?:(?!${AUTH_LABEL}[^\s"'])[^\s"'])+`,
+  "giu",
+);
 
 // The least data, without its whitespace, that counts as a private key.
 export const KEY_BODY_LENGTH = 64;

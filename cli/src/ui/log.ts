@@ -13,12 +13,16 @@ type LogOptions = Pick<NonNullable<Parameters<typeof p.log.info>[1]>, "output">;
 export const frameWidth = (output: Output = process.stdout): number | undefined =>
   output.isTTY && output.columns ? output.columns - GUTTER_WIDTH : undefined;
 
+// The link below a finding. The terminal wraps a longer one without a frame bar inside, so it can
+// still be opened and copied.
+const RULE_LINK = /^ *Learn more: github\.com\/osrim\/niksi\/blob\/\S+$/u;
+
 const wrapLine = (line: string, width: number): string[] => {
   if (Bun.stringWidth(line) <= width) return [line];
   const indent = /^ */u.exec(line)![0];
   const hanging = indent + HANGING_INDENT;
   const body = wrapAnsi(line.slice(indent.length), Math.max(width - hanging.length, 1), {
-    hard: true,
+    hard: !RULE_LINK.test(Bun.stripANSI(line)),
   });
   const [first = "", ...rest] = body.split("\n");
   return [indent + first, ...rest.map((part) => hanging + part)];

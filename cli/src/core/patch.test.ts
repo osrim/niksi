@@ -188,6 +188,36 @@ test("a secret under its label is masked when a line of the other side is betwee
   expect(shown(change!)).toEqual([" discord_token:", "-  none", "+  0a1b…6789"]);
 });
 
+const numberedLines = (name: number): string =>
+  Array.from({ length: 12 }, (_, i) => `file ${name} line ${i}\n`).join("");
+
+test("both names of a rename are masked, whatever they share", async () => {
+  const renames = Array.from({ length: 64 }, (_, i) => {
+    const [a, b] = [githubToken(`shared ${i}`), githubToken(`own ${i}`)];
+    const shapes: [string, string][] = [
+      [a, `${a}.${b}`],
+      [`${a}.${b}`, a],
+      [`${b}-${a}`, a],
+      [a, `dir/${b}.${a}`],
+      [`${a}.x.${b}`, `${a}.y.${b}`],
+      [`b?token=${a}`, `b?token=${a}${b}`],
+      [`b?token=${a}${b}`, `b?token=${a}`],
+      [`\t${a}`, `\t${a}.${b}`],
+    ];
+    const [old, current] = shapes[i % shapes.length]!;
+    return { i, old: `${i}/${old}`, current: `${i}/${current}`, secrets: [a, b] };
+  });
+  const patch = await read(
+    renames.map(({ i, old }) => file(old, numberedLines(i))),
+    renames.map(({ i, current }) => file(current, `${numberedLines(i)}more\n`)),
+  );
+
+  expect(patch.filter(({ from }) => from !== undefined)).toHaveLength(64);
+  const all = JSON.stringify(patch);
+  const leaked = renames.filter(({ secrets }) => secrets.some((s) => leaks(s, all).length > 0));
+  expect(new Set(leaked.map(({ i }) => i % 8))).toEqual(new Set());
+});
+
 test("a patch without a diff has no files", () => {
   expect(readPatch("", [], [])).toEqual([]);
 });

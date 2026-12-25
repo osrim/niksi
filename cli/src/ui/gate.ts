@@ -107,7 +107,8 @@ const asksAbout = (findings: Finding[], options: ReviewOptions): boolean =>
   !options.yes || stopsOn(findings, options) !== null;
 
 const howToReadMasked = (findings: Finding[], options: ReviewOptions): string => {
-  if (!asksAbout(findings, options)) return "Read the new text in the installed files.";
+  if (!asksAbout(findings, options))
+    return "Read new text in the installed files, and removed text in the source.";
   return isInteractive()
     ? `Choose ${READ_CHANGES} to read it.`
     : "Run nik update in a terminal to read it.";
@@ -121,7 +122,7 @@ const howToRead = (findings: Finding[], options: ReviewOptions): string => {
   if (!options.yes) return "Run nik update in a terminal to read the diff.";
   return options.writesReport
     ? "Read the diff in the report."
-    : "Pass --report <file> to save the diff.";
+    : "Next time, pass --report <file> to save the diff.";
 };
 
 const showSkill = (entry: Reviewable, scan: Scan, options: ReviewOptions): void => {

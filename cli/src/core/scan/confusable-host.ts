@@ -3,7 +3,7 @@ import { lineAt } from "../skill/text.ts";
 import type { Detected, Severity } from "./index.ts";
 import { codeOf } from "./invisible.ts";
 import { findLinks } from "./linkify.ts";
-import { excerpt, matchDetail } from "./redact.ts";
+import { countMark, DETAIL_LENGTH, excerpt, worded, type Mask, type Worded } from "./redact.ts";
 import { strongest } from "./severity.ts";
 import type { TextFile } from "./skill-text.ts";
 
@@ -35,7 +35,7 @@ export interface LocalLink {
 interface Hit {
   index: number;
   severity: Severity;
-  detail: string;
+  detail: (mask: Mask) => string;
   // The whole word or URL, compared between scans.
   text: string;
 }
@@ -62,14 +62,17 @@ const urlHit = (url: string, index: number): Hit | undefined => {
   for (const word of words) {
     const mixed = mixedScripts(word);
     if (mixed) {
-      const detail = `${mixed} in ${excerpt(url, URL_LENGTH)}`;
+      const detail = (mask: Mask): string => `${mixed} in ${excerpt(url, URL_LENGTH, 0, mask)}`;
       return { index, severity: "critical", detail, text: url };
     }
   }
   if (!PUNYCODE.test(host[1]!)) return undefined;
-  const detail = `punycode host ${host[1]} reads ${labels.join(".")}`;
+  const detail = (): string => `punycode host ${host[1]} reads ${labels.join(".")}`;
   return { index, severity: "info", detail, text: url };
 };
+
+const detailOf = ({ detail }: Hit, count: number): Worded =>
+  worded((mask) => [excerpt(detail(mask), DETAIL_LENGTH, 0, mask), ...countMark(count)].join(" "));
 
 // A link to a bundled file is read as plain words, not as a host.
 export const confusableHost = ({ text, isCode, isBundled }: TextFile): Detected | undefined => {
@@ -84,7 +87,7 @@ export const confusableHost = ({ text, isCode, isBundled }: TextFile): Detected 
   const words = [...text.matchAll(WORD)].flatMap(({ 0: word, index }): Hit[] => {
     if (!isCode(index) || inUrl(index)) return [];
     const mixed = mixedScripts(word);
-    return mixed ? [{ index, severity: "warn", detail: mixed, text: word }] : [];
+    return mixed ? [{ index, severity: "warn", detail: () => mixed, text: word }] : [];
   });
   const found = [...urls.flatMap((url) => urlHit(url.text, url.index) ?? []), ...words].toSorted(
     (a, b) => a.index - b.index,
@@ -94,12 +97,12 @@ export const confusableHost = ({ text, isCode, isBundled }: TextFile): Detected 
   return {
     severity: best.severity,
     line: lineAt(text, best.index),
-    detail: matchDetail(best.detail, found.length),
-    matches: found.map(({ index, severity, detail, text: matched }) => ({
-      severity,
-      line: lineAt(text, index),
-      text: matched,
-      detail: matchDetail(detail, 1),
+    ...detailOf(best, found.length),
+    matches: found.map((hit) => ({
+      severity: hit.severity,
+      line: lineAt(text, hit.index),
+      text: hit.text,
+      detail: detailOf(hit, 1).detail,
     })),
   };
 };

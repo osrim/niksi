@@ -98,6 +98,18 @@ test("a rule with no match list compares its detail in the same file", () => {
   ]);
 });
 
+const broken = (value: string) => [
+  { path: "SKILL.md", content: Buffer.from(`---\nname: "x" ${value}\n---\n`), mode: MODE_FILE },
+];
+
+test("another problem in broken YAML is new, although the detail leaves out its quote of the file", () => {
+  const { findings, unchanged } = compare(broken("one"), broken("two"));
+
+  expect(unchanged).toEqual([]);
+  expect(findings).toHaveLength(1);
+  expect(findings[0]!.detail).not.toContain("two");
+});
+
 test("two secrets that show the same mask are different matches", () => {
   const other = `${AWS_KEY.slice(0, 4)}BQNMT3KDHP4W${AWS_KEY.slice(-4)}`;
   const before = skill({ "config.sh": `key=${AWS_KEY}\n` });

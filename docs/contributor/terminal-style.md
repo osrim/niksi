@@ -81,7 +81,8 @@ Use `name: result` for one skill. Name the skill once. Put a remedy on the next 
 ```text
 grilling: enabled @ v1.2.0
 grilling: removed from custom-directory/grilling
-grilling: source no longer has skills/grilling
+grilling: source no longer has skills/grilling.
+Run nik remove grilling -p to remove it.
 grilling: v2.0.0 available, 1 day old, waits for cooldown
 ```
 
@@ -105,7 +106,7 @@ Added @ v1.3.2: alpha, bravo, charlie, delta, echo, foxtrot, golf, hotel
 - Headings, in this order when present: `Declined`, `Waiting`, `Kept your edits`, `Failed`, `Blocked`, then `Added with findings`, `Adopted with findings`, or `Updated with findings`. A heading with no skill does not print.
 - A listed skill shows its worst finding: the count at its worst severity, the rule, and the file and line. A failed skill shows the first line of its error, which also goes to stderr.
 - A blocked skill shows `Run in a terminal:` and a command with the run's scope flag. For `add`, the command has the coordinate, the skill, and the run's `--agent`, `--copy`, and `--path` flags. For `adopt`, it has the skill and the run's `--source`. For `update`, it has the skill.
-- In `update`, a skill whose source the project policy refuses shows under `Blocked` with its reason and the remedy: `Remove it with nik remove <skill> -p, or allow its source in niksi.json.` A requested skill that no longer is in its source, has no reachable upstream, or has a rewritten pinned ref shows under `Failed`.
+- In `update`, a skill whose source the project policy refuses shows under `Blocked` with its reason and the remedy: `Remove it with nik remove <skill> -p, or allow its source in niksi.json.` A requested skill that no longer is in its source, has no reachable upstream, or has a rewritten pinned ref shows under `Failed`. For a skill that its source no longer has, the line names the paths of the skills with the same name, and the commands are in the error on stderr.
 - A skill the user named that `adopt` skipped shows under `Failed` with the reason: `drift: copies differ`, or `pdf: links to <target>`.
 - A waiting skill shows its upstream label and age, as in `tdd: v2.0.0 available, 1 day old, waits for cooldown`.
 - Plain successes fold into one line of names per revision, wrapped to the terminal width. A local source has no revision label, so its line is `Added: <names>`. `update` names the revision range, as in `Updated v1.0.0 → v1.1.0: <names>`, and puts skills that moved without file changes on their own line: `Updated v1.0.0 → v1.1.0, no file changes: <names>`.

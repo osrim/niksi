@@ -1,4 +1,5 @@
 import { readLock } from "../core/install/lockfile.ts";
+import { goneSkill, removeCommand, type GoneSkill } from "../core/gone.ts";
 import { nikCommand } from "../core/shell-word.ts";
 import type { Scope } from "../core/paths.ts";
 import type { PolicyViolation } from "../core/policy.ts";
@@ -7,7 +8,6 @@ import { describeAge, describeWaiting } from "../core/source/release-age.ts";
 import { displayLabel, shortId } from "../core/source/revision.ts";
 import { otherScope, scopeFlag } from "../core/install/scope.ts";
 import {
-  type GoneVerdict,
   type MovedVerdict,
   type OutdatedVerdict,
   type UpdatableVerdict,
@@ -50,10 +50,6 @@ export const emptyScopeMessage = async (scope: Scope): Promise<string> => {
 
 export const sourceGone = (path: string): string => `source no longer has ${path || "this skill"}`;
 
-// Removal deletes files, so its command names the scope even where scopeFlag leaves it out.
-export const removeCommand = (name: string, scope: Scope): string =>
-  nikCommand("remove", [name], [scope === "global" ? "-g" : "-p"]);
-
 export const removeHint = (name: string, scope: Scope): SafeText =>
   safe`Run ${dim(removeCommand(name, scope))} to remove it.`;
 
@@ -92,9 +88,28 @@ export const warnLeftover = (name: string, path: string): void => {
   logWarn(safe`${skillName(name)}: could not remove ${tildify(path)}\nDelete it yourself.`);
 };
 
-const goneMessage = ({ skill, source }: GoneVerdict, scope: Scope): SafeText => {
-  const remedy = source.kind === "local" ? safe`\n${removeHint(skill.name, scope)}` : "";
-  return safe`${skillName(skill.name)}: ${sourceGone(skill.path)}.${remedy}`;
+export const goneReason = ({ path, replacements }: GoneSkill): SafeText => {
+  const lost = safe`${sourceGone(path)}.`;
+  if (replacements.length === 0) return lost;
+  const found = replacements.length === 1 ? "a skill" : `${replacements.length} skills`;
+  const places = joinText(replacements.map((other) => other.path || "its root"));
+  return safe`${lost} It has ${found} with the same name at ${places}.`;
+};
+
+const goneMessage = (gone: GoneSkill, scope: Scope): SafeText => {
+  const { name, remove, replacements } = gone;
+  const head = safe`${skillName(name)}: ${goneReason(gone)}`;
+  if (replacements.length === 0) return safe`${head}\n${removeHint(name, scope)}`;
+  const next = replacements.length === 1 ? "add the new one" : "add the one you want";
+  const commands = [remove, ...replacements.map(({ add }) => add)];
+  return joinText(
+    [
+      head,
+      `To switch, remove the old one, then ${next}:`,
+      ...commands.map((command) => safe`  ${dim(command)}`),
+    ],
+    "\n",
+  );
 };
 
 const reportPinned = (verdicts: UpdateVerdict[], scope: Scope): void => {
@@ -123,7 +138,7 @@ export const reportVerdicts = (
         logError(safe`${skillName(skill.name)}: no upstream. ${block(verdict.error)}`);
         break;
       case "gone":
-        logError(goneMessage(verdict, scope));
+        logError(goneMessage(goneSkill(verdict, scope), scope));
         break;
       case "rewritten":
         logError(

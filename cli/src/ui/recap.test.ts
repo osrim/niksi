@@ -278,7 +278,14 @@ test("a requested check that stopped a skill counts as failed, and skills left a
       [
         updated("alpha", "v1.0.0 → v1.1.0", " SKILL.md | 2 +-\n"),
         { kind: "unreachable", name: "lost", error: "cannot reach x\nmore", requested: true },
-        { kind: "gone", name: "dropped", requested: true },
+        {
+          kind: "gone",
+          name: "dropped",
+          path: "skills/dropped",
+          remove: "nik remove dropped -p",
+          replacements: [{ path: "ops/dropped", add: "nik add o/r ops/dropped -p" }],
+          requested: true,
+        },
         {
           kind: "rewritten",
           name: "retagged",
@@ -300,7 +307,9 @@ test("a requested check that stopped a skill counts as failed, and skills left a
   const text = output.text();
   expect(text).toContain("Failed (3)");
   expect(text).toContain("lost: no upstream: cannot reach x\n");
-  expect(text).toContain("dropped: no longer in the source");
+  expect(text).toContain(
+    "dropped: source no longer has skills/dropped. It has a skill with the same name at ops/dropped.\n",
+  );
   expect(text).toContain("retagged: pinned ref v2 was rewritten");
   for (const name of ["elsewhere", "later", "held", "fresh", "off"]) {
     expect(text).not.toContain(name);
@@ -430,7 +439,14 @@ test("for every mix of outcomes, the last line names the reason for the exit cod
     { kind: "declined", name: "bravo", findings: [] },
     { kind: "waiting", name: "charlie", to: { tag: "v2.0.0" }, age: 60 },
     { kind: "kept", name: "delta" },
-    { kind: "gone", name: "echo", requested: true },
+    {
+      kind: "gone",
+      name: "echo",
+      path: "skills/echo",
+      remove: "nik remove echo -p",
+      replacements: [],
+      requested: true,
+    },
     failed,
     blocked,
   ];

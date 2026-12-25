@@ -29,8 +29,10 @@ cli/src/
   commands/          add, adopt, install, update, remove, list, audit, disable, enable, prune, completion, scan-source
   ui/                prompts and the frame, error messages, review, gate, decisions, pager, reports, help, status, destination choices
   core/
+    add-command.ts   the destination flags of a printed nik add command
     completion/      completion spec from the registered commands, bash, zsh, and fish scripts, skill names for the helper
     config.ts        remembered scope and agent choices
+    gone.ts          the commands that remove a gone skill or switch to a namesake
     patch.ts         a Git patch by file, with secrets masked, for the review and the report
     patch-stat.ts    changed line counts by file, from the masked patch
     paths.ts         XDG roots, project root, lockfile path
@@ -41,7 +43,7 @@ cli/src/
     update-report.ts Markdown report of an update run
     usage.ts         usage error type and its remedy
     verdicts.ts      JSON entry of each verdict and the exit code of update --check
-    source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match, diffs of two sets of files, compare links
+    source/          coordinates, Git and local sources, the clone cache, discovery, listings, revisions, upstream, release age, provenance hints, content match, namesakes of a gone skill, diffs of two sets of files, compare links
     skill/           files, frontmatter, integrity, dependency mentions, Markdown map
     scan/            the skill file reader, scan rules, findings, and per-rule fixtures
     install/         scope, agents, store, target checks, links, path copies, replacement, destination, lockfile, install record, leftovers, unmanaged skills, adoption
@@ -67,6 +69,10 @@ cli/src/
 - `ui/refusal.ts` prints a `Refusal` and exits `1`.
 
 `core/skill/deps.ts` finds the mentions in skill files. It takes names, and paths where they are known, so `remove` and `disable` can use it without a listing.
+
+## Gone skills
+
+`core/source/namesakes.ts` looks for the namesakes of each gone skill while `computeVerdicts` classifies it. One finder serves a run, so all gone skills of a source share one discovery and its one fetch of `SKILL.md` files. It discovers the revision that `nik add` opens, because a namesake that `add` can't find has no command that works. `core/gone.ts` turns the verdict into commands, for the error on the screen and the update report. It drops a command that `parseCoordinate` would not read back to the same source.
 
 ## Diff of an update
 

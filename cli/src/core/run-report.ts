@@ -1,3 +1,4 @@
+import type { GoneSkill } from "./gone.ts";
 import type { FilePatch } from "./patch.ts";
 import type { Scope } from "./paths.ts";
 import type { Leftover } from "./install/leftovers.ts";
@@ -29,7 +30,7 @@ export type Blocked =
 // A check that stops a skill before selection. A requested one fails the run.
 export type StoppedCheck =
   | { kind: "unreachable"; name: string; error: string; requested: boolean }
-  | { kind: "gone"; name: string; requested: boolean }
+  | ({ kind: "gone"; requested: boolean } & GoneSkill)
   | {
       kind: "rewritten";
       name: string;

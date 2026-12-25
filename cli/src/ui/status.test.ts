@@ -25,7 +25,11 @@ import {
 const OLD = "a".repeat(40);
 const NEW = "b".repeat(40);
 
-const base = (name = "tdd", over: Partial<Revision> = {}, upstream: Partial<Revision> = {}) => ({
+const base = (
+  name = "tdd",
+  over: Partial<Revision> & { source?: string } = {},
+  upstream: Partial<Revision> = {},
+) => ({
   skill: {
     name,
     source: "r",
@@ -40,6 +44,9 @@ const base = (name = "tdd", over: Partial<Revision> = {}, upstream: Partial<Revi
   upstream: { commit: NEW, branch: "main", track: "auto" as const, ...upstream },
   ahead: 2,
 });
+
+const GITHUB = { source: "https://github.com/o/r" };
+const NONE = { paths: [] };
 
 const verdict = (kind: UpdatableVerdict["kind"]): UpdatableVerdict => ({ kind, ...base() });
 
@@ -360,7 +367,7 @@ describe("reportVerdicts", () => {
 
   test("pinned skills fold into one line above the errors", () => {
     const verdicts: UpdateVerdict[] = [
-      { kind: "gone", ...base("dropped") },
+      { kind: "gone", ...base("dropped"), namesakes: NONE },
       { kind: "pinned", ...base("alpha", { pinnedAs: "v1" }, { tag: "v2" }) },
       { kind: "pinned", ...base("bravo", { pinnedAs: "v1" }, { tag: "v2" }) },
     ];
@@ -376,17 +383,47 @@ describe("reportVerdicts", () => {
     ).toEqual([
       "●  2 pinned skills have updates: alpha, bravo. Run nik update <skill> -g to update one.",
       "■  dropped: source no longer has skills/tdd.",
+      "│  Run nik remove dropped -g to remove it.",
     ]);
   });
 
   test("a gone skill from a local source names the project scope explicitly", () => {
-    reportVerdicts([{ kind: "gone", ...base(), source: sourceFor("local:/src") }], "project");
+    reportVerdicts(
+      [{ kind: "gone", ...base(), source: sourceFor("local:/src"), namesakes: NONE }],
+      "project",
+    );
     expect(output.text()).toContain("Run nik remove tdd -p to remove it.");
   });
 
-  test("a gone skill from a Git source does not suggest remove", () => {
-    reportVerdicts([{ kind: "gone", ...base() }], "global");
-    expect(output.text()).not.toContain("nik remove");
+  test("a gone skill with one namesake names its path and the commands that switch to it", () => {
+    reportVerdicts(
+      [{ kind: "gone", ...base("tdd", GITHUB), namesakes: { paths: ["ops/tdd"] } }],
+      "project",
+    );
+    expect(output.text()).toContain(
+      [
+        "tdd: source no longer has skills/tdd. It has a skill with the same name at ops/tdd.",
+        "│  To switch, remove the old one, then add the new one:",
+        "│    nik remove tdd -p",
+        "│    nik add o/r ops/tdd -p",
+      ].join("\n"),
+    );
+  });
+
+  test("a gone skill with several namesakes gets one add command per path", () => {
+    reportVerdicts(
+      [{ kind: "gone", ...base("tdd", GITHUB), namesakes: { paths: ["", "web/tdd"] } }],
+      "global",
+    );
+    expect(output.text()).toContain(
+      [
+        "It has 2 skills with the same name at its root, web/tdd.",
+        "│  To switch, remove the old one, then add the one you want:",
+        "│    nik remove tdd -g",
+        "│    nik add o/r -g",
+        "│    nik add o/r web/tdd -g",
+      ].join("\n"),
+    );
   });
 
   test.each<{ verdict: UpdateVerdict; message: string }>([
@@ -395,11 +432,11 @@ describe("reportVerdicts", () => {
       message: "tdd: no upstream. cannot reach r",
     },
     {
-      verdict: { kind: "gone", ...base() },
-      message: "tdd: source no longer has skills/tdd.",
+      verdict: { kind: "gone", ...base(), namesakes: NONE },
+      message: "tdd: source no longer has skills/tdd.\n│  Run nik remove tdd -g to remove it.",
     },
     {
-      verdict: { kind: "gone", ...base(), source: sourceFor("local:/src") },
+      verdict: { kind: "gone", ...base(), source: sourceFor("local:/src"), namesakes: NONE },
       message: "tdd: source no longer has skills/tdd.\n│  Run nik remove tdd -g to remove it.",
     },
     {

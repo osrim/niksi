@@ -1,4 +1,5 @@
 import { scopeFlag } from "./install/scope.ts";
+import { goneSkill, type GoneSkill } from "./gone.ts";
 import type { FilePatch } from "./patch.ts";
 import { plural } from "./plural.ts";
 import { PROJECT_CONFIG_NAME } from "./project-config.ts";
@@ -146,6 +147,18 @@ const renderChange = ({ name, change, findings, unchanged = 0 }: Reported): stri
             ]),
       ];
 
+const goneReason = ({ path, remove, replacements }: GoneSkill): string => {
+  const lost = `source no longer has ${path ? code(path) : "this skill"}.`;
+  if (replacements.length === 0) return `${lost} Run ${code(remove)} to remove it.`;
+  const places = replacements.map((other) => (other.path ? code(other.path) : "its root"));
+  const adds = replacements.map(({ add }) => code(add));
+  const [found, next] =
+    replacements.length === 1
+      ? ["a skill", ""]
+      : [`${replacements.length} skills`, "one of these: "];
+  return `${lost} It has ${found} with the same name at ${places.join(", ")}. To switch, run ${code(remove)}, then ${next}${adds.join(", ")}.`;
+};
+
 const reason = (skip: NotUpdated): string => {
   switch (skip.kind) {
     case "declined":
@@ -155,7 +168,7 @@ const reason = (skip: NotUpdated): string => {
     case "not-selected":
       return "update available, not selected";
     case "gone":
-      return "no longer in the source";
+      return goneReason(skip);
     case "disabled":
       return "disabled, not checked";
     case "failed":
@@ -246,13 +259,17 @@ export const renderUpdateReport = (report: RunReport): string => {
   ].join("\n");
 };
 
-const outcomeOf = (verdict: UpdateVerdict, requested: boolean): SkillOutcome | null => {
+const outcomeOf = (
+  verdict: UpdateVerdict,
+  requested: boolean,
+  scope: RunReport["scope"],
+): SkillOutcome | null => {
   const { name } = verdict.skill;
   switch (verdict.kind) {
     case "unreachable":
       return { kind: "unreachable", name, error: verdict.error, requested };
     case "gone":
-      return { kind: "gone", name, requested };
+      return { kind: "gone", requested, ...goneSkill(verdict, scope) };
     case "rewritten":
       return {
         kind: "rewritten",
@@ -278,7 +295,7 @@ export const recordVerdicts = (
   verdicts: UpdateVerdict[],
 ): void => {
   for (const verdict of verdicts) {
-    const outcome = outcomeOf(verdict, requested.includes(verdict.skill.name));
+    const outcome = outcomeOf(verdict, requested.includes(verdict.skill.name), report.scope);
     if (outcome) report.skills.push(outcome);
   }
 };

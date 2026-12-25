@@ -2,6 +2,7 @@ import type { InstalledSkill } from "../install/destination.ts";
 import type { Revision } from "./revision.ts";
 import type { CloneOptions } from "./git.ts";
 import { sourceFor, type Source } from "./index.ts";
+import { namesakeFinder, type FindNamesakes, type Namesakes } from "./namesakes.ts";
 import { waitsForCooldown, type Cooldown } from "./release-age.ts";
 
 interface Verdict {
@@ -19,6 +20,7 @@ export interface UnreachableVerdict extends Verdict {
 
 export interface GoneVerdict extends Verdict {
   kind: "gone";
+  namesakes: Namesakes;
 }
 
 export interface RewrittenVerdict extends Verdict {
@@ -62,19 +64,21 @@ export const computeVerdicts = (
   cooldown: Cooldown,
   clone: CloneOptions = {},
 ): Promise<UpdateVerdict[]> => {
-  const names = new Set(named);
-  return Promise.all(skills.map((skill) => verdictOf(skill, names, cooldown, clone)));
+  const context = { names: new Set(named), cooldown, clone, findNamesakes: namesakeFinder() };
+  return Promise.all(skills.map((skill) => verdictOf(skill, context)));
 };
 
-const verdictOf = async (
-  skill: InstalledSkill,
-  names: Set<string>,
-  cooldown: Cooldown,
-  clone: CloneOptions,
-): Promise<UpdateVerdict> => {
-  const source = sourceFor(skill.source, undefined, clone);
+interface CheckContext {
+  names: Set<string>;
+  cooldown: Cooldown;
+  clone: CloneOptions;
+  findNamesakes: FindNamesakes;
+}
+
+const verdictOf = async (skill: InstalledSkill, context: CheckContext): Promise<UpdateVerdict> => {
+  const source = sourceFor(skill.source, undefined, context.clone);
   try {
-    return await classify(skill, source, names.has(skill.name), cooldown);
+    return await classify(skill, source, context);
   } catch (e) {
     return {
       kind: "unreachable",
@@ -96,9 +100,9 @@ const waits = ({ age }: { age?: number }, named: boolean, days: number): boolean
 const classify = async (
   skill: InstalledSkill,
   source: Source,
-  named: boolean,
-  cooldown: Cooldown,
+  { names, cooldown, findNamesakes }: CheckContext,
 ): Promise<UpdateVerdict> => {
+  const named = names.has(skill.name);
   const { revision: upstream, committedAt, ...flags } = await source.upstream(skill);
   const verdict = {
     skill,
@@ -109,7 +113,9 @@ const classify = async (
   };
   const rewritten = await rewrittenRef(skill, source);
   if (rewritten) return { kind: "rewritten", ...verdict, ...rewritten };
-  if (flags.gone) return { kind: "gone", ...verdict };
+  if (flags.gone) {
+    return { kind: "gone", ...verdict, namesakes: await findNamesakes(skill, source, upstream) };
+  }
   if (!flags.outdated && !flags.moved) return { kind: "up-to-date", ...verdict };
   if (skill.track === "pin" && !named) return { kind: "pinned", ...verdict };
   if (flags.moved) return { kind: "moved", ...verdict };

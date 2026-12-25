@@ -22,6 +22,7 @@ import { integrityOf } from "../core/skill/integrity.ts";
 import { IntegrityError } from "../core/install/store.ts";
 import { compareLink } from "../core/source/compare-link.ts";
 import type { Changes } from "../core/source/index.ts";
+import { removeCommand } from "../core/gone.ts";
 import { nikCommand } from "../core/shell-word.ts";
 import { minReleaseAge, unixNow, type Cooldown } from "../core/source/release-age.ts";
 import { policyViolations, type PolicyViolation } from "../core/policy.ts";
@@ -66,7 +67,6 @@ import {
   checkSummary,
   emptyScopeMessage,
   logSourceBlocked,
-  removeCommand,
   reportDisabled,
   reportModified,
   reportOutdated,

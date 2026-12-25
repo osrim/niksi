@@ -88,6 +88,8 @@ nik install
 
 `install` checks every file against the sha256 in the lockfile.
 
+To get the skills in every new worktree without running it yourself, [set up a Git hook](docs/commands.md#new-worktrees-and-clones).
+
 ## Commands
 
 | command                         | what it does                                                           |

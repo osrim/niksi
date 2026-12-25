@@ -271,6 +271,48 @@ Link entries install to the agents recorded in the entry. A link entry without r
 
 `install` skips disabled entries. It prints their count and names, and it names `nik enable`. It selects agents only when an enabled link entry without recorded agents exists. Its summary counts enabled entries only.
 
+### New worktrees and clones
+
+`.niksi` and the skill links stay out of Git, so a new worktree or clone has no skills until `nik install` runs. A Git hook can run it for you. Paste this once in each clone. All worktrees of a clone share its hooks:
+
+```sh
+hook="$(git rev-parse --git-path hooks/post-checkout)"
+if [ -e "$hook" ]; then
+  echo "Nothing changed: $hook already exists."
+else
+  mkdir -p "$(dirname "$hook")"
+  cat > "$hook" <<'EOF'
+#!/bin/sh
+if [ "$3" = 1 ]; then
+  (unset $(git rev-parse --local-env-vars); nik install -p) ||
+    echo "Skills may be out of date. Run: nik install" >&2
+fi
+EOF
+  chmod +x "$hook"
+fi
+```
+
+Now `git worktree add` and `git switch` install the skills of the branch you check out. `git pull` does not run this hook, so run `nik install` yourself after a pull. The `unset` keeps the Git settings of your checkout away from the repositories that `nik` fetches.
+
+If you already have a `post-checkout` shell script, add the lines from `if [ "$3" = 1 ]` to its `fi`, before any `exit`. With a hook manager, such as Husky or Lefthook, add them through the manager.
+
+> [!WARNING]
+> The hook runs without asking, and `install` does not scan. Checking out a branch installs the skills that its `niksi-lock.json` lists, and your agents can read them. Before you check out a branch you don't trust, [review its lockfile like a dependency change](lockfile.md#review), or skip the hook with `git -c core.hooksPath=/dev/null switch <branch>`.
+
+The hook never blocks a checkout. When `nik` is missing or an install fails, you see the error and the reminder to run `nik install`, and Git carries on. Skills you edited stay as they are, and count as a failed install. On a branch without `niksi-lock.json`, the hook installs and removes nothing, so skills from the previous branch stay.
+
+Git does not copy hooks into a clone. In an npm project, a `prepare` script in `package.json` gives everyone the skills on a plain `npm install`, new clones included:
+
+```json
+{
+  "scripts": {
+    "prepare": "nik install -p </dev/null || echo 'Skills may be out of date. Run: nik install'"
+  }
+}
+```
+
+It runs on `npm ci` too, also without asking, and never fails either one. `</dev/null` stops `nik` from waiting for an answer. If you already have a `prepare` script, such as `husky`, keep it first and put this one in parentheses: `husky && (nik install …)`.
+
 ## `update`
 
 ```text

@@ -1,9 +1,9 @@
-import MarkdownIt from "markdown-it";
 import { frontmatterBlock, splitFrontmatter } from "./frontmatter.ts";
+import { markdownParser } from "./markdown-parser.ts";
 import { lineOf, lineStarts } from "./text.ts";
 
 // text.ts parses without HTML. Here raw HTML must end a fence, as it does when rendered.
-const markdown = new MarkdownIt({ html: true });
+const markdown = markdownParser({ html: true });
 
 type Token = ReturnType<typeof markdown.parse>[number];
 

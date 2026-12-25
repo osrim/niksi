@@ -317,6 +317,58 @@ describe("keys", () => {
     expect(output.listenerCount("resize")).toBe(0);
   });
 
+  test("Space changes the current row only when the screen shows all of its name", async () => {
+    const random = randomFrom(7);
+    let changed = 0;
+    let refused = 0;
+    for (let round = 0; round < 400; round++) {
+      const size = { columns: random(5, 90), rows: random(2, 12) };
+      const screen = new FakeScreen(size, false);
+      Object.assign(output, size);
+      const draw = (chunk: Buffer): void => screen.write(String(chunk));
+      output.on("data", draw);
+      const twins = pathPair(random);
+      const options = [...twins, ...config.options.filter(({ disabled }) => disabled !== true)];
+      const answer = open({ options });
+
+      const query = random(0, 1) === 0 ? String(twins[0]!.label).slice(0, 3) : "";
+      await press(...query, ...Array(random(0, 3)).fill(DOWN), ...(random(0, 1) ? [ENTER] : []));
+      const before = screen.text();
+      await press(" ", ENTER);
+      const isChanged = await Promise.race([answer, new Promise(setImmediate)]);
+
+      if (Array.isArray(isChanged)) {
+        changed++;
+        const picked = options.find(({ value }) => value === isChanged[0])!;
+        expect(before.some((line) => line.startsWith("│  Se"))).toBe(true);
+        expect(currentName(before)).toStartWith(nameOf(picked));
+      } else {
+        refused++;
+        await press(CTRL_C);
+        await answer;
+      }
+      output.off("data", draw);
+    }
+    expect(changed).toBeGreaterThan(50);
+    expect(refused).toBeGreaterThan(50);
+  });
+
+  test("on a screen too small for the whole error, Space still selects a row in view", async () => {
+    const size = { columns: 24, rows: 5 };
+    const screen = new FakeScreen(size, false);
+    Object.assign(output, size);
+    output.on("data", (chunk) => screen.write(String(chunk)));
+    const answer = open();
+
+    await press(..."grill", ENTER);
+
+    expect(screen.text()).toContain("│  Search: grill▏");
+    expect(screen.text().some((line) => line.includes("❯ ◻ grill-me"))).toBe(true);
+    expect(screen.text().join("\n")).toContain("└  Select at least one");
+    await press(" ", ENTER);
+    expect(await answer).toEqual(["grill-me"]);
+  });
+
   test.each([
     ["cuts", false],
     ["wraps", true],

@@ -20,6 +20,9 @@ const commit = (ref: string, files: SkillFile[]): Buffer[] => [
   ]),
 ];
 
+// Git imports up to 100 objects through a second process, which takes longer than the diff.
+const IMPORT = ["-c", "fastimport.unpackLimit=1", "fast-import", "--quiet"];
+
 const DIFF = [
   // Git quotes a name that is not plain ASCII, whatever the user's config says.
   "-c",
@@ -48,7 +51,7 @@ const compare = async (before: SkillFile[], after: SkillFile[]): Promise<GitResu
     const created = await git(["init", "--quiet", "--bare", "--template=", repo]);
     if (created.code !== 0) return created;
     const stream = Buffer.concat([...commit("before", before), ...commit("after", after)]);
-    const imported = await inRepo(["fast-import", "--quiet"], stream);
+    const imported = await inRepo(IMPORT, stream);
     return imported.code === 0 ? await inRepo(DIFF) : imported;
   } finally {
     await rm(repo, { recursive: true, force: true });

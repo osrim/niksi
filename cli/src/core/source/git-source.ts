@@ -168,13 +168,11 @@ export class GitSource implements Source {
 
   // Both sides are what niksi installs, so a file it leaves out never shows in the diff.
   async changes(from: InstalledSkill, after: SkillFile[], _installed: string): Promise<Changes> {
-    const commit = commitOf(from);
-    // A rewritten upstream can drop the commit, and then a listing of its files is empty.
-    if ((await subtreeOid(await this.clone(), commit, from.path)) === null) {
-      return noDiff("the recorded commit is missing upstream");
-    }
     try {
-      return await diffFiles(await this.fetchFiles(commit, from.path), after);
+      const before = await this.fetchFiles(commitOf(from), from.path);
+      // A skill has at least one file, so none means that a rewritten upstream dropped the commit.
+      if (before.length === 0) return noDiff("the recorded commit is missing upstream");
+      return await diffFiles(before, after);
     } catch (error) {
       return noDiff((error as Error).message);
     }

@@ -551,6 +551,185 @@ test("update mode opens the pull request without a blocked skill and exits 3", a
   expect(result.gh).toContain("pr create");
 });
 
+const OPEN_PR = { GH_OPEN_PR: "7 https://github.com/owner/repo/pull/7" };
+
+const branches = (remote: string): Promise<string> =>
+  $`git -C ${remote} branch --format=${"%(refname:short)"}`.text();
+
+// Adds a skill from a Git source of its own to the project, and returns that source.
+const addSkillFrom = async (
+  { checkout }: GitProject,
+  skill: string,
+  placement: string[],
+): Promise<string> => {
+  const source = join(tmp, `${skill}-source`);
+  await makeSkill(source, skill, "version one\n");
+  await initRepo(source);
+  await commitAll(source, "version one");
+  const url = pathToFileURL(source).href;
+  const added = await runCli(checkout, "add", url, "--all", "-p", ...placement, "-y");
+  expect(added.exitCode).toBe(0);
+  await commitAll(checkout, `add ${skill}`);
+  await $`git -C ${checkout} push -q origin main`.quiet();
+  return source;
+};
+
+test("update mode opens the pull request without a skill whose source is gone and exits 1", async () => {
+  const project = await gitProject("update-failed", ["hello"]);
+  await rm(await addSkillFrom(project, "orphan", ["--agent", "claude"]), { recursive: true });
+  const upstream = await release(project.source, "v1.1.0", "version two\n", "hello");
+
+  const result = await runAction("update.sh", project.checkout, PR_RUN);
+
+  expect(result.exitCode).toBe(1);
+  const lock = await remoteLock(project.remote, "niksi-update");
+  expect(lock.hello?.commit).toBe(upstream);
+  expect(lock.orphan).toEqual((await remoteLock(project.remote, "main")).orphan);
+  expect(result.gh).toContain("pr create");
+  expect(result.outputs).toContain("pull-request-url=https://github.com/owner/repo/pull/8");
+  expect(result.body.split("### Not updated")[1]).toContain("`orphan`");
+});
+
+test("update mode opens the pull request without a skill whose folder holds another skill", async () => {
+  const project = await gitProject("update-nested", ["outer"], ["--copy", "--path", "out"]);
+  const inner = await addSkillFrom(project, "inner", ["--copy", "--path", "out/outer"]);
+  await release(project.source, "v1.1.0", "version two\n", "outer");
+  await release(inner, "v1.1.0", "version two\n", "inner");
+
+  const result = await runAction("update.sh", project.checkout, PR_RUN);
+
+  expect(result.exitCode).toBe(1);
+  expect(await changedOnBranch(project.remote)).toEqual([
+    "niksi-lock.json",
+    "out/outer/inner/SKILL.md",
+  ]);
+  const lock = await remoteLock(project.remote, "niksi-update");
+  expect(lock.outer).toEqual((await remoteLock(project.remote, "main")).outer);
+  expect(result.body.split("### Not updated")[1]).toContain("`outer`: write failed");
+});
+
+test("update mode keeps the open pull request when every skill failed", async () => {
+  const project = await gitProject("update-all-failed", ["hello"]);
+  await rm(project.source, { recursive: true });
+
+  const result = await runAction("update.sh", project.checkout, { ...PR_RUN, ...OPEN_PR });
+
+  expect(result.exitCode).toBe(1);
+  expect(result.summary).toContain("### Not updated");
+  expect(result.gh).not.toMatch(/pr (?:close|create|edit)/u);
+  expect(await branches(project.remote)).toBe("main\n");
+});
+
+test.each([1, 3])(
+  "update mode opens nothing when nik update exits %d without a report",
+  async (code) => {
+    const name = `update-no-report-${code}`;
+    const project = await gitProject(name, ["hello"]);
+    await release(project.source, "v1.1.0", "version two\n", "hello");
+    const fake = join(tmp, `${name}-bin`);
+    await mkdir(fake);
+    await writeFile(
+      join(fake, "nik"),
+      `#!/bin/sh\n"${join(bin, "nik")}" "$@"\n[ "$1" = update ] || exit\nrm "$RUNNER_TEMP/niksi-update-report.md"\nexit ${code}\n`,
+      { mode: 0o755 },
+    );
+
+    const result = await runAction("update.sh", project.checkout, {
+      ...PR_RUN,
+      ...OPEN_PR,
+      PATH: `${fake}:${bin}:${process.env.PATH}`,
+    });
+
+    expect(result.exitCode).toBe(code);
+    expect(result.gh).toBe("");
+    expect(await branches(project.remote)).toBe("main\n");
+  },
+);
+
+// Runs update mode while `dir` of the checkout is read-only, so a skill that writes there fails.
+const runWithReadOnly = async (
+  { checkout }: GitProject,
+  dir: string,
+  inputs: Record<string, string> = PR_RUN,
+): Promise<ActionResult> => {
+  const locked = join(checkout, dir);
+  await mkdir(locked, { recursive: true });
+  await chmod(locked, 0o555);
+  const result = await runAction("update.sh", checkout, inputs);
+  await chmod(locked, 0o755);
+  return result;
+};
+
+const COPY_TO_TWO = ["--copy", "--agent", "claude,codex"];
+
+const editLock = async (
+  { checkout }: GitProject,
+  edit: (lock: { lockfileVersion: number; skills: Record<string, object> }) => object,
+): Promise<void> => {
+  const file = join(checkout, "niksi-lock.json");
+  await writeFile(file, JSON.stringify(edit(JSON.parse(await readFile(file, "utf8")))));
+};
+
+test.each<{ what: string; placement: string[]; locked: string; version: number }>([
+  { what: "copies", placement: COPY_TO_TWO, locked: ".agents/skills", version: 1 },
+  { what: "copies", placement: COPY_TO_TWO, locked: ".agents/skills", version: 2 },
+  { what: "links", placement: ["--agent", "claude"], locked: ".niksi/skills", version: 1 },
+])(
+  "update mode keeps the open pull request when every write of $what failed and lockfile version $version is rewritten",
+  async ({ what, placement, locked, version }) => {
+    const project = await gitProject(`update-rewrite-${what}-${version}`, ["hello"], placement);
+    await editLock(project, ({ skills }) => ({
+      lockfileVersion: version,
+      skills: what === "links" ? { hello: { ...skills.hello, agents: undefined } } : skills,
+    }));
+    await commitAll(project.checkout, "compact lockfile");
+    await $`git -C ${project.checkout} push -q origin main main~1:refs/heads/niksi-update`.quiet();
+    const tip = await $`git -C ${project.remote} rev-parse niksi-update`.text();
+    const committed = await readText(join(project.checkout, "niksi-lock.json"));
+    await release(project.source, "v1.1.0", "version two\n", "hello");
+
+    const result = await runWithReadOnly(project, locked, { ...PR_RUN, ...OPEN_PR });
+
+    expect(result.exitCode).toBe(1);
+    expect(await readText(join(project.checkout, "niksi-lock.json"))).not.toBe(committed);
+    expect(result.gh).not.toMatch(/pr (?:close|create|edit)/u);
+    expect(await $`git -C ${project.remote} rev-parse niksi-update`.text()).toBe(tip);
+  },
+);
+
+test("update mode leaves out a half-written copy whose entry an earlier step changed", async () => {
+  const project = await gitProject("update-half-written", ["hello"], ["--copy", "--path", "out"]);
+  const broken = await addSkillFrom(project, "broken", COPY_TO_TWO);
+  await editLock(project, ({ skills, ...lock }) => ({
+    ...lock,
+    skills: { ...skills, broken: { ...skills.broken, root: "broken" } },
+  }));
+  await release(project.source, "v1.1.0", "version two\n", "hello");
+  await release(broken, "v1.1.0", "version two\n", "broken");
+
+  const result = await runWithReadOnly(project, ".agents/skills");
+
+  expect(result.exitCode).toBe(1);
+  expect(
+    await readText(join(project.checkout, ".claude", "skills", "broken", "SKILL.md")),
+  ).toContain("version two");
+  expect(await changedOnBranch(project.remote)).toEqual(["niksi-lock.json", "out/hello/SKILL.md"]);
+});
+
+test("update mode passes without a lockfile and closes the open pull request", async () => {
+  const project = await gitProject("update-no-lockfile", ["hello"]);
+  await $`git -C ${project.checkout} rm -q niksi-lock.json`.quiet();
+  await commitAll(project.checkout, "remove the skills");
+  await writeFile(join(project.checkout, "build.log"), "written by an earlier step\n");
+
+  const result = await runAction("update.sh", project.checkout, { ...PR_RUN, ...OPEN_PR });
+
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("Nothing to update.");
+  expect(result.gh).toContain("pr close 7 --delete-branch");
+  expect(await branches(project.remote)).toBe("main\n");
+});
+
 const SCAN_RUN = {
   INPUT_PATH: ".",
   GITHUB_SERVER_URL: "https://github.com",

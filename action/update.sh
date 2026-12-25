@@ -3,6 +3,7 @@ set -euo pipefail
 
 report="$RUNNER_TEMP/niksi-update-report.md"
 body="$RUNNER_TEMP/niksi-pull-request.md"
+before="$RUNNER_TEMP/niksi-skills-before.json"
 # GitHub drops a job summary over 1 MiB and refuses a pull request body over 65,536 characters.
 summary_limit=1000000
 body_limit=60000
@@ -59,32 +60,41 @@ push_branch() {
   git push -q --force origin "HEAD:refs/heads/$INPUT_BRANCH"
 }
 
-# Earlier steps of the job may have written or staged other files. Commit only what nik update
-# writes: update_paths holds those paths, NUL-separated so that any path survives.
-recorded_paths() {
-  nik list --project --json | jq -j '
-    (.lockfile | sub("/[^/]*$"; "")) as $root
-    | (.lockfile,
-      (.skills[] | select(.copy == true)
-        | if .copyPath == "." then "\($root)/\(.name)"
-          elif .copyPath then "\($root)/\(.copyPath)/\(.name)"
-          else .links[] end)) + "\u0000"'
+# The lockfile entry of a skill changes only when nik update landed the skill. Commit the lockfile
+# and the copies of those skills, and nothing when there are none: a failed update may have written
+# some of its copies, and earlier steps of the job other files. The paths are NUL-separated so that
+# any path survives. `nik list` adds what is on disk to each entry, so that part is not compared.
+updated_paths() {
+  nik list --project --json > "$RUNNER_TEMP/niksi-skills-after.json"
+  jq -j --slurpfile before "$before" '
+    def entry: del(.state, .modified, .agents, .links);
+    ($before[0].skills | map({key: .name, value: entry}) | from_entries) as $recorded
+    | (.lockfile | sub("/[^/]*$"; "")) as $root
+    | [.skills[] | select(entry != $recorded[.name])] as $landed
+    | if $landed == [] then empty else
+        (.lockfile,
+        ($landed[] | select(.copy == true)
+          | if .copyPath == "." then "\($root)/\(.name)"
+            elif .copyPath then "\($root)/\(.copyPath)/\(.name)"
+            else .links[] end)) + "\u0000"
+      end' "$RUNNER_TEMP/niksi-skills-after.json"
 }
 
 stage_update() {
-  local recorded=() path untracked="$RUNNER_TEMP/niksi-untracked-paths"
+  local updated=() path untracked="$RUNNER_TEMP/niksi-untracked-paths"
   update_paths=()
-  recorded_paths > "$RUNNER_TEMP/niksi-recorded-paths"
-  while IFS= read -r -d '' path; do recorded+=("$path"); done < "$RUNNER_TEMP/niksi-recorded-paths"
+  updated_paths > "$RUNNER_TEMP/niksi-updated-paths"
+  while IFS= read -r -d '' path; do updated+=("$path"); done < "$RUNNER_TEMP/niksi-updated-paths"
+  if [ "${#updated[@]}" -eq 0 ]; then return; fi
 
   # Ignored files stay out, as they did when the action staged the whole tree. A copy can hold
   # more new files than fit in one command line, so Git reads them from a file.
-  GIT_LITERAL_PATHSPECS=1 git ls-files -z --others --exclude-standard -- "${recorded[@]}" > "$untracked"
+  GIT_LITERAL_PATHSPECS=1 git ls-files -z --others --exclude-standard -- "${updated[@]}" > "$untracked"
   if [ -s "$untracked" ]; then
     GIT_LITERAL_PATHSPECS=1 git add --pathspec-from-file="$untracked" --pathspec-file-nul
   fi
 
-  for path in "${recorded[@]}"; do
+  for path in "${updated[@]}"; do
     if [ -n "$(GIT_LITERAL_PATHSPECS=1 git ls-files -- "$path")" ]; then update_paths+=("$path"); fi
   done
   if [ "${#update_paths[@]}" -gt 0 ]; then GIT_LITERAL_PATHSPECS=1 git add -u -- "${update_paths[@]}"; fi
@@ -101,7 +111,7 @@ open_pull_request() {
   if [ "${#update_paths[@]}" -eq 0 ] \
     || GIT_LITERAL_PATHSPECS=1 git diff --cached --quiet -- "${update_paths[@]}"; then
     echo "Nothing to update."
-    if [ -n "$open" ] && [ "$status" -ne 3 ]; then
+    if [ -n "$open" ] && [ "$status" -eq 0 ]; then
       gh pr close "$number" --delete-branch --comment "\`nik update\` found no update to apply, so this pull request is no longer needed. The job summary lists any skill that waits for the cooldown."
     fi
     return
@@ -120,25 +130,32 @@ open_pull_request() {
   echo "pull-request-url=$url" >> "$GITHUB_OUTPUT"
 }
 
+stop_without_pull_request() {
+  echo "::error::nik update exited $status. See https://github.com/osrim/niksi/blob/main/docs/ci.md#exit-codes"
+  exit "$status"
+}
+
 check_ref
 rm -f "$report" "$body"
 
 args=(update --project --yes --report "$report")
 if [ -n "${INPUT_SOURCE:-}" ]; then args+=(--source "$INPUT_SOURCE"); else args+=(--all); fi
+# A lockfile that nik can't read leaves the list empty, and nik update then reports the error.
+nik list --project --json > "$before" 2> /dev/null || true
 status=0
 nik "${args[@]}" || status=$?
 if [ -f "$report" ]; then
   fit_report "$summary_limit" "GitHub limits a job summary to 1 MiB, so this review is not complete. The \`report\` output of this step names the file with all of it." >> "$GITHUB_STEP_SUMMARY"
   echo "report=$report" >> "$GITHUB_OUTPUT"
+else
+  stop_without_pull_request
 fi
 
 case "$status" in
   0) ;;
+  1) echo "::error::A skill failed to update. The job summary lists each one under Not updated." ;;
   3) echo "::error::A skill needs a person. Findings need approval in a terminal with nik update <skill>, or niksi.json doesn't allow its source. The job summary lists each one under Needs a person." ;;
-  *)
-    echo "::error::nik update exited $status. See https://github.com/osrim/niksi/blob/main/docs/ci.md#exit-codes"
-    exit "$status"
-    ;;
+  *) stop_without_pull_request ;;
 esac
 if [ "$INPUT_PULL_REQUEST" = true ]; then
   use_token

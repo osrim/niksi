@@ -69,9 +69,9 @@ An upstream revision that changes a skill's files waits for a later run while it
 
 When `pull-request` is `true`, the default, the action then manages one pull request:
 
-1. It commits `niksi-lock.json` and the skill copies it records, made with `--copy`, to `branch` and force-pushes it. New copy files that `.gitignore` excludes, and other files that earlier steps of the job wrote or staged, stay out of the commit.
+1. It commits `niksi-lock.json` and the copies, made with `--copy`, of the skills that updated to `branch` and force-pushes it. New copy files that `.gitignore` excludes, and other files that earlier steps of the job wrote or staged, stay out of the commit.
 2. It opens a pull request into the branch the workflow runs on, with `title` as the title and the report as the body. If a pull request from `branch` is already open, it updates that one.
-3. When none of those files changed, it opens nothing and prints `Nothing to update.` It also closes the open pull request from `branch`, unless a skill needs a person (exit `3`).
+3. When no skill updated, it opens nothing and prints `Nothing to update.` It also closes the open pull request from `branch`, unless a skill failed (exit `1`) or needs a person (exit `3`).
 
 GitHub limits a pull request body to 65,536 characters and a job summary to 1 MiB. When the report is longer than 60,000 bytes in the body, or 1,000,000 bytes in the summary, the page leaves out what does not fit:
 
@@ -129,7 +129,11 @@ A critical finding needs a person's approval, and update mode never skips it. Th
 
 The policy in `niksi.json` blocks a skill the same way. When `policy.denyWarn` is `true`, a warn finding needs approval like a critical one. When `policy.sources` doesn't allow a skill's source, the skill stays at its recorded revision, and the report lists it under **Needs a person** with its source. Remove the skill with `nik remove`, or allow its source in `niksi.json`. See [Project configuration](configuration.md#project-configuration).
 
-When `nik update` exits `1` or `2`, the action opens no pull request and fails the step.
+### Failed skills
+
+A skill can fail to update, for example because its source is gone. It stays at its recorded revision, and the report lists it under **Not updated** with the reason. The action still opens the pull request with the skills that updated, then fails the step with exit `1`. When no skill updated, it opens nothing and leaves an open pull request and its branch as they are.
+
+When `nik update` exits `2`, or stops before it writes the report, the action opens no pull request and fails the step.
 
 ## Record edits to your own skills
 
@@ -258,7 +262,7 @@ The step exits with the code of `nik`, as listed in [commands.md](commands.md#ex
 | code | install | update | scan |
 | --- | --- | --- | --- |
 | `0` | Every enabled skill is on disk with its recorded integrity. | Every selected skill is up to date or updated. The pull request is open, updated, or closed. | No critical finding. Warn findings pass. |
-| `1` | A skill failed to restore, or a skill comes from a source that `niksi.json` doesn't allow. | A skill failed. No pull request. | `path` isn't a directory, no skills were found, a skill couldn't be read, or the `nik` binary is older than v0.5.0. |
+| `1` | A skill failed to restore, or a skill comes from a source that `niksi.json` doesn't allow. | A skill failed. The pull request still carries the other updates, and the job summary lists the failed skill under **Not updated**. Also when `nik update` stopped before it wrote the report. Then there is no pull request. | `path` isn't a directory, no skills were found, a skill couldn't be read, or the `nik` binary is older than v0.5.0. |
 | `2` | Invalid input, or an invalid `niksi.json`. | Invalid input. Also when `pull-request` is `true` and the workflow doesn't run on a branch, such as on `pull_request`, or when `branch` is the branch it runs on. | Invalid input. |
 | `3` | | Findings that need approval, or the policy in `niksi.json`, blocked a skill. The pull request still carries the other updates, even when another skill failed. The job summary lists that skill under **Not updated**. | A skill has a critical finding. |
 

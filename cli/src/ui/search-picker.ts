@@ -330,6 +330,17 @@ class SearchPrompt<T extends string> extends Prompt<T[]> {
   protected override _shouldSubmit(): boolean {
     return !this.pasting;
   }
+
+  // Clack compares its last frame line by line, but a new width may have wrapped or cut those lines.
+  forgetFrame(): void {
+    const columns = Math.max(getColumns(this.output), 1);
+    const frame: string = this["_prevFrame"];
+    const height = frame
+      .split("\n")
+      .reduce((sum, line) => sum + Math.max(Math.ceil(widthOf(recolored(line)) / columns), 1), 0);
+    this.output.write(`\r${height > 1 ? `\u001B[${height - 1}A` : ""}\u001B[J`);
+    this["_prevFrame"] = "";
+  }
 }
 
 export const searchPicker = async <T extends string>(
@@ -366,10 +377,14 @@ export const searchPicker = async <T extends string>(
     prompt.value = selection.value;
     prompt.pasting = selection.pasted !== undefined;
   });
+  const forgetFrame = (): void => prompt.forgetFrame();
+  // Before Clack's own listener, which repaints.
+  output.on("resize", forgetFrame);
   output.write(BRACKETED_PASTE_ON);
   try {
     return (await prompt.prompt()) ?? [];
   } finally {
     output.write(BRACKETED_PASTE_OFF);
+    output.off("resize", forgetFrame);
   }
 };

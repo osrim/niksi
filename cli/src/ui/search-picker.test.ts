@@ -34,6 +34,71 @@ const config: SearchPickerConfig = {
   ],
 };
 
+// What a terminal shows, for the control codes that Clack and the picker write.
+class FakeScreen {
+  private lines = [""];
+  private row = 0;
+  private column = 0;
+
+  constructor(
+    private size: { columns: number; rows: number },
+    private readonly reflows: boolean,
+  ) {}
+
+  text(): string[] {
+    return this.lines.slice(-this.size.rows).map((line) => line.trimEnd());
+  }
+
+  resize(size: { columns: number; rows: number }): void {
+    const fit = (line: string): string[] =>
+      this.reflows
+        ? (line.trimEnd().match(new RegExp(`.{1,${size.columns}}`, "gu")) ?? [""])
+        : [line.slice(0, size.columns)];
+    const above = this.lines.slice(0, this.row).flatMap(fit);
+    this.lines = [...above, ...this.lines.slice(this.row).flatMap(fit)];
+    this.row = above.length;
+    this.size = size;
+  }
+
+  write(text: string): void {
+    // oxlint-disable-next-line no-control-regex -- it reads terminal control codes.
+    for (const [part, count, code] of text.matchAll(/\u001B\[([?\d;]*)([A-Za-z])|[^]/gu)) {
+      if (code === undefined) this.put(part);
+      else this.control(code, count === "" ? 1 : Number(count));
+    }
+  }
+
+  private control(code: string, count: number): void {
+    const top = Math.max(this.lines.length - this.size.rows, 0);
+    if (code === "A") this.row = Math.max(this.row - count, top);
+    if (code === "B") this.row = Math.min(this.row + count, this.lines.length - 1);
+    if (code === "C") this.column += count;
+    if (code === "D") this.column = Math.max(this.column - count, 0);
+    if (code === "G") this.column = 0;
+    if (code === "K") this.lines[this.row] = "";
+    if (code === "J") {
+      this.lines.length = this.row + 1;
+      this.lines[this.row] = this.lines[this.row]!.slice(0, this.column);
+    }
+  }
+
+  private put(char: string): void {
+    if (char === "\r") {
+      this.column = 0;
+      return;
+    }
+    if (char === "\n" || this.column === this.size.columns) {
+      this.row++;
+      this.column = 0;
+      this.lines[this.row] ??= "";
+      if (char === "\n") return;
+    }
+    const line = this.lines[this.row]!.padEnd(this.column);
+    this.lines[this.row] = line.slice(0, this.column) + char + line.slice(this.column + 1);
+    this.column++;
+  }
+}
+
 describe("keys", () => {
   let input: PassThrough;
   let output: PassThrough & { columns: number; rows: number };
@@ -199,6 +264,47 @@ describe("keys", () => {
       await answer;
       expect(written.split("\u001B[?2004l")).toHaveLength(2);
     }
+    expect(output.listenerCount("resize")).toBe(0);
+  });
+
+  test.each([
+    ["cuts", false],
+    ["wraps", true],
+  ])("after a resize, a terminal that %s long lines shows the whole picker", async (_, reflows) => {
+    const screen = new FakeScreen({ columns: 80, rows: 24 }, reflows);
+    output.on("data", (chunk) => screen.write(String(chunk)));
+    const resize = async (columns: number): Promise<void> => {
+      Object.assign(output, { columns });
+      screen.resize({ columns, rows: 24 });
+      output.emit("resize");
+      await new Promise(setImmediate);
+    };
+    screen.write(`${"above\n".repeat(6)}`);
+    const hint = LONG.slice(0, 60);
+    const names = ["grill-me", "grill-docs", "grilling"];
+    const options = names.map((name) => ({ value: name, label: name, hint }));
+    const answer = open({ options });
+    const shown = (focused: string): void => {
+      const text = screen.text();
+      expect(text.filter((line) => line.includes("Search:"))).toEqual(["│  Search: grill▏"]);
+      expect(text.filter((line) => line.includes("◻"))).toHaveLength(3);
+      expect(text.some((line) => line.includes(`❯ ◻ ${focused}`))).toBe(true);
+      expect(text.filter((line) => line.includes("3 of 3 match"))).toHaveLength(1);
+      if (reflows) expect(text.filter((line) => line === "above")).toHaveLength(6);
+    };
+
+    await press(..."grill");
+    await resize(55);
+    shown("grill-me");
+    await press(DOWN);
+    shown("grill-docs");
+    await resize(80);
+    shown("grill-docs");
+    await press(DOWN);
+    shown("grilling");
+
+    await press(CTRL_C);
+    await answer;
   });
 
   test("the initial values start selected", async () => {

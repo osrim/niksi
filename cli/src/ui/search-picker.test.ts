@@ -15,6 +15,8 @@ const CTRL_A = "\u0001";
 const CTRL_C = "\u0003";
 const BACKSPACE = "\u007F";
 
+const pasteOf = (text: string): string => `\u001B[200~${text}\u001B[201~`;
+
 const LONG =
   "Turns a rough idea into a plan, a design, and a list of small steps, then keeps a glossary.";
 
@@ -167,6 +169,36 @@ describe("keys", () => {
     const answer = open({ required: false });
     await press(..."grilling", " ", CTRL_A, ENTER);
     expect(await answer).toEqual([]);
+  });
+
+  test("a paste is one piece of search text: its spaces select nothing, its line breaks submit nothing", async () => {
+    const answer = open({ initialValues: ["tdd"] });
+
+    const shown = await press(...pasteOf("  write the\r\n"));
+    expect(shown).toContain("Search: write the▏");
+    expect(shown).toContain("1 of 6 matches • 1 selected");
+    expect(await press(...pasteOf(" test\n"))).toContain("Search: write the test▏");
+    await press(ENTER);
+    expect(await answer).toEqual(["tdd"]);
+  });
+
+  test("a paste that spells a key name only searches", async () => {
+    const answer = open();
+    expect(await press(pasteOf("escape"))).toContain("Search: escape▏");
+    await press(CTRL_C);
+    expect(isCancel(await answer)).toBe(true);
+  });
+
+  test("the terminal marks pastes only while the prompt is open", async () => {
+    for (const key of [CTRL_C, ENTER]) {
+      written = "";
+      const answer = open({ initialValues: ["tdd"] });
+      expect(written.split("\u001B[?2004h")).toHaveLength(2);
+      expect(written).not.toContain("\u001B[?2004l");
+      input.write(key);
+      await answer;
+      expect(written.split("\u001B[?2004l")).toHaveLength(2);
+    }
   });
 
   test("the initial values start selected", async () => {

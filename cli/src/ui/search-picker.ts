@@ -12,6 +12,7 @@ import {
   green,
   holdsControl,
   joinText,
+  oneLine,
   orange,
   pad,
   recolored,
@@ -54,6 +55,8 @@ export interface SearchView<T extends string = string> {
 const MARKER = p.unicodeOr("❯", ">");
 const CARET = p.unicodeOr("▏", "_");
 const SEARCH = "Search: ";
+const BRACKETED_PASTE_ON = "\u001B[?2004h";
+const BRACKETED_PASTE_OFF = "\u001B[?2004l";
 const FULL_WIDTH_SPACE = "\u3000";
 // The first one that fits the width shows.
 const HINTS = [
@@ -84,7 +87,10 @@ const matching = <T extends string>(options: Choice<T>[], query: string): Choice
 const selectable = <T extends string>(options: Choice<T>[]): T[] =>
   options.filter(({ disabled }) => disabled !== true).map(({ value }) => value);
 
-type Selection<T extends string> = Pick<SearchView<T>, "query" | "focused" | "value">;
+interface Selection<T extends string> extends Pick<SearchView<T>, "query" | "focused" | "value"> {
+  // The text so far of a paste that has not ended.
+  pasted?: string | undefined;
+}
 
 const filtered = <T extends string>(
   options: Choice<T>[],
@@ -103,7 +109,16 @@ const afterKey = <T extends string>(
   char: string | undefined,
   key: Key,
 ): Selection<T> => {
-  const { query, focused, value } = view;
+  const { query, focused, value, pasted } = view;
+  if (key.name === "paste-start") return { ...view, pasted: "" };
+  if (key.name === "paste-end") {
+    const typed = oneLine(query + (pasted ?? "")) ?? "";
+    return { ...filtered(options, view, typed), pasted: undefined };
+  }
+  if (pasted !== undefined) {
+    const text = (char ?? "").replace(/\s/u, " ");
+    return holdsControl(text) ? view : { ...view, pasted: pasted + text };
+  }
   const offered = selectable(matching(options, query));
   if (key.name === "up" || key.name === "down") {
     const step = key.name === "up" ? -1 : 1;
@@ -309,6 +324,14 @@ export const renderSearchPicker = <T extends string>(
   return [...header, ...framed(picks)].join("\n");
 };
 
+class SearchPrompt<T extends string> extends Prompt<T[]> {
+  pasting = false;
+
+  protected override _shouldSubmit(): boolean {
+    return !this.pasting;
+  }
+}
+
 export const searchPicker = async <T extends string>(
   config: SearchPickerConfig<T>,
   streams: { input?: Readable; output?: Writable } = {},
@@ -320,7 +343,7 @@ export const searchPicker = async <T extends string>(
     focused: selectable(options)[0],
     value: initialValues,
   };
-  const prompt = new Prompt<T[]>(
+  const prompt = new SearchPrompt<T>(
     {
       ...streams,
       validate: (value) =>
@@ -341,6 +364,12 @@ export const searchPicker = async <T extends string>(
   prompt.on("key", (char, key) => {
     selection = afterKey(options, selection, char, key);
     prompt.value = selection.value;
+    prompt.pasting = selection.pasted !== undefined;
   });
-  return (await prompt.prompt()) ?? [];
+  output.write(BRACKETED_PASTE_ON);
+  try {
+    return (await prompt.prompt()) ?? [];
+  } finally {
+    output.write(BRACKETED_PASTE_OFF);
+  }
 };

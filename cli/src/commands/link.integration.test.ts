@@ -277,6 +277,40 @@ test.each([
   },
 );
 
+test("a paste in the add picker only searches, also with a space and a line break in it", async () => {
+  const root = await project("search-paste");
+  await describedSkills(root, { "code-review": "Reads a diff.", "code-search": "Finds code." });
+  const args = ["add", "./skills", "-p", "--agent", "claude", "--yes"];
+  const paste = "\u001B[200~code search\r\u001B[201~";
+
+  const left = await runTerminal(
+    root,
+    [
+      { on: "Select skills to add", send: paste },
+      { on: "Search: code search", send: "\u0003" },
+    ],
+    ...args,
+  );
+  expect(left.exitCode).toBe(130);
+  expect(left.stdout).toContain("0 of 2 match • 0 selected");
+  expect(left.stdout).toContain("\u001B[?2004h");
+  expect(left.stdout.lastIndexOf("\u001B[?2004l")).toBeGreaterThan(
+    left.stdout.lastIndexOf("\u001B[?2004h"),
+  );
+  expect(existsSync(join(root, "niksi-lock.json"))).toBe(false);
+
+  const added = await runTerminal(
+    root,
+    [
+      { on: "Select skills to add", send: paste.replace(" ", "-") },
+      { on: "Search: code-search", send: " \r" },
+    ],
+    ...args,
+  );
+  expect(added.exitCode).toBe(0);
+  expect(Object.keys(await readSkills(root))).toEqual(["code-search"]);
+});
+
 test("add names a local directory in full, also when its name ends in .git", async () => {
   const root = await project("dot-git");
   await makeSkill(join(root, "tools.git"), "alpha");

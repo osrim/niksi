@@ -184,3 +184,23 @@ test.each(["remove", "update", "disable", "enable"])(
     expect(refused.stderr).toContain("Installed: here");
   },
 );
+
+test.each(["remove", "update", "disable", "enable"])(
+  "%s guesses a misspelled name and does not act on the guess",
+  async (command) => {
+    const fixture = await setup(`typo-${command}`, "-p", []);
+    const { project, runCli } = fixture;
+    if (command === "enable") {
+      expect((await runCli(project, "disable", "here", "-y")).exitCode).toBe(0);
+    }
+    const before = await readFile(lockFile(fixture, "-p"), "utf8");
+
+    const refused = await runCli(project, command, "heer", "-p", "-y");
+
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr).toContain("Did you mean here?");
+    expect(refused.stderr).not.toContain("Installed:");
+    expect(await readFile(lockFile(fixture, "-p"), "utf8")).toBe(before);
+    expect(existsSync(join(project, ".claude", "skills", "here"))).toBe(command !== "enable");
+  },
+);

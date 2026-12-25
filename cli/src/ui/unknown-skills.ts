@@ -5,11 +5,12 @@ import { otherScope } from "../core/install/scope.ts";
 import { findUnmanaged } from "../core/install/unmanaged.ts";
 import { tildify, type Scope } from "../core/paths.ts";
 import { nikCommand } from "../core/shell-word.ts";
+import { nearest } from "../core/suggest.ts";
 import { lockfileProblem } from "./errors.ts";
 import { fail } from "./prompt.ts";
 import { block, joinText, safe, skillName, type SafeText } from "./style.ts";
 
-type RecordedCommand = "remove" | "update" | "disable" | "enable";
+export type RecordedCommand = "remove" | "update" | "disable" | "enable";
 
 export interface UnknownSkills {
   command: RecordedCommand;
@@ -123,6 +124,18 @@ const untrackedFolders = async (typed: string[], lock: Lockfile, scope: Scope): 
   return { lines, explained: found.map(({ name }) => name) };
 };
 
+// A source gets no guess, because `hand/off` is not a misspelled skill name.
+const suggestions = (typed: string[], installed: string[]): SafeText[] => {
+  const guesses = typed.map((arg) => (arg.includes("/") ? undefined : nearest(arg, installed)));
+  const known = [...new Set(guesses.filter((guess) => guess !== undefined))];
+  const lines: SafeText[] = [];
+  if (known.length > 0) lines.push(safe`Did you mean ${names(known)}?`);
+  if (guesses.includes(undefined)) {
+    lines.push(safe`Installed: ${installed.length === 0 ? "none" : names(installed)}`);
+  }
+  return lines;
+};
+
 const readProblem = (error: unknown): SafeText =>
   error instanceof LockfileError
     ? lockfileProblem(error, tildify(error.file))
@@ -150,9 +163,12 @@ export const unknownSkillsMessage = async (unknown: UnknownSkills): Promise<Safe
     await add(untrackedFolders(rest, otherLock, other));
   }
 
-  if (typed.some((name) => !explained.has(name))) {
-    lines.push(safe`Installed: ${installed.length === 0 ? "none" : names(installed)}`);
-  }
+  lines.push(
+    ...suggestions(
+      typed.filter((name) => !explained.has(name)),
+      installed,
+    ),
+  );
   if (!readable) lines.push(safe`Could not check ${other} scope: ${otherLock}`);
   return joinText(lines, "\n");
 };

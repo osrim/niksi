@@ -56,6 +56,41 @@ test("a name found nowhere lists what is installed", async () => {
   ]);
 });
 
+const INSTALLED = ["alpha", "bravo", "handoff"];
+
+test("a near name replaces the list, and a name with no near one still gets it", async () => {
+  expect(await lines({ typed: ["handof"], installed: INSTALLED })).toEqual([
+    "Not installed (project): handof",
+    "Did you mean handoff?",
+  ]);
+  expect(await lines({ typed: ["handof", "alhpa", "hndoff"], installed: INSTALLED })).toEqual([
+    "Not installed (project): handof, alhpa, hndoff",
+    "Did you mean handoff, alpha?",
+  ]);
+  expect(await lines({ typed: ["handof", "nope"], installed: INSTALLED })).toEqual([
+    "Not installed (project): handof, nope",
+    "Did you mean handoff?",
+    "Installed: alpha, bravo, handoff",
+  ]);
+});
+
+test("a name found elsewhere gets no guess", async () => {
+  await globalLock(recordedLock("https://github.com/o/r", "handof"));
+
+  expect(await lines({ typed: ["handof"], installed: INSTALLED })).toEqual([
+    "Not installed (project): handof",
+    "handof is installed in global scope.",
+    "Run `nik remove handof -g`.",
+  ]);
+});
+
+test("a source that is spelled like a name gets no guess", async () => {
+  expect(await lines({ typed: ["hand/off", "./handoff"], installed: INSTALLED })).toEqual([
+    "Not installed (project): hand/off, ./handoff",
+    "Installed: alpha, bravo, handoff",
+  ]);
+});
+
 test("one command covers every name in the other scope, and the list helps with the rest", async () => {
   await globalLock(recordedLock("https://github.com/o/r", "tidy", "-dash"));
 

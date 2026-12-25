@@ -34,7 +34,7 @@ cli/src/
     paths.ts         XDG roots, project root, lockfile path
     policy.ts        lockfile entries and sources checked against the project policy
     project-config.ts niksi.json: project cooldown and project policy, read in project scope only
-    suggest.ts       command and option typo suggestions
+    suggest.ts       typo suggestions
     update-check.ts  latest release version check
     update-report.ts Markdown report of an update run
     usage.ts         usage error type and its remedy
@@ -124,7 +124,7 @@ Every command that writes goes through `ui/flow.ts`, which exports `fetchSkillFi
 
 `adopt` does not use `applySkill`. `core/install/unmanaged.ts` finds skill directories in agent skills directories that the lockfile does not record. `core/source/provenance.ts` reads where `gh skill` and `npx skills` say a skill came from, and `core/source/match.ts` compares the files with the past contents of that source from `Source.history`. `adoptSkill` in `core/install/adopt.ts` records an agent copy entry for the directories on disk. It writes a file only to replace the `SKILL.md` of a `gh skill` copy.
 
-`ui/unknown-skills.ts` words the refusal of a name that the scope does not have, for `remove`, `update`, `disable`, and `enable`. It looks in the lockfile of the other scope and for untracked folders in both. A lookup that fails never replaces the refusal.
+`ui/unknown-skills.ts` words the refusal of a name that the scope does not have, for `remove`, `update`, `disable`, and `enable`. It looks in the lockfile of the other scope and for untracked folders in both. A name found in neither gets the nearest installed name as a guess, or the list of installed skills. A lookup that fails never replaces the refusal.
 
 `core/install/install-record.ts` owns `installed/<skill>.json`, the record of what niksi last wrote in this checkout. `applySkill` and `adoptSkill` record a skill, and `removeInstalledSkill` forgets it, or `endProofs` when `remove` keeps the files, so every command that writes keeps the record true. Each skill has its own file, so parallel runs need no lock.
 

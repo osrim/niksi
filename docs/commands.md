@@ -770,7 +770,14 @@ my-notes is in .claude/skills/my-notes, but niksi does not track it.
 Run `nik adopt my-notes -p` to track it.
 ```
 
-For any other name, the message lists the installed skills. When `niksi` cannot read the lockfile of the other scope, the last line says so.
+If the name is close to an installed one, the message suggests that one. `niksi` never acts on the suggestion:
+
+```text
+Not installed (project): handof
+Did you mean handoff?
+```
+
+For any other name or source, the message lists the installed skills. When `niksi` cannot read the lockfile of the other scope, the last line says so.
 
 ## Non-interactive use
 

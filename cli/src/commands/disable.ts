@@ -1,12 +1,11 @@
+import { nikCommand } from "../core/shell-word.ts";
 import { loadLock, recordLinkAgents, splitDisabled } from "../core/install/lockfile.ts";
-import { canGo, foldersOf, innermostFirst, type Verdict } from "../core/install/can-go.ts";
+import { innermostFirst, inspectAll, lookAgain, type Verdict } from "../core/install/can-go.ts";
 import {
-  editedSkills,
   installedSkills,
   occupiedLocationAgents,
   locationsOf,
   removeInstalledSkill,
-  type InstalledSkill,
 } from "../core/install/destination.ts";
 import { displayPath } from "../core/install/link.ts";
 import { resolveScope, type ScopeOptions } from "../core/install/scope.ts";
@@ -17,7 +16,7 @@ import type { CommandHelp } from "../ui/help.ts";
 import { selectRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { intro, outro, noteInFrame } from "../ui/prompt.ts";
-import { emptyScopeMessage, removeCommand, reportModified } from "../ui/status.ts";
+import { changedError, emptyScopeMessage, removeCommand, reportModified } from "../ui/status.ts";
 import { joinText, safe, skillName } from "../ui/style.ts";
 
 export const help: CommandHelp = {
@@ -67,15 +66,13 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
 
   const agents = new Set(names.flatMap((name) => occupiedLocationAgents(locations.get(name)!)));
   await refuseUnsafeSkillsDirs(scope, agents);
-  const verdictOn = async (skill: InstalledSkill): Promise<Verdict> =>
-    canGo(skill, { scope, folders: await foldersOf(skill, scope) });
-  const going: InstalledSkill[] = [];
-  for (const skill of skills.filter(({ name }) => names.includes(name))) {
-    if ((await verdictOn(skill)).kind === "goes") going.push(skill);
-  }
-  const edited = await editedSkills(going, scope, { strict: true });
-  if (edited.size > 0) {
-    reportModified([...edited], "Disabling discards those edits and cannot be undone.");
+  const chosen = skills.filter(({ name }) => names.includes(name));
+  const seen = await inspectAll(chosen, scope, []);
+  const edited = [...seen].flatMap(([name, look]) =>
+    "verdict" in look && look.verdict.kind === "goes" && look.edited ? [name] : [],
+  );
+  if (edited.length > 0) {
+    reportModified(edited, "Disabling discards those edits and cannot be undone.");
   }
   await noteReferrers(skills, names);
 
@@ -89,16 +86,18 @@ export const run = async (args: string[], options: DisableOptions): Promise<void
     return;
   }
 
-  const items = await innermostFirst(names, (name) =>
-    foldersOf({ name, ...loaded.lock.skills[name]! }, scope),
-  );
   await landAndClose({
-    items,
-    name: (name) => name,
-    apply: async (name) => {
+    items: await innermostFirst(chosen, scope),
+    name: ({ name }) => name,
+    apply: async (skill) => {
+      const { name } = skill;
       const location = locations.get(name)!;
       const entry = loaded.lock.skills[name]!;
-      const verdict = await verdictOn({ name, ...entry });
+      const verdict = await lookAgain(skill, scope, { seen: seen.get(name)! });
+      if (verdict.kind === "changed") {
+        const flag = scope === "global" ? "-g" : "-p";
+        throw changedError(nikCommand("disable", [name], [flag]));
+      }
       if (verdict.kind !== "goes") {
         throw new Error(
           `${whyNot(verdict)}\nRun \`${removeCommand(name, scope)}\` to stop tracking it and keep the files, or keep it enabled.`,

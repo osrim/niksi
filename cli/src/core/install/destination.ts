@@ -19,9 +19,9 @@ import { placementOf, type LockEntry, type Lockfile } from "./lockfile.ts";
 import type { Scope } from "../paths.ts";
 import { pathCopyDisplay, pathCopyState, pathCopyTarget, removePathCopy } from "./path-copy.ts";
 import { realpathOrNearest } from "./target.ts";
-import { holdsOnly, integrityOfDir } from "../skill/integrity.ts";
+import { integrityOfDir } from "../skill/integrity.ts";
 import { coordinateFor, LOCAL_PREFIX } from "../source/index.ts";
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 export type InstalledSkill = LockEntry & { name: string };
@@ -128,21 +128,11 @@ export const lackingAgents = async (
   chosen: AgentId[],
 ): Promise<AgentId[]> => (await shortfallOf(skill, scope, chosen)).agents;
 
-// `strict` also counts what integrity skips, such as a `.git`, because a deletion takes it along.
-const differingPaths = async (
-  skill: InstalledSkill,
-  scope: Scope,
-  strict = false,
-): Promise<string[]> => {
+const differingPaths = async (skill: InstalledSkill, scope: Scope): Promise<string[]> => {
   if (skill.disabled === true) return [];
   const paths: string[] = [];
   for (const path of await recordedPaths(skill, scope)) {
-    if (!existsSync(path)) continue;
-    const isSame =
-      strict && lstatSync(path).isDirectory()
-        ? await holdsOnly(path, skill.integrity)
-        : (await integrityOfDir(path)) === skill.integrity;
-    if (!isSame) paths.push(path);
+    if (existsSync(path) && (await integrityOfDir(path)) !== skill.integrity) paths.push(path);
   }
   return paths;
 };
@@ -160,14 +150,10 @@ export const modifiedSkills = (skills: InstalledSkill[], scope: Scope): Promise<
 
 // Modified skills with a directory that niksi can't prove it wrote as it is, so replacing it can
 // lose edits.
-export const editedSkills = (
-  skills: InstalledSkill[],
-  scope: Scope,
-  { strict = false } = {},
-): Promise<Set<string>> =>
+export const editedSkills = (skills: InstalledSkill[], scope: Scope): Promise<Set<string>> =>
   namesWhere(skills, async (skill) => {
     const recorded = await recordOf(scope, skill.name);
-    for (const path of await differingPaths(skill, scope, strict)) {
+    for (const path of await differingPaths(skill, scope)) {
       if ((await directoryState(scope, recorded, path)) !== "unchanged") return true;
     }
     return false;

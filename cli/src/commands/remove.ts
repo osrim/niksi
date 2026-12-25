@@ -1,7 +1,13 @@
 import { loadLock } from "../core/install/lockfile.ts";
-import { canGo, foldersOf, innermostFirst, type Verdict } from "../core/install/can-go.ts";
 import {
-  editedSkills,
+  foldersOf,
+  innermostFirst,
+  inspectAll,
+  lookAgain,
+  type Inspection,
+  type Verdict,
+} from "../core/install/can-go.ts";
+import {
   installedSkills,
   occupiedLocationAgents,
   locationDisplayPath,
@@ -22,7 +28,7 @@ import { pickRecorded } from "../ui/pick.ts";
 import { refuseUnsafeSkillsDirs } from "../ui/destination.ts";
 import { askSelect, fail, intro, outro, noteInFrame, requireTTY } from "../ui/prompt.ts";
 import { logInfo, logWarn } from "../ui/report.ts";
-import { emptyScopeMessage, removeCommand, reportModified } from "../ui/status.ts";
+import { changedError, emptyScopeMessage, removeCommand, reportModified } from "../ui/status.ts";
 import { joinText, safe, skillName, type Printable, type SafeText } from "../ui/style.ts";
 
 export const help: CommandHelp = {
@@ -104,6 +110,8 @@ interface Decision {
   // Only copies that the user chose to delete, and to keep.
   purged: string[];
   spared: string[];
+  // What the user was told. Nothing more than that is deleted.
+  seen: Map<string, Inspection>;
 }
 
 // Asks once about the only copies, then once about the rest. Undefined when nothing may go.
@@ -113,40 +121,48 @@ const decide = async (
   scope: Scope,
   { yes, purge = false }: RemoveOptions,
 ): Promise<Decision | undefined> => {
-  const decision: Decision = { selected: [], purged: purge ? selection : [], spared: [] };
   await noteReferrers(skills, selection);
   const chosen = skills.filter(({ name }) => selection.includes(name));
-  const edited = await editedSkills(chosen, scope, { strict: true });
-  const verdicts = new Map<string, Verdict>();
-  for (const skill of chosen) {
-    verdicts.set(skill.name, await canGo(skill, { scope, folders: await foldersOf(skill, scope) }));
-  }
-  const copies = [...verdicts].flatMap(([name, verdict]) =>
-    verdict.kind === "only-copy" ? [{ name, ...verdict }] : [],
-  );
+  const seen = await inspectAll(chosen, scope, purge ? selection : []);
+  const decision: Decision = { selected: [], purged: purge ? selection : [], spared: [], seen };
+  const lookAt = (name: string): Extract<Inspection, { verdict: Verdict }> | undefined => {
+    const look = decision.seen.get(name)!;
+    return "error" in look ? undefined : look;
+  };
+  const isEdited = (name: string): boolean => lookAt(name)?.edited === true;
+  const copies = selection.flatMap((name) => {
+    const look = lookAt(name);
+    return look?.onlyCopy ? [{ name, folders: look.folders }] : [];
+  });
   const sole = purge ? [] : copies.map(({ name }) => name);
   if (purge && copies.length > 0) {
     warnOnlyCopies(copies, safe`\n--purge deletes the files and cannot be undone.`);
   }
   if (sole.length > 0) {
-    const editedCopies = sole.filter((name) => edited.has(name));
-    const answer = yes ? "keep" : await askOnlyCopies(copies, editedCopies, scope);
+    const answer = yes ? "keep" : await askOnlyCopies(copies, sole.filter(isEdited), scope);
     if (answer === "cancel") return undefined;
     decision[answer === "keep" ? "spared" : "purged"] = sole;
     decision.selected = sole;
+    if (answer === "delete") {
+      const next = await inspectAll(chosen, scope, sole);
+      // The question named the edits of the first look, not the ones saved since.
+      for (const name of sole) {
+        const look = next.get(name)!;
+        if ("edited" in look) look.edited = isEdited(name);
+      }
+      decision.seen = next;
+    }
   }
   const rest = selection.filter((name) => !sole.includes(name));
   if (rest.length === 0) return decision;
 
-  const discarded = rest.filter(
-    (name) => edited.has(name) && verdicts.get(name)!.kind !== "holds-skill",
-  );
+  const discarded = rest.filter((name) => lookAt(name)?.verdict.kind === "goes" && isEdited(name));
   if (discarded.length > 0) {
     reportModified(discarded, "Removing discards those edits and cannot be undone.");
   }
   for (const name of yes || purge ? [] : rest) {
-    const verdict = verdicts.get(name)!;
-    if (verdict.kind === "holds-skill") {
+    const verdict = lookAt(name)?.verdict;
+    if (verdict?.kind === "holds-skill") {
       logInfo(safe`${skillName(name)}: its files stay in ${keptText(verdict)}`);
     }
   }
@@ -201,23 +217,25 @@ export const run = async (args: string[], options: RemoveOptions): Promise<void>
     return;
   }
 
-  const skillNamed = (name: string): InstalledSkill => skills.find((one) => one.name === name)!;
-  const items = await innermostFirst(decision.selected, (name) =>
-    foldersOf(skillNamed(name), scope),
+  const items = await innermostFirst(
+    skills.filter(({ name }) => decision.selected.includes(name)),
+    scope,
   );
   await landAndClose({
     items,
-    name: (name) => name,
-    apply: async (name) => {
+    name: ({ name }) => name,
+    apply: async (skill) => {
+      const { name } = skill;
       const location = locations.get(name)!;
-      const skill = skillNamed(name);
+      const purged = decision.purged.includes(name);
+      const seen = decision.seen.get(name)!;
       const folders = await foldersOf(skill, scope);
-      const replaceable = decision.purged.includes(name);
-      const verdict: Verdict =
+      const verdict =
         decision.spared.includes(name) && folders.length > 0
-          ? { kind: "only-copy", folders }
-          : await canGo(skill, { scope, folders, replaceable });
-      if (verdict.kind === "holds-skill" && replaceable) {
+          ? ({ kind: "only-copy", folders } as const)
+          : await lookAgain(skill, scope, { seen, purged });
+      if (verdict.kind === "changed") throw changedError(removeCommand(name, scope));
+      if (verdict.kind === "holds-skill" && purged) {
         throw new Error(
           `not removed, because another skill lies in ${displayPath(verdict.inside)}.\nRun \`${removeCommand(name, scope)}\` to stop tracking it and keep the files.`,
         );

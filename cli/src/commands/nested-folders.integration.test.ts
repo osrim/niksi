@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, renameSync } from "node:fs";
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import {
   appendFile,
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -542,3 +543,237 @@ test("the question about an only copy says that it was edited", async () => {
   expect(stdout).toContain("You edited my-notes since install.");
   expect(await text(notes)).toEndWith(MINE);
 });
+
+test.each(["remove", "disable"])(
+  "%s warns about a parent's own edits, and leaves the selected child in it aside",
+  async (command) => {
+    for (const mine of [true, false]) {
+      const { project, source } = await setup(`aside-${command}-${mine}`);
+      await succeed(project, "add", source, "zparent", ...LINK);
+      await succeed(project, "add", source, "achild", "-p", "--copy", "--path", PARENT, "-y");
+      const folder = join(project, ".niksi", "skills", "zparent");
+      if (mine) await writeFile(join(folder, "private.txt"), MINE);
+      const question = command === "remove" ? "Remove achild, zparent" : "Disable achild, zparent";
+
+      const { stdout, exitCode } = await runTerminal(
+        project,
+        [{ on: `${question} (project)?`, send: "y" }],
+        command,
+        "--all",
+      );
+
+      expect(exitCode).toBe(0);
+      expect(stdout.includes("1 skill modified since install: zparent")).toBe(mine);
+      expect(stdout).not.toContain("its files stay");
+      expect(existsSync(folder)).toBe(false);
+    }
+  },
+);
+
+test.each(["remove", "disable"])(
+  "%s keeps what it did not announce, and a second run takes it",
+  async (command) => {
+    const { project, source } = await setup(`binding-${command}`);
+    await succeed(project, "add", source, "--all", ...LINK);
+    const folder = join(project, ".niksi", "skills", "zparent");
+    await makeSkill(folder, "mine", MINE);
+    const edited = join(project, ".niksi", "skills", "achild", "late.txt");
+    let asked = false;
+
+    const { exitCode, output } = await spawnTerminal(
+      [process.execPath, cli, command, "--all"],
+      { cwd: project, env: cliEnv(tmp) },
+      (shown, terminal) => {
+        if (asked || !/(?:Remove|Disable) achild, zparent \(project\)\?/u.test(shown)) return;
+        asked = true;
+        rmSync(join(folder, "mine"), { recursive: true });
+        writeFileSync(edited, MINE);
+        terminal.write("y");
+      },
+    );
+
+    expect(exitCode).toBe(1);
+    expect(output).toContain(`Run \`nik ${command} zparent -p\` again`);
+    expect(existsSync(join(folder, "SKILL.md"))).toBe(true);
+    expect(await readFile(edited, "utf8")).toBe(MINE);
+    expect(await disabledIn(project)).toEqual({ achild: false, zparent: false });
+
+    await succeed(project, command, "--all", "-y");
+    expect(existsSync(folder)).toBe(false);
+  },
+);
+
+test("an edit saved while the question is open is not deleted with the only copy", async () => {
+  const { project } = await setup("late-edit");
+  await makeSkill(join(project, ".claude", "skills"), "my-notes");
+  await succeed(project, "adopt", "--all", "-p", "-y");
+  const late = join(project, ".claude", "skills", "my-notes", "late.txt");
+  let asked = false;
+
+  const { exitCode } = await spawnTerminal(
+    [process.execPath, cli, "remove", "my-notes"],
+    { cwd: project, env: cliEnv(tmp) },
+    (shown, terminal) => {
+      if (asked || !shown.includes("Cancel")) return;
+      asked = true;
+      writeFileSync(late, MINE);
+      terminal.write("\u001b[B\r");
+    },
+  );
+
+  expect(exitCode).toBe(1);
+  expect(await readFile(late, "utf8")).toBe(MINE);
+});
+
+// The lockfile that a second checkout wrote and this one pulls.
+const lockFrom = async (source: string, ...flags: string[]): Promise<string> => {
+  const other = await mkdtemp(join(tmp, "checkout-"));
+  await mkdir(join(other, ".git"));
+  await succeed(other, "add", source, "zparent", ...flags);
+  return readFile(join(other, "niksi-lock.json"), "utf8");
+};
+
+const PULLED = {
+  install: ["install"],
+  "install -y": ["install", "-y"],
+  remove: ["remove", "zparent", "-y"],
+  disable: ["disable", "zparent", "-y"],
+  update: ["update", "zparent", "-y"],
+  add: ["add", "SOURCE", "zparent", ...LINK],
+};
+
+test.each(Object.entries(PULLED))(
+  "%s keeps the only copy of a skill whose source a pulled lockfile replaced",
+  async (command, args) => {
+    for (const isGone of [true, false]) {
+      const { project, source } = await setup(`pulled-${command.replace(" ", "")}-${isGone}`);
+      await succeed(project, "add", source, "zparent", ...LINK);
+      const folder = join(project, ".niksi", "skills", "zparent");
+      const before = await text(folder);
+      const next = join(source, "..", "next");
+      await makeSkill(next, "zparent", "from another source\n");
+      await writeFile(join(project, "niksi-lock.json"), await lockFrom(next, ...LINK));
+      if (command === "update" || command === "add") {
+        await makeSkill(next, "zparent", "a further version\n");
+      }
+      if (isGone) await rename(join(source, "zparent"), join(source, "..", "moved"));
+
+      await runCli(project, ...args.map((arg) => (arg === "SOURCE" ? next : arg)));
+
+      const after = existsSync(folder) ? await text(folder) : undefined;
+      if (isGone) expect(after).toBe(before);
+      else expect(after).not.toBe(before);
+    }
+  },
+);
+
+test("a disabled entry from another source does not let install delete an only copy", async () => {
+  const { project, source } = await setup("pulled-disabled");
+  await succeed(project, "add", source, "zparent", ...LINK);
+  const next = join(source, "..", "next");
+  await makeSkill(next, "zparent", "from another source\n");
+  const lock = JSON.parse(await lockFrom(next, ...LINK));
+  lock.skills.zparent.disabled = true;
+  await writeFile(join(project, "niksi-lock.json"), JSON.stringify(lock));
+  await rename(join(source, "zparent"), join(source, "..", "moved"));
+
+  expect(await succeed(project, "install")).toContain("this is the only copy");
+  expect(existsSync(join(project, ".niksi", "skills", "zparent", "SKILL.md"))).toBe(true);
+});
+
+const HERE = Object.fromEntries(
+  Object.entries(PULLED).filter(([command]) => command !== "install"),
+);
+
+test.each(Object.entries(HERE))(
+  "%s tells a kept child from a nested skill that a pulled version ships",
+  async (command, args) => {
+    for (const drops of [false, true]) {
+      const { project, source } = await setup(`ships-${command.replace(" ", "")}-${drops}`);
+      const parent = join(source, "zparent");
+      if (drops) await makeSkill(parent, "achild", "shipped\n");
+      await succeed(project, "add", source, "zparent", ...LINK);
+      const folder = join(project, ".niksi", "skills", "zparent");
+      const child = join(folder, "achild");
+      if (drops) await appendFile(join(folder, "SKILL.md"), "an edit\n");
+      else await makeSkill(folder, "achild", MINE);
+
+      if (drops) await rm(join(parent, "achild"), { recursive: true });
+      else await makeSkill(parent, "achild", "shipped\n");
+      await makeSkill(source, "zparent", "second version\n");
+      await writeFile(join(project, "niksi-lock.json"), await lockFrom(source, ...LINK));
+      if (command === "update" || command === "add") {
+        await makeSkill(source, "zparent", "third version\n");
+      }
+      const result = await runCli(project, ...args.map((arg) => (arg === "SOURCE" ? source : arg)));
+
+      if (drops) {
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(existsSync(child)).toBe(false);
+      } else expect(await text(child)).toEndWith(MINE);
+    }
+  },
+);
+
+test.each(["remove", "disable"])(
+  "%s keeps a folder that its source links into under another name",
+  async (command) => {
+    const { project, source } = await setup(`renamed-${command}`);
+    await writeFile(join(source, "zparent", "guide.md"), MINE);
+    await succeed(project, "add", source, "--all", ...LINK);
+    const at = (name: string): string => join(project, ".niksi", "skills", name);
+    await rename(join(at("achild"), "SKILL.md"), join(at("achild"), "notes.md"));
+    await rm(join(source, "achild", "SKILL.md"));
+    await symlink(join(at("achild"), "notes.md"), join(source, "achild", "SKILL.md"));
+    await rm(join(source, "zparent", "guide.md"));
+    await symlink(join(at("zparent"), "guide.md"), join(source, "zparent", "renamed.md"));
+
+    await runCli(project, command, "--all", "-y");
+
+    expect(await text(join(source, "achild"))).toContain("achild");
+    expect(await readFile(join(source, "zparent", "renamed.md"), "utf8")).toBe(MINE);
+  },
+);
+
+test("a changed store entry does not pass a nested skill off as shipped", async () => {
+  for (const [command, args] of Object.entries(HERE)) {
+    if (command === "install -y") continue;
+    const { project, source } = await setup(`store-${command}`);
+    await succeed(project, "add", source, "zparent", ...LINK);
+    const store = join(tmp, "niksi-home", "store");
+    const cached = await Array.fromAsync(
+      new Bun.Glob("**/SKILL.md").scan({ cwd: store, absolute: true }),
+    );
+    for (const file of cached.filter((path) => path.includes("zparent"))) {
+      await makeSkill(join(file, ".."), "mine", "planted\n");
+    }
+    const child = join(project, ".niksi", "skills", "zparent", "mine");
+    await makeSkill(join(child, ".."), "mine", MINE);
+    await makeSkill(source, "zparent", `next version for ${command}\n`);
+
+    await runCli(project, ...args.map((arg) => (arg === "SOURCE" ? source : arg)));
+
+    expect(await text(child)).toEndWith(MINE);
+  }
+});
+
+test.skipIf(process.getuid?.() === 0).each(["remove", "disable"])(
+  "%s keeps a folder that it can't read, and goes on with the others",
+  async (command) => {
+    const { project, source } = await setup(`unreadable-${command}`);
+    await succeed(project, "add", source, "--all", ...LINK);
+    const at = (name: string): string => join(project, ".niksi", "skills", name);
+    const closed = join(at("zparent"), "node_modules", "restricted");
+    await mkdir(closed, { recursive: true });
+    await chmod(closed, 0o000);
+
+    const result = await runCli(project, command, "--all", "-y");
+    await chmod(closed, 0o755);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("zparent: ");
+    expect(existsSync(at("achild"))).toBe(false);
+    expect(existsSync(join(at("zparent"), "SKILL.md"))).toBe(true);
+    expect((await disabledIn(project))["zparent"]).toBe(false);
+  },
+);

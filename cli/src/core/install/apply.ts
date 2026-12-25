@@ -25,7 +25,7 @@ import {
   linkReachesCanonical,
   linkSkill,
   skillPath,
-  untrackedCanonicalError,
+  asideRemedy,
   writeCanonical,
 } from "./link.ts";
 import type { Scope } from "../paths.ts";
@@ -122,12 +122,13 @@ const refuseUntrackedCanonical = async (
   if (now === integrity) return;
   const recorded = await recordOf(scope, name);
   if (now !== undefined && (await directoryState(scope, recorded, folder)) === "unchanged") {
-    const from = { source: recorded?.source ?? "", path: recorded?.path ?? "" };
-    const replaceable = from.source === source && from.path === path;
-    const skill = { name, ...from, integrity: now };
-    if ((await canGo(skill, { scope, folders: [folder], replaceable })).kind === "goes") return;
+    const skill = { name, source, path, integrity: now };
+    const next = { source, path };
+    if ((await canGo(skill, { scope, folders: [folder], next })).kind === "goes") return;
   }
-  throw untrackedCanonicalError(name, scope);
+  throw new Error(
+    `niksi skipped this skill because ${displayPath(folder)} exists but is unmanaged.\n${asideRemedy(folder)}`,
+  );
 };
 
 // A review holds only for the integrity it was given for.
@@ -242,19 +243,25 @@ const holdsMore = async (path: string, integrity: string): Promise<boolean> =>
 const isRealDirectory = async (path: string): Promise<boolean> =>
   (await lstat(path).catch(() => undefined))?.isDirectory() === true;
 
-// A write replaces a whole folder, and with it a skill that someone put inside.
-const refuseSkillInside = async (
+// A write replaces a whole folder: with it goes a skill that someone put inside, or the only copy of
+// a skill that came from another source.
+const refuseLoss = async (
   { name, source, path }: ApplyPlan,
   integrity: string,
   destination: Destination,
 ): Promise<void> => {
   const { scope } = destination;
-  const recorded = destination.lock?.skills[name]?.integrity ?? integrity;
+  const next = { source, path };
+  const recorded = destination.lock?.skills[name] ?? { ...next, integrity };
   for (const folder of await targetPaths(name, destination)) {
     if (!(await isRealDirectory(folder)) || (await integrityOfDir(folder)) === integrity) continue;
-    const skill = { name, source, path, integrity: recorded };
-    const verdict = await canGo(skill, { scope, folders: [folder], replaceable: true });
-    if (verdict.kind !== "holds-skill") continue;
+    const verdict = await canGo({ name, ...recorded }, { scope, folders: [folder], next });
+    if (verdict.kind === "goes") continue;
+    if (verdict.kind === "only-copy") {
+      throw new Error(
+        `not written, because ${displayPath(folder)} is the only copy of a skill from another source.\n${asideRemedy(folder)}`,
+      );
+    }
     const command = nikCommand("remove", [name], [scope === "global" ? "-g" : "-p"]);
     throw new Error(
       `not written, because another skill lies in ${displayPath(verdict.inside)}.\nRun \`${command}\` to stop tracking it and keep the files.`,
@@ -363,7 +370,7 @@ export const applySkill = async (plan: ApplyPlan, destination: Destination): Pro
   if (destination.kind === "link" && !destination.managed) {
     await refuseUntrackedCanonical(plan, destination.scope, integrity);
   }
-  await refuseSkillInside(plan, integrity, destination);
+  await refuseLoss(plan, integrity, destination);
   const previous = destination.lock?.skills[plan.name];
   const entry = entryOf(plan, integrity);
 

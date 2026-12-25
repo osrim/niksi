@@ -1,6 +1,5 @@
 import { lstat } from "node:fs/promises";
 import type { Scope } from "../paths.ts";
-import { integrityOfDir } from "../skill/integrity.ts";
 import { AGENT_IDS } from "./agents.ts";
 import { canGo } from "./can-go.ts";
 import { installedSkills, localSourceDir, recordedPaths } from "./destination.ts";
@@ -162,8 +161,8 @@ const settle = async (
   const readers = await skillsReadFrom(canonical, scope, lock);
   if (readers.length > 0) return { kind: "source", paths: readers };
   if (present(canonical)) {
-    const { source = "", path = "" } = lock.skills[name] ?? record;
-    const skill = { name, source, path, integrity: await integrityOfDir(canonical) };
+    // The state is unchanged, so the proof says what this folder is.
+    const skill = { name, source: "", path: "", integrity: "" };
     const { kind } = await canGo(skill, { scope, folders: [canonical] });
     if (kind !== "goes") return { kind: "only-copy", paths: linked };
   }

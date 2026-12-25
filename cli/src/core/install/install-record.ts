@@ -5,7 +5,6 @@ import writeFileAtomic from "write-file-atomic";
 import { z } from "zod";
 import { canonicalDir, projectRoot, tildify, userHome, type Scope } from "../paths.ts";
 import { holdsOnly } from "../skill/integrity.ts";
-import { LOCAL_PREFIX } from "../source/index.ts";
 import { prepareOwnDir } from "./link.ts";
 import { INTEGRITY, isLockfileName, skillTable, type LockEntry } from "./lockfile.ts";
 import { identityOf, realpathOrNearest, sameIdentity, type Identity } from "./target.ts";
@@ -17,6 +16,8 @@ const ProofSchema = z.object({
   inode: z.string(),
   born: z.string(),
   integrity: z.string().regex(INTEGRITY).optional(),
+  // The source and path of the skill, as in the lockfile entry that this directory was written for.
+  from: z.object({ source: z.string(), path: z.string() }).optional(),
 });
 
 const RecordSchema = z.object({
@@ -25,9 +26,7 @@ const RecordSchema = z.object({
   name: z.string().refine(isLockfileName),
   // Empty for a local source, which has no revision.
   label: z.string(),
-  // As in the lockfile entry. Only a local source is kept, because only it can lead into the copy.
-  source: z.string().startsWith(LOCAL_PREFIX).optional(),
-  path: z.string().optional(),
+  // As in the lockfile entry.
   copy: z.literal(true).optional(),
   copyPath: z.string().optional(),
   written: z.array(ProofSchema),
@@ -111,22 +110,26 @@ export const recordSkill = async (
   scope: Scope,
   name: string,
   label: string,
-  entry: Partial<Pick<LockEntry, "source" | "path" | "copy" | "copyPath">>,
+  entry: Partial<Pick<LockEntry, "source" | "path" | "integrity" | "copy" | "copyPath">>,
   written: WrittenPlace[],
 ): Promise<void> => {
   try {
     const before = await readFileOf(scope, name);
     if (before === null) return;
     const proofs = new Map<string, Proof>();
-    if (before?.name === name) for (const proof of before.written) proofs.set(proof.path, proof);
+    const { source, path: skillPath, copy, copyPath } = entry;
+    const from = source === undefined ? {} : { from: { source, path: skillPath ?? "" } };
+    for (const proof of before?.name === name ? before.written : []) {
+      // The entry has this content too, so its source is as good, and the old one may be gone.
+      const isSame = proof.integrity !== undefined && proof.integrity === entry.integrity;
+      proofs.set(proof.path, isSame ? { ...proof, ...from } : proof);
+    }
     for (const { path, identity, integrity } of written) {
       if (identity === undefined) continue;
       const place = await provenPath(scope, path);
-      proofs.set(place, { path: place, ...identity, ...(integrity ? { integrity } : {}) });
+      proofs.set(place, { path: place, ...identity, ...(integrity ? { integrity, ...from } : {}) });
     }
-    const { source, path, copy, copyPath } = entry;
-    const local = source?.startsWith(LOCAL_PREFIX) ? { source, path } : {};
-    const skill = { version: 1, scope, name, label, ...local, copy, copyPath };
+    const skill = { version: 1, scope, name, label, copy, copyPath };
     const record = { ...skill, written: [...proofs.values()] };
     await prepareOwnDir(scope);
     await mkdir(recordDir(scope), { recursive: true });
@@ -176,6 +179,23 @@ const proofAt = async (
   const place = await provenPath(scope, path);
   const proof = record?.written.find((written) => written.path === place);
   return proof && sameIdentity(proof, await identityOf(at)) ? proof : undefined;
+};
+
+export interface Origin {
+  source: string;
+  path: string;
+  integrity: string;
+}
+
+// What niksi wrote at `path`, when that directory is still there, edited or not. The lockfile can
+// name another version or another source by now.
+export const originOf = async (
+  scope: Scope,
+  name: string,
+  path: string,
+): Promise<Origin | undefined> => {
+  const proof = await proofAt(scope, await recordOf(scope, name), path, path);
+  return proof?.integrity && proof.from ? { ...proof.from, integrity: proof.integrity } : undefined;
 };
 
 // `unchanged` is the only state in which niksi replaces or removes files without a question.

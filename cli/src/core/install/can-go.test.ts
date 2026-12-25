@@ -190,13 +190,13 @@ const SUBSETS = [1, 2, 3, 4, 5, 6, 7].map((bits) => NAMES.filter((_, i) => (bits
 const runOver = async (
   skills: InstalledSkill[],
   order: string[],
-  { scope, replaceable }: { scope: Scope; replaceable: boolean },
+  { scope, purged }: { scope: Scope; purged: boolean },
 ): Promise<string[]> => {
   const chosen = order.map((name) => skills.find((skill) => skill.name === name)!);
   const gone: string[] = [];
-  for (const skill of await innermostFirst(chosen, (one) => foldersOf(one, scope))) {
+  for (const skill of await innermostFirst(chosen, scope)) {
     const folders = await foldersOf(skill, scope);
-    if ((await canGo(skill, { scope, folders, replaceable })).kind !== "goes") continue;
+    if ((await canGo(skill, { scope, folders, purged })).kind !== "goes") continue;
     await removeInstalledSkill(skill.name, scope, await locationOf(skill, scope));
     gone.push(skill.name);
   }
@@ -206,19 +206,19 @@ const runOver = async (
 describe.each(["project", "global"] as const)("%s scope", (scope) => {
   test.each(Object.entries(LAYOUTS))("%s: no order loses a file", async (_, layout) => {
     for (const names of SUBSETS) {
-      for (const replaceable of [false, true]) {
+      for (const purged of [false, true]) {
         const seen = new Set<string>();
         for (const order of permutations(names)) {
           await fresh();
           const { skills, mine } = await layout.make(scope);
           const before = await Promise.all(mine.map((file) => readFile(file, "utf8")));
 
-          const gone = await runOver(skills, order, { scope, replaceable });
+          const gone = await runOver(skills, order, { scope, purged });
 
-          if (!replaceable) {
+          if (!purged) {
             expect(await Promise.all(mine.map((file) => readFile(file, "utf8")))).toEqual(before);
           }
-          if (names.length === 3) expect(gone).toEqual(replaceable ? layout.purged : layout.gone);
+          if (names.length === 3) expect(gone).toEqual(purged ? layout.purged : layout.gone);
           seen.add(gone.join());
         }
         expect(seen.size).toBe(1);
@@ -227,8 +227,8 @@ describe.each(["project", "global"] as const)("%s scope", (scope) => {
   });
 });
 
-const judge = async (skill: InstalledSkill, replaceable = false): Promise<Verdict> =>
-  canGo(skill, { scope: "project", folders: await foldersOf(skill, "project"), replaceable });
+const judge = async (skill: InstalledSkill, purged = false): Promise<Verdict> =>
+  canGo(skill, { scope: "project", folders: await foldersOf(skill, "project"), purged });
 
 test("a local source counts, changed or not, while it has files of its own", async () => {
   const source = outside("achild");
@@ -260,6 +260,7 @@ test("a local source counts, changed or not, while it has files of its own", asy
 test("a skill at the project root holds what is installed below it", async () => {
   await write(join(root, "project", "SKILL.md"), "achild as shipped\n");
   const skill = await shipped("project", "achild", join(root, "project"));
+  await link(claude("project", "achild"), join(root, "project", ".agents", "skills", "achild"));
   expect(await judge(skill)).toEqual({ kind: "goes" });
 });
 
@@ -273,8 +274,8 @@ test.each(["sub", "node_modules/pkg", ".git/hooks"])(
     expect(await judge(skill, true)).toEqual({ kind: "goes" });
 
     await write(join(dir, where, "SKILL.md"), "mine\n");
-    for (const replaceable of [false, true]) {
-      expect(await judge(skill, replaceable)).toEqual({
+    for (const purged of [false, true]) {
+      expect(await judge(skill, purged)).toEqual({
         kind: "holds-skill",
         folders: [dir],
         inside: join(dir, where),

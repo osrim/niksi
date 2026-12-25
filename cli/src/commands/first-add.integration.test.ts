@@ -116,6 +116,7 @@ test("metadata that cannot be read changes neither the exit code nor the last li
 test("the line leaves config.json alone, and a cache that cannot be written only drops the line", async () => {
   const config = join(home, "niksi-home", "config.json");
   await writeFile(config, "{ truncated");
+  await mkdir(join(home, ".claude"));
   const shown = await runCli(project, "add", source, "alpha", "-y");
   expect(tail(shown.stdout)[0]).toStartWith("●  Try it: ");
   expect(await readFile(config, "utf8")).toBe("{ truncated");
@@ -125,4 +126,23 @@ test("the line leaves config.json alone, and a cache that cannot be written only
   const silent = await runCli(project, "add", source, "bravo", "-y");
   expect(silent.exitCode).toBe(0);
   expect(tail(silent.stdout)).toEqual(["◆  Added: bravo", LAST]);
+});
+
+test("a skill that loses to a global one of the same name leaves the line for the next", async () => {
+  await makeSkill(join(home, ".claude", "skills"), "alpha", "personal\n");
+  const shadowed = await add("alpha", "--agent", "claude");
+  expect(shadowed.stdout).toContain("Claude Code loads that one and ignores this install.");
+  expect(shadowed.stdout).not.toContain("Try it:");
+  expect(existsSync(marker)).toBe(false);
+  expect((await add("bravo", "--agent", "claude")).stdout).toContain("Try it: type /bravo");
+});
+
+test("an agent that reads nothing in the scope leaves the line for the next add", async () => {
+  const unread = await runCli(project, "add", source, "alpha", "-g", "-y", "--agent", "kilo");
+  expect(unread.exitCode).toBe(0);
+  expect(unread.stdout).not.toContain("Try it:");
+  expect(existsSync(marker)).toBe(false);
+  expect((await add("bravo", "--agent", "kilo")).stdout).toContain(
+    "Try it: ask your agent to use bravo.",
+  );
 });

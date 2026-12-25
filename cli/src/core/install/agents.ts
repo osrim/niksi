@@ -378,3 +378,21 @@ export const unreadWarnings = (value: string | string[] | undefined, scope: Scop
     const dir = shortSkillsDir(scope, homeOf(agent));
     return [`${agent.display} does not read ${dir}. Nothing loads in ${scope} scope.`];
   });
+
+export type Reader = Pick<AgentDef, "name" | "reads">;
+
+// The agents known to load a skill from the chosen directories: those the flag names, or without
+// names those on this machine and the directories' own.
+export const readersOf = (
+  chosen: AgentId[],
+  scope: Scope,
+  flag: string | string[] | undefined,
+): Reader[] => {
+  const tokens = agentTokens(flag);
+  const named = AGENTS.filter((agent) => tokens.includes(agent.name));
+  const known =
+    named.length > 0
+      ? named
+      : AGENTS.filter((agent) => chosen.includes(agent.name as AgentId) || agent.detect());
+  return known.filter((agent) => agent.reads[scope].some((id) => chosen.includes(id)));
+};

@@ -205,19 +205,17 @@ export const run = async (
     return;
   }
 
-  const fresh = approved
-    .filter(({ skill }) => loaded.lock.skills[skill.name] === undefined)
-    .map(({ skill, files }) => ({ name: skill.name, files }));
+  const fresh = approved.filter(({ skill }) => loaded.lock.skills[skill.name] === undefined);
   const { outcomes, lockfileChanged } = await landSkills(
     [...approved, ...picked.extend],
     context,
     loaded,
   );
   const landed = new Set(outcomes.filter(({ kind }) => kind === "landed").map(({ name }) => name));
-  const added = fresh.filter(({ name }) => landed.has(name));
+  const added = fresh.filter(({ skill }) => landed.has(skill.name));
   printRecap(
     addReport(scope, [...outcomes, ...stopped], lockfileChanged),
-    await firstAddHint(added, agents),
+    await firstAddHint(added, { scope, agents, agentFlag: options.agent }),
   );
 };
 

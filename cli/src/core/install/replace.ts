@@ -1,4 +1,15 @@
-import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import {
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readlink,
+  rename,
+  rm,
+  rmdir,
+  symlink,
+} from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { writeFiles, type SkillFile } from "../skill/files.ts";
 import { tildify } from "../paths.ts";
@@ -53,12 +64,21 @@ const prepare = async (target: string, files: SkillFile[]): Promise<string> => {
   return work;
 };
 
-// A rename would overwrite a link or a file that took the place meanwhile.
+// Each step fails when something took the place meanwhile. A rename onto a link or a file would
+// overwrite it.
 const putBack = async (previous: string, target: string, cause: unknown): Promise<void> => {
-  if (present(target)) throw new RecoveryError(cause, target, previous);
-  await rename(previous, target).catch(() => {
+  try {
+    const stats = await lstat(previous);
+    if (stats.isSymbolicLink()) return await symlink(await readlink(previous), target);
+    if (!stats.isDirectory()) return await link(previous, target);
+    await mkdir(target);
+    await rename(previous, target).catch(async (e: unknown) => {
+      await rmdir(target);
+      throw e;
+    });
+  } catch {
     throw new RecoveryError(cause, target, previous);
-  });
+  }
 };
 
 const swap = async (
@@ -108,6 +128,15 @@ export interface Aside {
   // Resolves to the work directory when it could not be removed.
   discard: () => Promise<string | undefined>;
 }
+
+// What an interrupted run took away from `target`, and neither put back nor deleted.
+export const strandedItems = async (target: string): Promise<string[]> => {
+  const prefix = `.${basename(target)}.niksi-`;
+  return (await readdir(dirname(target)).catch(() => []))
+    .filter((entry) => entry.startsWith(prefix) && entry.length === prefix.length + 6)
+    .map((entry) => join(dirname(target), entry, "old"))
+    .filter(present);
+};
 
 // Takes a directory or a link away from its path without deleting it.
 export const setAside = async (target: string): Promise<Aside> => {

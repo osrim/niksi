@@ -2,8 +2,9 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { git } from "../source/git.ts";
-import { placeState, readRecord } from "./install-record.ts";
-import { linkedAgents, ownLinkAgents, skillPath } from "./link.ts";
+import { readRecord, wroteLink } from "./install-record.ts";
+import { AGENT_IDS } from "./agents.ts";
+import { linkedAgents, skillPath } from "./link.ts";
 import { placementOf, readLock } from "./lockfile.ts";
 import { installedSkills } from "./destination.ts";
 import { projectRoot } from "../paths.ts";
@@ -57,11 +58,11 @@ const managedLinks = async (): Promise<string[]> => {
     }
   }
   // Links niksi made for a leftover that `install` kept.
-  for (const [name, recorded] of Object.entries(await readRecord("project"))) {
-    if (enabled.some((skill) => skill.name === name)) continue;
-    for (const agent of await ownLinkAgents(name, "project")) {
-      const path = skillPath(name, "project", agent);
-      if ((await placeState("project", recorded, path)) === "unchanged") paths.push(path);
+  for (const record of Object.values(await readRecord("project"))) {
+    if (enabled.some((skill) => skill.name === record.name)) continue;
+    for (const agent of AGENT_IDS) {
+      const path = skillPath(record.name, "project", agent);
+      if (await wroteLink("project", record, path)) paths.push(path);
     }
   }
   return paths;

@@ -58,9 +58,9 @@ Use these terms in code, docs, and output.
 | scope | `global` for one machine or `project` for one project root. | workspace, environment, context |
 | project root | Nearest parent with `niksi-lock.json`, a skills directory's root (`.agents`, `.claude`, `.opencode`, `.kiro`, `.cline`, `.qwen`), or `.git`. | workspace root, repo root, cwd |
 | lockfile entry | One skill's record in `niksi-lock.json`. | row, record |
-| install record | `installed/<skill>.json` beside the canonical copies: the revision and placement niksi last wrote for one skill in this checkout, with a proof for each directory and link. Not the lockfile, and never committed. | state file, manifest, receipt |
-| proof | What the install record holds for one directory or link that niksi wrote: its path, inode number, and creation time, and the integrity of a directory. An adopted skill and a skill that is its own source have none. | evidence, ownership, claim |
-| leftover | Skill in the install record that the lockfile dropped or disabled since. `install` removes it when every directory and link of it has a proof and nobody changed them. | orphan, stale skill |
+| install record | `installed/<skill>.json` beside the canonical copies: the revision niksi last wrote for one skill in one scope of this checkout, with a proof for each directory and link. Not the lockfile, and never committed. | state file, manifest, receipt |
+| proof | What the install record holds for one directory or link that niksi wrote: its path, inode number, and creation time, and the integrity of a directory. An adopted skill, a skill that is its own source, and a link niksi found working have none. | evidence, ownership, claim |
+| leftover | Skill in the install record that the lockfile dropped or disabled since. `install` removes a linked one when niksi made all of it, nobody edited it, and nothing else uses it. A copy always stays, with a note. | orphan, stale skill |
 | store | Download cache in `~/.local/share/niksi/store`. Installed skills do not depend on it. | cache, vault |
 | store entry | Cached directory in the store holding one skill at one integrity. Never a link target. | package dir, cache entry, snapshot |
 | materialize | Write skill files into a store entry and check the integrity. | download, cache, populate |

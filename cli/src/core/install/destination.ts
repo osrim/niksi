@@ -14,7 +14,7 @@ import {
   skillPath,
   unlinkSkill,
 } from "./link.ts";
-import { forgetSkill, placeState, recordOf } from "./install-record.ts";
+import { directoryState, forgetSkill, recordOf } from "./install-record.ts";
 import { placementOf, type LockEntry, type Lockfile } from "./lockfile.ts";
 import type { Scope } from "../paths.ts";
 import { pathCopyDisplay, pathCopyState, pathCopyTarget, removePathCopy } from "./path-copy.ts";
@@ -154,7 +154,7 @@ export const editedSkills = (skills: InstalledSkill[], scope: Scope): Promise<Se
   namesWhere(skills, async (skill) => {
     const recorded = await recordOf(scope, skill.name);
     for (const path of await differingPaths(skill, scope)) {
-      if ((await placeState(scope, recorded, path)) !== "unchanged") return true;
+      if ((await directoryState(scope, recorded, path)) !== "unchanged") return true;
     }
     return false;
   });
@@ -203,17 +203,22 @@ export const installedPaths = async (skill: InstalledSkill, scope: Scope): Promi
 };
 
 // Every directory a skill's placement writes. A link's one directory is its canonical copy.
-const recordedPaths = async (skill: InstalledSkill, scope: Scope): Promise<string[]> => {
+export const recordedPaths = async (skill: InstalledSkill, scope: Scope): Promise<string[]> => {
   const placement = placementOf(skill);
   if (placement.kind === "link") return [canonicalPath(skill.name, scope)];
   if (placement.kind === "path-copy") return [await pathCopyTarget(skill.name, placement.copyPath)];
   return placement.agents.map((agent) => skillPath(skill.name, scope, agent));
 };
 
+export const localSourceDir = async (skill: InstalledSkill): Promise<string | undefined> =>
+  skill.source.startsWith(LOCAL_PREFIX)
+    ? await realpathOrNearest(join(coordinateFor(skill.source), skill.path))
+    : undefined;
+
 // `nik adopt` records a skill with no known source as its own source. Deleting it deletes both.
 export const holdsOwnSource = async (skill: InstalledSkill, scope: Scope): Promise<boolean> => {
-  if (!skill.source.startsWith(LOCAL_PREFIX)) return false;
-  const source = await realpathOrNearest(join(coordinateFor(skill.source), skill.path));
+  const source = await localSourceDir(skill);
+  if (source === undefined) return false;
   const paths = await Promise.all((await recordedPaths(skill, scope)).map(realpathOrNearest));
   return paths.includes(source);
 };

@@ -1,107 +1,99 @@
+import type { Stats } from "node:fs";
 import { lstat, mkdir, readdir, readFile, rm } from "node:fs/promises";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import writeFileAtomic from "write-file-atomic";
 import { z } from "zod";
-import { canonicalDir, projectRoot, userHome, type Scope } from "../paths.ts";
+import { canonicalDir, projectRoot, tildify, userHome, type Scope } from "../paths.ts";
 import { holdsOnly } from "../skill/integrity.ts";
-import { AGENT_IDS } from "./agents.ts";
 import { prepareOwnDir } from "./link.ts";
-import { INTEGRITY, isLockfileName, skillTable, type Placement } from "./lockfile.ts";
+import { INTEGRITY, isLockfileName, skillTable, type LockEntry } from "./lockfile.ts";
 import { identityOf, realpathOrNearest, sameIdentity, type Identity } from "./target.ts";
 
-// Proof that niksi wrote one directory or link in this checkout. A record that came from somewhere
-// else, such as a commit, can't know the identity.
-export type Proof = { path: string } & Identity &
-  ({ kind: "directory"; integrity: string } | { kind: "link" });
-
-export interface RecordedSkill {
-  // Empty for a local source, which has no revision.
-  label: string;
-  placement: Placement;
-  // Only what niksi wrote itself, so an adopted skill has none.
-  written: Proof[];
-}
-
-export type InstallRecord = Record<string, RecordedSkill>;
-
-const AgentsSchema = z.array(z.enum(AGENT_IDS)).max(AGENT_IDS.length);
-
-const PROOF_FIELDS = {
+// One directory or link that niksi wrote in this checkout. A record that came from somewhere else,
+// such as a commit, can't know the identity. Only the proof of a directory has an integrity.
+const ProofSchema = z.object({
   path: z.string(),
   inode: z.string(),
   born: z.string(),
-};
+  integrity: z.string().regex(INTEGRITY).optional(),
+});
 
 const RecordSchema = z.object({
   version: z.literal(1),
+  scope: z.enum(["project", "global"]),
   name: z.string().refine(isLockfileName),
+  // Empty for a local source, which has no revision.
   label: z.string(),
-  placement: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("link"), agents: AgentsSchema }),
-    z.object({ kind: z.literal("agent-copy"), agents: AgentsSchema }),
-    z.object({ kind: z.literal("path-copy"), copyPath: z.string() }),
-  ]),
-  written: z.array(
-    z.discriminatedUnion("kind", [
-      z.object({
-        ...PROOF_FIELDS,
-        kind: z.literal("directory"),
-        integrity: z.string().regex(INTEGRITY),
-      }),
-      z.object({ ...PROOF_FIELDS, kind: z.literal("link") }),
-    ]),
-  ),
+  // As in the lockfile entry.
+  copy: z.literal(true).optional(),
+  copyPath: z.string().optional(),
+  written: z.array(ProofSchema),
 });
 
-type RecordFile = z.infer<typeof RecordSchema>;
+type Proof = z.infer<typeof ProofSchema>;
+export type RecordedSkill = z.infer<typeof RecordSchema>;
 
 const recordDir = (scope: Scope): string => join(dirname(canonicalDir(scope)), "installed");
 
 const recordPath = (scope: Scope, name: string): string => join(recordDir(scope), `${name}.json`);
 
-const isSymlink = async (path: string): Promise<boolean> =>
-  (await lstat(path).catch(() => undefined))?.isSymbolicLink() === true;
+const statsOf = (path: string): Promise<Stats | undefined> =>
+  lstat(path).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT" || e.code === "ENOTDIR") return undefined;
+    throw e;
+  });
 
 // A symlink here, which a repository can commit, would send reads, writes, and deletions elsewhere.
 const isReachable = async (scope: Scope): Promise<boolean> => {
   const own = scope === "project" ? [dirname(canonicalDir(scope))] : [];
-  const links = await Promise.all([...own, canonicalDir(scope), recordDir(scope)].map(isSymlink));
-  return !links.includes(true);
+  const stats = await Promise.all([...own, canonicalDir(scope), recordDir(scope)].map(statsOf));
+  return !stats.some((entry) => entry?.isSymbolicLink());
 };
 
-// `null` for a file that niksi can't read. It is left as it is, and proves nothing.
-const readFileOf = async (path: string): Promise<RecordFile | null | undefined> => {
-  const stats = await lstat(path).catch(() => undefined);
-  if (stats === undefined) return undefined;
-  if (!stats.isFile()) return null;
+const parsed = (text: string): RecordedSkill | undefined => {
   try {
-    return RecordSchema.parse(JSON.parse(await readFile(path, "utf8")));
+    return RecordSchema.parse(JSON.parse(text));
   } catch {
-    return null;
+    return undefined;
   }
 };
 
-export const readRecord = async (scope: Scope): Promise<InstallRecord> => {
-  const record = skillTable<RecordedSkill>();
-  if (!(await isReachable(scope))) return record;
-  for (const file of (await readdir(recordDir(scope)).catch(() => [])).toSorted()) {
-    const skill = await readFileOf(join(recordDir(scope), file));
-    if (skill && file === `${skill.name}.json`) record[skill.name] = skill;
-  }
+// `null` for a file that this scope can't use: an unknown format, or a record of the other scope,
+// which can share the folder. It is left as it is, and proves nothing.
+const readFileOf = async (
+  scope: Scope,
+  name: string,
+): Promise<RecordedSkill | null | undefined> => {
+  if (!(await isReachable(scope))) return null;
+  const path = recordPath(scope, name);
+  const stats = await statsOf(path);
+  if (stats === undefined) return undefined;
+  const record = stats.isFile() ? parsed(await readFile(path, "utf8")) : undefined;
+  if (record?.scope !== scope || (scope === "global" && record.copyPath !== undefined)) return null;
   return record;
 };
 
 export const recordOf = async (scope: Scope, name: string): Promise<RecordedSkill | undefined> => {
-  if (!(await isReachable(scope))) return undefined;
-  const skill = await readFileOf(recordPath(scope, name));
-  return skill?.name === name ? skill : undefined;
+  const record = await readFileOf(scope, name).catch(() => undefined);
+  return record?.name === name ? record : undefined;
 };
 
-// A link in an agent directory can make two paths one place, and each place has one proof.
-const provenPath = async (scope: Scope, path: string): Promise<string> => {
-  const base = await realpathOrNearest(scope === "project" ? projectRoot() : userHome());
-  return relative(base, join(await realpathOrNearest(dirname(path)), basename(path)));
+export const readRecord = async (scope: Scope): Promise<Record<string, RecordedSkill>> => {
+  const records = skillTable<RecordedSkill>();
+  for (const file of (await readdir(recordDir(scope)).catch(() => [])).toSorted()) {
+    const name = basename(file, ".json");
+    const record = await recordOf(scope, name);
+    if (record && file === `${name}.json`) records[name] = record;
+  }
+  return records;
 };
+
+const baseOf = (scope: Scope): Promise<string> =>
+  realpathOrNearest(scope === "project" ? projectRoot() : userHome());
+
+// A link in an agent directory can make two paths one place, and each place has one proof.
+const provenPath = async (scope: Scope, path: string): Promise<string> =>
+  relative(await baseOf(scope), join(await realpathOrNearest(dirname(path)), basename(path)));
 
 export interface WrittenPlace {
   path: string;
@@ -110,47 +102,42 @@ export interface WrittenPlace {
   integrity?: string | undefined;
 }
 
-const proofOf = async (
-  scope: Scope,
-  { path, identity, integrity }: WrittenPlace,
-): Promise<Proof[]> => {
-  if (identity === undefined) return [];
-  const place = { path: await provenPath(scope, path), ...identity };
-  return [integrity ? { ...place, kind: "directory", integrity } : { ...place, kind: "link" }];
-};
-
-// Each skill has its own file, so parallel runs never write over each other's skills. Losing a
-// record costs a question at the next install, so it never fails a finished write.
+// Each skill has its own file, so parallel runs never write over each other's skills. Losing a new
+// proof costs a question at the next install, so it never fails a finished write.
 export const recordSkill = async (
   scope: Scope,
   name: string,
-  { label, placement }: Omit<RecordedSkill, "written">,
-  // `null` when the files are the user's own, which also ends every earlier proof.
-  written: WrittenPlace[] | null,
+  label: string,
+  { copy, copyPath }: Pick<LockEntry, "copy" | "copyPath">,
+  written: WrittenPlace[],
 ): Promise<void> => {
-  const path = recordPath(scope, name);
-  if (!(await isReachable(scope))) return;
-  const before = await readFileOf(path);
-  if (before === null) return;
-  const proofs = new Map<string, Proof>();
-  if (written !== null && before?.name === name) {
-    for (const proof of before.written) proofs.set(proof.path, proof);
-  }
-  for (const place of written ?? []) {
-    for (const proof of await proofOf(scope, place)) proofs.set(proof.path, proof);
-  }
-  const record: RecordFile = {
-    version: 1,
-    name,
-    label,
-    placement,
-    written: [...proofs.values()],
-  };
   try {
+    const before = await readFileOf(scope, name);
+    if (before === null) return;
+    const proofs = new Map<string, Proof>();
+    if (before?.name === name) for (const proof of before.written) proofs.set(proof.path, proof);
+    for (const { path, identity, integrity } of written) {
+      if (identity === undefined) continue;
+      const place = await provenPath(scope, path);
+      proofs.set(place, { path: place, ...identity, ...(integrity ? { integrity } : {}) });
+    }
+    const skill = { version: 1, scope, name, label, copy, copyPath };
+    const record = { ...skill, written: [...proofs.values()] };
     await prepareOwnDir(scope);
     await mkdir(recordDir(scope), { recursive: true });
-    await writeFileAtomic(path, `${JSON.stringify(record, null, 2)}\n`);
+    await writeFileAtomic(recordPath(scope, name), `${JSON.stringify(record, null, 2)}\n`);
   } catch {}
+};
+
+// For files that become the user's own. An old proof that stays would let a later run replace them,
+// so this throws when it can't delete the record.
+export const endProofs = async (scope: Scope, name: string): Promise<void> => {
+  const path = recordPath(scope, name);
+  try {
+    if (await readFileOf(scope, name)) await rm(path, { force: true });
+  } catch (e) {
+    throw new Error(`cannot delete ${tildify(path)}: ${(e as Error).message}`, { cause: e });
+  }
 };
 
 export const forgetSkill = async (scope: Scope, name: string): Promise<void> => {
@@ -158,22 +145,52 @@ export const forgetSkill = async (scope: Scope, name: string): Promise<void> => 
   await rm(recordPath(scope, name), { force: true }).catch(() => undefined);
 };
 
-// `unchanged` is the only state in which niksi replaces or removes files without a question.
-export type PlaceState = "unchanged" | "edited" | "not-created";
-
-// Whether niksi wrote exactly this directory or link, and nobody changed it since. `at` is where
-// it is now, when it was set aside.
-export const placeState = async (
+const proofAt = async (
   scope: Scope,
-  skill: RecordedSkill | undefined,
+  record: RecordedSkill | undefined,
+  path: string,
+  at: string,
+): Promise<Proof | undefined> => {
+  const place = await provenPath(scope, path);
+  const proof = record?.written.find((written) => written.path === place);
+  return proof && sameIdentity(proof, await identityOf(at)) ? proof : undefined;
+};
+
+// `unchanged` is the only state in which niksi replaces or removes files without a question.
+export type DirectoryState = "unchanged" | "edited" | "not-created";
+
+// Whether niksi wrote exactly this directory, and nobody changed it since. What is there now
+// decides, not the record. `at` is where it is when it was set aside.
+export const directoryState = async (
+  scope: Scope,
+  record: RecordedSkill | undefined,
   path: string,
   at = path,
-): Promise<PlaceState> => {
-  if (skill === undefined) return "not-created";
-  const place = await provenPath(scope, path);
-  const proof = skill.written.find((written) => written.path === place);
-  if (!proof || !sameIdentity(proof, await identityOf(at))) return "not-created";
-  // Nothing can point an existing link elsewhere, so its identity proves its target too.
-  if (proof.kind === "link") return "unchanged";
-  return (await holdsOnly(at, proof.integrity)) ? "unchanged" : "edited";
+): Promise<DirectoryState> => {
+  const isDirectory = (await lstat(at).catch(() => undefined))?.isDirectory();
+  const proof = isDirectory && (await proofAt(scope, record, path, at));
+  if (!proof) return "not-created";
+  return proof.integrity && (await holdsOnly(at, proof.integrity)) ? "unchanged" : "edited";
+};
+
+// Nothing can point an existing link elsewhere, so its identity proves its target too.
+export const wroteLink = async (
+  scope: Scope,
+  record: RecordedSkill | undefined,
+  path: string,
+  at = path,
+): Promise<boolean> => {
+  const isLink = (await lstat(at).catch(() => undefined))?.isSymbolicLink() === true;
+  return isLink && (await proofAt(scope, record, path, at)) !== undefined;
+};
+
+// Directories niksi wrote that are still there, edited or not. The recorded path is only a hint:
+// the identity must match.
+export const directoriesOf = async (scope: Scope, record: RecordedSkill): Promise<string[]> => {
+  const paths: string[] = [];
+  for (const proof of record.written) {
+    const path = resolve(await baseOf(scope), proof.path);
+    if (proof.integrity && sameIdentity(proof, await identityOf(path))) paths.push(path);
+  }
+  return paths;
 };

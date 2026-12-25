@@ -3,7 +3,14 @@ import { lstat, rm } from "node:fs/promises";
 import { AGENT_IDS, type AgentId } from "./agents.ts";
 import type { SkillFile } from "../skill/files.ts";
 import { holdsOwnSource, targetPaths } from "./destination.ts";
-import { placeState, recordOf, recordSkill, type WrittenPlace } from "./install-record.ts";
+import {
+  directoryState,
+  endProofs,
+  recordOf,
+  recordSkill,
+  wroteLink,
+  type WrittenPlace,
+} from "./install-record.ts";
 import { placementOf, type LockEntry, type Lockfile, type Review } from "./lockfile.ts";
 import {
   refuseUnmanaged,
@@ -11,7 +18,10 @@ import {
   assertSkillsDirSafe,
   canonicalPath,
   copySkill,
+  displayPath,
+  leadsToCanonical,
   linkedAgents,
+  linkReachesCanonical,
   linkSkill,
   skillPath,
   writeCanonical,
@@ -21,6 +31,7 @@ import { revisionLabel, type Revision } from "../source/revision.ts";
 import { readDirFiles } from "../skill/files.ts";
 import { holdsOnly, integrityOf, integrityOfDir } from "../skill/integrity.ts";
 import type { PreviousCheck, Written } from "./replace.ts";
+import { present, unmanagedError } from "./target.ts";
 import { materialize, storeEntryPath, type Materialized } from "./store.ts";
 import {
   pathCopyState,
@@ -80,6 +91,16 @@ const refuseAgentTargets = async (
   for (const agent of agents) {
     await assertSkillsDirSafe(scope, agent);
     if (!managed.includes(agent)) await refuseUnmanaged(name, scope, agent);
+  }
+};
+
+// A link into niksi's folder that this write would replace, and that niksi did not make.
+const refuseForeignLinks = async (name: string, scope: Scope, agents: AgentId[]): Promise<void> => {
+  const recorded = await recordOf(scope, name);
+  for (const agent of agents) {
+    const path = skillPath(name, scope, agent);
+    if (!present(path) || (await leadsToCanonical(name, scope, agent))) continue;
+    if (!(await wroteLink(scope, recorded, path))) throw unmanagedError(displayPath(path));
   }
 };
 
@@ -181,7 +202,7 @@ const checksFor = async (
   return (path) => async (previous) =>
     (missing.includes(path) && (await lstat(previous)).isSymbolicLink()) ||
     (await holdsOnly(previous, integrity)) ||
-    (await placeState(scope, recorded, path, previous)) === "unchanged";
+    (await directoryState(scope, recorded, path, previous)) === "unchanged";
 };
 
 // The files are right and something else is there too, such as `node_modules`, or the directory is a
@@ -209,6 +230,8 @@ const place = async (
       );
     }
     for (const agent of destination.agents) {
+      // Only a link that niksi makes gets a proof, so a working link stays as it is.
+      if (!destination.createOnly && (await linkReachesCanonical(name, scope, agent))) continue;
       await placed.write(skillPath(name, scope, agent), undefined, () =>
         linkSkill(name, scope, agent),
       );
@@ -248,8 +271,8 @@ const recordPlaces = async (
 ): Promise<void> => {
   // A skill that is its own source has no other copy, so niksi never counts as its writer.
   const own = await holdsOwnSource({ name, ...entry }, scope);
-  const recorded = { label: revisionLabel(revision), placement: placementOf(entry) };
-  await recordSkill(scope, name, recorded, own ? null : written);
+  if (own) await endProofs(scope, name);
+  await recordSkill(scope, name, revisionLabel(revision), entry, own ? [] : written);
 };
 
 export const applySkill = async (plan: ApplyPlan, destination: Destination): Promise<Applied> => {
@@ -275,6 +298,9 @@ export const applySkill = async (plan: ApplyPlan, destination: Destination): Pro
       throw new Error("An agent copy must name at least one agent.");
     }
     await refuseAgentTargets(plan.name, destination.scope, destination.agents, managed);
+    if (destination.kind === "link") {
+      await refuseForeignLinks(plan.name, destination.scope, destination.agents);
+    }
   }
 
   const { integrity, restored, files } = await ensureStoreEntry(plan);
@@ -292,7 +318,7 @@ export const applySkill = async (plan: ApplyPlan, destination: Destination): Pro
   const leftovers = placed.leftovers;
   const review = reviewOf(plan, previous, integrity);
   if (review) entry.review = review;
-  if (destination.lock) destination.lock.skills[plan.name] = entry;
   await recordPlaces(plan, entry, destination.scope, placed.written);
+  if (destination.lock) destination.lock.skills[plan.name] = entry;
   return { integrity, restored, leftovers };
 };

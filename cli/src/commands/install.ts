@@ -1,7 +1,7 @@
 import type { AgentId } from "../core/install/agents.ts";
 import type { Scope } from "../core/paths.ts";
 import { readRecord, type RecordedSkill } from "../core/install/install-record.ts";
-import { leftoverAgents, removeLeftovers, type Leftover } from "../core/install/leftovers.ts";
+import { removeLeftovers, type Leftover } from "../core/install/leftovers.ts";
 import {
   loadLock,
   splitDisabled,
@@ -29,7 +29,6 @@ import { safe, skillName, tildify, type SafeText } from "../ui/style.ts";
 import {
   checkAgentFlag,
   hideLinksFromGit,
-  refuseUnsafeSkillsDirs,
   restoreAgents,
   warnLinkCollisions,
 } from "../ui/destination.ts";
@@ -38,7 +37,7 @@ import { log } from "../ui/log.ts";
 
 export const help: CommandHelp = {
   description:
-    "Restore every skill in niksi-lock.json, and remove the ones it no longer has. Files you edited stay unless you confirm.",
+    "Restore every skill in niksi-lock.json, and remove linked skills it no longer has. Files you edited stay unless you confirm.",
   examples: [
     "$ nik install",
     "$ nik i -g",
@@ -66,12 +65,11 @@ export const run = async (options: InstallOptions): Promise<void> => {
   reportDisabled(disabledNames, scope);
   if (skills.length === 0 && disabledNames.length === 0) log.info(emptyLockMessage(loaded, scope));
   const agents = skills.length === 0 ? [] : await restoreAgents(skills, options, scope);
-  // Without a lockfile there is nothing to compare with, so nothing counts as dropped.
-  if (loaded.exists) await refuseUnsafeSkillsDirs(scope, await leftoverAgents(scope, loaded.lock));
   warnLinkCollisions(skills, scope, agents);
 
   const edited = await editedSkills(skills, scope);
   const discardEdits = edited.size > 0 && (await askToDiscard(edited, options.yes));
+  // Without a lockfile there is nothing to compare with, so nothing counts as dropped.
   const leftovers = loaded.exists ? await cleanUp(scope, loaded.lock) : [];
   const outcomes: SkillOutcome[] = failedLeftovers(leftovers);
   if (!discardEdits) outcomes.push(...[...edited].map((name) => ({ kind: "kept" as const, name })));

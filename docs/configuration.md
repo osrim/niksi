@@ -65,13 +65,14 @@ In project scope, `.niksi/.gitignore` keeps the skill directories and the [insta
 
 ## Install record
 
-`niksi` keeps a record of what it last wrote, one file per skill: `.niksi/installed/<skill>.json` in a project, and `installed/<skill>.json` in the [data directory](#paths) for the global scope. It holds the revision and the placement of the skill, and the path, integrity, inode number, and creation time of each directory and link that `niksi` wrote. [`nik install`](commands.md#install) reads it to tell an old copy from one you edited.
+`niksi` keeps a record of what it last wrote, one file per skill: `.niksi/installed/<skill>.json` in a project, and `installed/<skill>.json` in the [data directory](#paths) for the global scope. It holds the scope and the revision of the skill, whether it is a copy, and the path, integrity, inode number, and creation time of each directory and link that `niksi` wrote. [`nik install`](commands.md#install) reads it to tell an old copy from one you edited.
 
 - Each checkout has its own record, so two worktrees never share one. Don't commit it: `.niksi/.gitignore` already hides it.
 - The record is not the lockfile. `niksi-lock.json` says what your team wants, and the record says what is on this machine.
 - `niksi` does not trust the record. A directory or link counts as written by `niksi` only when its inode number and creation time match, so a record that came with a repository can't make `install` replace or delete anything. `niksi` ignores the record when `.niksi`, `.niksi/skills`, `.niksi/installed`, or the file itself is a symlink.
 - A copied checkout, a restored backup, and some network drives change those numbers. `install` then asks before it replaces files, as it does without a record.
-- `niksi` leaves a record file in a format it does not know as it is, and treats the skill as one without a record.
+- `niksi` leaves a record file in a format it does not know, or from the other scope, as it is, and treats the skill as one without a record.
+- `nik adopt` first deletes the old record of the skill, because the files are now yours. When it can't, it records nothing and fails.
 - You can delete it. `install` then asks before it replaces files that differ from the lockfile, until it has restored each skill once.
 
 ## Path copies

@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tildify } from "../paths.ts";
 import { readDirFiles, type SkillFile } from "../skill/files.ts";
-import { RecoveryError, replaceDir, setAside } from "./replace.ts";
+import { RecoveryError, replaceDir, setAside, strandedItems } from "./replace.ts";
 import { identityOf } from "./target.ts";
 
 let tmp: string;
@@ -207,11 +207,44 @@ test("setAside never restores over something that took the place", async () => {
   const target = join(parent, "link");
   await symlink("demo", target);
   const aside = await setAside(target);
-  await writeFile(target, "someone else's\n");
+  // Saved as late as possible: while the restore already runs.
+  const realSymlink = fsp.symlink;
+  spyOn(fsp, "rename").mockImplementation(async (from, to) => {
+    await writeFile(target, "someone else's\n");
+    return realRename(from, to);
+  });
+  spyOn(fsp, "symlink").mockImplementation(async (to, path) => {
+    await writeFile(target, "someone else's\n");
+    return realSymlink(to, path);
+  });
 
   const error = await aside.restore("changed").catch((e: unknown) => e);
 
   expect(error).toBeInstanceOf(RecoveryError);
   expect(await readFile(target, "utf8")).toBe("someone else's\n");
   expect(await readlink((error as RecoveryError).recovery)).toBe("demo");
+});
+
+const kind = async (path: string): Promise<number> => (await lstat(path)).mode;
+
+test.each([
+  ["a directory", (path: string) => mkdir(path)],
+  ["a link", (path: string) => symlink("demo", path)],
+  ["a file", (path: string) => writeFile(path, "mine\n")],
+])("setAside puts %s back, and leaves it aside when the place is taken", async (_, create) => {
+  const { parent } = await fixture();
+  const target = join(parent, "item");
+  await create(target);
+  const before = await kind(target);
+
+  await (await setAside(target)).restore("changed");
+  expect(await kind(target)).toBe(before);
+  expect((await readdir(parent)).toSorted()).toEqual(["demo", "item"]);
+
+  const aside = await setAside(target);
+  await mkdir(target);
+  await expect(aside.restore("changed")).rejects.toThrow(tildify(aside.path));
+  expect(await kind(aside.path)).toBe(before);
+  expect(await strandedItems(target)).toEqual([aside.path]);
+  expect(await strandedItems(join(parent, "ite"))).toEqual([]);
 });

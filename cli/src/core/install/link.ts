@@ -1,4 +1,13 @@
-import { mkdir, rm, symlink, lstat, readlink, realpath, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  rm,
+  symlink,
+  lstat,
+  readlink,
+  realpath,
+  writeFile,
+} from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { skillsDir, SKILLS_DIRS, type AgentId } from "./agents.ts";
@@ -151,14 +160,36 @@ export const linkedAgents = async (name: string, scope: Scope): Promise<AgentId[
   return hits.filter((id): id is AgentId => id !== null);
 };
 
-// Links niksi makes name their own canonical copy, whether or not it still exists.
-export const ownLinkAgents = async (name: string, scope: Scope): Promise<AgentId[]> => {
-  const canonical = join(await realpathOrNearest(canonicalDir(scope)), name);
-  const agents: AgentId[] = [];
-  for (const agent of await linkedAgents(name, scope)) {
-    if ((await linkTarget(skillPath(name, scope, agent))) === canonical) agents.push(agent);
+// Every link in a skills directory of either scope that leads to `dir` or into it, also through
+// another link. A dangling link counts by the path it names.
+export const linksInto = async (dir: string): Promise<string[]> => {
+  const root = await realpathOrNearest(dir);
+  const links = new Set<string>();
+  const skillsDirs = SKILLS_DIRS.flatMap(({ id }) => [
+    skillsDir("project", id),
+    skillsDir("global", id),
+  ]);
+  for (const skills of await Promise.all(skillsDirs.map(realpathOrNearest))) {
+    for (const entry of existsSync(skills) ? await readdir(skills) : []) {
+      const path = join(skills, entry);
+      if (!(await isSymlinkPath(path))) continue;
+      const target = await realpath(path).catch(() => linkTarget(path));
+      if (isInside(target, root)) links.add(path);
+    }
   }
-  return agents;
+  return [...links];
+};
+
+// Whether an agent's link works, or will once the canonical copy is written.
+export const leadsToCanonical = async (
+  name: string,
+  scope: Scope,
+  agent: AgentId,
+): Promise<boolean> => {
+  if (await linkReachesCanonical(name, scope, agent)) return true;
+  const path = skillPath(name, scope, agent);
+  const canonical = join(await realpathOrNearest(canonicalDir(scope)), name);
+  return (await isSymlinkPath(path)) && (await linkTarget(path)) === canonical;
 };
 
 export const linkReachesCanonical = async (

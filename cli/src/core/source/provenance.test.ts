@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { SkillFile } from "../skill/files.ts";
-import { ghSkillHint, parseSkillsLock } from "./provenance.ts";
+import { ghSkillHint, parseSkillsLock, skillsLockHint } from "./provenance.ts";
 
 const skillMd = (text: string): SkillFile[] => [
   { path: "SKILL.md", content: Buffer.from(text), mode: "100644" },
@@ -184,4 +184,43 @@ test("parseSkillsLock keeps the valid entries beside entries of the wrong shape"
   expect(parseSkillsLock(two, "skills-lock.json").problem).toBe(
     "skills-lock.json: invalid entries for odd, worse",
   );
+});
+
+test("parseSkillsLock reads a skill named __proto__ like any other", () => {
+  const entry = '{"source":"acme/tools","sourceType":"github"}';
+  const valid = parseSkillsLock(
+    `{"version":2,"skills":{"__proto__":${entry},"beta":${entry}}}`,
+    "skills-lock.json",
+  );
+  expect([...valid.hints.keys()]).toEqual(["__proto__", "beta"]);
+  expect(valid.problem).toBeUndefined();
+
+  const malformed = parseSkillsLock(
+    `{"version":2,"skills":{"__proto__":null,"beta":${entry}}}`,
+    "skills-lock.json",
+  );
+  expect([...malformed.hints.keys()]).toEqual(["beta"]);
+  expect(malformed.problem).toBe("skills-lock.json: invalid entry for __proto__");
+});
+
+// The repository that the hint for `folder` names, when repo-N belongs to the Nth lockfile name.
+const hintIn = (names: string[], folder: string, declared: string): string | undefined => {
+  const skills = Object.fromEntries(
+    names.map((name, index) => [name, { source: `acme/repo-${index}`, sourceType: "github" }]),
+  );
+  const { hints } = parseSkillsLock(JSON.stringify({ version: 2, skills }), "skills-lock.json");
+  const files = skillMd(`---\nname: ${declared}\n---\n`);
+  return skillsLockHint(hints, { name: folder, files })?.source.split("/").at(-1);
+};
+
+test("skillsLockHint finds the entry of the folder that npx skills made from its name", () => {
+  expect(hintIn(["Base Skill"], "base-skill", "Base Skill")).toBe("repo-0");
+  expect(hintIn(["Base Skill"], "base-skill", "edited")).toBe("repo-0");
+  expect(hintIn(["Foo-Bar"], "Foo-Bar", "Foo-Bar")).toBe("repo-0");
+  // Both names share the folder.
+  expect(hintIn(["Foo Bar", "Foo-Bar"], "foo-bar", "Foo-Bar")).toBe("repo-1");
+  expect(hintIn(["foo-bar", "Foo Bar"], "foo-bar", "Foo Bar")).toBe("repo-1");
+  expect(hintIn(["Foo Bar", "foo-bar"], "foo-bar", "edited")).toBe("repo-1");
+  expect(hintIn(["Foo Bar", "Foo-Bar"], "foo-bar", "edited")).toBeUndefined();
+  expect(hintIn(["Foo Bar"], "other", "Foo Bar")).toBeUndefined();
 });

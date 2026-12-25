@@ -248,6 +248,49 @@ test("adopt -g warns about the global lockfile of npx skills by its own name", a
   }
 });
 
+test("adopt matches skills whose npx skills folder is spelled unlike the name in the lockfile", async () => {
+  const names = { "Base Skill": "base-skill", "Foo-Bar": "foo-bar", ["__proto__"]: "__proto__" };
+  const source = join(tmp, "npx-names-repo");
+  const url = `file://${source}`;
+  const dir = await project("npx-names");
+  const entries: string[] = [];
+  await mkdir(source);
+  await initRepo(source);
+  for (const [name, folder] of Object.entries(names)) {
+    const text = V1.replace("name: pdf", `name: ${name}`);
+    await writeSkillMd(join(source, "skills", folder), text);
+    await writeSkillMd(join(dir, ".claude", "skills", folder), text);
+    const entry = { ...npxEntry("0"), source: url, skillPath: `skills/${folder}/SKILL.md` };
+    entries.push(`${JSON.stringify(name)}:${JSON.stringify(entry)}`);
+  }
+  const commit = await commitAll(source, "skills");
+  await writeFile(join(dir, "skills-lock.json"), `{"skills":{${entries.join(",")}},"version":2}`);
+
+  const adopted = await runCli(dir, "adopt", "--all", "-y");
+  expect(adopted.exitCode).toBe(0);
+  const lock = await readLockJson(dir);
+  expect(Object.keys(lock).toSorted()).toEqual(["__proto__", "base-skill", "foo-bar"]);
+  for (const entry of Object.values(lock)) expect(entry).toMatchObject({ source: url, commit });
+});
+
+test("adopt -g reads the npx skills lockfile under XDG_STATE_HOME", async () => {
+  const state = join(tmp, "state");
+  await writeSkillMd(join(tmp, ".claude", "skills", "pdf"), V1);
+  await mkdir(join(state, "skills"), { recursive: true });
+  await writeFile(
+    join(state, "skills", ".skill-lock.json"),
+    JSON.stringify({ skills: { pdf: { ...npxEntry("0"), sourceUrl: repoUrl } }, version: 3 }),
+  );
+  const listed = cliRunner(tmp, { XDG_STATE_HOME: state });
+  try {
+    const adopted = await listed(tmp, "adopt", "pdf", "-g", "-y");
+    expect(adopted.exitCode).toBe(0);
+    expect(adopted.stdout).toContain("from ~/state/skills/.skill-lock.json");
+  } finally {
+    await runCli(tmp, "remove", "pdf", "-g", "-y");
+  }
+});
+
 test("an adopted npx copy whose real directory is gone is missing, and install restores it", async () => {
   const dir = await project("npx-lost");
   const source = join(tmp, "npx-lost-source");

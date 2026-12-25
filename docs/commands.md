@@ -154,8 +154,10 @@ not offered.
    writes it.
 3. The entry with the skill's name in the lockfile of `npx skills`:
    `skills-lock.json` at the project root in project scope, or
-   `~/.agents/.skill-lock.json` in global scope. Entries from a Git
-   repository count. Local and npm entries don't.
+   `~/.agents/.skill-lock.json` in global scope, or
+   `$XDG_STATE_HOME/skills/.skill-lock.json` when that variable is set. Entries
+   from a Git repository count. Local and npm entries don't. A name such as
+   `Base Skill` counts for the folder `base-skill`, where `npx skills` puts it.
    When the file can't be read, isn't valid JSON, has a version `adopt` doesn't
    know, or has an entry of the wrong shape, `adopt` prints one warning that
    names the file and the problem. It still reads the valid entries, and still

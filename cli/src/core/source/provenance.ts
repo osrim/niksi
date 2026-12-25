@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { z } from "zod";
-import { projectRoot, userHome, type Scope } from "../paths.ts";
+import { envPath, projectRoot, tildify, userHome, type Scope } from "../paths.ts";
 import type { SkillFile } from "../skill/files.ts";
 import { parseFrontmatter } from "../skill/frontmatter.ts";
 import { parseCoordinate } from "./coordinate.ts";
+import { npxFolder } from "./npx-folder.ts";
 
 // Where another installer says a skill came from. `match.ts` checks it against the content.
 export interface UpstreamHint {
@@ -12,6 +13,8 @@ export interface UpstreamHint {
   path?: string;
   pinned?: string;
   tree?: string;
+  // The name in the source, when the installer rewrote it on disk.
+  renamedFrom?: string;
   via: string;
 }
 
@@ -93,6 +96,7 @@ const EntrySchema = z.object({
   sourceType: z.string(),
   sourceUrl: z.string().optional(),
   skillPath: z.string().optional(),
+  skillName: z.string().optional(),
   ref: z.string().optional(),
   pinnedRef: z.string().optional(),
   skillFolderHash: z.string().optional(),
@@ -122,10 +126,12 @@ const entryHint = (entry: SkillsLockEntry, via: string): UpstreamHint | undefine
     ...optional("path", path),
     ...optional("pinned", entry.pinnedRef ?? entry.ref),
     ...optional("tree", entry.skillFolderHash),
+    ...optional("renamedFrom", entry.skillName),
     via,
   };
 };
 
+// `hints` is keyed by the names in the lockfile. `skillsLockHint` finds the one for a folder.
 export interface SkillsLock {
   hints: Map<string, UpstreamHint>;
   problem?: string;
@@ -152,7 +158,9 @@ export const parseSkillsLock = (raw: string, via: string): SkillsLock => {
   if (!shape.success) return unusable(via, shape.error.issues[0]!.message);
   const hints = new Map<string, UpstreamHint>();
   const malformed: string[] = [];
-  for (const [name, value] of Object.entries(shape.data.skills)) {
+  // Zod drops a skill named `__proto__`, so the names come from the parsed JSON.
+  const { skills } = json as z.infer<typeof SkillsSchema>;
+  for (const [name, value] of Object.entries(skills)) {
     const entry = EntrySchema.safeParse(value);
     if (!entry.success) {
       malformed.push(name);
@@ -166,16 +174,36 @@ export const parseSkillsLock = (raw: string, via: string): SkillsLock => {
   return { hints, problem: `${via}: ${entries} for ${malformed.join(", ")}` };
 };
 
+// The lockfile holds the name that SKILL.md declares, and the folder a sanitized form of it. Two
+// names can share a folder: the declared name says which one was installed last.
+export const skillsLockHint = (
+  hints: Map<string, UpstreamHint>,
+  skill: { name: string; files: SkillFile[] },
+): UpstreamHint | undefined => {
+  const names = [...hints.keys()].filter((name) => npxFolder(name) === skill.name);
+  const declared = readSkillMd(skill.files)["name"];
+  const name =
+    names.find((candidate) => candidate === declared) ??
+    (hints.has(skill.name) || names.length !== 1 ? skill.name : names[0]!);
+  return hints.get(name);
+};
+
+const globalLockPath = (): string => {
+  const state = envPath("XDG_STATE_HOME", false);
+  return state === undefined
+    ? join(userHome(), ".agents", ".skill-lock.json")
+    : join(state, "skills", ".skill-lock.json");
+};
+
 export const skillsLockPath = (scope: Scope): string =>
-  scope === "project"
-    ? join(projectRoot(), "skills-lock.json")
-    : join(userHome(), ".agents", ".skill-lock.json");
+  scope === "project" ? join(projectRoot(), "skills-lock.json") : globalLockPath();
 
 export const readSkillsLock = async (scope: Scope): Promise<SkillsLock> => {
-  const via = scope === "project" ? "skills-lock.json" : "~/.agents/.skill-lock.json";
+  const file = skillsLockPath(scope);
+  const via = scope === "project" ? "skills-lock.json" : tildify(file);
   let raw: string;
   try {
-    raw = await readFile(skillsLockPath(scope), "utf8");
+    raw = await readFile(file, "utf8");
   } catch (e) {
     const { code } = e as NodeJS.ErrnoException;
     return code === "ENOENT" ? { hints: new Map() } : unusable(via, `cannot be read (${code})`);

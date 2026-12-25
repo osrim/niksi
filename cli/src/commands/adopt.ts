@@ -28,6 +28,7 @@ import { matchSkill, type Match } from "../core/source/match.ts";
 import {
   ghSkillHint,
   readSkillsLock,
+  skillsLockHint,
   type SkillsLock,
   type UpstreamHint,
 } from "../core/source/provenance.ts";
@@ -347,7 +348,7 @@ const resolveOne = async (
   { scope, from, policy }: Resolving,
   hints: Map<string, UpstreamHint>,
 ): Promise<Resolved> => {
-  const hint = from ? undefined : (ghSkillHint(skill.files) ?? hints.get(skill.name));
+  const hint = from ? undefined : (ghSkillHint(skill.files) ?? skillsLockHint(hints, skill));
   // A hint comes from a file on disk, so its ssh clone must not stop at a prompt.
   const source = from ?? (hint ? new GitSource(hint.source, { sshBatch: true }) : undefined);
   if (!source) return asLocal(skill, scope, "no known source");

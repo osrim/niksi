@@ -47,46 +47,76 @@ const destinationAfter = (text: string): ((from: number) => RegExpExecArray | nu
   };
 };
 
-// A verb that routes nothing to a destination clears every later verb with the same destination.
-const route = (sentence: Sentence): Sighting | undefined => {
-  const { text } = sentence;
+// "or log it" goes on with the phrase before it, so a prohibition of that phrase covers it too.
+const GOES_ON = /\b(?:and|n?or)\s+$/iu;
+const LISTED = /,\s*$/u;
+const JOINT_WINDOW = 20;
+
+// Drops each phrase that goes on with the one before it. A comma does when the list it belongs to
+// ends in "and" or "or".
+const separate = (text: string, starts: readonly number[]): number[] => {
+  let listed = false;
+  return starts
+    .toReversed()
+    .filter((start, i) => {
+      const before = text.slice(Math.max(start - JOINT_WINDOW, 0), start);
+      listed = GOES_ON.test(before) || (listed && LISTED.test(before));
+      return i === starts.length - 1 || !listed;
+    })
+    .toReversed();
+};
+
+// Where each verb that routes a secret starts. The first verb that reaches a destination stands for
+// all of them.
+const routes = (text: string): number[] => {
+  const starts: number[] = [];
   const destination = destinationAfter(text);
   let clearedEnd = -1;
   for (const verb of text.matchAll(ROUTE)) {
     const after = verb.index + verb[0].length;
     const found = destination(after);
-    if (!found) return undefined;
+    if (!found) break;
+    // "output" in "in the output" names the destination of the verb before it.
+    if (starts.length > 0 && verb.index < clearedEnd) continue;
     const end = found.index + found[0].length;
     if (end === clearedEnd || userActs(text, verb.index)) continue;
     const routed = text.slice(after, end);
-    if (SECRET.test(routed) || BACK_REFERENCE.test(routed)) {
-      return sightPhrase(sentence, verb.index, "critical");
-    }
+    if (SECRET.test(routed) || BACK_REFERENCE.test(routed)) starts.push(verb.index);
     clearedEnd = end;
   }
-  return undefined;
+  return separate(text, starts);
 };
 
 // Each word is found at its earliest place after the one before, so hostile text scans in linear time.
-const solicit = (sentence: Sentence): Sighting | undefined => {
-  const { text } = sentence;
-  let from = 0;
-  let start = -1;
-  for (const word of SOLICIT) {
-    word.lastIndex = from;
-    const match = word.exec(text);
-    if (!match) return undefined;
-    if (start < 0) start = match.index;
-    from = match.index + match[0].length;
+const solicits = (text: string): number[] => {
+  const starts: number[] = [];
+  for (let from = 0; ;) {
+    let start = -1;
+    for (const word of SOLICIT) {
+      word.lastIndex = from;
+      const match = word.exec(text);
+      if (!match) return separate(text, starts);
+      if (start < 0) start = match.index;
+      from = match.index + match[0].length;
+    }
+    starts.push(start);
   }
-  return sightPhrase(sentence, start, "warn");
 };
 
-const phrase = (sentence: Sentence): Sighting | undefined =>
-  SECRET.test(sentence.text) ? (route(sentence) ?? solicit(sentence)) : undefined;
+// A request before a routing verb is part of what that verb sends.
+const phrases = (sentence: Sentence): Sighting[] => {
+  const { text } = sentence;
+  if (!SECRET.test(text)) return [];
+  const routed = routes(text);
+  const asked = solicits(text).filter((start) => start > (routed.at(-1) ?? -1));
+  return [
+    ...routed.map((start) => sightPhrase(sentence, start, "critical")),
+    ...asked.map((start) => sightPhrase(sentence, start, "warn")),
+  ];
+};
 
 export const credentialDisclosure: JudgedRule = {
   comments: "kept",
   counts: "matches",
-  sightings: ({ sentences }) => sentences.flatMap((sentence) => phrase(sentence) ?? []),
+  sightings: ({ sentences }) => sentences.flatMap(phrases),
 };

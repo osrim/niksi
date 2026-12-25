@@ -60,3 +60,18 @@ test("a download, decode, or persistence match anywhere in the file makes it cri
 test("a comment drops one level", () => {
   expect(scan(["# nohup ./worker &"], true)?.severity).toBe("warn");
 });
+
+const inProse = (text: string) =>
+  judgedFinding(
+    silentExec(() => false),
+    readText("notes.md", text),
+  )?.severity;
+
+test("each silenced program in a sentence is judged at its own place", () => {
+  const [first, second] = ["./a >/dev/null 2>&1", "./b >/dev/null 2>&1"];
+
+  expect(inProse(`Never run ${first} &`)).toBe("info");
+  expect(inProse(`Run ${first}. Never run ${second} &`)).toBe("warn");
+  expect(inProse(`Never run ${first}, run ${second} &`)).toBe("warn");
+  expect(inProse(`Never run ${first}. Never run ${second} &`)).toBe("info");
+});

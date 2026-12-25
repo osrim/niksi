@@ -11,6 +11,29 @@ const PROHIBITS = /^(?:never|not|don't|avoid|refuses?)$/iu;
 const FLAG_OR_REDIRECT = /^(?:-|\d*[<>]|&>)/u;
 const PATH = /["'`]?[\w.~/-]*/uy;
 
+// The number of the clause that holds each word, counted on from `clause`, and the number for a word
+// after the last one. A word of the sentence is a clause of its own.
+const numberClauses = (
+  words: readonly string[],
+  clause = 0,
+): { clauses: number[]; next: number } => {
+  let next = clause;
+  const clauses = words.map((word) => {
+    const inSentence = SENTENCE_WORD.test(bare(word));
+    if (inSentence || OPENS_CLAUSE.test(word)) next++;
+    const own = next;
+    if (inSentence || ENDS_CLAUSE.test(word)) next++;
+    return own;
+  });
+  return { clauses, next };
+};
+
+// The index of the first word of each clause after the first one.
+export const clauseStarts = (words: readonly string[]): number[] => {
+  const { clauses } = numberClauses(words);
+  return clauses.flatMap((clause, i) => (i > 0 && clause !== clauses[i - 1] ? [i] : []));
+};
+
 interface Word {
   text: string;
   // Offset in the scanned text, and the offset of the wrappers that the statement opens with.
@@ -40,16 +63,16 @@ const readWords = (
   for (const { index, words, starts } of commands) {
     const first = read.length;
     const wrapped = wrappedFrom(words);
+    const { clauses, next } = numberClauses(words, clause);
+    clause = next;
     // For each word, the last one before it that is not a flag or a redirect.
     const holders = [feeder];
     feeder = -1;
     for (const [i, word] of words.entries()) {
       const at = first + i;
-      const inSentence = SENTENCE_WORD.test(bare(word));
-      if (inSentence || OPENS_CLAUSE.test(word)) clause++;
       const start = wrapped[i]!;
       const holder = holders[start]!;
-      const joins = read[holder]?.clause === clause && read[holder].leads;
+      const joins = read[holder]?.clause === clauses[i] && read[holder]?.leads;
       PATH.lastIndex = starts[i]!;
       const leads = isCommand(word);
       read.push({
@@ -57,11 +80,10 @@ const readWords = (
         leads,
         index: starts[i]!,
         start: i === 0 ? index : starts[i]!,
-        clause,
+        clause: clauses[i]!,
         pathEnd: PATH.test(text) ? PATH.lastIndex : starts[i]!,
         head: joins ? read[holder]!.head : first + start,
       });
-      if (inSentence || ENDS_CLAUSE.test(word)) clause++;
       holders.push(FLAG_OR_REDIRECT.test(word) ? (i === 0 ? -1 : holders[i]!) : at);
       if (leads) feeder = at;
     }

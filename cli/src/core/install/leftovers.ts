@@ -69,6 +69,9 @@ const copiesOf = async (scope: Scope, record: RecordedSkill): Promise<string[]> 
   return [...new Set(paths)].filter((path) => path !== canonical && present(path)).toSorted();
 };
 
+const isCopy = (skill: Pick<RecordedSkill, "copy" | "copyPath"> | undefined): boolean =>
+  skill?.copy === true || skill?.copyPath !== undefined;
+
 const skillsReadFrom = async (dir: string, scope: Scope, lock: Lockfile): Promise<string[]> => {
   const root = await realpathOrNearest(dir);
   const other = await readLock(otherScope(scope)).catch(emptyLock);
@@ -141,7 +144,11 @@ const settle = async (
     await forgetSkill(scope, name);
     return undefined;
   }
-  if (copies.length > 0) return { kind: "copied", paths: [...new Set([...copies, ...linked])] };
+  // A path copy can sit in the canonical directory, so the record or a disabled entry can only add
+  // a reason to keep it.
+  if (copies.length > 0 || isCopy(record) || isCopy(lock.skills[name])) {
+    return { kind: "copied", paths: [...new Set([...copies, ...linked])] };
+  }
 
   if (present(canonical)) {
     const state = await directoryState(scope, record, canonical);

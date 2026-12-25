@@ -169,7 +169,9 @@ test.each([
     message: "Unknown command: uninstal\nDid you mean `nik uninstall`?",
   },
   { args: ["uinstall", "demo"], message: "Did you mean `nik uninstall`?" },
-  { args: ["unstall", "demo"], message: "Did you mean `nik uninstall`?" },
+  { args: ["nuinstall", "demo"], message: "Did you mean `nik uninstall`?" },
+  { args: ["ninstall", "demo"], message: "Did you mean `nik uninstall`?" },
+  { args: ["unstall", "demo"], message: "Did you mean `nik install` or `nik uninstall`?" },
   { args: ["upgrad"], message: "Did you mean `nik upgrade`?" },
   {
     args: ["search", "foo"],

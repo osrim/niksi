@@ -3,7 +3,7 @@
 import { cac, type CAC, type Command } from "cac";
 import { completeSkills, SKILLS_HELPER } from "./core/completion/skills.ts";
 import { checkReleaseAgeArgs } from "./core/source/release-age.ts";
-import { nearest } from "./core/suggest.ts";
+import { suggestCommands } from "./core/suggest.ts";
 import { startUpdateCheck } from "./core/update-check.ts";
 import type { ErrorContext } from "./ui/errors.ts";
 import { applyCommandHelp, applyRootHelp, type CommandHelp } from "./ui/help.ts";
@@ -39,13 +39,13 @@ const showHelp = async (cli: CAC, command: Command | undefined): Promise<void> =
   (command ?? cli.globalCommand).outputHelp();
 };
 
-const suggestCommand = (cli: CAC, typo: string): string | undefined => {
-  const names = [
+const suggestionFor = (cli: CAC, typo: string, prefix: string): string => {
+  const guesses = suggestCommands(typo, [
     ...cli.commands.map((command) => command.name),
     ...cli.commands.flatMap((command) => command.aliasNames),
-  ];
-  // A misspelled `uninstall` can be closer to `install`, which does the opposite.
-  return nearest(typo, typo.startsWith("u") ? names.filter((name) => name !== "install") : names);
+  ]);
+  if (guesses.length === 0) return "Run `nik --help` for the command list.";
+  return `Did you mean ${guesses.map((guess) => `\`${prefix} ${guess}\``).join(" or ")}?`;
 };
 
 const refuseUnknownCommand: (cli: CAC, name: string, prefix: string) => never = (
@@ -59,10 +59,7 @@ const refuseUnknownCommand: (cli: CAC, name: string, prefix: string) => never = 
     );
     process.exit(2);
   }
-  const guess = suggestCommand(cli, name);
-  printError(
-    safe`Unknown command: ${name}\n${guess ? `Did you mean \`${prefix} ${guess}\`?` : "Run `nik --help` for the command list."}`,
-  );
+  printError(safe`Unknown command: ${name}\n${suggestionFor(cli, name, prefix)}`);
   process.exit(2);
 };
 

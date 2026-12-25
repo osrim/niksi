@@ -272,7 +272,7 @@ nik update [...skills] [-g|-p] [-a] [--source <coordinate>] [-y] [--dangerous-sk
 nik update --check [-g|-p] [--json]
 ```
 
-`update` checks every installed skill against its source, then shows and scans changed files before writing.
+`update` checks every installed skill against its source, or only the skills you name, then shows and scans changed files before writing.
 
 - Without names, `--all`, or `--source`, it opens a picker of every skill with an available update. Nothing starts selected. Skills are grouped by source, and a group line shows the revision range its skills share. When the list is taller than the terminal, the picker says how many skills are above or below. After you confirm, it prints how many you selected, such as `12 of 13 selected`.
 - Pinned skills update only when named. A run without names lists the pinned skills that have an update on one line, as in `2 pinned skills have updates: alpha, bravo. Run nik update <skill> to update one.`
@@ -304,7 +304,7 @@ nik update --check [-g|-p] [--json]
 - A critical question offers `Keep the installed version` (the default) and `Update anyway`. A warn question, such as `Update delta with 2 new warn findings?`, offers `Yes` (the default) and `No`. Both also offer `Read the changes…` and `Read all files…`, and so does the write confirmation.
 - The review lists no unchanged files. `Read the changes…` shows the full diff, `Read all files…` shows every file, and `--verbose` lists every file and every `info` finding of each changed skill. See [security-scan.md](security-scan.md#reading-files).
 - A plan sits above the one write confirmation: how many skills to update and the scope, the skills with warn or critical findings, and the skills not updated with the reason, as in `7 skills to update (project)` and `1 not updated: india (declined)`. The confirmation asks `Update 7 skills?`. With `--yes` there is no confirmation and no plan.
-- Candidates left unselected in the picker are reported as still having an update available. Named skills leave the others unmentioned, and when every named skill is current the run ends with `<name> is up to date.`
+- Candidates left unselected in the picker are reported as still having an update available. Named skills leave the others unchecked and unmentioned, except a skill whose source the project policy doesn't allow. When every named skill is current the run ends with `<name> is up to date.`
 - A pinned tag, or another pinned ref that is not a branch, that now resolves to a different commit is reported as rewritten and never updated automatically. A pinned branch is never reported as rewritten.
 - A named skill fails when its source no longer has it, its source is unreachable, or its pinned ref was rewritten. `update` reports it, updates the rest, and exits `1`. With `--all` or `--source` and no names, a failed skill that is not pinned also exits `1`. When a local source no longer has the skill, the message names `nik remove`.
 - `update` reports missing dependencies but does not install them. Its
@@ -330,8 +330,8 @@ nik update --check [-g|-p] [--json]
   names that scope. Path copies follow the same rule as `add`.
 - Updating a skill you edited discards your edits. Run `nik install` to restore the locked files instead.
 - `update` compares and updates each path copy at its recorded project-relative destination.
-- `update` does not check disabled skills. It names them in one info line. With `--source`, it names only the disabled skills from that source. If you name a disabled skill, `update` exits `1` and names `nik enable`.
-- In project scope, `update` leaves out each skill whose source the policy in `niksi.json` doesn't allow, and doesn't check that source upstream. It names each such skill and its source, keeps it at its recorded revision, updates the other skills, and exits `3`. Remove the skill with `nik remove`, or allow its source in `niksi.json`. See [Project configuration](configuration.md#project-configuration).
+- `update` does not check disabled skills. A run without names lists them in one info line. With `--source`, it names only the disabled skills from that source. If you name a disabled skill, `update` exits `1` and names `nik enable`.
+- In project scope, `update` leaves out each skill whose source the policy in `niksi.json` doesn't allow, and doesn't check that source upstream. It names each such skill and its source, keeps it at its recorded revision, updates the other skills, and exits `3`, also when you name other skills. Remove the skill with `nik remove`, or allow its source in `niksi.json`. See [Project configuration](configuration.md#project-configuration).
 - When `niksi.json` sets `policy.denyWarn`, a warn finding in changed files needs approval like a critical one, and `--yes` doesn't accept it. See [security-scan.md](security-scan.md#severities).
 - `--report <file>` writes a Markdown review of the run. See [Update report](#update-report).
 - `--check` only shows which skills have updates, and installs and records nothing. See [Check for updates](#check-for-updates).
@@ -360,7 +360,7 @@ An upstream revision that changes a skill's files waits 3 days before `update` t
 
 `--report <file>` writes the outcome of the run as Markdown, for a pull request body or a job summary. A relative path resolves from the current directory. `update` overwrites the file.
 
-The report has these sections. A section with no skills is left out.
+The report has these sections. A section with no skills is left out. When you name skills, the report lists only those skills, and each skill whose source the project policy doesn't allow.
 
 - **Updated**: each written skill with its old and new revision, the diff stat, its diff in a folded block, a compare link, its new warn and critical findings under `New critical:` and `New warn:`, its `info` findings, and the count of the others, as in `2 findings unchanged since install.` A moved revision, or one that changed only files that `niksi` does not install, shows `No file changes.` instead.
 - **Needs a person**: each skill that critical findings blocked, or warn findings under `policy.denyWarn`, with the same detail and the `nik update` command to run in a terminal. Then each skill whose source the project policy doesn't allow, with its source.

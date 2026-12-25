@@ -243,11 +243,13 @@ const checkedSkills = (
   const skills = installedSkills(enabled);
   const disabledNames = Object.keys(disabled.skills).toSorted();
   refuseDisabled(names, disabledNames, scope);
-  reportDisabled(disabledNames, scope);
-  report.skills.push(...disabledNames.map((name) => ({ kind: "disabled" as const, name })));
-  if (skills.length === 0) return [];
   refuseUnknown(names, skills);
-  return blockSources(skills, policy, report);
+  if (names.length === 0) {
+    reportDisabled(disabledNames, scope);
+    report.skills.push(...disabledNames.map((name) => ({ kind: "disabled" as const, name })));
+  }
+  const allowed = blockSources(skills, policy, report);
+  return names.length === 0 ? allowed : allowed.filter(({ name }) => names.includes(name));
 };
 
 const isSourceBlocked = (skill: SkillOutcome): boolean =>
@@ -288,8 +290,9 @@ const refuseDisabled = (names: string[], disabledNames: string[], scope: Scope):
 const refuseUnknown = (names: string[], skills: InstalledSkill[]): void => {
   const unknown = names.filter((name) => !skills.some((skill) => skill.name === name));
   if (unknown.length === 0) return;
+  const installed = joinText(skills.map((skill) => skillName(skill.name)));
   fail(
-    safe`Not installed: ${unknown.join(", ")}\nInstalled: ${joinText(skills.map((skill) => skillName(skill.name)))}`,
+    safe`Not installed: ${unknown.join(", ")}${skills.length > 0 ? safe`\nInstalled: ${installed}` : ""}`,
   );
 };
 
@@ -315,9 +318,7 @@ const chooseUpdates = async (
     if (selectedNames.has(verdict.skill.name)) continue;
     if (holdsBack(verdict, names)) recordWaiting(verdict, report);
     else {
-      if (names.length === 0) {
-        log.info(safe`${skillName(verdict.skill.name)}: update available, not selected`);
-      }
+      log.info(safe`${skillName(verdict.skill.name)}: update available, not selected`);
       report.skills.push({ kind: "not-selected", name: verdict.skill.name });
     }
   }

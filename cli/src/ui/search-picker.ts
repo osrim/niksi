@@ -174,8 +174,11 @@ const renderRow = <T extends string>(
   const head = safe`${marker} ${disabled ? pad("", widthOf(p.S_CHECKBOX_INACTIVE)) : box} `;
   const fitted = fittedName(choice, layout);
   const name = disabled ? dim(fitted) : fitted;
-  const row = hint === undefined ? name : safe`${pad(name, layout.column)}  ${dim(hint)}`;
-  return safe`${head}${truncate(row, layout.width, { preferTruncationOnSpace: true })}`;
+  const start = Math.max(widthOf(name), layout.column) + 2;
+  // The hint takes only what the name leaves, so what a name shows does not depend on its hint.
+  if (hint === undefined || start >= layout.width) return safe`${head}${name}`;
+  const fittedHint = truncate(hint, layout.width - start, { preferTruncationOnSpace: true });
+  return safe`${head}${pad(name, start)}${dim(fittedHint)}`;
 };
 
 // When the current row cuts its name, these lines under it show all of it.

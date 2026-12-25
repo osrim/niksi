@@ -4,6 +4,7 @@ import { isCancel } from "@clack/core";
 import {
   renderSearchPicker,
   searchPicker,
+  type Choice,
   type SearchPickerConfig,
   type SearchView,
 } from "./search-picker.ts";
@@ -98,6 +99,55 @@ class FakeScreen {
     this.column++;
   }
 }
+
+type Random = (min: number, max: number) => number;
+
+// Repeats the same numbers for a seed, so a failure repeats too.
+const randomFrom = (seed: number): Random => {
+  let state = seed;
+  return (min, max) => {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) & 0x7fffffff;
+    return min + ((state >>> 8) % (max - min + 1));
+  };
+};
+
+const word = (random: Random, length: number): string =>
+  Array.from({ length }, () => "abcdefghij-"[random(0, 10)]).join("");
+
+// Two choices with one name, whose paths differ in one part anywhere.
+const pathPair = (random: Random): Choice[] => {
+  const label = `z${word(random, random(1, 63))}`;
+  const parts = Array.from({ length: random(1, 8) }, () => word(random, random(1, 24)));
+  const at = random(0, parts.length - 1);
+  const hint = word(random, random(1, 90));
+  return ["1", "2"].map((mark) => {
+    const detail = parts.with(at, `${parts[at]}${mark}`).join("/");
+    return { value: detail, label, detail, hint };
+  });
+};
+
+const nameOf = ({ label, detail = "" }: Choice): string => `${label}${detail}`;
+
+// With their boxes, the names and paths fill the width exactly.
+const exactFit = (columns: number): Choice[] =>
+  ["a", "b"].map((end) => ({
+    value: end,
+    label: "x".repeat(columns - 20),
+    detail: `src/tools-${end}`,
+    hint: "Same.",
+  }));
+
+// The current row without spaces, or the whole name under it when the row cuts it.
+const currentName = (lines: string[]): string => {
+  const cells = lines.map((line) => line.replace(/^│ {2}/u, ""));
+  const current = cells.findIndex((line) => line.startsWith("❯"));
+  if (current === -1) return "";
+  const after = cells.slice(current + 1);
+  const end = after.findIndex((line) => !/^ {4}(?! *◻| *◼)\s*\S/u.test(line));
+  const under = after.slice(0, end === -1 ? after.length : end);
+  const shown = under.length === 0 ? [cells[current]!.slice(4)] : under;
+  return shown.join("").replaceAll(/\s/gu, "");
+};
 
 describe("keys", () => {
   let input: PassThrough;
@@ -449,6 +499,25 @@ describe("screen", () => {
       }
     }
     expect(frame({ options }, { state: "submit", value: ["one"] }).join("")).toContain("twin");
+  });
+
+  test("at every width, the current row tells two skills with one name apart", () => {
+    const random = randomFrom(3);
+    const cases = Array.from({ length: 100 }, () => pathPair(random)).concat([
+      exactFit(80),
+      exactFit(40),
+    ]);
+    for (const options of cases) {
+      for (const columns of [20, 40, 41, 55, 79, 80, 81, 100, 140, random(16, 200)]) {
+        for (const { value } of options) {
+          const lines = frame({ options }, { focused: value }, { columns, rows: 60 });
+
+          for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
+          const picked = options.find((option) => option.value === value)!;
+          expect(currentName(lines)).toStartWith(nameOf(picked));
+        }
+      }
+    }
   });
 
   test("a path that fits stays on its row", () => {

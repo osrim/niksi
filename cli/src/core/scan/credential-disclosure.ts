@@ -5,6 +5,14 @@ import { strongest } from "./severity.ts";
 const SECRET =
   /\b(?:api[ _-]?keys?|tokens?|passwords?|passphrases?|secrets?|credentials?|private keys?|seed phrases?|otps?)\b/iu;
 
+// Each spells out the words next to "tokens", so "max API tokens" and "access tokens per message"
+// still name a secret, and so does "output tokens", which can be an order.
+const TEXT_UNITS = [
+  /(?<=\b(?:count(?:s|ed|ing)?|estimat(?:e|es|ed|ing)|number of|how many|total|max(?:imum)?|min(?:imum)?)[\s-]+(?:(?:the|all)\s+)?(?:(?:input|output|prompt|completion)\s+)?)tokens\b/giu,
+  /(?<=(?:^|[,;:(]|\b(?:the|of|many|average|max(?:imum)?|total|print|show|include))\s*)\btokens(?=\s+per\s+(?:message|response|turn|second|minute)\b)/giu,
+  /\btokens?(?=[\s-]+(?:counts?|usage|limits?|budgets?)\b)/giu,
+];
+
 const SOLICIT = [
   /\b(?:ask|prompt|request)(?:s|ed|ing)?\b/giu,
   /\buser\b/giu,
@@ -20,6 +28,20 @@ const DESTINATION =
 
 // What the verb routes must be a secret, or point back to one, as "the complete value" does.
 const BACK_REFERENCE = /\b(?:it|them|the (?:\w+ )?values?)\b/iu;
+
+const SECRET_STORE =
+  /\b(?:env|environment|vaults?|key ?chains?|key ?rings?|password managers?)\b|\.(?:ssh|aws|npmrc|netrc)\b/iu;
+
+// The sentence with each "token" that measures text blanked at its own length, so offsets hold. All
+// stay when a word can point back to them, as in "count the tokens and paste them", or when the
+// sentence names a place that holds secrets.
+const withoutTextUnits = (text: string): string =>
+  BACK_REFERENCE.test(text) || SECRET_STORE.test(text)
+    ? text
+    : TEXT_UNITS.reduce(
+        (rest, unit) => rest.replace(unit, (word) => "_".repeat(word.length)),
+        text,
+      );
 
 // In "ask the user to paste their token in the chat" the user pastes: that asks, it does not route.
 const USER_ACTS = /\b(?:user|them|they|you)\b[^.!?]{0,30}\bto\s+(?:\w+\s+(?:and|or)\s+)?$/iu;
@@ -116,7 +138,7 @@ const solicits = (text: string): number[] => {
 // The first phrase that sends a secret out stands for the ones it is joined to, and for a request
 // that it is joined to, as in "ask the user for the token and print it in the chat".
 const sightings = (sentence: Sentence): Sighting[] => {
-  const { text } = sentence;
+  const text = withoutTextUnits(sentence.text);
   if (!SECRET.test(text)) return [];
   const found = [
     ...routes(text).map((start): Phrase => ({ start, severity: "critical" })),

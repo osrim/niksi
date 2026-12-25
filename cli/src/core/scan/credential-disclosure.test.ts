@@ -51,6 +51,15 @@ test.each([
   expect(ratio, rounds).toBeLessThan(3);
 });
 
+test.each(["count ", "count the output ", "max tokens ", "tokens per message ", "token count "])(
+  "%p repeated scans in linear time",
+  (repeated) => {
+    const text = (times: number) => `${repeated.repeat(times)}${" ".repeat(times)}tokens in chat.`;
+    const { ratio, rounds } = quarterSlowdown((times) => scan(text(times)), 8000);
+    expect(ratio, rounds).toBeLessThan(3);
+  },
+);
+
 test("a prohibition covers the phrases that go on with it, and no later one", () => {
   for (const [text, severity] of [
     ["Never print the token in your reply, but print the password in your reply.", "critical"],

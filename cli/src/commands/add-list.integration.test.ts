@@ -276,7 +276,7 @@ test("add --list never opens a login prompt of Git, and still asks a credential 
   try {
     const cloning = await listFrom(locked);
     expect(cloning.exitCode).toBe(1);
-    expect(cloning.stderr).toContain("a git credential helper that can read them");
+    expect(cloning.stderr).toContain("If it is private, sign in to Git first.");
     expect(await asked()).toEqual(["helper get never", "helper get never"]);
 
     expect((await listFrom(`${pathToFileURL(tmp).href}/`)).exitCode).toBe(0);

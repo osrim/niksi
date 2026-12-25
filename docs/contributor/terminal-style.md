@@ -13,6 +13,13 @@ Unknown option `--chek`
 Did you mean `--check`? See `nik update --help`.
 ```
 
+When one command does what the user meant, the error ends with that command on a line of its own, indented by two spaces, with the names and flags of the run. Throw a `RetypeError` for it. The entry point adds the command:
+
+```text
+tdd looks like a skill name. Name its repository too:
+  nik add owner/repo tdd -p
+```
+
 The internal `__scan-source` command writes JSON counts to stdout and discovery warnings and findings to stderr. The GitHub Action puts stderr in the job log.
 
 ## Prompts

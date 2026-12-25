@@ -256,3 +256,16 @@ export const openCoordinate = async (
   );
   return { listing, ref };
 };
+
+// `npx skills` reads the name after @ as a skill, so a ref that names nothing can be one.
+export const skillNamedAsRef = async (
+  source: Source,
+  coordinate: Coordinate,
+  scope: Scope,
+): Promise<ListedSkill | undefined> => {
+  const { ref, ...unpinned } = coordinate;
+  if (ref === undefined || coordinate.skill !== undefined) return undefined;
+  const { listing } = await openCoordinate(source, unpinned, scope);
+  const named = listing.offered.filter((skill) => skill.name === ref);
+  return named.length === 1 ? named[0] : undefined;
+};

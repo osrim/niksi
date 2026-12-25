@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { USAGE_ERROR } from "../usage.ts";
-import { parseCoordinate, parseSource, repoName } from "./coordinate.ts";
+import { friendlySource, parseCoordinate, parseSource, repoName, retypeFor } from "./coordinate.ts";
 
 test("owner/repo shorthand expands to a GitHub URL", () => {
   expect(parseCoordinate("owner/repo")).toEqual({
@@ -386,4 +386,59 @@ test("a raw GitHub URL with a full ref drops refs/heads/ or refs/tags/ and recor
     kind: "git",
     tree: ["refs", "heads", "feature", "skills"],
   });
+});
+
+test.each([
+  ["https://github.com/owner/repo", "owner/repo"],
+  ["git@github.com:owner/repo.git", "owner/repo"],
+  ["https://gitlab.com/group/repo.git", "gitlab.com/group/repo"],
+  ["file:///tmp/repo", "/tmp/repo"],
+  ["/work/tools.git", "/work/tools.git"],
+  ["local:./tools.git", "local:./tools.git"],
+])("friendlySource(%p) is %p", (source, friendly) => {
+  expect(friendlySource(source)).toBe(friendly);
+});
+
+test.each([
+  ["tdd", "tdd looks like a skill name. Name its repository too:", "owner/repo", ["tdd"]],
+  [
+    "https://skills.sh/mattpocock/skills/tdd",
+    "That is a skills.sh page. Name the repository and the skill:",
+    "mattpocock/skills",
+    ["tdd"],
+  ],
+  [
+    "www.skills.sh/mattpocock/skills/tdd/?q=1",
+    "That is a skills.sh page. Name the repository and the skill:",
+    "mattpocock/skills",
+    ["tdd"],
+  ],
+  [
+    "https://skills.sh/mattpocock/skills",
+    "That is a skills.sh page. Name the repository:",
+    "mattpocock/skills",
+    [],
+  ],
+])("retypeFor(%p) names the source and the skill to type", (raw, message, coordinate, names) => {
+  expect(retypeFor(raw)).toMatchObject({ message, retyped: { coordinate, names } });
+});
+
+test("retypeFor leaves every other text to parseCoordinate", () => {
+  for (const raw of [
+    "",
+    "owner/repo",
+    "owner/repo/tdd",
+    "./tdd",
+    "~",
+    ".",
+    "tdd@v1",
+    "github.com",
+    "https://skills.sh",
+    "https://skills.sh/trending",
+    "https://notskills.sh/o/r/tdd",
+    "https://example.com/skills.sh/o/r",
+    "git@github.com:o/r",
+  ]) {
+    expect(retypeFor(raw)).toBeUndefined();
+  }
 });

@@ -10,11 +10,11 @@ import {
   type PruneCandidate,
 } from "../core/install/store.ts";
 import { storeDir, type Scope } from "../core/paths.ts";
+import { friendlySource } from "../core/source/coordinate.ts";
 import { confirm, landAndClose } from "../ui/flow.ts";
 import type { CommandHelp } from "../ui/help.ts";
 import { intro, outro } from "../ui/prompt.ts";
 import { logError } from "../ui/report.ts";
-import { friendlySource } from "../ui/status.ts";
 import { block, bold, dim, pad, safe, tildify, widthOf } from "../ui/style.ts";
 import { log } from "../ui/log.ts";
 

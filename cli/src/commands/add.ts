@@ -15,6 +15,7 @@ import {
   COMMIT_HASH,
   displayLabel,
   revisionLabel,
+  UnknownRefError,
   type Labelled,
 } from "../core/source/revision.ts";
 import { checkScopeFlags, resolveScope, type ScopeOptions } from "../core/install/scope.ts";
@@ -27,12 +28,18 @@ import {
 import { insideProject, sourceForCoordinate, type Source } from "../core/source/index.ts";
 import {
   openCoordinate,
+  skillNamedAsRef,
   type ListedSkill,
   type Listing,
   type OpenedCoordinate,
 } from "../core/source/listing.ts";
-import { parseCoordinate, type Coordinate } from "../core/source/coordinate.ts";
-import { usageError, USAGE_ERROR } from "../core/usage.ts";
+import {
+  friendlySource,
+  parseCoordinate,
+  retypeFor,
+  type Coordinate,
+} from "../core/source/coordinate.ts";
+import { RetypeError, usageError, USAGE_ERROR } from "../core/usage.ts";
 import { readOtherScopeLock } from "../ui/deps.ts";
 import { confirm, land } from "../ui/flow.ts";
 import { confirmWrite, type ReviewOptions } from "../ui/gate.ts";
@@ -57,7 +64,6 @@ import {
   type Mode,
 } from "../ui/destination.ts";
 import { log } from "../ui/log.ts";
-import { friendlySource } from "../ui/status.ts";
 import { plural } from "../core/plural.ts";
 
 export const help: CommandHelp = {
@@ -126,7 +132,7 @@ export const run = async (
   const scope = await chooseAddScope(options, mode.where);
   const { minimumReleaseAge, policy } = early.config ?? (await readProjectConfig(scope));
   refuseSource(sourceViolation(policy, source.id));
-  const opened = await openSource(source, parsed, scope);
+  const opened = await openSource(source, parsed, coordinate, scope);
   if (!opened) return;
   if (!(await confirmOutsideProject(parsed, coordinate, scope, options))) {
     outro("Nothing added.");
@@ -236,7 +242,7 @@ const listSkills = async (
   intro("nik add --list");
   const source = sourceForCoordinate(parsed, { sshBatch: true });
   refuseSource(sourceViolation(policy, source.id));
-  const opened = await openSource(source, parsed, scope);
+  const opened = await openSource(source, parsed, coordinate, scope);
   if (!opened) return;
   log.message(skillRows(opened.listing.offered.map((skill) => ({ skill }))));
   outro(safe`Add skills with \`nik add ${shellWord(coordinate)} <skill>...\`.`);
@@ -360,6 +366,8 @@ const stoppedOutcomes = (
 ];
 
 const parseCoordinateOrFail = (raw: string): Coordinate => {
+  const retype = retypeFor(raw);
+  if (retype !== undefined) throw retype;
   try {
     return parseCoordinate(raw);
   } catch (e) {
@@ -477,9 +485,28 @@ const cooldownLine = async (
   return safe`${displayLabel(rev)} is ${describeAge(age)}, inside the ${days}-day cooldown.`;
 };
 
+// `typed` without its @ref, when the source has a skill called that and no such ref.
+const retypeRef = async (
+  { message }: UnknownRefError,
+  source: Source,
+  coordinate: Coordinate,
+  typed: string,
+  scope: Scope,
+): Promise<RetypeError | undefined> => {
+  const [base, after] = [typed.trim(), `@${coordinate.ref}`];
+  if (!base.endsWith(after)) return undefined;
+  const skill = await skillNamedAsRef(source, coordinate, scope).catch(() => undefined);
+  if (skill === undefined) return undefined;
+  return new RetypeError(`${message} It has a skill called ${skill.name}:`, {
+    coordinate: base.slice(0, -after.length),
+    names: [skill.selector],
+  });
+};
+
 const openSource = async (
   source: Source,
   coordinate: Coordinate,
+  typed: string,
   scope: Scope,
 ): Promise<OpenedCoordinate | null> => {
   const local = coordinate.kind === "local";
@@ -489,6 +516,12 @@ const openSource = async (
   try {
     opened = await openCoordinate(source, coordinate, scope);
   } catch (e) {
+    if (e instanceof UnknownRefError) {
+      const retype = await retypeRef(e, source, coordinate, typed, scope);
+      spinner.clear();
+      if (retype !== undefined) throw retype;
+      return fail(e.message);
+    }
     spinner.error(local ? "Cannot read that directory" : "Fetch failed");
     return fail((e as Error).message);
   }

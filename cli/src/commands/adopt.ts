@@ -17,7 +17,7 @@ import {
 import type { RunReport, SkillOutcome } from "../core/run-report.ts";
 import type { SkillFile } from "../core/skill/files.ts";
 import { addTarget, type AddTarget } from "../core/source/add-target.ts";
-import { parseSource } from "../core/source/coordinate.ts";
+import { friendlySource, parseSource } from "../core/source/coordinate.ts";
 import { GitSource } from "../core/source/git-source.ts";
 import {
   localAnchor,
@@ -43,7 +43,6 @@ import { askMultiselect, fail, intro, requireTTY, noteInFrame, withSpinner } fro
 import { findingsOf } from "../ui/plan.ts";
 import { finishRun, printRecap } from "../ui/recap.ts";
 import { logError, logSkillError, logWarn } from "../ui/report.ts";
-import { friendlySource } from "../ui/status.ts";
 import {
   bold,
   dim,

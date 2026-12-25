@@ -2,14 +2,14 @@ import { integrityHex } from "../skill/integrity.ts";
 import {
   commitTime,
   defaultBranch,
+  findRef,
   headCommit,
   isAncestor,
   isBranch,
   listTags,
-  resolveRef,
 } from "./git.ts";
 import { pickLatestTag } from "./semver.ts";
-import { repoName } from "./coordinate.ts";
+import { friendlySource, repoName } from "./coordinate.ts";
 
 export interface Revision {
   commit?: string;
@@ -85,13 +85,20 @@ export const resolveUpstream = async (
   return followsHead ? { commit: head } : tagged;
 };
 
+export class UnknownRefError extends Error {
+  constructor(repo: string, ref: string) {
+    super(`${friendlySource(repo)} has no tag, branch, or commit called ${ref}.`);
+  }
+}
+
 export const resolveRevision = async (
   clone: string,
   repo: string,
   userRef?: string,
 ): Promise<Revision> => {
   if (userRef) {
-    const commit = await resolveRef(clone, userRef);
+    const commit = await findRef(clone, userRef);
+    if (commit === null) throw new UnknownRefError(repo, userRef);
     const branchPin = await isBranch(clone, userRef);
     return {
       commit,

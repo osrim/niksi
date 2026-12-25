@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
-import { cliRunner, makeSkill, type RunCli } from "../test-cli.ts";
+import { pathToFileURL } from "node:url";
+import { cliRunner, commitAll, initRepo, makeSkill, type RunCli } from "../test-cli.ts";
 import { captureEnv } from "../test-env.ts";
 
 let tmp: string;
@@ -434,4 +435,83 @@ test("an unknown key in niksi.json points at the configuration docs", async () =
   expect(result.stderr).toContain("niksi.json: unknown key policy.source\n");
   expect(result.stderr).toContain("docs/configuration.md#project-configuration");
   expect(result.stderr).not.toContain("--help");
+});
+
+test.each([
+  {
+    args: ["mattpocock/skills", "--skill", "tdd"],
+    stderr:
+      "nik has no `--skill`. Name the skill after the repository:\n  nik add mattpocock/skills tdd\n",
+    exitCode: 2,
+  },
+  {
+    args: ["-p", "-s", "a", "o/r", "b", "--agent", "claude", "-y"],
+    stderr:
+      "nik has no `-s`. Name the skills after the repository:\n  nik add o/r a b -p -y --agent claude\n",
+    exitCode: 2,
+  },
+  {
+    args: ["o/r", "--skill=a", "--skill", "b", "-gy"],
+    stderr:
+      "nik has no `--skill`. Name the skills after the repository:\n  nik add o/r a b -g -y\n",
+    exitCode: 2,
+  },
+  {
+    args: ["--skill", "tdd", "o/r"],
+    stderr: "nik has no `--skill`. Name the skill after the repository:\n  nik add o/r tdd\n",
+    exitCode: 2,
+  },
+  {
+    args: ["o/r", "--skill", "*", "-g"],
+    stderr: "nik has no `--skill`. Use `--all` for every skill:\n  nik add o/r --all -g\n",
+    exitCode: 2,
+  },
+  {
+    args: ["tdd"],
+    stderr: "tdd looks like a skill name. Name its repository too:\n  nik add owner/repo tdd\n",
+    exitCode: 1,
+  },
+  {
+    args: ["https://skills.sh/mattpocock/skills/tdd", "-g"],
+    stderr:
+      "That is a skills.sh page. Name the repository and the skill:\n  nik add mattpocock/skills tdd -g\n",
+    exitCode: 1,
+  },
+])("add $args names the command to type, before it opens the frame", async (typed) => {
+  const fresh = await freshProject("other-form");
+
+  const result = await runCli(fresh, "add", ...typed.args);
+
+  expect(result).toEqual({ exitCode: typed.exitCode, stdout: "", stderr: typed.stderr });
+});
+
+test("add with a skill name after @ names the skill's command only when the source has that skill", async () => {
+  const fresh = await freshProject("ref-form");
+  const repo = join(tmp, "ref-form-source");
+  await mkdir(repo);
+  await initRepo(repo);
+  await makeSkill(join(repo, "skills"), "tdd");
+  await makeSkill(join(repo, "skills"), "pdf");
+  await commitAll(repo, "init");
+  const url = pathToFileURL(repo).href;
+
+  const skill = await runCli(fresh, "add", `${url}@tdd`, "pdf", "-p", "--agent", "claude", "-y");
+  expect(skill.exitCode).toBe(1);
+  expect(skill.stderr).toContain(
+    `${repo} has no tag, branch, or commit called tdd. It has a skill called tdd:`,
+  );
+  expect(skill.stderr).toContain(`  nik add ${url} tdd pdf -p -y --agent claude\n`);
+  expect(skill.stdout).not.toContain("Fetch failed");
+  expectFrameClosed(skill.stdout);
+  expect(existsSync(join(fresh, "niksi-lock.json"))).toBe(false);
+
+  const printed = /nik (add file:.*)$/mu.exec(skill.stderr)![1]!.split(" ");
+  expect((await runCli(fresh, ...printed)).exitCode).toBe(0);
+  expect(existsSync(join(fresh, ".claude", "skills", "tdd"))).toBe(true);
+
+  const neither = await runCli(fresh, "add", `${url}@tddd`, "-p", "-y");
+  expect(neither.exitCode).toBe(1);
+  expect(neither.stderr).toContain(`${repo} has no tag, branch, or commit called tddd.\n`);
+  expect(neither.stderr).not.toContain("nik add");
+  expect(neither.stderr).not.toContain("skill called");
 });

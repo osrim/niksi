@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises";
 import { createLimit } from "../limit.ts";
 import { cacheSlot, createWorkDir, placeClone } from "./clone-cache.ts";
+import { friendlySource } from "./coordinate.ts";
 
 export interface GitResult {
   code: number;
@@ -13,12 +14,18 @@ export interface GitResult {
 const SSH_PROGRAM = /^\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:'[^']*'|"(?:[^"\\]|\\.)*"|\S+)/u;
 
 // ssh fails instead of asking for a passphrase or a host key. The user's other ssh options still
-// apply. ssh keeps the first value of an option, so BatchMode goes before the user's options.
-const sshBatchEnv = (): Record<string, string> => {
+// apply. ssh keeps the first value of an option, so BatchMode goes before the user's options, and
+// `fallback` options go after them.
+const sshBatchEnv = (fallback = ""): Record<string, string> => {
   const command = process.env.GIT_SSH_COMMAND || "ssh";
   const program = SSH_PROGRAM.exec(command)?.[0] ?? command;
-  return { GIT_SSH_COMMAND: `${program} -o BatchMode=yes${command.slice(program.length)}` };
+  return {
+    GIT_SSH_COMMAND: `${program} -o BatchMode=yes${command.slice(program.length)}${fallback}`,
+  };
 };
+
+// In seconds. Without it, ssh waits as long as the system does, often more than a minute.
+const RETRY_LIMIT = " -o ConnectTimeout=10";
 
 // Clones made with `sshBatch`. Every git call in them, fetches included, runs ssh in batch mode.
 const batchClones = new Set<string>();
@@ -117,12 +124,16 @@ const runGit = async (
 const clones = new Map<string, Promise<string>>();
 
 const AUTH_REMEDY = "Private repos need an ssh key or a git credential helper that can read them.";
-const NOT_FOUND_REMEDY =
-  "Check the name. A private repo also reads as not found when git has no credentials for it.";
+const NOT_FOUND_REMEDY = "Check the name. If it is private, sign in to Git first.";
 // ssh names the methods it tried after `Permission denied`. A file that can't be opened has the same
 // words without them.
 const AUTH_FAILURE =
-  /terminal prompts disabled|Authentication failed|Permission denied(?: \(|, please try again)|Host key verification/u;
+  /Authentication failed|Permission denied(?: \(|, please try again)|Host key verification/u;
+// A server hides whether a repository is private or missing: over https it asks for a login, and
+// over ssh GitHub and GitLab each have a line of their own.
+const NOT_FOUND =
+  /terminal prompts disabled|repository .* not found|^ERROR: Repository not found\.|The project you were looking for could not be found/mu;
+const isNotFound = (err: string): boolean => !AUTH_FAILURE.test(err) && NOT_FOUND.test(err);
 // Git's hints and warnings, and ssh's `Warning:` and `** WARNING` banners.
 const NOTE_LINE = /^(?:hint:|warning:|\*\* )/iu;
 // A line with nothing after its prefix, or only a ruler, as in GitLab's ssh banners. Blank lines
@@ -170,26 +181,27 @@ export const firstReason = (err: string): string => {
   return paragraph?.trim().split("\n").join(" ") ?? all.find((line) => line.trim())?.trim() ?? "";
 };
 
-const REPO_NOT_FOUND = /repository .* not found/u;
-
 // The whole source is out of reach, so another request to it in this run would fail too.
 export class UnreachableError extends Error {}
 
 const isUnreachable = (err: string): boolean =>
   AUTH_FAILURE.test(err) ||
-  REPO_NOT_FOUND.test(err) ||
+  NOT_FOUND.test(err) ||
   KNOWN_FAILURES.some(([pattern]) => pattern.test(firstReason(err)));
 
 export const gitReason = (result: Pick<GitResult, "err">): string => {
   const reason = firstReason(result.err);
   if (!reason) return "";
   if (AUTH_FAILURE.test(result.err)) return ` (authentication failed)\n${AUTH_REMEDY}`;
-  if (REPO_NOT_FOUND.test(result.err)) {
-    return ` (repository not found)\n${NOT_FOUND_REMEDY}`;
-  }
+  if (isNotFound(result.err)) return ` (repository not found)\n${NOT_FOUND_REMEDY}`;
   const known = KNOWN_FAILURES.find(([pattern]) => pattern.test(reason));
   return ` (${known?.[1] ?? reason})`;
 };
+
+const cloneFailure = (repo: string, { err }: GitResult): string =>
+  isNotFound(err)
+    ? `${friendlySource(repo)} not found.\n${NOT_FOUND_REMEDY}`
+    : `cannot reach ${repo}${gitReason({ err })}`;
 
 export interface CloneOptions {
   // ssh fails instead of asking. For a source read from a file on disk, or a run that never asks.
@@ -233,7 +245,7 @@ const cloneTo = async (repo: string, dest: string, sshBatch: boolean): Promise<G
   if (!sshRepo) return httpsAttempt;
   await rm(dest, { recursive: true, force: true });
   // The automatic SSH retry must not request credentials or host-key approval.
-  const sshAttempt = await git([...args, "--", sshRepo, dest], undefined, sshBatchEnv());
+  const sshAttempt = await git([...args, "--", sshRepo, dest], undefined, sshBatchEnv(RETRY_LIMIT));
   return sshAttempt.code === 0 ? sshAttempt : httpsAttempt;
 };
 
@@ -276,7 +288,7 @@ export const cloneOrFetch = async (repo: string, options: CloneOptions = {}): Pr
   const work = await createWorkDir(repo);
   try {
     const cloned = await cloneTo(repo, work, sshBatch);
-    if (cloned.code !== 0) throw new UnreachableError(`cannot reach ${repo}${gitReason(cloned)}`);
+    if (cloned.code !== 0) throw new UnreachableError(cloneFailure(repo, cloned));
     // The network can fail for a moment, which leaves the cached clone as good as it was.
     if (current !== undefined && fetched !== REFS_REFUSED && (await fetchClone(current)) === 0) {
       return current;
@@ -454,12 +466,6 @@ export const findRef = async (clone: string, ref: string): Promise<string | null
     if (result.code === 0) return result.out;
   }
   return null;
-};
-
-export const resolveRef = async (clone: string, ref: string): Promise<string> => {
-  const commit = await findRef(clone, ref);
-  if (commit === null) throw new Error(`ref "${ref}" not found upstream`);
-  return commit;
 };
 
 export const isBranch = async (clone: string, ref: string): Promise<boolean> => {

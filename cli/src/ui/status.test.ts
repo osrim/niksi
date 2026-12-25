@@ -12,7 +12,6 @@ import {
   checkSummary,
   describeCandidate,
   emptyScopeMessage,
-  friendlySource,
   groupLabel,
   logSourceBlocked,
   reportVerdicts,
@@ -116,19 +115,6 @@ describe("reportWaiting", () => {
     expect(output.text()).toContain(
       "tdd: v2.0.0 available, 1 day old, waits for cooldown\n│  Run nik update tdd -g to update it now.",
     );
-  });
-});
-
-describe("friendlySource", () => {
-  test.each([
-    ["https://github.com/owner/repo", "owner/repo"],
-    ["git@github.com:owner/repo.git", "owner/repo"],
-    ["https://gitlab.com/group/repo.git", "gitlab.com/group/repo"],
-    ["file:///tmp/repo", "/tmp/repo"],
-    ["/work/tools.git", "/work/tools.git"],
-    ["local:./tools.git", "local:./tools.git"],
-  ])("%p reads as %p", (source, friendly) => {
-    expect(friendlySource(source)).toBe(friendly);
   });
 });
 

@@ -10,7 +10,7 @@ import { parseCoordinate } from "./coordinate.ts";
 import type { DiscoveredSkill } from "./discover.ts";
 import { GitSource } from "./git-source.ts";
 import { sourceForCoordinate } from "./index.ts";
-import { openCoordinate, openRevision, type Listing } from "./listing.ts";
+import { openCoordinate, openRevision, skillNamedAsRef, type Listing } from "./listing.ts";
 import { LocalSource } from "./local-source.ts";
 
 const at = (path: string, name = path.split("/").at(-1)!): DiscoveredSkill => ({ name, path });
@@ -498,5 +498,49 @@ describe("opening a coordinate", () => {
       expect([opened.ref, opened.listing.root]).toEqual([ref, root]);
       expect(opened.listing.rev.commit).toBe(commit);
     }
+  });
+});
+
+const skillAtRef = async (typed: string, skill?: string): Promise<string | undefined> => {
+  const coordinate = { ...parseCoordinate(typed), ...(skill === undefined ? {} : { skill }) };
+  return (await skillNamedAsRef(sourceForCoordinate(coordinate), coordinate, "project"))?.selector;
+};
+
+describe("a ref that is the name of a skill", () => {
+  let tmp: string;
+  let url: string;
+  const restoreEnv = captureEnv("XDG_CACHE_HOME");
+
+  beforeAll(async () => {
+    tmp = await realpath(await mkdtemp(join(tmpdir(), "niksi-ref-name-test-")));
+    process.env.XDG_CACHE_HOME = join(tmp, "cache");
+    const repo = join(tmp, "repo");
+    await mkdir(repo);
+    await initRepo(repo);
+    await makeSkill(join(repo, "skills"), "tdd");
+    await makeSkill(join(repo, "plugins", "a", "skills"), "twin");
+    await makeSkill(join(repo, "plugins", "b", "skills"), "twin");
+    await commitAll(repo, "init");
+    url = `file://${repo}`;
+  });
+
+  afterAll(async () => {
+    restoreEnv();
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  test("is found at the revision that add installs without a ref", async () => {
+    expect(await skillAtRef(`${url}@tdd`)).toBe("tdd");
+  });
+
+  test("is not found when no skill, or more than one, has exactly that name", async () => {
+    expect(await skillAtRef(`${url}@td`)).toBeUndefined();
+    expect(await skillAtRef(`${url}@skills/tdd`)).toBeUndefined();
+    expect(await skillAtRef(`${url}@twin`)).toBeUndefined();
+  });
+
+  test("is not looked for without a ref, or when the coordinate names a skill already", async () => {
+    expect(await skillAtRef(url)).toBeUndefined();
+    expect(await skillAtRef(`${url}@tdd`, "twin")).toBeUndefined();
   });
 });

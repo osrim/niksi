@@ -5,8 +5,8 @@ import {
   type Refusal,
   type Selected,
 } from "../core/source/listing.ts";
+import { friendlySource } from "../core/source/coordinate.ts";
 import { fail } from "./prompt.ts";
-import { friendlySource } from "./status.ts";
 import { joinText, safe, skillName, type SafeText } from "./style.ts";
 
 const describeRefusal = (refusal: Refusal, source: string): SafeText => {

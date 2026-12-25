@@ -1,6 +1,7 @@
 import { isAbsolute, resolve as resolvePath } from "node:path";
 import { userHome } from "../paths.ts";
-import { usageError } from "../usage.ts";
+import { isValidSkillName } from "../skill/name.ts";
+import { RetypeError, usageError } from "../usage.ts";
 
 export type SourceKind = "git" | "local";
 
@@ -37,6 +38,17 @@ export const repoName = (repo: string): string =>
     .split("/")
     .pop()!
     .replace(/\.git$/u, "");
+
+// A local folder can end in .git, and that is its name.
+const LOCAL_SOURCE = /^(?:local:|\/)/u;
+
+export const friendlySource = (source: string): string =>
+  LOCAL_SOURCE.test(source)
+    ? source
+    : source
+        .replace(/^(https?:\/\/|ssh:\/\/|git@|file:\/\/)/u, "")
+        .replace(/^github\.com[:/]/u, "")
+        .replace(/\.git$/u, "");
 
 const TREE_MARKERS = new Set(["tree", "blob", "blame", "raw", "src"]);
 const REF_MARKERS = new Set(["commit", "commits", "releases", "tags"]);
@@ -263,6 +275,26 @@ export const parseCoordinate = (raw: string): Coordinate => {
     return cloneUrl(base, ref);
   }
   throw new Error(`Invalid coordinate "${raw}". Use owner/repo, a Git URL, or a local path.`);
+};
+
+const SKILLS_SH =
+  /^(?:https?:\/\/)?(?:www\.)?skills\.sh\/([\w-]+)\/([\w.-]+)(?:\/([\w.-]+))?\/?(?:[?#].*)?$/u;
+
+// What to type for a source that people copy from elsewhere and that names no repository to fetch.
+export const retypeFor = (raw: string): RetypeError | undefined => {
+  const input = raw.trim();
+  if (isValidSkillName(input)) {
+    return new RetypeError(`${input} looks like a skill name. Name its repository too:`, {
+      coordinate: "owner/repo",
+      names: [input],
+    });
+  }
+  const [, owner, repo, skill] = SKILLS_SH.exec(input) ?? [];
+  if (owner === undefined || repo === undefined) return undefined;
+  return new RetypeError(
+    `That is a skills.sh page. Name the repository${skill === undefined ? "" : " and the skill"}:`,
+    { coordinate: `${owner}/${repo}`, names: skill === undefined ? [] : [skill] },
+  );
 };
 
 export const parseSource = (raw: string, remedy: string): Coordinate => {

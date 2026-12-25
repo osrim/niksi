@@ -280,6 +280,25 @@ test("install and remove keep what an untracked skill folder links to", async ()
   }
 });
 
+test("update keeps the .git and node_modules of a skill that is its own source", async () => {
+  const { project } = await setup("own-checkout");
+  const notes = join(project, ".claude", "skills", "my-notes");
+  await makeSkill(join(project, ".claude", "skills"), "my-notes");
+  await mkdir(join(notes, ".git"));
+  await writeFile(join(notes, ".git", "HEAD"), MINE);
+  await mkdir(join(notes, "node_modules"));
+  await writeFile(join(notes, "node_modules", "x"), MINE);
+  await succeed(project, "adopt", "--all", "-p", "-y");
+  await appendFile(join(notes, "SKILL.md"), "newer\n");
+
+  await succeed(project, "update", "my-notes", "-y");
+
+  expect(await readFile(join(notes, ".git", "HEAD"), "utf8")).toBe(MINE);
+  expect(await readFile(join(notes, "node_modules", "x"), "utf8")).toBe(MINE);
+  expect(await text(notes)).toEndWith("newer\n");
+  expect(await succeed(project, "install")).toContain("1 already present");
+});
+
 test("remove keeps the entry while a symlink hides the install record of a kept skill", async () => {
   const { project, source } = await setup("hidden-record");
   await succeed(project, "add", source, "--all", ...LINK);

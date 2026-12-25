@@ -231,6 +231,9 @@ const holdsMore = async (path: string, integrity: string): Promise<boolean> =>
   (await integrityOfDir(path)) === integrity &&
   !(await holdsOnly(path, integrity));
 
+const isRealDirectory = async (path: string): Promise<boolean> =>
+  (await lstat(path).catch(() => undefined))?.isDirectory() === true;
+
 const place = async (
   name: string,
   files: SkillFile[],
@@ -241,6 +244,9 @@ const place = async (
   const { scope } = destination;
   const { integrity } = entry;
   const checkFor = await checksFor(name, destination, integrity);
+  // A real folder with the right files and more, such as the `.git` of a skill you wrote.
+  const isUpToDate = async (path: string): Promise<boolean> =>
+    !destination.createOnly && (await isRealDirectory(path)) && (await holdsMore(path, integrity));
   if (destination.kind === "link") {
     const canonical = canonicalPath(name, scope);
     if (destination.createOnly || !(await holdsMore(canonical, integrity))) {
@@ -261,6 +267,7 @@ const place = async (
     const { agents, managed } = destination;
     for (const agent of agents) {
       const path = skillPath(name, scope, agent);
+      if (await isUpToDate(path)) continue;
       const replaces = managed.includes(agent) && (checkFor(path) ?? true);
       await placed.write(path, integrity, () => copySkill(name, files, scope, agent, replaces));
     }
@@ -269,7 +276,9 @@ const place = async (
     const { root, managed } = destination;
     const path = await pathCopyTarget(name, root);
     const replaces = managed && (checkFor(path) ?? true);
-    await placed.write(path, integrity, () => writePathCopy(name, files, root, replaces));
+    if (!(await isUpToDate(path))) {
+      await placed.write(path, integrity, () => writePathCopy(name, files, root, replaces));
+    }
     Object.assign(entry, { copy: true, copyPath: root });
   }
 };

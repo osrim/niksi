@@ -190,7 +190,8 @@ that ref only.
   drops those keys. It leaves every other file in the directory alone.
 - When no source is known, or the files differ from the source, `adopt` keeps
   your files and records the skill directory itself as a local source. Run
-  `nik update` to record later edits. `nik disable` refuses such a skill,
+  `nik update` to record later edits. It leaves the files as they are, with
+  a `.git` or `node_modules` in the folder. `nik disable` refuses such a skill,
   because removing its files would delete its source. `nik remove` stops
   tracking it and [keeps its files](#skills-with-no-other-source).
 - When a source can't be reached, `adopt` skips the skill and exits `1`.
